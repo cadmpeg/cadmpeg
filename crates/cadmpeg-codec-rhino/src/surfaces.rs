@@ -5,7 +5,6 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{
     nurbs::{
         KnotVector, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
@@ -16,6 +15,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader};

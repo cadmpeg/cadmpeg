@@ -119,7 +119,7 @@ fn an_unbound_feature_reads_the_history_of_the_blob_that_holds_its_outputs() {
             .set_definition(cadmpeg_ir::features::FeatureDefinition::Operation(
                 cadmpeg_ir::features::FeatureOperation::BaseFeature {
                     bodies: cadmpeg_ir::features::selections::BodySelection::Resolved {
-                        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
+                        bodies: cadmpeg_ir::members::DistinctMembers::try_from(vec![
                             cadmpeg_ir::ids::BodyId::mint(format!(
                                 "f3d:brep/{}/brep:entity#1",
                                 blob(guid)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::features::selections::DistinctMembers;
+use crate::members::DistinctMembers;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -43,7 +43,7 @@ fn configuration_evaluation_wire_is_flat_and_strict() {
 
     let body = BodyId::mint("synthetic:test:body#evaluation").expect("identity grammar");
     let active = ConfigurationEvaluation::Active {
-        outputs: crate::features::selections::DistinctMembers::try_from(vec![body]).unwrap(),
+        outputs: crate::members::DistinctMembers::try_from(vec![body]).unwrap(),
     };
     let wire = json::to_value(&active).unwrap();
     assert_eq!(

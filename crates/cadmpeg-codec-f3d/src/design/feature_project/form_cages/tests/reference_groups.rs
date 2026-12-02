@@ -450,7 +450,7 @@ fn projector_rejects_unwitnessed_groups_and_does_not_publish_failed_attempts() {
                 .iter()
                 .any(|fact| fact.group.is_some()));
             let mut seeded = once.clone();
-            seeded[0].id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#seed").unwrap();
+            seeded[0].id = cadmpeg_ir::design::ids::FeatureId::mint("f3d:model:feature#seed").unwrap();
             let before = seeded.clone();
             assert!(projection
                 .project(
@@ -545,7 +545,7 @@ fn projector_rejects_unwitnessed_groups_and_does_not_publish_failed_attempts() {
             assert_eq!(projection.published.get(rows[0].id.as_str()), Some(&old_witness));
 
             let mut first = feature.clone();
-            first.id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#first").unwrap();
+            first.id = cadmpeg_ir::design::ids::FeatureId::mint("f3d:model:feature#first").unwrap();
             projection.project(ctx, std::slice::from_ref(&scope), std::slice::from_mut(&mut first), std::slice::from_ref(&cage), &mut Vec::new())?;
             let first_witness = projection.published.get(first.id.as_str()).unwrap().clone();
             let mut missing_scope = form_scope(999, vec![205]);
@@ -567,7 +567,7 @@ fn projector_rejects_unwitnessed_groups_and_does_not_publish_failed_attempts() {
             assert_eq!(pair[1], previous_second);
 
             let mut second = feature.clone();
-            second.id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#second").unwrap();
+            second.id = cadmpeg_ir::design::ids::FeatureId::mint("f3d:model:feature#second").unwrap();
             rows.push(second);
             projection.project(
                 ctx,

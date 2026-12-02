@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrude starts, linear and angular terminations, and extrusion directions.
 
-use super::geometry::{FeatureDirection3, FeatureSupportPlaneFrame};
 use super::profiles::PathRef;
 use super::selections::{FaceSelection, VertexSelection};
 use super::{deserialize_offset, deserialize_plane_target_source, deserialize_source};
 use crate::scalar::{Length, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle};
+use crate::units::{FeatureDirection3, FeatureSupportPlaneFrame};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]

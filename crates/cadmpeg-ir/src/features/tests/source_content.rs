@@ -1,9 +1,11 @@
-use crate::features::geometry::FinitePoint3;
-use crate::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent,
-    ParameterId,
-};
 use crate::math::Point3;
+use crate::units::FinitePoint3;
+use crate::{
+    design::ids::{FeatureId, ParameterId},
+    features::{
+        Feature, FeatureContent, FeatureDefinition, FeatureOperation, FeatureSourceContent,
+    },
+};
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -56,7 +58,7 @@ fn feature_membership_is_checked_on_the_feature_wire() {
         ordinal: 1,
         name: None,
         suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
+        dependencies: crate::members::DistinctMembers::default(),
         source_properties: std::collections::BTreeMap::default(),
         source_tag: None,
         source_text: None,

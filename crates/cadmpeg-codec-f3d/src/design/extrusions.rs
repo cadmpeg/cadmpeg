@@ -7,7 +7,10 @@ use crate::design::profiles::ProfileRef;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 
 use crate::design::extrude_travel::{self, ExtrudeTravel};
 use crate::design::feature_project::extrude::extrude_profile;

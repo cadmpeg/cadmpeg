@@ -11,19 +11,19 @@ use cadmpeg_ir::design::expr::{
 };
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use cadmpeg_ir::spreadsheets::CellAddress;
+use cadmpeg_ir::design::spreadsheet::CellAddress;
 
 use crate::design::cell_content::formula::{
     self, Kind, Origin, Path, Python, Reference, Scope, Unparsed, Value,

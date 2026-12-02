@@ -217,7 +217,7 @@ impl ProfileGeometryWork {
     pub(crate) fn find_entity<'a>(
         &self,
         entities: &'a [crate::design::sketches::SketchEntity],
-        id: &cadmpeg_ir::sketches::SketchEntityId,
+        id: &cadmpeg_ir::design::ids::SketchEntityId,
     ) -> Option<&'a crate::design::sketches::SketchEntity> {
         let first_id = entities.first()?.id().as_str();
         let last_id = entities.last()?.id().as_str();
@@ -810,7 +810,7 @@ struct ArrangementFragment {
     range: Option<[f64; 2]>,
     /// The curve of each edge that meets the node where the walk enters
     /// the fragment, `curve` included, once per edge.
-    joint_curves: Vec<cadmpeg_ir::sketches::SketchEntityId>,
+    joint_curves: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
 }
 
 impl ArrangementFragment {
@@ -897,7 +897,7 @@ impl ArrangementRing {
     }
 
     /// The fragment and coincident curves of the ring.
-    fn curves(&self) -> impl Iterator<Item = &cadmpeg_ir::sketches::SketchEntityId> {
+    fn curves(&self) -> impl Iterator<Item = &cadmpeg_ir::design::ids::SketchEntityId> {
         self.fragments.iter().flat_map(|fragment| {
             std::iter::once(&fragment.curve.entity)
                 .chain(fragment.coincident.iter().map(|use_| &use_.entity))
@@ -949,7 +949,7 @@ impl ArrangementRing {
     /// takes its place. `None` when a fragment has no named curve.
     fn without_unnamed(
         &self,
-        unnamed: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
+        unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     ) -> Option<std::borrow::Cow<'_, Self>> {
         if unnamed.is_empty() || !self.curves().any(|entity| unnamed.contains(entity)) {
             return Some(std::borrow::Cow::Borrowed(self));
@@ -1288,13 +1288,13 @@ fn box_holds(outer: [Point2; 2], inner: [Point2; 2], tolerance: f64) -> bool {
 fn arrangement_focus(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
-    focus: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
+    focus: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     tolerance: f64,
 ) -> Option<(
     crate::design::sketches::Sketch,
     Vec<crate::design::sketches::SketchEntity>,
 )> {
-    use cadmpeg_ir::sketches::SketchEntityId;
+    use cadmpeg_ir::design::ids::SketchEntityId;
 
     let members = entities
         .iter()
@@ -1398,7 +1398,7 @@ fn arrangement_focus(
 pub(super) fn arrangement_region_matching_curve_program(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
-    program: &[cadmpeg_ir::sketches::SketchEntityId],
+    program: &[cadmpeg_ir::design::ids::SketchEntityId],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -1471,7 +1471,7 @@ pub(super) fn arrangement_regions_matching_member_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
     rings: &[Vec<crate::design::sketches::SketchEntityUse>],
-    unnamed: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
+    unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -1500,7 +1500,7 @@ pub(super) fn arrangement_regions_matching_counted_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
     rings: &CountedMemberRings,
-    unnamed: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
+    unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -1534,7 +1534,7 @@ fn member_ring_regions(
         uses: rings,
         counted,
     }: MemberRings<'_>,
-    unnamed: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
+    unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -1592,7 +1592,7 @@ struct MemberRingCandidate<'a> {
 
 fn member_ring_candidates<'a>(
     faces: &'a [SketchArrangementFace],
-    unnamed: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
+    unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     work: &ProfileGeometryWork,
     crossing: bool,
     counted: bool,
@@ -1653,7 +1653,7 @@ fn match_member_rings(
         uses: rings,
         counted,
     }: MemberRings<'_>,
-    unnamed: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
+    unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
@@ -2197,7 +2197,7 @@ pub(super) struct CrossingLoopRegions {
 pub(super) fn arrangement_regions_of_crossing_loop(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
-    program: &[cadmpeg_ir::sketches::SketchEntityId],
+    program: &[cadmpeg_ir::design::ids::SketchEntityId],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -2207,7 +2207,7 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     if program.len() < 2 {
         return Ok(None);
     }
-    let mut wanted = HashMap::<&cadmpeg_ir::sketches::SketchEntityId, usize>::new();
+    let mut wanted = HashMap::<&cadmpeg_ir::design::ids::SketchEntityId, usize>::new();
     for curve in program {
         let carrier = entities.iter().find(|entity| {
             entity.sketch == sketch.id && entity.id() == curve && !entity.construction
@@ -2230,7 +2230,7 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     let mut candidates = Vec::new();
     let mut candidate_regions = Vec::new();
     for region in &regions {
-        let mut curves = Vec::<&cadmpeg_ir::sketches::SketchEntityId>::new();
+        let mut curves = Vec::<&cadmpeg_ir::design::ids::SketchEntityId>::new();
         for use_ in &region.boundary {
             if curves.last().copied() != Some(&use_.entity) {
                 curves.push(&use_.entity);
@@ -2268,7 +2268,7 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     }
     let mut chosen = None;
     for mask in 1usize..(1usize << candidates.len()) {
-        let mut counts = HashMap::<&cadmpeg_ir::sketches::SketchEntityId, usize>::new();
+        let mut counts = HashMap::<&cadmpeg_ir::design::ids::SketchEntityId, usize>::new();
         for (index, curves) in candidates.iter().enumerate() {
             if mask >> index & 1 == 1 {
                 for curve in curves {
@@ -6002,14 +6002,14 @@ pub(super) fn project_to_sketch(sketch: &crate::design::sketches::Sketch, point:
 pub(super) fn sketch_point_to_model(
     sketch: &crate::design::sketches::Sketch,
     point: Point2,
-) -> Option<cadmpeg_ir::features::geometry::FinitePoint3> {
+) -> Option<cadmpeg_ir::units::FinitePoint3> {
     let crate::design::sketches::SketchFrame {
         origin,
         normal,
         u_axis,
     } = sketch.frame;
     let v_axis = normal.cross(u_axis.get());
-    cadmpeg_ir::features::geometry::FinitePoint3::new(
+    cadmpeg_ir::units::FinitePoint3::new(
         origin
             .get()
             .translated(u_axis.get(), point.u)
@@ -6099,7 +6099,7 @@ pub(super) struct ClosedSketchProfiles {
     /// Curves in no closed profile loop, each with its loss. The caller emits
     /// the loss after it knows whether a feature selects a region the curve bounds.
     pub(super) unprofiled: Vec<(
-        cadmpeg_ir::sketches::SketchEntityId,
+        cadmpeg_ir::design::ids::SketchEntityId,
         cadmpeg_ir::report::loss::LossNote,
     )>,
 }
@@ -6132,7 +6132,7 @@ impl<'a> IntoIterator for &'a ClosedSketchProfiles {
 
 pub(super) fn closed_sketch_profiles(
     ctx: &DecodeContext<'_>,
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     entities: &[crate::design::sketches::SketchEntity],
     linear_tolerance: f64,
 ) -> Result<ClosedSketchProfiles, CodecError> {
@@ -6262,8 +6262,8 @@ pub(super) fn closed_sketch_profiles(
                 pruned.sort_by(|a, b| edges[*a].0.id().cmp(edges[*b].0.id()));
                 let mut deduped: Vec<usize> = Vec::with_capacity(pruned.len());
                 let mut dup_replacement = HashMap::<
-                    cadmpeg_ir::sketches::SketchEntityId,
-                    Vec<(cadmpeg_ir::sketches::SketchEntityId, bool)>,
+                    cadmpeg_ir::design::ids::SketchEntityId,
+                    Vec<(cadmpeg_ir::design::ids::SketchEntityId, bool)>,
                 >::new();
                 for &edge in &pruned {
                     let [u0, v0] = edge_nodes[edge];
@@ -6353,7 +6353,8 @@ pub(super) fn closed_sketch_profiles(
                 for profile in
                     branched_line_profiles(&pruned, &edges, &edge_nodes, linear_tolerance)
                 {
-                    let mut counts = HashMap::<cadmpeg_ir::sketches::SketchEntityId, usize>::new();
+                    let mut counts =
+                        HashMap::<cadmpeg_ir::design::ids::SketchEntityId, usize>::new();
                     for u in &profile {
                         *counts.entry(u.entity.clone()).or_insert(0) += 1;
                     }
@@ -6421,7 +6422,8 @@ pub(super) fn closed_sketch_profiles(
                     }
                 }
 
-                let mut candidate_entities = HashSet::<cadmpeg_ir::sketches::SketchEntityId>::new();
+                let mut candidate_entities =
+                    HashSet::<cadmpeg_ir::design::ids::SketchEntityId>::new();
                 for &edge in &component {
                     candidate_entities.insert(edges[edge].0.id().clone());
                 }
@@ -6430,7 +6432,8 @@ pub(super) fn closed_sketch_profiles(
                         candidate_entities.insert(dup_id.clone());
                     }
                 }
-                let mut profiled_entities = HashSet::<cadmpeg_ir::sketches::SketchEntityId>::new();
+                let mut profiled_entities =
+                    HashSet::<cadmpeg_ir::design::ids::SketchEntityId>::new();
                 for profile in &b_profiles {
                     for u in profile {
                         profiled_entities.insert(u.entity.clone());

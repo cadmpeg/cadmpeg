@@ -247,12 +247,12 @@ pub(super) fn hole_placements(
             .direction
             .map(cadmpeg_ir::scalar::FiniteReal::get),
     };
-    let direction = cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(x, y, z))?;
+    let direction = cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(x, y, z))?;
     construction
         .entry_points()?
         .into_iter()
         .map(|point| {
-            let position = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+            let position = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                 point[0].get() * DESIGN_LENGTH_TO_MILLIMETRE,
                 point[1].get() * DESIGN_LENGTH_TO_MILLIMETRE,
                 point[2].get() * DESIGN_LENGTH_TO_MILLIMETRE,

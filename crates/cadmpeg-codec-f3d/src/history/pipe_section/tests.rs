@@ -16,9 +16,12 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::profiles::PathRef;
 use cadmpeg_ir::features::sweeps::{GeneratedSweepSection, SweepSection, SweepShape};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const LINEAR_TOLERANCE: f64 = 1.0e-6;
@@ -702,11 +705,8 @@ fn pipe_feature(scope: &DesignParameterScope, ir: &cadmpeg_ir::CadIr) -> Feature
                 kind: "Pipe".into(),
                 parameters: Default::default(),
             }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![ir.geometry.bodies
-                [0]
-            .id
-            .clone()])
-            .unwrap(),
+            cadmpeg_ir::members::DistinctMembers::try_from(vec![ir.geometry.bodies[0].id.clone()])
+                .unwrap(),
         ),
         native_ref: Some(scope.id.clone()),
     }
@@ -891,7 +891,7 @@ fn a_pipe_whose_results_a_later_feature_changes_assumes_a_circle_and_unchanged_r
         } else {
             Vec::new()
         };
-        let outputs = cadmpeg_ir::features::selections::DistinctMembers::try_from(outputs).unwrap();
+        let outputs = cadmpeg_ir::members::DistinctMembers::try_from(outputs).unwrap();
         feature.evaluation = FeatureEvaluation::new(definition, outputs);
         features.push(feature);
     };
@@ -1039,7 +1039,7 @@ fn a_new_body_pipe_without_result_bodies_assumes_a_circle() {
     let definition = bound_with(&scope, &owners(0.6, 0.15), &groups, &[], |_, features| {
         features[0].evaluation = FeatureEvaluation::new(
             features[0].evaluation.definition().clone(),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
+            cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
         );
     });
     assert_eq!(circular_section(&definition), Some((3.0, Some(1.5))));

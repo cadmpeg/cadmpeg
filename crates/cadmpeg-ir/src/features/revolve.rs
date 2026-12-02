@@ -2,7 +2,6 @@
 //! Revolve and rib constructions.
 
 use super::extents::AngularTermination;
-use super::geometry::{FeatureDirection3, FinitePoint3};
 use super::profiles::{PathRef, PlanarProfileRef};
 use super::sweeps::FaceMaker;
 use super::{
@@ -11,6 +10,7 @@ use super::{
     deserialize_solid, EPS_FEATURE_FULL_TURN,
 };
 use crate::scalar::{PositiveLength, SlopeAngle};
+use crate::units::{FeatureDirection3, FinitePoint3};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

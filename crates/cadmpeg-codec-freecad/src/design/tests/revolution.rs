@@ -214,7 +214,7 @@ fn revolve_absent_base_defaults_but_malformed_base_remains_native() {
                     .as_ref()
                     .unwrap()
                     .origin,
-                cadmpeg_ir::features::geometry::FinitePoint3::ZERO
+                cadmpeg_ir::units::FinitePoint3::ZERO
             );
         } else {
             assert!(matches!(operation, FeatureOperation::Native { .. }));

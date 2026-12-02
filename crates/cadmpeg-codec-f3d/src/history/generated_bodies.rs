@@ -298,7 +298,7 @@ pub(crate) fn bind_generated_body_selections(
 
 /// A generating feature, the identity of the history state whose transition
 /// inserts the body, and every body slot that transition inserts.
-type Producer = (cadmpeg_ir::features::FeatureId, i64, Vec<i64>);
+type Producer = (cadmpeg_ir::design::ids::FeatureId, i64, Vec<i64>);
 
 /// The input-state body slots of one Combine operand and the native member
 /// of each slot.
@@ -346,7 +346,7 @@ fn combine_side(
 type CombineSideBinding = (
     cadmpeg_ir::features::selections::BodySelection,
     Vec<Producer>,
-    Vec<cadmpeg_ir::features::FeatureId>,
+    Vec<cadmpeg_ir::design::ids::FeatureId>,
 );
 
 /// Bind the target and the tools of a Combine resolved in its input state to
@@ -738,14 +738,14 @@ struct ReverseContext<'a> {
     inputs: &'a FeatureBodySelectionInputs<'a>,
     scope_histories: &'a HashMap<String, String>,
     active: &'a ActiveBodies<'a>,
-    feature_by_scope: &'a HashMap<String, (cadmpeg_ir::features::FeatureId, u64)>,
+    feature_by_scope: &'a HashMap<String, (cadmpeg_ir::design::ids::FeatureId, u64)>,
 }
 
 /// The model bodies of a selection of body slots, with the earlier features
 /// whose transitions insert those slots.
 struct ModelBodies {
-    bodies: cadmpeg_ir::features::selections::DistinctMembers<cadmpeg_ir::ids::BodyId>,
-    dependencies: Vec<cadmpeg_ir::features::FeatureId>,
+    bodies: cadmpeg_ir::members::DistinctMembers<cadmpeg_ir::ids::BodyId>,
+    dependencies: Vec<cadmpeg_ir::design::ids::FeatureId>,
 }
 
 enum ReverseBinding {

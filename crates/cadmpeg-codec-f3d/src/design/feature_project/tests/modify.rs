@@ -99,7 +99,7 @@ fn modify_projects_a_move_of_its_listed_body_groups() {
     assert_eq!(
         bodies,
         BodySelection::NativeSet(
-            cadmpeg_ir::features::selections::NativeSelections::try_from(vec![
+            cadmpeg_ir::design::selection::NativeSelections::try_from(vec![
                 "f3d:test:group#54".to_owned(),
                 "f3d:test:group#56".to_owned(),
             ])

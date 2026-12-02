@@ -13,9 +13,12 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::edge_treatments::{ChamferGroup, ChamferSpec};
 use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{FeatureDefinition, FeatureOperation},
+};
 
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:scope#42";
 const GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#43";
@@ -301,10 +304,7 @@ fn group() -> DesignConstructionOperandGroup {
 
 fn chamfer(edges: EdgeSelection, spec: ChamferSpec) -> FeatureDefinition {
     FeatureDefinition::Operation(FeatureOperation::Chamfer {
-        groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(ChamferGroup {
-            edges,
-            spec,
-        }),
+        groups: cadmpeg_ir::members::NonEmptyMembers::one(ChamferGroup { edges, spec }),
         flip_direction: false,
     })
 }

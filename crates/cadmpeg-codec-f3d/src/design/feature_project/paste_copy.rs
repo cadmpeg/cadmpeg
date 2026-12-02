@@ -24,13 +24,10 @@ pub(super) fn same_component_paste_copy(
     Some((
         FeatureDefinition::Operation(FeatureOperation::MoveBody {
             bodies: BodySelection::Resolved {
-                bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(sources)
-                    .ok()?,
+                bodies: cadmpeg_ir::members::DistinctMembers::try_from(sources).ok()?,
                 native: scope.id.clone(),
             },
-            translation: cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(
-                0.0, 0.0, 0.0,
-            ))?,
+            translation: cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 0.0))?,
             rotation: None,
             copies: 1,
         }),

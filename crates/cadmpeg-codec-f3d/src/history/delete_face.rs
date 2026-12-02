@@ -60,7 +60,7 @@ pub(super) struct DeleteFaceStates<'a> {
 /// Bind a native healed `DeleteFace` group through its transition interval.
 pub(super) fn bind_delete_face_selection(
     selection: &mut FaceSelection,
-    feature_id: &cadmpeg_ir::features::FeatureId,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
     scope: &crate::records::feature::scope::DesignParameterScope,
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
     states: &DeleteFaceStates<'_>,

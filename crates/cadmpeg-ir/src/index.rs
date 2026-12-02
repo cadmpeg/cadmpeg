@@ -556,7 +556,7 @@ mod tests {
         let model_id = "test:fixture:model#0";
         ir.geometry.points.push(crate::topology::Point::new(
             crate::ids::PointId::mint(model_id).unwrap(),
-            crate::features::geometry::FinitePoint3::ZERO,
+            crate::units::FinitePoint3::ZERO,
             None,
         ));
 
@@ -587,7 +587,7 @@ mod tests {
         let mut ir = CadIr::empty();
         ir.geometry.points.push(crate::topology::Point::new(
             crate::ids::PointId::mint(model_id).unwrap(),
-            crate::features::geometry::FinitePoint3::ZERO,
+            crate::units::FinitePoint3::ZERO,
             None,
         ));
         let mut namespace = NativeNamespace::default();
@@ -707,9 +707,8 @@ mod tests {
         let mut ir = CadIr::empty();
         let id = crate::ids::PointId::mint("test:model:point#duplicate").unwrap();
         for position in [
-            crate::features::geometry::FinitePoint3::ZERO,
-            crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(1.0, 0.0, 0.0))
-                .unwrap(),
+            crate::units::FinitePoint3::ZERO,
+            crate::units::FinitePoint3::new(crate::math::Point3::new(1.0, 0.0, 0.0)).unwrap(),
         ] {
             ir.geometry
                 .points

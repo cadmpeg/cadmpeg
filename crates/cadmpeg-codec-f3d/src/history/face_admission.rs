@@ -5,9 +5,12 @@ use cadmpeg_ir::features::edge_treatments::{FullRoundFilletGroup, FullRoundSideS
 use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeStart, LinearTermination};
 use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::ids::{FaceId, FeatureInputTopologyId, HistoricalFaceId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 use std::collections::{HashMap, HashSet};
 
 type InputStates<'a> =
@@ -332,7 +335,7 @@ impl FaceAdmission<'_, '_> {
                             .map_err(CodecError::malformed)?,
                     );
                 }
-                *groups = cadmpeg_ir::features::selections::NonEmptyMembers::try_from(admitted)
+                *groups = cadmpeg_ir::members::NonEmptyMembers::try_from(admitted)
                     .map_err(CodecError::malformed)?;
             }
             FeatureOperation::FaceBlend { operands, .. } if edit_pair => {

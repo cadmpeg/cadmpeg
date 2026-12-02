@@ -7,8 +7,8 @@ use crate::history_records::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::members::DistinctMembers;
 use cadmpeg_ir::products::ProductDefinition;
 
 fn body(slot: i64) -> BodyId {

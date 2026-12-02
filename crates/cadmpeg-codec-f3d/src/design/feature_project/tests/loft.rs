@@ -238,7 +238,7 @@ fn loft_point_sources() -> (
         },
     )
     .unwrap();
-    let sketch_id = cadmpeg_ir::sketches::SketchId::mint("f3d:model:sketch#265").unwrap();
+    let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#265").unwrap();
     let sketch = crate::design::sketches::Sketch {
         id: sketch_id.clone(),
         name: None,
@@ -253,7 +253,7 @@ fn loft_point_sources() -> (
         native_ref: None,
     };
     let mut entity = crate::design::sketches::SketchEntity::new(
-        cadmpeg_ir::sketches::SketchEntityId::mint("f3d:model:sketch#265p110").unwrap(),
+        cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch#265p110").unwrap(),
         sketch_id,
         SketchGeometry::point(Point2::new(3.0, 4.0)).unwrap(),
     );
@@ -266,7 +266,10 @@ fn loft_to_point(point_group: &str) -> cadmpeg_ir::features::Feature {
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     use cadmpeg_ir::features::operation_settings::BooleanOp;
     use cadmpeg_ir::features::profiles::{LoftPointSection, PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{Feature, FeatureId, LoftGuidance};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, LoftGuidance},
+    };
     Feature {
         product_definition: None,
         id: FeatureId::mint("test:model:feature#loft").unwrap(),

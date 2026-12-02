@@ -22,6 +22,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, LinkState, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, Derivation, DerivationMode, DistanceAxis,
@@ -35,16 +36,18 @@ use cadmpeg_ir::design::selection::{
     Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId, SketchLocus};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::{
+    design::ids::{SketchConstraintId, SketchEntityId, SketchId},
+    sketches::SketchLocus,
+};
 
 use crate::design::sketch_curve::ReadEntity;
 use crate::design::stored::StoredParameter;

@@ -10,8 +10,11 @@ use super::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 use std::collections::HashMap;
 
 impl GroupEdges {

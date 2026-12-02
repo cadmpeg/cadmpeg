@@ -2,10 +2,10 @@
 //! Feature tree children, node roles and captured component positions.
 
 use super::membership;
-use super::selections::DistinctMembers;
-use super::{FeatureCollectionError, FeatureId};
 use crate::ids::OccurrenceId;
+use crate::members::DistinctMembers;
 use crate::transform::Transform;
+use crate::{design::ids::FeatureId, members::FeatureCollectionError};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

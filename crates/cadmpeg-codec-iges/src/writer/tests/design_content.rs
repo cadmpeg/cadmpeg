@@ -8,8 +8,8 @@ use std::io::Cursor;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::CadIr;
 

@@ -8,8 +8,8 @@ use cadmpeg_ir::features::direct_edit::SplitBodyTool;
 use cadmpeg_ir::features::operation_settings::{BooleanKind, BooleanOp};
 use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
 use cadmpeg_ir::features::sweeps::{SolidSweepOperation, SweepShape};
-use cadmpeg_ir::features::{FeatureId, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::{design::ids::FeatureId, features::FeatureOperation};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::body_closures::stable_ref;

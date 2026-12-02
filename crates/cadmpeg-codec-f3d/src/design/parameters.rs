@@ -9,11 +9,11 @@ mod tests;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::parameters::{
     DesignParameter as ArenaParameter, DimensionDisplay, ParameterValue,
 };
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 

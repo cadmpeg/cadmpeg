@@ -2,10 +2,11 @@
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::operation_settings::BooleanKind;
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
-use cadmpeg_ir::features::{
-    CombineOperands, Feature, FeatureDefinition, FeatureId, FeatureOperation,
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{CombineOperands, Feature, FeatureDefinition, FeatureOperation},
 };
+use cadmpeg_ir::{features::selections::BodySelection, members::DistinctMembers};
 
 use super::bind;
 use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};

@@ -510,7 +510,7 @@ pub(crate) fn close_profiles(
     linear_tolerance: f64,
 ) -> Result<
     Vec<(
-        cadmpeg_ir::sketches::SketchEntityId,
+        cadmpeg_ir::design::ids::SketchEntityId,
         cadmpeg_ir::report::loss::LossNote,
     )>,
     cadmpeg_core::CodecError,

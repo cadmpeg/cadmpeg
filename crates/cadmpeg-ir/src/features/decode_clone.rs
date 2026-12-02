@@ -28,12 +28,6 @@ use crate::features::profiles::{
 use crate::features::revolve::{
     PartialRevolveConstruction, RevolutionAxis, RevolveConstruction, RevolveExtent, RibConstruction,
 };
-use crate::features::selections::{
-    BodyMember, BodyMembers, BodySelection, DistinctMembers, EdgeSelection, FaceSelection,
-    GeneratedBodyRef, GeneratedEdgeRef, GeneratedFaceRef, GeneratedVertexRef, InsertedBodies,
-    InsertedComponents, NativeSelections, NonEmptyMembers, SelectionMembers, SelectionReference,
-    VertexSelection,
-};
 use crate::features::sheet_metal_forms::{
     SheetMetalFlangeEdgeWidths, SheetMetalFlangeHeight, SheetMetalFlangeHeightTarget,
     SheetMetalFlangeTwoSidedWidth, SheetMetalFlangeWidth, SheetMetalHemForm,
@@ -47,6 +41,15 @@ use crate::features::sweeps::{
 };
 use crate::features::tree::{
     CapturedComponentPosition, CapturedPositionTransform, ComponentTransferMode, TreeChildren,
+};
+use crate::{
+    design::selection::NativeSelections,
+    features::selections::{
+        BodyMember, BodyMembers, BodySelection, EdgeSelection, FaceSelection, GeneratedBodyRef,
+        GeneratedEdgeRef, GeneratedFaceRef, GeneratedVertexRef, InsertedBodies, InsertedComponents,
+        SelectionMembers, SelectionReference, VertexSelection,
+    },
+    members::{DistinctMembers, NonEmptyMembers},
 };
 
 rewrite_enum!(AngularTermination, []; {

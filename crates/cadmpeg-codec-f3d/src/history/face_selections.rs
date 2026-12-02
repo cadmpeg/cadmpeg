@@ -534,7 +534,7 @@ pub(super) fn face_selection_reads_state(
 }
 
 pub(super) struct FaceSelectionBinding<'a> {
-    pub(super) feature_id: &'a cadmpeg_ir::features::FeatureId,
+    pub(super) feature_id: &'a cadmpeg_ir::design::ids::FeatureId,
     pub(super) previous_state_id: i64,
     pub(super) operation_history_id: &'a str,
     pub(super) scope: &'a crate::records::feature::scope::DesignParameterScope,

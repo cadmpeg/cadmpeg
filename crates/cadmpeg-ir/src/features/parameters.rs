@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design parameters and configurations.
 
-use super::selections::DistinctMembers;
-use super::{
-    deserialize_dependencies, deserialize_parameter_real, ConfigurationId, FeatureDefinition,
-    FeatureId, ParameterId,
-};
+use super::{deserialize_dependencies, deserialize_parameter_real, FeatureDefinition};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{BodyId, ProductDefinitionId};
+use crate::members::DistinctMembers;
 use crate::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_derive::DeserializeName;

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal relief, transition, hem, flange and thickness settings.
 
-use super::selections::NonEmptyMembers;
 use super::sheet_metal;
-use super::FeatureId;
+use crate::design::ids::FeatureId;
+use crate::members::NonEmptyMembers;
 use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]

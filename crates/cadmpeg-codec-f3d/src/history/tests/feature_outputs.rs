@@ -15,8 +15,11 @@ fn active_body() -> cadmpeg_ir::topology::Body {
 pub(super) fn base_feature() -> cadmpeg_ir::features::Feature {
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
     Feature {
         product_definition: None,
         id: FeatureId::mint("test:model:feature#feature").unwrap(),
@@ -32,7 +35,7 @@ pub(super) fn base_feature() -> cadmpeg_ir::features::Feature {
             FeatureDefinition::Operation(FeatureOperation::BaseFeature {
                 bodies: BodySelection::Native("native:scope".into()),
             }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
+            cadmpeg_ir::members::DistinctMembers::try_from(vec![
                 BodyId::mint("test:model:body#2").unwrap(),
                 BodyId::mint("test:model:body#1").unwrap(),
             ])
@@ -472,7 +475,7 @@ fn stored_body_scope_does_not_type_box_from_outputs() {
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, _, _, body) = native_base_feature();
     feature.evaluation.set_outputs(
-        cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![body.id.clone()]).unwrap(),
+        cadmpeg_ir::members::DistinctMembers::try_from(vec![body.id.clone()]).unwrap(),
     );
     let scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#9",
@@ -661,10 +664,8 @@ fn stored_body_scope_binds_explicit_body_members_without_history() {
         .set_definition(FeatureDefinition::Operation(
             FeatureOperation::BaseFeature {
                 bodies: BodySelection::Resolved {
-                    bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![body
-                        .id
-                        .clone()])
-                    .unwrap(),
+                    bodies: cadmpeg_ir::members::DistinctMembers::try_from(vec![body.id.clone()])
+                        .unwrap(),
                     native: scope.id.clone(),
                 },
             },
@@ -995,10 +996,13 @@ fn historical_partial_and_native_edge_selections_test() {
     use crate::history_records::{AsmHistoricalEdgeSample, AsmHistoricalTopology};
     use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::{DistinctMembers, EdgeSelection};
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::ids::HistoricalEdgeId;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
+    use cadmpeg_ir::{features::selections::EdgeSelection, members::DistinctMembers};
 
     let make_fillet = |edges: EdgeSelection| Feature {
         id: FeatureId::mint("test:model:feature#fillet").unwrap(),
@@ -1012,7 +1016,7 @@ fn historical_partial_and_native_edge_selections_test() {
         source_content: Default::default(),
         evaluation: FeatureEvaluation::new(
             FeatureDefinition::Operation(FeatureOperation::Fillet {
-                groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(FilletGroup {
+                groups: cadmpeg_ir::members::NonEmptyMembers::one(FilletGroup {
                     edges,
                     radius: RadiusSpec::Unresolved { form: None },
                     tangency_weight: None,
@@ -1176,9 +1180,12 @@ fn changed_topology_family_refs_includes_carriers() {
 #[test]
 fn stored_false_shell_retained_on_bbox_growth() {
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::{DistinctMembers, FaceSelection};
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
+    use cadmpeg_ir::{features::selections::FaceSelection, members::DistinctMembers};
 
     let scope = scope_between(1, 0);
     let mut feature = Feature {
@@ -1253,8 +1260,11 @@ fn stored_false_shell_retained_on_bbox_growth() {
 fn combine_join_to_cut_deleting_vs_non_deleting() {
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+    use cadmpeg_ir::members::DistinctMembers;
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let make_combine = || Feature {
         id: FeatureId::mint("test:model:feature#combine").unwrap(),
@@ -1364,10 +1374,11 @@ fn only_the_operand_list_form_keeps_a_stored_join_with_kept_tools() {
     };
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
-    use cadmpeg_ir::features::{
-        CombineOperands, Feature, FeatureDefinition, FeatureId, FeatureOperation,
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{CombineOperands, Feature, FeatureDefinition, FeatureOperation},
     };
+    use cadmpeg_ir::{features::selections::BodySelection, members::DistinctMembers};
 
     let resolved = |form: Option<DesignCombineForm>, bodies_before: &[i64], initial_op, keep| {
         let mut scope = DesignParameterScope::empty(
@@ -1707,10 +1718,8 @@ fn base_feature_output_blob_selects_its_complete_output_chain() {
         .set_definition(cadmpeg_ir::features::FeatureDefinition::Operation(
             cadmpeg_ir::features::FeatureOperation::BaseFeature {
                 bodies: cadmpeg_ir::features::selections::BodySelection::Resolved {
-                    bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![body
-                        .id
-                        .clone()])
-                    .unwrap(),
+                    bodies: cadmpeg_ir::members::DistinctMembers::try_from(vec![body.id.clone()])
+                        .unwrap(),
                     native: scope.id.clone(),
                 },
             },

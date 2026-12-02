@@ -22,9 +22,9 @@ pub(super) fn project_surface_patch(
     edge_identity_operands: &[DesignEdgeIdentityOperand],
     face_boundaries: &[crate::records::topology::historical_context::AsmFaceBoundary],
 ) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
-    use cadmpeg_ir::features::selections::{FaceSelection, NonEmptyMembers};
     use cadmpeg_ir::features::surface_inputs::{FilledSurfaceContinuity, SurfaceBoundary};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::{features::selections::FaceSelection, members::NonEmptyMembers};
 
     let Some(stream) = native_stream(&scope.id) else {
         return Ok(None);

@@ -5,15 +5,15 @@ mod repeated_owners;
 
 use crate::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::document::{Model, Topology};
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::features::FeatureContent;
 use cadmpeg_ir::features::FeatureDefinition;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::ids::RegionId;
+use cadmpeg_ir::members::DistinctMembers;
 use cadmpeg_ir::schema::rewrite::typed::TextReplacements;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::topology::BodyKind;
@@ -704,7 +704,7 @@ fn merged_documents_keep_parameter_names_and_document_local_expression_dependenc
     let (mut component, component_native) = parameter_document(&ctx, 2.0);
     let mut owned = component.parameters[1].clone();
     let construction = feature("f3d:model:feature#consumer", 0);
-    owned.id = cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#input").unwrap();
+    owned.id = cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#input").unwrap();
     owned.owner = Some(construction.id.clone());
     owned.ordinal = 0;
     component.parameters.push(owned);

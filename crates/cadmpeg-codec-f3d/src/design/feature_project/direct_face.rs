@@ -394,7 +394,7 @@ pub(super) fn move_face_motion(
     transform: &[[f64; 4]; 4],
 ) -> Option<cadmpeg_ir::features::direct_edit::FaceMotion> {
     use cadmpeg_ir::features::direct_edit::FaceMotion;
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
+    use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 
     let translation = Vector3::new(
         transform[0][3] * DESIGN_LENGTH_TO_MILLIMETRE,

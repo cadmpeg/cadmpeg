@@ -19,15 +19,15 @@ use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{ArenaName, CadIr};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_ir::sketches::{SketchEntityId, SpatialSketchEntityId};
 
 use super::RetainedImage;
 use crate::design_read::DesignRead;

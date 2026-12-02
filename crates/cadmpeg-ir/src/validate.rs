@@ -366,9 +366,9 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
 
 #[cfg(test)]
 mod tests {
+    use crate::design::ids::FeatureId;
     use crate::features::direct_edit::SplitBodyTool;
     use crate::features::selections::FaceSelection;
-    use crate::features::FeatureId;
     use cadmpeg_core::serde_erase::json;
 
     #[test]

@@ -2193,9 +2193,9 @@ fn define_member(
 /// charged here.
 fn scope_document_parameters(ctx: &DecodeContext<'_>, model: &mut Model) -> Result<(), CodecError> {
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::DistinctMembers;
     use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
     use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::members::DistinctMembers;
 
     if model
         .parameters

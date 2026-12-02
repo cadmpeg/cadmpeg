@@ -7,9 +7,12 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::operation_settings::{BooleanKind, CombineDestination};
-use cadmpeg_ir::features::selections::{BodySelection, NativeSelections, SelectionReference};
 use cadmpeg_ir::features::{
     CombineOperands, Feature, FeatureDefinition, FeatureOperation, UnresolvedFamily,
+};
+use cadmpeg_ir::{
+    design::selection::NativeSelections,
+    features::selections::{BodySelection, SelectionReference},
 };
 use std::collections::HashMap;
 

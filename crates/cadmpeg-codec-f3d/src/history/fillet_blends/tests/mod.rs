@@ -15,10 +15,13 @@ use crate::test_support::history::edge_sample;
 use crate::test_support::treatments;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
-use cadmpeg_ir::features::selections::{EdgeSelection, NonEmptyMembers};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{FeatureDefinition, FeatureOperation},
+};
+use cadmpeg_ir::{features::selections::EdgeSelection, members::NonEmptyMembers};
 
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:scope#42";
 const GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#43";

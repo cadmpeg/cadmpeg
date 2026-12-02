@@ -1,10 +1,10 @@
+use crate::design::ids::{SketchEntityId, SketchId};
 use crate::features::profiles::PlanarProfileRef;
 use crate::features::profiles::{
     ProfileRef, SketchProfileBoundaryUse, SketchProfileLoops, SketchProfileRegion,
     SketchProfileRegions,
 };
 use crate::geometry::procedural_curves::DirectedParameterRange;
-use crate::sketches::{SketchEntityId, SketchId};
 use cadmpeg_core::serde_erase::json;
 
 #[test]

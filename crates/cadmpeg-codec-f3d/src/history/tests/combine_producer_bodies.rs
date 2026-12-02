@@ -7,8 +7,9 @@ use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopol
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::operation_settings::{BooleanKind, CombineDestination};
 use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{
-    CombineOperands, Feature, FeatureDefinition, FeatureId, FeatureOperation,
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{CombineOperands, Feature, FeatureDefinition, FeatureOperation},
 };
 
 const HISTORY: &str = "f3d:Breps.BlobParts/BREP.root.smbh:asm-history#1";

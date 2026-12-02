@@ -3,8 +3,8 @@
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::SelectionRule;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::*;
 use crate::design_v11::body::ruled;

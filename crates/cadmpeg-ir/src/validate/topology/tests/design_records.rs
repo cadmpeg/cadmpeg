@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::ContentScope;
 
 use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use crate::features::{ConfigurationId, ParameterId};
+use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::ids::{AttributeId, ProductDefinitionId};
 use crate::validate::validate_neutral;
 use crate::CadIr;

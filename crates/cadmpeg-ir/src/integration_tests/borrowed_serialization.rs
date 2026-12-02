@@ -101,12 +101,12 @@ wire_case!(
 );
 wire_case!(
     borrowed_spreadsheet_cell_wire,
-    crate::spreadsheets::SpreadsheetCell,
+    crate::design::spreadsheet::SpreadsheetCell,
     json!({"address":"B12","parameter":"test:model:parameter#p"})
 );
 wire_case!(
     borrowed_spreadsheet_range_wire,
-    crate::spreadsheets::SpreadsheetRange,
+    crate::design::spreadsheet::SpreadsheetRange,
     json!({"start":"B12","end":"C14"})
 );
 wire_case!(

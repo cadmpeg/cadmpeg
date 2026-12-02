@@ -1789,7 +1789,7 @@ fn fixed_kind_edge_and_revolve_operations(
     let mut face_axis_feature = cadmpeg_ir::features::Feature {
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
             face_axis_definition.clone(),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(
+            cadmpeg_ir::members::DistinctMembers::try_from(
                 (feature.clone()).evaluation.outputs().clone(),
             )
             .unwrap(),
@@ -1877,10 +1877,8 @@ fn fixed_kind_edge_and_revolve_operations(
     let mut conflicting_face_axis_feature = cadmpeg_ir::features::Feature {
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
             face_axis_definition,
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                (feature).evaluation.outputs().clone(),
-            )
-            .unwrap(),
+            cadmpeg_ir::members::DistinctMembers::try_from((feature).evaluation.outputs().clone())
+                .unwrap(),
         ),
         ..feature
     };

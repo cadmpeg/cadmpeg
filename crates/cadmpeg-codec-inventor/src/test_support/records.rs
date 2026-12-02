@@ -5,7 +5,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::features::direct_edit::FaceMotion;
 use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferSpec, RadiusSpec};
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::features::patterns::{PatternSeed, PatternTransform};
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
@@ -14,6 +13,7 @@ use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
 use crate::feature::maps::{BodyDecision, BodyForm, BodyOperand, ProfileRead};

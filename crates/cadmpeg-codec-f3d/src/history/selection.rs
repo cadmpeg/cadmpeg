@@ -504,7 +504,7 @@ pub(super) fn bind_face_selection(
 
 pub(super) fn bind_body_recipe_face_selection(
     selection: &mut cadmpeg_ir::features::selections::FaceSelection,
-    feature_id: &cadmpeg_ir::features::FeatureId,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
     previous_state_id: i64,
     scope: &crate::records::feature::scope::DesignParameterScope,
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
@@ -1513,8 +1513,8 @@ pub(crate) fn bind_mirror_selection_planes(
             continue;
         }
         let (Some(origin), Some(normal)) = (
-            cadmpeg_ir::features::geometry::FinitePoint3::new(plane.origin),
-            cadmpeg_ir::features::geometry::FiniteVector3::new(plane.normal),
+            cadmpeg_ir::units::FinitePoint3::new(plane.origin),
+            cadmpeg_ir::units::FiniteVector3::new(plane.normal),
         ) else {
             continue;
         };
@@ -1749,7 +1749,7 @@ pub(crate) fn design_geometry_origin_plane(ordinal: usize) -> Option<HistoricalM
 /// planes take u axes `+x`, `+z`, and `+y`.
 pub(crate) fn design_geometry_origin_plane_frame(
     ordinal: usize,
-) -> Option<cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame> {
+) -> Option<cadmpeg_ir::units::FeatureSupportPlaneFrame> {
     let u_axis = match ordinal {
         0 => cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
         1 => cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
@@ -1757,11 +1757,7 @@ pub(crate) fn design_geometry_origin_plane_frame(
         _ => return None,
     };
     let plane = design_geometry_origin_plane(ordinal)?;
-    cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-        plane.origin,
-        plane.normal,
-        u_axis,
-    )
+    cadmpeg_ir::units::FeatureSupportPlaneFrame::new(plane.origin, plane.normal, u_axis)
 }
 
 pub(super) fn historical_mirror_plane(

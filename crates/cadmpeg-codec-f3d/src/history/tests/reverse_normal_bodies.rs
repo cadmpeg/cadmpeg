@@ -5,7 +5,10 @@ use crate::history::body_selections::FeatureBodySelectionInputs;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
 use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
 use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 
 const ROOT_HISTORY: &str = "f3d:Breps.BlobParts/BREP.root.smbh:asm-history#1";
 const COMPONENT_HISTORY: &str = "f3d:Breps.BlobParts/BREP.component.smbh:asm-history#1";

@@ -106,8 +106,8 @@ fn historical_body_members_refuse_the_deleted_parallel_arrays() {
 
 #[test]
 fn generated_body_members_keep_one_native_per_row() {
+    use crate::design::ids::FeatureId;
     use crate::features::selections::GeneratedBodyRef;
-    use crate::features::FeatureId;
 
     let feature = FeatureId::mint("test:selection:feature#producer").unwrap();
     let first = GeneratedBodyRef::new(feature.clone(), "1".into()).unwrap();

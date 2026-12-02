@@ -1208,7 +1208,7 @@ mod tests {
     fn point(id: &str) -> Point {
         Point::new(
             PointId::mint(id).expect("valid identity"),
-            crate::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            crate::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         )

@@ -7,12 +7,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use cadmpeg_core::decode::{work_units, DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 
 use crate::container::{self, ContainerScan};
 use crate::history_records::AsmHistory;
@@ -207,7 +210,7 @@ pub(crate) fn loft_result_kinds(
     scan: &ContainerScan<'_>,
     inputs: Inputs<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> HashMap<cadmpeg_ir::features::FeatureId, Vec<cadmpeg_ir::topology::BodyKind>> {
+) -> HashMap<cadmpeg_ir::design::ids::FeatureId, Vec<cadmpeg_ir::topology::BodyKind>> {
     let mut wants = BTreeMap::<usize, Vec<Want<'_>>>::new();
     let mut expected = HashMap::new();
     for feature in inputs.features {

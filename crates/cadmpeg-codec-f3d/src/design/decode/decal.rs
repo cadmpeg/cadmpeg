@@ -935,7 +935,7 @@ mod tests {
             ordinal: 0,
             name: None,
             suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
             source_properties: BTreeMap::new(),
             source_tag: None,
             source_text: None,

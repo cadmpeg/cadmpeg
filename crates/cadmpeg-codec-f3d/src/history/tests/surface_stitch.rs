@@ -17,7 +17,7 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 
 struct StitchFixture {
     scope_id: String,
-    feature_id: cadmpeg_ir::features::FeatureId,
+    feature_id: cadmpeg_ir::design::ids::FeatureId,
     scope: crate::records::feature::scope::DesignParameterScope,
     groups: Vec<crate::records::topology::construction::DesignConstructionOperandGroup>,
     operands: Vec<crate::records::topology::entity_selection::DesignEntitySelectionOperand>,
@@ -38,7 +38,10 @@ fn surface_stitch_fixture() -> StitchFixture {
     };
     use cadmpeg_ir::features::evaluation::FeatureInputTopology;
     use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let stream = "f3d:Design/BulkStream.dat";
     let scope_id = format!("{stream}:design-parameter-scope#42");
@@ -220,10 +223,10 @@ fn surface_stitch_fixture() -> StitchFixture {
         body_writers: Vec::new(),
         id: crate::ids::feature_input_topology_id(&feature_id, 1),
         input_of: feature_id.clone(),
-        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        faces: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        edges: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        vertices: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
+        bodies: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
+        faces: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
+        edges: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
+        vertices: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
         edge_geometry: Vec::new(),
         native_ref: None,
     }];

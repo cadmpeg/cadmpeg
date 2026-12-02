@@ -10,9 +10,9 @@ use crate::records::topology::sketch_profile::{
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::FeatureContent;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::members::DistinctMembers;
 use std::collections::BTreeMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";

@@ -2,10 +2,12 @@
 //! Admission of native, historical and generated body selections.
 
 use super::SewBodySelection;
-use crate::features::selections::{
-    BodySelection, BodySelectionError, GeneratedBodyRef, NativeSelections, SelectionMembers,
-};
 use crate::ids::{FeatureInputTopologyId, HistoricalBodyId};
+use crate::{
+    design::selection::NativeSelections,
+    features::selections::{BodySelection, GeneratedBodyRef, SelectionMembers},
+    members::BodySelectionError,
+};
 
 pub(super) fn known_body_count(selection: &BodySelection) -> Option<usize> {
     match selection {

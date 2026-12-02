@@ -491,7 +491,7 @@ fn empty_model_maps_beside_an_undecoded_mesh_container_keep_the_geometry_losses(
 #[test]
 fn a_bodyless_design_reports_its_body_history_tails() {
     let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep/panel.smbh/brep:entity#1").unwrap();
-    let feature = cadmpeg_ir::features::FeatureId::mint("test:model:feature#1").unwrap();
+    let feature = cadmpeg_ir::design::ids::FeatureId::mint("test:model:feature#1").unwrap();
     let mut design = crate::decode::design_intent::DesignNative::default();
     design.body_history_tails.unread = vec![(body.clone(), feature.clone())];
     let bytes =

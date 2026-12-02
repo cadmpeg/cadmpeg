@@ -114,7 +114,7 @@ fn feature() -> Feature {
     );
     Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("test:model:feature#cut").unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint("test:model:feature#cut").unwrap(),
         ordinal: 3,
         name: Some("Synthetic cut".into()),
         suppressed: Some(false),

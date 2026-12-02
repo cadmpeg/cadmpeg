@@ -5,8 +5,8 @@ use crate::design::test_support::{placed_sketch, synthetic_feature_timelines};
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
 use crate::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::members::DistinctMembers;
 
 mod inputs;
 

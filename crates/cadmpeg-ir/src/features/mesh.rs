@@ -1,8 +1,11 @@
-use super::FeatureId;
-use crate::features::geometry::{FeatureDirection3, FinitePoint3};
-use crate::features::selections::{NativeSelections, SelectionMembers, SelectionReference};
+use crate::design::ids::FeatureId;
 use crate::scalar::{Fraction, Length, NonNegativeLength, PositiveLength, PositiveReal};
 use crate::tessellation::TessellationId;
+use crate::units::{FeatureDirection3, FinitePoint3};
+use crate::{
+    design::selection::NativeSelections,
+    features::selections::{SelectionMembers, SelectionReference},
+};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

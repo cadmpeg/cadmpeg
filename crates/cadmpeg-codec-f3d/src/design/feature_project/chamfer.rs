@@ -163,7 +163,7 @@ impl Projection<'_, '_> {
             });
         }
         let groups = groups.try_into().unwrap_or_else(|_| {
-            cadmpeg_ir::features::selections::NonEmptyMembers::one(ChamferGroup {
+            cadmpeg_ir::members::NonEmptyMembers::one(ChamferGroup {
                 edges: unresolved_selection(scope, None),
                 spec: ChamferSpec::Unresolved { form: None },
             })

@@ -13,9 +13,9 @@ use crate::records::{
     identity::Located,
 };
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::units::FeatureDirection3;
 
 fn scope() -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(

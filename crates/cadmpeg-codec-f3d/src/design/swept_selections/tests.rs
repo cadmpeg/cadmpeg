@@ -2,8 +2,8 @@
 
 use crate::design::profiles::ProfileRef;
 use crate::design::sketches::{SketchEntityUse, SketchGeometry};
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::SketchEntityId;
 
 use super::*;
 use crate::history::extrude_target::Target;

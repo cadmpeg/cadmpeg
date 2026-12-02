@@ -2,10 +2,14 @@
 //! Rewrite the identities owned by these fields.
 
 use super::{
-    DirectionAboveEpsilon, FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector2, UnitVector3,
+    DirectionAboveEpsilon, FeatureCoordinateFrame, FeatureImageBounds, FeatureUnitPlaneFrame,
+    FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector2, UnitVector3,
 };
 
 rewrite_scalar!(DirectionAboveEpsilon);
+rewrite_scalar!(FeatureCoordinateFrame);
+rewrite_scalar!(FeatureImageBounds);
+rewrite_scalar!(FeatureUnitPlaneFrame);
 rewrite_scalar!(FinitePoint2);
 rewrite_scalar!(NonzeroPoint2);
 rewrite_scalar!(OrthonormalFrame3);

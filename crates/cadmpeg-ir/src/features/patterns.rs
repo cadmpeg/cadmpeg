@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pattern operands, admitted transforms, and stage composition.
 
-use super::FeatureId;
-use crate::features::geometry::{FeatureDirection3, FinitePoint3};
+use crate::design::ids::FeatureId;
 use crate::features::profiles::PathRef;
 use crate::features::selections::{BodySelection, FaceSelection, SelectionMembers};
 use crate::ids::OccurrenceId;
 use crate::scalar::{Angle, Length, PositiveAngle, PositiveLength, PositiveReal};
 use crate::units::UnitVector3;
+use crate::units::{FeatureDirection3, FinitePoint3};
 use cadmpeg_derive::DeserializeName;
 use curve_driven::CurveDrivenPatternParameters;
 #[cfg(feature = "schema")]

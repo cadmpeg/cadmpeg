@@ -9,8 +9,8 @@ const EPS_SPATIAL_FRAME_BOUNDARY: f64 = 1.0e-9;
 
 #[test]
 fn admitted_spatial_line_checks_only_endpoint_separation() {
-    use crate::features::geometry::FinitePoint3;
     use crate::sketches::{SpatialSketchGeometry, SpatialSketchGeometryDefinition};
+    use crate::units::FinitePoint3;
 
     let start = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite start");
     let end = FinitePoint3::new(Point3::new(4.0, 5.0, 6.0)).expect("finite end");
@@ -30,8 +30,8 @@ fn admitted_spatial_line_checks_only_endpoint_separation() {
 
 #[test]
 fn spatial_sketch_paths_round_trip_through_json() {
+    use crate::design::ids::{SpatialSketchEntityId, SpatialSketchId};
     use crate::features::profiles::PathRef;
-    use crate::sketches::{SpatialSketchEntityId, SpatialSketchId};
 
     let path = PathRef::spatial_sketch_curves(
         SpatialSketchId::mint("synthetic:test:spatial-sketch#0").unwrap(),
@@ -41,16 +41,17 @@ fn spatial_sketch_paths_round_trip_through_json() {
     let json = json::to_string(&path).unwrap();
     assert_eq!(serde_json::from_str::<PathRef>(&json).unwrap(), path);
 
-    let native = crate::features::selections::NativeSelections::try_from(vec![
-        "native:path-selection#0".into(),
-    ])
-    .map(
-        |selections| crate::features::profiles::PathRef::SpatialSketchSelection {
-            sketch: SpatialSketchId::mint("synthetic:test:spatial-sketch#0").unwrap(),
-            selections,
-        },
-    )
-    .unwrap();
+    let native =
+        crate::design::selection::NativeSelections::try_from(
+            vec!["native:path-selection#0".into()],
+        )
+        .map(
+            |selections| crate::features::profiles::PathRef::SpatialSketchSelection {
+                sketch: SpatialSketchId::mint("synthetic:test:spatial-sketch#0").unwrap(),
+                selections,
+            },
+        )
+        .unwrap();
     let json = json::to_string(&native).unwrap();
     assert_eq!(serde_json::from_str::<PathRef>(&json).unwrap(), native);
 }
@@ -189,7 +190,7 @@ fn spatial_nurbs_preserves_wire_fields_and_checked_point_edits() {
             if index == 0 {
                 mapped.x = f64::NAN;
             }
-            crate::features::geometry::FinitePoint3::new(mapped).ok_or(())
+            crate::units::FinitePoint3::new(mapped).ok_or(())
         })
         .is_err());
     assert_eq!(curve, before);
@@ -366,7 +367,10 @@ fn spatial_analytic_geometry_preserves_wire_and_rejects_invalid_edits() {
 
 #[test]
 fn spatial_profile_admission_preserves_frame_boundary_and_wire() {
-    use crate::sketches::{SpatialSketchEntityId, SpatialSketchEntityUse, SpatialSketchProfile};
+    use crate::{
+        design::ids::SpatialSketchEntityId,
+        sketches::{SpatialSketchEntityUse, SpatialSketchProfile},
+    };
 
     let origin = Point3::new(1.0, 2.0, 3.0);
     let normal = Vector3::new(0.0, 0.0, 1.0);
@@ -465,7 +469,7 @@ fn spatial_constraint_admission_rejects_local_invalid_states() {
     let a = id("a");
     let b = id("b");
     let c = id("c");
-    let parameter = crate::features::ParameterId::mint("test:parameter:length#p").unwrap();
+    let parameter = crate::design::ids::ParameterId::mint("test:parameter:length#p").unwrap();
     let mut invalid = vec![
         Kind::Coincident {
             first: a.clone(),

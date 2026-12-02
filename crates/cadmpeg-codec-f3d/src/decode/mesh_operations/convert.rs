@@ -6,8 +6,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::mesh::{MeshConversion, MeshConversionMethod, MeshSelection};
-use cadmpeg_ir::features::selections::{NativeSelections, SelectionReference};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::{design::selection::NativeSelections, features::selections::SelectionReference};
 use std::collections::HashMap;
 
 fn source_selection(

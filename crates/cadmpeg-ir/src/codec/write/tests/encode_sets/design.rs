@@ -147,7 +147,7 @@ fn add_features(ir: &mut CadIr, key: &str) {
             id: id("spatial-sketch-entity", key),
             sketch: id("spatial-sketch", key),
             definition: EntityDefinition::Free(SpatialCurve::Point(
-                crate::features::geometry::FinitePoint3::ZERO,
+                crate::units::FinitePoint3::ZERO,
             )),
             roles: Vec::new(),
             construction: None,

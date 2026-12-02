@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch profile, planar profile, loft section and path references.
 
-use super::geometry::FinitePoint3;
 use super::selection_overlap;
-use super::selections::{
-    BodySelectionError, DistinctMembers, NativeSelections, NonEmptyMembers, SelectionMembers,
-    SelectionReference, VertexSelection,
-};
+use super::selections::{SelectionMembers, SelectionReference, VertexSelection};
 use super::{
     deserialize_local_value, deserialize_profile_parameter_range, deserialize_selection_curves,
     deserialize_selection_edges, deserialize_selection_entities, deserialize_selection_faces,
     deserialize_selection_local_id, deserialize_selection_native, deserialize_selection_profiles,
-    deserialize_selection_selections, FeatureCollectionError, FeatureId,
+    deserialize_selection_selections,
 };
 use crate::ids::{
     CurveId, EdgeId, FaceId, FeatureInputTopologyId, HistoricalEdgeId, HistoricalFaceId, VertexId,
+};
+use crate::units::FinitePoint3;
+use crate::{design::ids::FeatureId, members::FeatureCollectionError};
+use crate::{
+    design::selection::NativeSelections,
+    members::{BodySelectionError, DistinctMembers, NonEmptyMembers},
 };
 use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]
@@ -27,7 +29,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct SketchProfileBoundaryUse {
     /// Sketch entity supplying the curve geometry.
-    pub entity: crate::sketches::SketchEntityId,
+    pub entity: crate::design::ids::SketchEntityId,
     /// Parameter endpoints on the source curve, ordered in the entity's stored direction.
     /// A line is parameterized from `0` at its start point to `1` at its end point; an arc
     /// or circle by its angle in radians; an ellipse by its eccentric angle in radians; a
@@ -207,11 +209,11 @@ pub enum PlanarProfileRef {
     /// Opaque reference into a native feature-input record; no neutral geometry given.
     Native(String),
     /// Solved neutral sketch profile.
-    Sketch(crate::sketches::SketchId),
+    Sketch(crate::design::ids::SketchId),
     /// Specific solved profile loops within one neutral sketch.
     SketchProfiles {
         /// Sketch containing the selected loops.
-        sketch: crate::sketches::SketchId,
+        sketch: crate::design::ids::SketchId,
         /// Zero-based indices into [`crate::sketches::Sketch::profiles`].
         #[serde(deserialize_with = "deserialize_selection_profiles")]
         profiles: SelectionMembers<u32>,
@@ -219,22 +221,22 @@ pub enum PlanarProfileRef {
     /// Exact union of bounded atomic regions within one neutral sketch.
     SketchRegions {
         /// Sketch containing every referenced boundary loop.
-        sketch: crate::sketches::SketchId,
+        sketch: crate::design::ids::SketchId,
         /// Connected regions in source selection order.
         regions: SketchProfileRegions,
     },
     /// Exact ordered sketch entities forming an open or closed profile.
     SketchEntities {
         /// Sketch containing every selected entity.
-        sketch: crate::sketches::SketchId,
+        sketch: crate::design::ids::SketchId,
         /// Selected entities in source order.
         #[serde(deserialize_with = "deserialize_selection_entities")]
-        entities: SelectionMembers<crate::sketches::SketchEntityId>,
+        entities: SelectionMembers<crate::design::ids::SketchEntityId>,
     },
     /// Source-native selection within a known neutral sketch.
     SketchSelection {
         /// Sketch containing the unresolved selected geometry.
-        sketch: crate::sketches::SketchId,
+        sketch: crate::design::ids::SketchId,
         /// Full-fidelity native selection records in source order.
         #[serde(deserialize_with = "deserialize_selection_selections")]
         selections: NativeSelections,
@@ -279,7 +281,7 @@ pub enum ProfileRef {
     /// Specific solved profile loops within one neutral spatial sketch.
     SpatialSketchProfiles {
         /// Spatial sketch containing the selected loops.
-        sketch: crate::sketches::SpatialSketchId,
+        sketch: crate::design::ids::SpatialSketchId,
         /// Zero-based indices into [`crate::sketches::SpatialSketch::profiles`].
         #[serde(deserialize_with = "deserialize_selection_profiles")]
         profiles: SelectionMembers<u32>,
@@ -287,7 +289,7 @@ pub enum ProfileRef {
     /// Source-native selection within a known neutral spatial sketch.
     SpatialSketchSelection {
         /// Spatial sketch containing the unresolved selected geometry.
-        sketch: crate::sketches::SpatialSketchId,
+        sketch: crate::design::ids::SpatialSketchId,
         /// Full-fidelity native selection records in source order.
         #[serde(deserialize_with = "deserialize_selection_selections")]
         selections: NativeSelections,
@@ -296,8 +298,8 @@ pub enum ProfileRef {
     Planar(PlanarProfileRef),
 }
 
-impl From<crate::sketches::SketchId> for PlanarProfileRef {
-    fn from(sketch: crate::sketches::SketchId) -> Self {
+impl From<crate::design::ids::SketchId> for PlanarProfileRef {
+    fn from(sketch: crate::design::ids::SketchId) -> Self {
         Self::Sketch(sketch)
     }
 }
@@ -379,19 +381,19 @@ pub enum PathRef {
     /// Opaque reference into a native path record.
     Native(String),
     /// Ordered geometry from a neutral sketch.
-    Sketch(crate::sketches::SketchId),
+    Sketch(crate::design::ids::SketchId),
     /// Ordered selected curves from one neutral planar sketch.
     SketchCurves {
         /// Sketch containing every selected curve.
-        sketch: crate::sketches::SketchId,
+        sketch: crate::design::ids::SketchId,
         /// Selected curve identities in source order.
         #[serde(deserialize_with = "deserialize_selection_curves")]
-        curves: SelectionMembers<crate::sketches::SketchEntityId>,
+        curves: SelectionMembers<crate::design::ids::SketchEntityId>,
     },
     /// Source-native curve selection within a known neutral spatial sketch.
     SpatialSketchSelection {
         /// Spatial sketch containing the selected curves.
-        sketch: crate::sketches::SpatialSketchId,
+        sketch: crate::design::ids::SpatialSketchId,
         /// Full-fidelity native selection records in path order.
         #[serde(deserialize_with = "deserialize_selection_selections")]
         selections: NativeSelections,
@@ -399,10 +401,10 @@ pub enum PathRef {
     /// Ordered selected curves from one neutral spatial sketch.
     SpatialSketchCurves {
         /// Spatial sketch containing every selected curve.
-        sketch: crate::sketches::SpatialSketchId,
+        sketch: crate::design::ids::SpatialSketchId,
         /// Selected curve identities in source order.
         #[serde(deserialize_with = "deserialize_selection_curves")]
-        curves: SelectionMembers<crate::sketches::SpatialSketchEntityId>,
+        curves: SelectionMembers<crate::design::ids::SpatialSketchEntityId>,
     },
     /// Path resolved as ordered topological edges.
     Edges(Vec<EdgeId>),
@@ -424,7 +426,7 @@ pub enum PathRef {
 impl PlanarProfileRef {
     /// Admits nonempty distinct profile regions in one sketch.
     pub fn sketch_regions(
-        sketch: crate::sketches::SketchId,
+        sketch: crate::design::ids::SketchId,
         regions: Vec<SketchProfileRegion>,
     ) -> Result<Self, &'static str> {
         Ok(Self::SketchRegions {
@@ -435,7 +437,7 @@ impl PlanarProfileRef {
 
     /// Admit nonempty distinct members.
     pub fn sketch_profiles(
-        sketch: crate::sketches::SketchId,
+        sketch: crate::design::ids::SketchId,
         profiles: Vec<u32>,
     ) -> Result<Self, BodySelectionError> {
         let profiles = SelectionMembers::try_from(profiles)?;
@@ -444,8 +446,8 @@ impl PlanarProfileRef {
 
     /// Admit nonempty distinct members.
     pub fn sketch_entities(
-        sketch: crate::sketches::SketchId,
-        entities: Vec<crate::sketches::SketchEntityId>,
+        sketch: crate::design::ids::SketchId,
+        entities: Vec<crate::design::ids::SketchEntityId>,
     ) -> Result<Self, BodySelectionError> {
         let entities = SelectionMembers::try_from(entities)?;
         Ok(Self::SketchEntities { sketch, entities })
@@ -453,7 +455,7 @@ impl PlanarProfileRef {
 
     /// Admit nonempty distinct members.
     pub fn sketch_selection(
-        sketch: crate::sketches::SketchId,
+        sketch: crate::design::ids::SketchId,
         selections: Vec<String>,
     ) -> Result<Self, BodySelectionError> {
         let selections = NativeSelections::try_from(selections)?;
@@ -487,7 +489,7 @@ impl PlanarProfileRef {
 impl ProfileRef {
     /// Admit nonempty distinct members.
     pub fn spatial_sketch_profiles(
-        sketch: crate::sketches::SpatialSketchId,
+        sketch: crate::design::ids::SpatialSketchId,
         profiles: Vec<u32>,
     ) -> Result<Self, BodySelectionError> {
         let profiles = SelectionMembers::try_from(profiles)?;
@@ -496,7 +498,7 @@ impl ProfileRef {
 
     /// Admit nonempty distinct members.
     pub fn spatial_sketch_selection(
-        sketch: crate::sketches::SpatialSketchId,
+        sketch: crate::design::ids::SpatialSketchId,
         selections: Vec<String>,
     ) -> Result<Self, BodySelectionError> {
         let selections = NativeSelections::try_from(selections)?;
@@ -507,8 +509,8 @@ impl ProfileRef {
 impl PathRef {
     /// Admit nonempty distinct members.
     pub fn sketch_curves(
-        sketch: crate::sketches::SketchId,
-        curves: Vec<crate::sketches::SketchEntityId>,
+        sketch: crate::design::ids::SketchId,
+        curves: Vec<crate::design::ids::SketchEntityId>,
     ) -> Result<Self, BodySelectionError> {
         let curves = SelectionMembers::try_from(curves)?;
         Ok(Self::SketchCurves { sketch, curves })
@@ -516,8 +518,8 @@ impl PathRef {
 
     /// Admit nonempty distinct members.
     pub fn spatial_sketch_curves(
-        sketch: crate::sketches::SpatialSketchId,
-        curves: Vec<crate::sketches::SpatialSketchEntityId>,
+        sketch: crate::design::ids::SpatialSketchId,
+        curves: Vec<crate::design::ids::SpatialSketchEntityId>,
     ) -> Result<Self, BodySelectionError> {
         let curves = SelectionMembers::try_from(curves)?;
         Ok(Self::SpatialSketchCurves { sketch, curves })

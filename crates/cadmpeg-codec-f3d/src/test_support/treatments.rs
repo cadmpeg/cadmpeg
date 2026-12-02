@@ -7,7 +7,10 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::features::edge_treatments::{ChamferSpec, RadiusSpec};
 use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{FeatureDefinition, FeatureOperation},
+};
 
 /// The edges that `selection` states for `feature`.
 pub(crate) fn group_edges(selection: &EdgeSelection, feature: &FeatureId) -> GroupEdges {

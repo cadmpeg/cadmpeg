@@ -260,7 +260,7 @@ fn input_edge_geometry_carries_samples_endpoints_and_faces() {
         }],
         ..AsmHistoricalTopology::default()
     };
-    let feature: cadmpeg_ir::features::FeatureId =
+    let feature: cadmpeg_ir::design::ids::FeatureId =
         "f3d:model:feature#fillet".to_owned().try_into().unwrap();
     let prefix = crate::ids::feature_input_prefix(&feature, 4);
     let geometry = super::super::input_topologies::project_input_edge_geometry(&topology, &prefix);
@@ -270,16 +270,16 @@ fn input_edge_geometry_carries_samples_endpoints_and_faces() {
     assert_eq!(edge.edge, crate::ids::history_input_edge_id(&prefix, 40));
     assert_eq!(
         edge.interior,
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 5.0)).unwrap()
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 5.0)).unwrap()
     );
     assert_eq!(edge.tangent, Some(cadmpeg_ir::units::UnitVector3::Z_AXIS));
     assert_eq!(
         edge.start,
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
     );
     assert_eq!(
         edge.end,
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 10.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 10.0))
     );
     assert_eq!(
         edge.faces.iter().cloned().collect::<Vec<_>>(),
@@ -294,8 +294,8 @@ fn input_edge_geometry_carries_samples_endpoints_and_faces() {
 #[test]
 fn input_edge_geometry_keeps_only_selected_edges() {
     use cadmpeg_ir::features::evaluation::HistoricalEdgeGeometry;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
 
     let (mut feature, _, _) = input_fixture();
     let prefix = crate::ids::feature_input_prefix(&feature.id, 4);
@@ -303,7 +303,7 @@ fn input_edge_geometry_keeps_only_selected_edges() {
     let unselected = crate::ids::history_input_edge_id(&prefix, 41);
     feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
         FeatureDefinition::Operation(FeatureOperation::Fillet {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::try_from(vec![
+            groups: cadmpeg_ir::members::NonEmptyMembers::try_from(vec![
                 cadmpeg_ir::features::edge_treatments::FilletGroup {
                     edges: cadmpeg_ir::features::selections::EdgeSelection::historical(
                         crate::ids::history_input_state_id(&prefix),
@@ -338,7 +338,7 @@ fn input_edge_geometry_keeps_only_selected_edges() {
         input_of: feature.id.clone(),
         bodies: Default::default(),
         faces: Default::default(),
-        edges: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
+        edges: cadmpeg_ir::members::DistinctMembers::try_from(vec![
             selected.clone(),
             unselected.clone(),
         ])
@@ -363,8 +363,8 @@ fn input_edge_geometry_keeps_only_selected_edges() {
 #[test]
 fn input_edge_geometry_keeps_the_edges_that_bound_a_selected_face() {
     use cadmpeg_ir::features::evaluation::HistoricalEdgeGeometry;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
 
     let (mut feature, _, _) = input_fixture();
     let prefix = crate::ids::feature_input_prefix(&feature.id, 4);
@@ -392,7 +392,7 @@ fn input_edge_geometry_keeps_the_edges_that_bound_a_selected_face() {
         tangent: None,
         start: None,
         end: None,
-        faces: cadmpeg_ir::features::selections::DistinctMembers::try_from(
+        faces: cadmpeg_ir::members::DistinctMembers::try_from(
             faces
                 .map(|face| crate::ids::history_input_face_id(&prefix, face))
                 .to_vec(),
@@ -515,7 +515,7 @@ fn input_topology_of_one_body_states_no_face_owner() {
 fn input_face_owners_keep_only_the_faces_a_feature_selects() {
     use cadmpeg_ir::features::direct_edit::FaceMotion;
     use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalFaceOwner};
-    use cadmpeg_ir::features::selections::{DistinctMembers, FaceSelection};
+    use cadmpeg_ir::{features::selections::FaceSelection, members::DistinctMembers};
 
     let (mut feature, _, _) = input_fixture();
     let prefix = crate::ids::feature_input_prefix(&feature.id, 4);
@@ -615,7 +615,7 @@ fn input_face_geometry_carries_planar_and_cylindrical_surfaces_of_the_state() {
         ],
         ..AsmHistoricalTopology::default()
     };
-    let feature: cadmpeg_ir::features::FeatureId =
+    let feature: cadmpeg_ir::design::ids::FeatureId =
         "f3d:model:feature#offset".to_owned().try_into().unwrap();
     let prefix = crate::ids::feature_input_prefix(&feature, 4);
     assert_eq!(
@@ -639,7 +639,7 @@ fn input_face_geometry_carries_planar_and_cylindrical_surfaces_of_the_state() {
 fn input_face_geometry_keeps_only_the_faces_a_feature_selects() {
     use cadmpeg_ir::features::direct_edit::FaceMotion;
     use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalFaceGeometry};
-    use cadmpeg_ir::features::selections::{DistinctMembers, FaceSelection};
+    use cadmpeg_ir::{features::selections::FaceSelection, members::DistinctMembers};
 
     let (mut feature, _, _) = input_fixture();
     let prefix = crate::ids::feature_input_prefix(&feature.id, 4);
@@ -700,9 +700,12 @@ fn hole_and_chamfer_keep_selected_input_geometry_across_projection_release() {
     };
     use cadmpeg_ir::features::edge_treatments::{ChamferGroup, ChamferSpec};
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection, NonEmptyMembers};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::{
+        features::selections::{EdgeSelection, FaceSelection},
+        members::NonEmptyMembers,
+    };
 
     let (base, _, history) = input_fixture();
     let mut topology = AsmHistoricalTopology {

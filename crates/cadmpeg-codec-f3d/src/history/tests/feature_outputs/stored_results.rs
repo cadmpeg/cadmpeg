@@ -3,8 +3,8 @@
 use super::{history_in_source, native_base_feature};
 use crate::loss::F3dLossCode;
 use crate::test_support::producers::bind_feature_outputs;
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::{features::selections::BodySelection, members::DistinctMembers};
 
 #[test]
 fn feature_outputs_keep_complete_stored_body_selection() {
@@ -68,9 +68,9 @@ fn feature_outputs_keep_the_copies_of_a_base_feature_copy() {
                     bodies: DistinctMembers::try_from(vec![body.id.clone()]).unwrap(),
                     native: scope.id.clone(),
                 },
-                translation: cadmpeg_ir::features::geometry::FiniteVector3::new(
-                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 0.0),
-                )
+                translation: cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
+                    0.0, 0.0, 0.0,
+                ))
                 .unwrap(),
                 rotation: None,
                 copies: 1,

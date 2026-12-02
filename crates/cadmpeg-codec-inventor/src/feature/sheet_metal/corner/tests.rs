@@ -277,7 +277,7 @@ fn independent_result_collections_retain_operands_but_do_not_supply_the_shared_r
 fn an_unchanged_corner_bend_selects_one_generated_or_stored_edge() {
     use crate::feature::operation::operands::{GeneratedEdge, InputEdge};
     use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::features::FeatureId;
+    use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::ids::{HistoricalEdgeId, IdentityKey};
     let native = "inventor:pmdc:feature-property#fixture-10".to_owned();
     let named = |name: &str| GeneratedEdge {

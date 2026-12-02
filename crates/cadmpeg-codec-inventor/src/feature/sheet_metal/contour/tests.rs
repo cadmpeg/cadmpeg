@@ -6,11 +6,14 @@ use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::sheet_metal::SheetMetalContourFlangeConstruction;
 use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchEntityId, SketchId, SketchPlacement, SketchProfiles};
+use cadmpeg_ir::members::DistinctMembers;
+use cadmpeg_ir::{
+    design::ids::{SketchEntityId, SketchId},
+    sketches::{Sketch, SketchPlacement, SketchProfiles},
+};
 
 fn context_run(test: impl FnOnce(&DecodeContext<'_>)) {
     let arena = DecodeArena::new();

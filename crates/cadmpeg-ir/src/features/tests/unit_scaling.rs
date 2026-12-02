@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature scaling routes test only what a positive scale can break.
 
-use crate::features::geometry::{FeatureEllipticArc, FinitePoint3};
 use crate::features::primitives::{PrimitiveSolid, PrimitiveSolidKind, PrimitiveSolidScaleError};
 use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::math::{Point3, Vector3};
 use crate::scalar::{Angle, Length, PositiveLength, PositiveReal};
+use crate::{features::geometry::FeatureEllipticArc, units::FinitePoint3};
 
 fn scale(value: f64) -> PositiveReal {
     PositiveReal::new(value).expect("a positive scale")

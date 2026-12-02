@@ -7,8 +7,8 @@ use crate::records::identity::Located;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::edge_recipe::{DesignEdgeRecipeStructure, DesignTopologyRecipeSide};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::FeatureId;
 
 const DELETED: [i64; 6] = [10, 11, 12, 13, 20, 21];
 

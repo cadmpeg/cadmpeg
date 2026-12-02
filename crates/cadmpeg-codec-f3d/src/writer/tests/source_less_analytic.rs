@@ -333,7 +333,7 @@ fn generated_f3d_replays_byte_exactly_and_regenerates_on_semantic_edits() {
     let mut point_edited = decoded.ir().clone();
     let moved = point_edited.geometry.points[0].position().get();
     point_edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 12.5,
             moved.y,
             moved.z,
@@ -753,7 +753,7 @@ fn generated_source_less_f3d_drops_unbacked_design_parameters() {
         .parameters
         .push(cadmpeg_ir::features::parameters::DesignParameter {
             product_definition: None,
-            id: cadmpeg_ir::features::ParameterId::mint("test:f3d:parameter#0")
+            id: cadmpeg_ir::design::ids::ParameterId::mint("test:f3d:parameter#0")
                 .expect("identity grammar"),
             owner: None,
             ordinal: 0,
@@ -886,7 +886,7 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
     assert_eq!(f3d_native(decoded.ir()).design_parameters.len(), 2);
     assert_eq!(
         decoded.ir().model.parameters[0].dependencies.as_slice(),
-        [cadmpeg_ir::features::ParameterId::mint(format!(
+        [cadmpeg_ir::design::ids::ParameterId::mint(format!(
             "f3d:model:parameter#{}:f3d%3A{stream}701",
             "f3d%3A".len() + stream.len(),
         ))
@@ -1141,10 +1141,8 @@ fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
         .points
         .push(cadmpeg_ir::topology::Point::new(
             point_id.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                10.0, 10.0, 0.0,
-            ))
-            .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(10.0, 10.0, 0.0))
+                .expect("a finite position is a point"),
             None,
         ));
     let vertex_id = VertexId::mint("generated:test:vertex#3").expect("identity grammar");
@@ -1670,7 +1668,7 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
         });
         source_less.geometry.points.push(Point::new(
             points[index].clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(-5.0, 0.0, z))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(-5.0, 0.0, z))
                 .expect("a finite position is a point"),
             None,
         ));

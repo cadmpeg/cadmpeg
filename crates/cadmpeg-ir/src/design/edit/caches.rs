@@ -29,13 +29,13 @@ use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr::{print, Expression, ExpressionToken, Neutral, Node as ExprNode, UnaryOp};
 use crate::design::feature::FeatureDefinition;
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::parameter::{
     FitDeviations, ParameterDefinition, ParameterOwner, ParameterValue, Tolerance,
 };
 use crate::design::refs::{ConfigurationRef, Evaluated, Member};
 use crate::design::scope::DesignScope;
 use crate::design::units::ValueKind;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::OccurrenceId;
 use crate::scalar::NonNegativeReal;
 use crate::CadIr;

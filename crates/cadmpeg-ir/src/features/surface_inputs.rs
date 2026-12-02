@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface continuity, boundary, trim, extension, ruled-surface, projection and wrap settings.
 
-use super::geometry::FeatureDirection3;
 use super::profiles::PathRef;
-use super::selections::{EdgeSelection, NonEmptyMembers};
+use super::selections::EdgeSelection;
 use super::{deserialize_filled_surface_weight, deserialize_wrap_depth};
+use crate::members::NonEmptyMembers;
 use crate::scalar::{Length, PositiveLength, PositiveReal};
+use crate::units::FeatureDirection3;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

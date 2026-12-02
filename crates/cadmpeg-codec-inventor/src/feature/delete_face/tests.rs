@@ -180,7 +180,10 @@ fn delete_face_refusals_name_the_failing_slot() {
 
 fn placed(source: &PmDcFeature) -> Vec<cadmpeg_ir::features::Feature> {
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::{Feature, FeatureContent, FeatureId, NativeFeatureKind};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureContent, NativeFeatureKind},
+    };
     vec![Feature {
         id: FeatureId::compose(
             &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
@@ -189,7 +192,7 @@ fn placed(source: &PmDcFeature) -> Vec<cadmpeg_ir::features::Feature> {
         ordinal: 0,
         name: None,
         suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: cadmpeg_ir::members::DistinctMembers::default(),
         source_properties: std::collections::BTreeMap::default(),
         source_tag: None,
         source_text: None,

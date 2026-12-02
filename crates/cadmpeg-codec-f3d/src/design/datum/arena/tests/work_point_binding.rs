@@ -14,10 +14,13 @@ use crate::records::feature::work_geometry::{
     DesignWorkPointRule, DesignWorkPointRuleForm, DesignWorkPointSketchPointIdentityForm,
     DesignWorkPointSketchPointSelection, DesignWorkPointSketchPointSelectionDraft,
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 use std::collections::BTreeMap;
 
 fn fixture() -> (
@@ -90,17 +93,14 @@ fn fixture() -> (
         ordinal: 0,
         name: None,
         suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: cadmpeg_ir::members::DistinctMembers::default(),
         source_properties: BTreeMap::new(),
         source_tag: None,
         source_text: None,
         source_content: cadmpeg_ir::features::FeatureContent::default(),
         evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
             FeatureOperation::DatumPoint {
-                position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                    1.0, 2.0, 3.0,
-                ))
-                .unwrap(),
+                position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
                 construction: None,
             },
         )),

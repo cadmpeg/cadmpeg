@@ -3,13 +3,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::FinitePoint3;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 
@@ -1907,9 +1907,9 @@ mod tests {
         scan_curve_descriptors, scan_surface_carriers, surface_knot_values, unique_knots,
         unique_surface_knot_span, Arrays, CurveDescriptor,
     };
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
+    use cadmpeg_ir::units::FinitePoint3;
 
     /// A `00 86` record with attribute 10, node identifier 90 and `fields`
     /// after it; then descriptors 40, 90 and 256 (each with its own carrier).

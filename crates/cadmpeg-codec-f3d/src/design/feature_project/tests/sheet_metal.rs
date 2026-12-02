@@ -1047,7 +1047,7 @@ fn surface_patch_continuity_needs_every_boundary_to_agree() {
         scope
     };
     let uniform_continuity = |scope: &DesignParameterScope| {
-        cadmpeg_ir::features::selections::NonEmptyMembers::try_from(patch_conditions(scope))
+        cadmpeg_ir::members::NonEmptyMembers::try_from(patch_conditions(scope))
             .ok()
             .map(
                 |conditions| cadmpeg_ir::features::surface_inputs::FilledSurfaceContinuity {

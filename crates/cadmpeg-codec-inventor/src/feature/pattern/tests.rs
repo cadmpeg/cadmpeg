@@ -272,7 +272,7 @@ fn pattern_signature(operation: &Operation) -> serde_json::Value {
     let second = second.as_ref().map(|axis| cadmpeg_core::json!({
         "direction": axis.direction.get(), "spacing": axis.spacing.get(), "count": axis.count, "symmetric": axis.symmetric
     }));
-    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::features::geometry::FeatureDirection3::get),
+    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::units::FeatureDirection3::get),
         "spacing": spacing.get(), "count": count, "symmetric": symmetric, "second": second, "omitted": omitted })
 }
 

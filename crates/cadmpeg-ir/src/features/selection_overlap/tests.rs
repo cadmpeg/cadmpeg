@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::features::selections::{
-    BodyMember, BodyMembers, BodySelection, DistinctMembers, FaceSelection, GeneratedBodyRef,
-    GeneratedFaceRef, NativeSelections, NonEmptyMembers, SelectionMembers,
-};
-use crate::features::FeatureId;
+use crate::design::ids::FeatureId;
 use crate::ids::{BodyId, FaceId, FeatureInputTopologyId, HistoricalBodyId, HistoricalFaceId};
+use crate::{
+    design::selection::NativeSelections,
+    features::selections::{
+        BodyMember, BodyMembers, BodySelection, FaceSelection, GeneratedBodyRef, GeneratedFaceRef,
+        SelectionMembers,
+    },
+    members::{DistinctMembers, NonEmptyMembers},
+};
 
 fn state(name: &str) -> FeatureInputTopologyId {
     FeatureInputTopologyId::mint(format!("test:model:state#{name}")).expect("state identity")

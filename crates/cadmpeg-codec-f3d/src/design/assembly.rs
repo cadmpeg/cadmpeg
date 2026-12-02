@@ -1997,7 +1997,10 @@ mod tests {
     use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
     use std::collections::BTreeMap;
 
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     use crate::records::feature::{
         assembly::{
@@ -2102,7 +2105,7 @@ mod tests {
             ordinal: 0,
             name: None,
             suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
             source_properties: BTreeMap::new(),
             source_tag: None,
             source_text: None,

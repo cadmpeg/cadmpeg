@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The arena copy of a solid primitive.
 
-use cadmpeg_ir::features::geometry::FeatureRigidPlacement;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::primitives::{PrimitiveSolid, PrimitiveSolidKind};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::units::FeatureRigidPlacement;
 
 use crate::design::primitive::{read, Shape, Size};
 use crate::records::feature::extrude::DesignExtrudeOperation;

@@ -12,9 +12,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::mesh::{
     MeshModification, MeshSelection, MeshSeparation, MeshSeparationGroups, MeshSeparationMethod,
 };
-use cadmpeg_ir::features::selections::{NativeSelections, SelectionReference};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::{design::selection::NativeSelections, features::selections::SelectionReference};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Write};
 

@@ -106,11 +106,11 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
     use cadmpeg_ir::features::extents::AngularTermination;
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveExtent};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::PositiveAngle;
     use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 
     use super::{swept_box, turned};
 

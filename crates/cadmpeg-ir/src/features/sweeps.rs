@@ -9,10 +9,10 @@ use crate::scalar::{
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_derive::DeserializeName;
 
-use super::geometry::{FeatureUnitPlaneFrame, FinitePoint3};
 use super::operation_settings::BooleanOp;
 use super::profiles::{PathRef, PlanarProfileRef};
 use super::selections::{FaceSelection, SelectionReference};
+use crate::units::{FeatureUnitPlaneFrame, FinitePoint3};
 
 use crate::units::UnitVector3;
 #[cfg(feature = "schema")]

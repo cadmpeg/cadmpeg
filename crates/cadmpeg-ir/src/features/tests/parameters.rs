@@ -1,6 +1,6 @@
+use crate::design::ids::ParameterId;
 use crate::features::parameters::{DesignParameter, ParameterValue};
-use crate::features::selections::DistinctMembers;
-use crate::features::ParameterId;
+use crate::members::DistinctMembers;
 use crate::scalar::FiniteReal;
 use cadmpeg_core::serde_erase::json;
 

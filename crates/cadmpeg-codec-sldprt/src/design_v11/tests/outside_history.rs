@@ -152,9 +152,9 @@ fn a_sketch_no_timeline_feature_lists_is_owned_by_a_member_of_one_group() {
     use crate::design_read::sketches::{
         Sketch, SketchEntity, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
     };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     let (mut ir, mut read) = read_fixture(10.0);
     let native = crate::test_support::native::sldprt_native(&ir);
     let id = SketchId::mint(EXTRA).unwrap();
@@ -370,7 +370,7 @@ fn assert_grouped_sketch_dimensions(
     read: &crate::design_read::DesignRead,
     histories: &[crate::records::FeatureHistory],
     lanes: &[crate::records::FeatureInputLane],
-    sketch: &cadmpeg_ir::features::FeatureId,
+    sketch: &cadmpeg_ir::design::ids::FeatureId,
 ) {
     let losses = project_read(ir, read, histories, lanes);
     let (_, members) = group(ir);

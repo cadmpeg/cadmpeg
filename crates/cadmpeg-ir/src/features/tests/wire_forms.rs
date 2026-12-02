@@ -77,7 +77,10 @@ fn complete_face_motion_survives_identity_rewrite() {
 
 #[test]
 fn a_standalone_feature_wire_declares_no_regeneration_parent() {
-    use crate::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+    use crate::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let feature = Feature {
         product_definition: None,
@@ -85,7 +88,7 @@ fn a_standalone_feature_wire_declares_no_regeneration_parent() {
         ordinal: 0,
         name: None,
         suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
+        dependencies: crate::members::DistinctMembers::default(),
         source_properties: std::collections::BTreeMap::default(),
         source_tag: None,
         source_text: None,
@@ -114,11 +117,11 @@ fn a_standalone_feature_wire_declares_no_regeneration_parent() {
 #[test]
 fn a_datum_plane_reference_states_which_support_it_names() {
     use crate::features::datums::DatumPlaneReference;
-    use crate::features::geometry::FeatureSupportPlaneFrame;
     use crate::features::selections::FaceSelection;
+    use crate::units::FeatureSupportPlaneFrame;
 
     let feature = DatumPlaneReference::Feature {
-        feature: crate::features::FeatureId::mint("test:model:feature#feature")
+        feature: crate::design::ids::FeatureId::mint("test:model:feature#feature")
             .expect("identity grammar"),
     };
     assert_eq!(
@@ -719,7 +722,7 @@ fn filled_surface_continuity_preserves_aggregate_and_component_wire_fields() {
         boundary: SurfaceBoundary::Edges(EdgeSelection::Unresolved),
         support_faces: FaceSelection::Faces(Vec::new()),
         continuity: Some(FilledSurfaceContinuity {
-            conditions: crate::features::selections::NonEmptyMembers::try_from(vec![
+            conditions: crate::members::NonEmptyMembers::try_from(vec![
                 SurfaceContinuity::Contact.into(),
                 SurfaceContinuity::Contact.into(),
             ])
@@ -805,10 +808,10 @@ fn empty_filled_surface_continuity_list_is_refused() {
 
 #[test]
 fn filled_surface_weights_are_positive_and_belong_to_active_continuity() {
-    use crate::features::selections::NonEmptyMembers;
     use crate::features::surface_inputs::{
         FilledSurfaceBoundaryCondition, FilledSurfaceContinuity,
     };
+    use crate::members::NonEmptyMembers;
     use crate::scalar::PositiveReal;
 
     for wire in [
@@ -994,14 +997,13 @@ fn body_selections_round_trip_through_json() {
     let selections = vec![
         BodySelection::Unresolved,
         BodySelection::Bodies(
-            crate::features::selections::DistinctMembers::try_from(vec![BodyId::mint(
-                "synthetic:test:body#0",
-            )
-            .expect("valid identity")])
+            crate::members::DistinctMembers::try_from(vec![
+                BodyId::mint("synthetic:test:body#0").expect("valid identity")
+            ])
             .expect("distinct bodies"),
         ),
         BodySelection::Resolved {
-            bodies: crate::features::selections::DistinctMembers::try_from(vec![BodyId::mint(
+            bodies: crate::members::DistinctMembers::try_from(vec![BodyId::mint(
                 "synthetic:test:body#0",
             )
             .expect("valid identity")])
@@ -1096,8 +1098,8 @@ fn loft_guidance_rejects_mixed_wire_members() {
 
 #[test]
 fn feature_result_topology_round_trips_without_current_model_bodies() {
+    use crate::design::ids::FeatureId;
     use crate::features::evaluation::FeatureResultTopology;
-    use crate::features::FeatureId;
     use crate::ids::FeatureResultTopologyId;
 
     let state = crate::features::evaluation::FeatureResultMembers::new(

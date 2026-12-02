@@ -2,8 +2,11 @@
 //! Solid setting of projected Lofts from the kinds of their output bodies.
 
 use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 use std::collections::HashMap;
 
 /// Sets `solid` of each projected Loft.

@@ -3,10 +3,10 @@ use crate::math::{Point3, Vector3};
 
 #[test]
 fn a_sketch_frame_holds_its_admitted_origin_axes_and_pattern_direction() {
-    use crate::features::geometry::{FinitePoint3, FiniteVector3};
     use crate::scalar::Length;
     use crate::sketches::{SketchPatternDirection, SketchPlacement};
     use crate::units::UnitVector2;
+    use crate::units::{FinitePoint3, FiniteVector3};
 
     let origin = Point3::new(1.0, 2.0, 3.0);
     let normal = Vector3::new(0.0, 0.0, 2.0);

@@ -49,7 +49,7 @@ pub(super) fn project(
             let sketch = crate::ids::neutral_sketch_id(placement);
             if operation.is_none() && profile.region_selection.is_some() {
                 let selections =
-                    cadmpeg_ir::features::selections::NativeSelections::try_from(vec![scope
+                    cadmpeg_ir::design::selection::NativeSelections::try_from(vec![scope
                         .id
                         .clone()])
                     .ok()?;

@@ -327,7 +327,7 @@ fn feature_input_topology_projects_historical_vertices() {
         .unwrap();
     let feature = Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#work-point")
+        id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:model:feature#work-point")
             .expect("identity grammar"),
         ordinal: 0,
         name: None,

@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::CadIr;
 
 fn write(ir: &CadIr) -> (String, Vec<String>) {

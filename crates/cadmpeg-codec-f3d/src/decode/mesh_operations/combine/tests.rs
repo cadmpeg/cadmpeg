@@ -120,7 +120,7 @@ fn combine_unavailable_merge_sources_do_not_invent_a_scope_identity() {
 fn combine_missing_scope_still_binds_a_neutral_feature_and_keeps_parameters() {
     let mut feature = Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("synthetic:model:feature#combine").unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:model:feature#combine").unwrap(),
         ordinal: 0,
         name: None,
         suppressed: None,

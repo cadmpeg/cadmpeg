@@ -14,10 +14,10 @@ use crate::records::topology::extrude_selection::{
 use cadmpeg_ir::features::extents::{
     ExtrudeExtent, ExtrudeStart, LinearTermination, PlaneTargetSource,
 };
-use cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::FeatureSupportPlaneFrame;
 
 /// The class-330/258 to-face frame, which omits its zero termination offset.
 fn zero_offset_to_face_scope() -> DesignParameterScope {

@@ -160,15 +160,15 @@ fn directed(position: [f64; 3]) -> cadmpeg_ir::features::holes::HolePlacement {
 
 fn directed_along(position: [f64; 3], z: f64) -> cadmpeg_ir::features::holes::HolePlacement {
     cadmpeg_ir::features::holes::HolePlacement::Directed {
-        position: cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        position: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             position[0],
             position[1],
             position[2],
         ))
         .unwrap(),
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, z),
-        )
+        direction: cadmpeg_ir::units::FeatureDirection3::new(cadmpeg_ir::math::Vector3::new(
+            0.0, 0.0, z,
+        ))
         .unwrap(),
     }
 }

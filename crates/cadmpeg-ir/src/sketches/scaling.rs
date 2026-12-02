@@ -2,12 +2,13 @@
 //! Length scaling of admitted sketch geometry.
 
 use super::{
-    FinitePoint2, FinitePoint3, FiniteReal, OrderedMajorRadius, Point2, PositiveLength,
-    PositiveReal, SketchConstraintDefinition, SketchConstraintDefinitionInput, SketchGeometry,
+    FinitePoint2, FinitePoint3, FiniteReal, Point2, PositiveLength, PositiveReal,
+    SketchConstraintDefinition, SketchConstraintDefinitionInput, SketchGeometry,
     SketchGeometryDefinition, SpatialSketchConstraintDefinition,
     SpatialSketchConstraintDefinitionInput, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
     EPS_POLAR_DISTANCE_ZERO, EPS_SPATIAL_LINE_LENGTH,
 };
+use crate::geometry::analytic::OrderedMajorRadius;
 use crate::geometry::nurbs::NurbsError;
 use crate::math::portable::Portable;
 
@@ -474,7 +475,7 @@ mod tests {
 
     #[test]
     fn polar_distance_scaling_checks_only_the_changed_threshold_relation() {
-        use crate::sketches::{SketchEntityId, SketchLocus};
+        use crate::{design::ids::SketchEntityId, sketches::SketchLocus};
 
         let first = SketchLocus::Start(SketchEntityId::mint("test:test:sketch-entity#a").unwrap());
         let second = SketchLocus::End(SketchEntityId::mint("test:test:sketch-entity#b").unwrap());
@@ -505,7 +506,7 @@ mod tests {
 
     #[test]
     fn spatial_offset_scaling_carries_the_unit_normal_and_refuses_zero() {
-        use crate::sketches::SpatialSketchEntityId;
+        use crate::design::ids::SpatialSketchEntityId;
 
         let mut definition = SpatialSketchConstraintDefinition::try_from(
             SpatialSketchConstraintDefinitionInput::Offset {
@@ -568,7 +569,7 @@ mod tests {
 
     #[test]
     fn point_coordinate_scaling_keeps_operands_and_refuses_atomically() {
-        use crate::sketches::{SketchEntityId, SketchLocus};
+        use crate::{design::ids::SketchEntityId, sketches::SketchLocus};
         let mut definition = SketchConstraintDefinition::try_from(
             SketchConstraintDefinitionInput::PointCoordinateValues {
                 point: SketchLocus::Start(

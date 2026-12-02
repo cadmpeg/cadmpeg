@@ -117,11 +117,11 @@ fn a_derived_base_group_beside_an_unreadable_sibling_does_not_hold() {
 fn feature(native_ref: &str, group: Option<&str>) -> cadmpeg_ir::features::Feature {
     let mut feature = cadmpeg_ir::features::Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("f3d:test:feature#1").unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:test:feature#1").unwrap(),
         ordinal: 0,
         name: None,
         suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: cadmpeg_ir::members::DistinctMembers::default(),
         source_properties: std::collections::BTreeMap::default(),
         source_tag: None,
         source_text: None,

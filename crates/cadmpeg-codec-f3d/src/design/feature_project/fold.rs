@@ -5,7 +5,10 @@ use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::sheet_metal::{
     SheetMetalRefoldConstruction, SheetMetalUnfoldConstruction,
 };
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{FeatureDefinition, FeatureOperation},
+};
 use std::collections::HashMap;
 
 pub(super) fn unfold(

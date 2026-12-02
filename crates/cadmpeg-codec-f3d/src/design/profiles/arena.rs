@@ -2,8 +2,8 @@
 //! The profile types of the old model, as copies of the decoder's own.
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::features::profiles as legacy;
-use cadmpeg_ir::features::FeatureId;
 
 use crate::ids::{feature_input_prefix, feature_input_topology_id, history_input_face_id};
 

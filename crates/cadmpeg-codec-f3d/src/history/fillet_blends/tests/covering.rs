@@ -17,8 +17,11 @@ use crate::history_records::{
 };
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{FeatureDefinition, FeatureOperation},
+};
 use std::collections::HashSet;
 
 /// Give edge `edge` end points at heights `start` and `end` on the z axis.

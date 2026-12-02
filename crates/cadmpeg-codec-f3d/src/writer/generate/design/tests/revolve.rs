@@ -29,7 +29,6 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::parameters::ParameterValue as V10Value;
 use cadmpeg_ir::features::revolve::{RevolveConstruction, RevolveExtent};
 use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
@@ -37,6 +36,7 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use super::super::item::{Decision, Item};
@@ -359,7 +359,7 @@ fn a_rectangle_beside_a_centreline_is_a_revolve_of_four_sides() {
     };
     assert!((angle.get() - TAU).abs() <= TOLERANCE, "{angle:?}");
     assert!(axis.reference.is_some(), "{axis:?}");
-    let direction = cadmpeg_ir::features::geometry::FiniteVector3::from(axis.direction).get();
+    let direction = cadmpeg_ir::units::FiniteVector3::from(axis.direction).get();
     assert!((direction.z.abs() - 1.0).abs() <= TOLERANCE, "{axis:?}");
 
     let design = segment(&bytes, "FusionDesignSegmentType1");
@@ -823,7 +823,7 @@ fn decoded_parameter<'a>(
     name: &str,
 ) -> (
     &'a cadmpeg_ir::features::parameters::DesignParameter,
-    &'a cadmpeg_ir::features::FeatureId,
+    &'a cadmpeg_ir::design::ids::FeatureId,
 ) {
     let revolve = decoded
         .model
@@ -944,7 +944,7 @@ fn a_sketch_on_xy_stores_the_axis_carrier_without_a_matrix() {
     let RevolveConstruction::Resolved { axis, .. } = construction else {
         panic!("a resolved revolve: {construction:?}");
     };
-    let direction = cadmpeg_ir::features::geometry::FiniteVector3::from(axis.direction).get();
+    let direction = cadmpeg_ir::units::FiniteVector3::from(axis.direction).get();
     assert!((direction.y.abs() - 1.0).abs() <= TOLERANCE, "{axis:?}");
 
     let design = segment(&bytes, "FusionDesignSegmentType1");

@@ -22,7 +22,7 @@ fn prefix(flagged: bool, bodies: &[u32]) -> Vec<u8> {
 fn import_feature(native_ref: Option<String>) -> Feature {
     Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("synthetic:model:feature#import").unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:model:feature#import").unwrap(),
         ordinal: 0,
         name: None,
         suppressed: None,

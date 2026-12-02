@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::features::selections::{BodyMember, BodySelection};
-use cadmpeg_ir::features::{CombineOperands, FeatureId};
+use cadmpeg_ir::{design::ids::FeatureId, features::CombineOperands};
 
 use super::body_selections::{
     bind_direct_body_recipe_body_selection, bind_operand_list_combine_bodies,
@@ -386,8 +386,7 @@ fn bind_recipe_combine_operands<'a>(
             };
             let (body, native) = row.into_parts();
             let selected = vec![body];
-            let Ok(bodies) = cadmpeg_ir::features::selections::DistinctMembers::try_from(selected)
-            else {
+            let Ok(bodies) = cadmpeg_ir::members::DistinctMembers::try_from(selected) else {
                 return;
             };
             BodySelection::Resolved { bodies, native }

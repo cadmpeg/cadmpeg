@@ -83,7 +83,7 @@ pub(crate) fn bind_feature_outputs(
     let mut losses = Vec::new();
     let mut sweep_kinds = crate::design::feature_project::sweep_fallback::OutputFacts::default();
     let mut datum_plane_frames = HashMap::<
-        cadmpeg_ir::features::FeatureId,
+        cadmpeg_ir::design::ids::FeatureId,
         (cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3),
     >::new();
     for feature in features.iter() {
@@ -1090,7 +1090,7 @@ fn holds_snapshot(producer: &Producer<'_>) -> bool {
 /// The bodies that a producer makes or changes.
 struct ProducerOutputs {
     slots: Vec<i64>,
-    bodies: cadmpeg_ir::features::selections::DistinctMembers<cadmpeg_ir::ids::BodyId>,
+    bodies: cadmpeg_ir::members::DistinctMembers<cadmpeg_ir::ids::BodyId>,
     /// The slots that hold a saved free edge.
     saved_edges: Vec<String>,
     /// The BREP namespace of the slots.
@@ -1169,7 +1169,7 @@ fn producer_outputs(
         );
     }
     Ok(Some(ProducerOutputs {
-        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(resolved)
+        bodies: cadmpeg_ir::members::DistinctMembers::try_from(resolved)
             .map_err(cadmpeg_core::CodecError::from)?,
         saved_edges,
         source: source.map(str::to_owned),
@@ -1307,7 +1307,7 @@ pub(super) fn bind_base_feature_output_selection(
         selected.push(id);
     }
     let bodies = cadmpeg_ir::features::selections::BodySelection::Resolved {
-        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(selected)
+        bodies: cadmpeg_ir::members::DistinctMembers::try_from(selected)
             .map_err(cadmpeg_core::CodecError::from)?,
         native: native.to_owned(),
     };

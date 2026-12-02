@@ -131,7 +131,7 @@ fn project(stream: &[u8], metadata: Option<&[u8]>, scoped: bool) -> Feature {
     );
     let mut feature = Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("test:model:feature#convert").unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint("test:model:feature#convert").unwrap(),
         ordinal: 0,
         name: None,
         suppressed: None,

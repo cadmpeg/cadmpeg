@@ -4,8 +4,8 @@ use crate::records::feature::combine::{
     DesignCombineTools,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::FeatureId;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 

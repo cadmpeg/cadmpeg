@@ -12,10 +12,10 @@ use cadmpeg_ir::design::ops::{
     body as new,
     shared::{LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, RunSides, Spacing},
 };
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 
 use super::super::{selections, swept, Projected};
 

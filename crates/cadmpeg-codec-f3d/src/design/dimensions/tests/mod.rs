@@ -48,14 +48,14 @@ mod relation_kinds;
 #[test]
 fn planar_dimension_output_keeps_unplaced_constraints() {
     let constraint = crate::design::sketches::SketchConstraint {
-        id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+        id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
             "synthetic:test:id#dimension-limit-constraint",
         )
         .unwrap(),
-        sketch: cadmpeg_ir::sketches::SketchId::mint("synthetic:test:id#dimension-limit-sketch")
+        sketch: cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:id#dimension-limit-sketch")
             .unwrap(),
         definition: crate::design::sketches::SketchConstraintDefinition::Horizontal {
-            entity: cadmpeg_ir::sketches::SketchEntityId::mint(
+            entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
                 "synthetic:test:id#dimension-limit-line",
             )
             .unwrap(),

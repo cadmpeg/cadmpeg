@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Datum plane references, datum point constructions and decal mappings.
 
-use super::geometry::FeatureSupportPlaneFrame;
 use super::selections::{EdgeSelection, FaceSelection, VertexSelection};
-use super::FeatureId;
+use crate::design::ids::FeatureId;
 use crate::scalar::Fraction;
+use crate::units::FeatureSupportPlaneFrame;
 use cadmpeg_derive::DeserializeName;
 
 use super::{FeatureOperation, UnresolvedFamily};
 use crate::design::construction::ConstructionInput;
 use crate::design::options::NativeOptions;
-use crate::features::geometry::{FeatureDirection3, FinitePoint3};
+use crate::units::{FeatureDirection3, FinitePoint3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::ser::SerializeStruct;
@@ -286,18 +286,18 @@ pub enum SketchPointSelection {
     /// Point in a planar sketch.
     Planar {
         /// Owning planar sketch.
-        sketch: crate::sketches::SketchId,
+        sketch: crate::design::ids::SketchId,
         /// Selected point entity.
-        point: crate::sketches::SketchEntityId,
+        point: crate::design::ids::SketchEntityId,
         /// Format-native persistent selection reference.
         native: String,
     },
     /// Point in a model-space sketch.
     Spatial {
         /// Owning model-space sketch.
-        sketch: crate::sketches::SpatialSketchId,
+        sketch: crate::design::ids::SpatialSketchId,
         /// Selected point entity.
-        point: crate::sketches::SpatialSketchEntityId,
+        point: crate::design::ids::SpatialSketchEntityId,
         /// Format-native persistent selection reference.
         native: String,
     },

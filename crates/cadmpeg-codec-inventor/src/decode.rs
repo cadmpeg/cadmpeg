@@ -2010,7 +2010,7 @@ struct ProjectedDesign {
     nodes: Vec<crate::feature::node::Node>,
     results: Vec<crate::feature::result::FeatureResult>,
     feature_options:
-        BTreeMap<cadmpeg_ir::features::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
+        BTreeMap<cadmpeg_ir::design::ids::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
 }
 
 /// Reads the design inventories of a document.

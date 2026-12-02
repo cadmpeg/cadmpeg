@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical selection membership and Hole namespace admission.
 use super::FaceInputs;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::features::evaluation::FeatureInputTopology;
-use cadmpeg_ir::features::selections::{DistinctMembers, FaceSelection};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::{features::selections::FaceSelection, members::DistinctMembers};
 
 fn input(feature: &FeatureId, slot: i64) -> FeatureInputTopology {
     FeatureInputTopology {

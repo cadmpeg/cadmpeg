@@ -8,8 +8,8 @@ use cadmpeg_derive::DeserializeName;
 use super::{
     deserialize_binder_construction_offset, deserialize_context, deserialize_local_document,
     deserialize_local_object, deserialize_local_reference, deserialize_local_subelements,
-    FeatureId,
 };
+use crate::design::ids::FeatureId;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

@@ -567,7 +567,7 @@ impl PlaneBinding {
 /// [`PlaneBinding::Stored`], recorded where its frame was chosen.
 #[derive(Debug, Default)]
 pub(crate) struct PlaneBindings(
-    std::collections::HashMap<cadmpeg_ir::sketches::SketchId, PlaneBinding>,
+    std::collections::HashMap<cadmpeg_ir::design::ids::SketchId, PlaneBinding>,
 );
 
 /// Named sketches grouped by the principal plane they lie on.
@@ -619,7 +619,7 @@ impl std::fmt::Display for PlaneGroups {
 impl PlaneBindings {
     pub(super) fn record(
         &mut self,
-        sketch: &cadmpeg_ir::sketches::SketchId,
+        sketch: &cadmpeg_ir::design::ids::SketchId,
         binding: PlaneBinding,
     ) {
         if binding == PlaneBinding::Stored {
@@ -637,7 +637,7 @@ impl PlaneBindings {
     /// names.
     pub(crate) fn principal(
         &self,
-        sketch: &cadmpeg_ir::sketches::SketchId,
+        sketch: &cadmpeg_ir::design::ids::SketchId,
     ) -> Option<cadmpeg_ir::features::PrincipalPlane> {
         self.0.get(sketch)?.principal()
     }

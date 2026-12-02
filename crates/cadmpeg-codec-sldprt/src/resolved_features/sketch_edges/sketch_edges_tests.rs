@@ -188,7 +188,7 @@ fn a_nurbs_edge_whose_carrier_misses_its_vertices_projects_as_its_chord() {
 #[test]
 fn sketch_projection_shares_endpoint_constraint() {
     use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
     let sketch = SketchId::mint("test:model:sketch#shared").expect("valid sketch ID");
     let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {

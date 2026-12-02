@@ -6,7 +6,10 @@ use cadmpeg_core::serde_erase::json;
 
 use crate::feature::FeatureInventory;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{FeatureDefinition, FeatureOperation},
+};
 use std::collections::BTreeMap;
 
 fn header(version: u8) -> Vec<u8> {

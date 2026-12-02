@@ -28,8 +28,11 @@ fn split_face_case() -> (
     };
     use cadmpeg_ir::features::direct_edit::SplitFaceTool;
     use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::ids::FaceId;
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let scope_id = "f3d:Design/BulkStream.dat:scope#42".to_string();
     let group_id = "f3d:Design/BulkStream.dat:operand-group#100".to_string();
@@ -645,9 +648,12 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
 #[test]
 fn unresolved_new_body_sweep_mode_follows_output_body_kind() {
     use cadmpeg_ir::features::sweeps::{SweepMode, SweepSection};
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::topology::{Body, BodyKind};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let body = |id: &str, kind| Body {
         id: BodyId::mint(id).expect("identity grammar"),
@@ -692,7 +698,7 @@ fn unresolved_new_body_sweep_mode_follows_output_body_kind() {
                 scale: None,
                 allow_multi_profile_faces: None,
             }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(outputs).unwrap(),
+            cadmpeg_ir::members::DistinctMembers::try_from(outputs).unwrap(),
         ),
         native_ref: None,
     };
@@ -813,7 +819,7 @@ const HOLE_CANDIDATE_HISTORY: &str =
 fn hole_face_case() -> (
     cadmpeg_ir::features::Feature,
     Vec<cadmpeg_ir::features::evaluation::FeatureInputTopology>,
-    cadmpeg_ir::features::FeatureId,
+    cadmpeg_ir::design::ids::FeatureId,
 ) {
     hole_face_case_in("f3d:history", vec![1])
 }
@@ -824,7 +830,7 @@ fn hole_face_case_in(
 ) -> (
     cadmpeg_ir::features::Feature,
     Vec<cadmpeg_ir::features::evaluation::FeatureInputTopology>,
-    cadmpeg_ir::features::FeatureId,
+    cadmpeg_ir::design::ids::FeatureId,
 ) {
     use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
     let state = |state_id, next_ref| {
@@ -866,7 +872,7 @@ fn hole_case_with(
 ) -> (
     cadmpeg_ir::features::Feature,
     Vec<cadmpeg_ir::features::evaluation::FeatureInputTopology>,
-    cadmpeg_ir::features::FeatureId,
+    cadmpeg_ir::design::ids::FeatureId,
 ) {
     use crate::records::{
         feature::{
@@ -879,8 +885,11 @@ fn hole_case_with(
     use cadmpeg_ir::features::extents::LinearTermination;
     use cadmpeg_ir::features::holes::HoleKind;
     use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let feature_id = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
     let scope_id = "f3d:Design/BulkStream.dat:scope#42";
@@ -968,13 +977,11 @@ fn hole_case_with(
                 face: Some(FaceSelection::Native(scope_id.into())),
                 direction: None,
                 placements: Some(vec![cadmpeg_ir::features::holes::HolePlacement::Directed {
-                    position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        0.0, 0.0, 0.0,
+                    position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                        .unwrap(),
+                    direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(
+                        0.0, 0.0, 1.0,
                     ))
-                    .unwrap(),
-                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                        Vector3::new(0.0, 0.0, 1.0),
-                    )
                     .unwrap(),
                 }]),
                 shape: cadmpeg_ir::features::holes::HoleShape::new(
@@ -1001,10 +1008,10 @@ fn hole_case_with(
         body_writers: Vec::new(),
         id: crate::ids::feature_input_topology_id(&feature_id, 1),
         input_of: feature_id.clone(),
-        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        faces: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        edges: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        vertices: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
+        bodies: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
+        faces: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
+        edges: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
+        vertices: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
         edge_geometry: Vec::new(),
         native_ref: None,
     }];

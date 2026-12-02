@@ -394,7 +394,7 @@ fn a_design_record_shares_an_id_with_a_record_of_another_home() {
     let mut ir = crate::examples::unit_cube().unwrap();
     let body = ir.geometry.bodies[0].id.as_str().to_owned();
     let mut restated = root::features().remove(1);
-    restated.id = crate::features::FeatureId::try_from(body).unwrap();
+    restated.id = crate::design::ids::FeatureId::try_from(body).unwrap();
     ir.design.features.push(restated);
     let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
     assert!(

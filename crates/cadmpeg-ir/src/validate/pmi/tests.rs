@@ -6,6 +6,7 @@ use std::num::NonZeroU32;
 use cadmpeg_core::text::NonBlankString;
 
 use crate::design::dimension::Dimension;
+use crate::design::ids::ParameterId;
 use crate::design::names::NativeName;
 use crate::design::parameter::{
     DesignParameter, Deviations, FitDeviations, LimitSide, ParameterDefinition, Tolerance,
@@ -13,7 +14,6 @@ use crate::design::parameter::{
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
 use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
-use crate::features::ParameterId;
 use crate::ids::CurveId;
 use crate::ids::{PmiId, ProductDefinitionId};
 use crate::pmi::modifiers::ToleranceModifier;

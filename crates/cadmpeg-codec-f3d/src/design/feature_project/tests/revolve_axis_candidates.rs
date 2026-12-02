@@ -155,8 +155,8 @@ fn construction(
 #[test]
 fn an_origin_axis_identity_keeps_its_axis_when_an_asm_entity_shares_it() {
     let y_axis = cadmpeg_ir::features::revolve::RevolutionAxis {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::ZERO,
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(
+        origin: cadmpeg_ir::units::FinitePoint3::ZERO,
+        direction: cadmpeg_ir::units::FeatureDirection3::from(
             cadmpeg_ir::units::UnitVector3::Y_AXIS,
         ),
         reference: Some(cadmpeg_ir::features::profiles::PathRef::Native(
@@ -226,7 +226,7 @@ fn the_type_table_gives_each_origin_axis_its_direction() {
             .expect("an origin axis");
         assert_eq!(
             axis.direction,
-            cadmpeg_ir::features::geometry::FeatureDirection3::from(direction)
+            cadmpeg_ir::units::FeatureDirection3::from(direction)
         );
     }
 }

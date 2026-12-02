@@ -74,8 +74,9 @@ fn owner_with_several_frames_takes_the_one_that_measures_its_parameter() {
         5.175,
     ))
     .unwrap();
-    let parameter_id = cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter:d55")
-        .expect("identity grammar");
+    let parameter_id =
+        cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:d55")
+            .expect("identity grammar");
     let measuring = frame("measuring", [11, 12]);
     let stale = frame("stale", [21, 22]);
     let resolve = |frames: &[&DesignDimensionPresentationFrame]| {

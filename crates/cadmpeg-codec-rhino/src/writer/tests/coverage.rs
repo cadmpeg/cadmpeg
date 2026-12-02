@@ -7,16 +7,16 @@ use std::io::Cursor;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FiniteVector3;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind,
 };
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FiniteVector3;
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
@@ -58,8 +58,7 @@ fn placed_point_product() -> CadIr {
     });
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         point,
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-            .expect("finite position"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite position"),
         None,
     ));
     let part: cadmpeg_ir::ids::ProductDefinitionId =

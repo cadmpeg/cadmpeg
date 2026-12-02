@@ -11,11 +11,11 @@ use crate::design::configuration::{
     OccurrenceOverride, Overrides,
 };
 use crate::design::evaluation::{CurrentState, EvaluationStatus};
+use crate::design::ids::ConfigurationId;
 use crate::design::refs::ConfigurationRef;
 use crate::design::refs::{Member, Position};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{OccurrencePath, PathStep, StepRef};
-use crate::features::ConfigurationId;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::products::{NestedOverride, Occurrence, ProductDefinition, Storage};

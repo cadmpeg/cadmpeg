@@ -81,7 +81,7 @@ impl<'a> ActiveBodies<'a> {
         &self,
         slots: &[i64],
         source: Option<&str>,
-    ) -> Option<cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
+    ) -> Option<cadmpeg_ir::members::DistinctMembers<BodyId>> {
         let mut bodies = Vec::new();
         for slot in slots {
             let body = self.unique_member(*slot, source)?;
@@ -94,9 +94,7 @@ impl<'a> ActiveBodies<'a> {
     }
 }
 
-fn bound_result_bodies(
-    feature: &Feature,
-) -> Option<&cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
+fn bound_result_bodies(feature: &Feature) -> Option<&cadmpeg_ir::members::DistinctMembers<BodyId>> {
     match feature.evaluation.definition() {
         FeatureDefinition::Operation(FeatureOperation::BaseFeature {
             bodies: BodySelection::Resolved { bodies, .. },
@@ -111,7 +109,7 @@ pub(super) fn bind_history_outputs(
     slots: &[i64],
     source: Option<&str>,
     active: &ActiveBodies<'_>,
-) -> Option<cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
+) -> Option<cadmpeg_ir::members::DistinctMembers<BodyId>> {
     if scope.kind() != DesignFeatureKind::BaseFeature
         && !crate::records::feature::derived_base::is_derived_base(scope)
     {

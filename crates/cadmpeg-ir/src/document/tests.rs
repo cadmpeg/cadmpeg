@@ -459,7 +459,7 @@ fn json_round_trip_preserves_ulp_edge_scalars_exactly() {
     {
         let moved = point.position().get();
         point.set_position(
-            crate::features::geometry::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
+            crate::units::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
                 .expect("a finite position is a point"),
         );
     }
@@ -593,7 +593,7 @@ fn current_document_excludes_source_byte_accounting() {
 
 fn parameter(id: &str) -> crate::design::parameter::DesignParameter {
     crate::design::parameter::DesignParameter {
-        id: crate::features::ParameterId::mint(id).unwrap(),
+        id: crate::design::ids::ParameterId::mint(id).unwrap(),
         scope: crate::ids::ProductDefinitionId::mint("test:model:product-definition#root").unwrap(),
         owner: None,
         position: None,
@@ -907,11 +907,11 @@ fn a_model_reference_into_the_design_outside_the_scope_is_refused() {
         values,
     };
     let configuration =
-        crate::features::ConfigurationId::mint("synthetic:test:configuration#large").unwrap();
+        crate::design::ids::ConfigurationId::mint("synthetic:test:configuration#large").unwrap();
     let state = crate::design::refs::StateRef {
         configuration: Some(configuration.clone()),
         of: crate::design::refs::Evaluated::Tool(
-            crate::features::FeatureId::mint("synthetic:test:feature#cut").unwrap(),
+            crate::design::ids::FeatureId::mint("synthetic:test:feature#cut").unwrap(),
         ),
     };
     let attributes = ArenaName::parse("attributes").unwrap();
@@ -923,7 +923,7 @@ fn a_model_reference_into_the_design_outside_the_scope_is_refused() {
         attribute(
             AttributeTarget::Document.into(),
             vec![Some(AttributeValue::Parameter(
-                crate::features::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+                crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
             ))],
         ),
         attribute(
@@ -986,7 +986,7 @@ fn a_solver_setting_of_a_joint_reads_the_design() {
             solver: "physx".to_owned(),
             schema: "PhysxJointAPI".to_owned(),
             target: crate::physics::solver::SolverTarget::Joint {
-                joint: crate::features::FeatureId::mint("synthetic:test:feature#hinge").unwrap(),
+                joint: crate::design::ids::FeatureId::mint("synthetic:test:feature#hinge").unwrap(),
             }
             .into(),
             values: std::collections::BTreeMap::new(),
@@ -1023,9 +1023,8 @@ fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
     );
     let mut repeated = ir.clone();
     let mut later = repeated.geometry.points[0].clone();
-    later.set_position(
-        crate::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"),
-    );
+    later
+        .set_position(crate::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"));
     repeated.geometry.points.insert(0, later);
     let wire = json::to_value(&repeated).expect("a repeated id writes");
     let points = wire["geometry"]["points"].as_array().unwrap();

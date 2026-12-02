@@ -28,11 +28,11 @@ use cadmpeg_ir::design::ops::swept::{PathExtent, SectionShape, SweepOrientation,
 use cadmpeg_ir::design::options::{BodyForm, Boolean, Thickness, WallSide};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, Witness};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::Fraction;
+use cadmpeg_ir::units::FinitePoint3;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
@@ -287,8 +287,10 @@ impl Document {
     ) -> Self {
         let ordinal = self.parameters.len();
         self.parameters.push(DesignParameter {
-            id: cadmpeg_ir::features::ParameterId::mint(format!("f3d:model:parameter#{ordinal}"))
-                .unwrap(),
+            id: cadmpeg_ir::design::ids::ParameterId::mint(format!(
+                "f3d:model:parameter#{ordinal}"
+            ))
+            .unwrap(),
             scope: cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
             owner: Some(ParameterOwner::Feature(self.id())),
             position: None,
@@ -988,10 +990,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                 .then(|| {
                     crate::records::feature::patterns::DesignPlane::from_parts(
                         origin,
-                        cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(
-                            0.0, 0.0, 1.0,
-                        ))
-                        .unwrap(),
+                        cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
                     )
                 })
                 .flatten(),

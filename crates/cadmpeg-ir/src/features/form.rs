@@ -1,5 +1,5 @@
-use crate::features::selections::NonEmptyMembers;
 use crate::ids::{NativeId, SubdId};
+use crate::members::NonEmptyMembers;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]

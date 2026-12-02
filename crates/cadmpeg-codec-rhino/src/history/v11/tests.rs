@@ -1066,12 +1066,12 @@ fn reals<const N: usize>(values: [f64; N]) -> NativeOption {
 
 fn position(x: f64, y: f64, z: f64) -> NativeOption {
     let [x, y, z] = [x, y, z].map(|value| FiniteReal::new(value).expect("finite"));
-    NativeOption::Point(cadmpeg_ir::features::geometry::FinitePoint3::from_coordinates(x, y, z))
+    NativeOption::Point(cadmpeg_ir::units::FinitePoint3::from_coordinates(x, y, z))
 }
 
 fn direction(x: f64, y: f64, z: f64) -> NativeOption {
     NativeOption::Vector(
-        cadmpeg_ir::features::geometry::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+        cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
             .expect("finite"),
     )
 }

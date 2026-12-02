@@ -6,10 +6,10 @@ use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::selections::{DistinctMembers, InsertedComponents};
 use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::{features::selections::InsertedComponents, members::DistinctMembers};
 use std::collections::BTreeMap;
 
 /// The arena features and the losses of the occurrences that `scopes` place.
@@ -61,7 +61,7 @@ fn scope() -> DesignParameterScope {
 fn feature(scope: &DesignParameterScope) -> Feature {
     Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#insert").unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:model:feature#insert").unwrap(),
         ordinal: 1,
         name: None,
         suppressed: None,

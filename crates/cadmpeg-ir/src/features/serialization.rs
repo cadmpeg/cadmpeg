@@ -3,14 +3,15 @@
 
 use std::collections::BTreeMap;
 
-use super::{Feature, FeatureContent, FeatureDefinition, FeatureId, SketchFeatureBinding};
+use super::{Feature, FeatureContent, FeatureDefinition, SketchFeatureBinding};
+use crate::design::ids::FeatureId;
+use crate::design::ids::SketchId;
 use crate::features::evaluation::FeatureResultMembers;
 use crate::features::geometry::FeatureEquationCurve;
-use crate::features::selections::{DistinctMembers, SelectionReference};
 use crate::features::sweeps::CoilPlacement;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::math::{Point3, Vector3};
-use crate::sketches::SketchId;
+use crate::{features::selections::SelectionReference, members::DistinctMembers};
 use cadmpeg_core::text::NonBlankString;
 use serde::ser::SerializeSeq;
 use serde::{Serialize, Serializer};

@@ -285,9 +285,7 @@ pub(super) fn exact(
                                 crate::ids::neutral_feature_id(neutral_plane).into_string(),
                             ),
                             pull: Some(cadmpeg_ir::features::direct_edit::DraftPull::new(
-                                cadmpeg_ir::features::geometry::FeatureDirection3::from(
-                                    pull_direction,
-                                ),
+                                cadmpeg_ir::units::FeatureDirection3::from(pull_direction),
                                 Some(crate::ids::neutral_feature_id(neutral_plane)),
                             )),
                         },
@@ -307,7 +305,7 @@ pub(super) fn exact(
                     draft_pull_vector(normal, flipped)
                 ));
                 let mut pull = cadmpeg_ir::features::direct_edit::DraftPull::new(
-                    cadmpeg_ir::features::geometry::FeatureDirection3::from(direction),
+                    cadmpeg_ir::units::FeatureDirection3::from(direction),
                     None,
                 );
                 if scope_stream_has_one_component(scope, component_naming_spaces) {
@@ -412,7 +410,7 @@ pub(super) fn exact(
                         histories,
                     )?,
                     pull: cadmpeg_ir::features::direct_edit::DraftPull::new(
-                        cadmpeg_ir::features::geometry::FeatureDirection3::from(pull_direction),
+                        cadmpeg_ir::units::FeatureDirection3::from(pull_direction),
                         Some(crate::ids::neutral_feature_id(pull_plane)),
                     ),
                 },

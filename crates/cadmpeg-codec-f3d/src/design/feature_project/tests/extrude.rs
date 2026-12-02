@@ -31,13 +31,16 @@ use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::records::topology::{
     construction::DesignConstructionOperandGroupFrame, extrude_selection::DesignOperandRole,
 };
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::ProfileRef;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 use std::collections::BTreeMap;
 
 fn set_extrude_operation(scope: &mut DesignParameterScope, operation: DesignExtrudeOperation) {
@@ -735,7 +738,7 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 vec![crate::design::sketches::SpatialSketchEntityUse {
-                    entity: cadmpeg_ir::sketches::SpatialSketchEntityId::mint(
+                    entity: cadmpeg_ir::design::ids::SpatialSketchEntityId::mint(
                         "synthetic:test:spatial-entity#extrude-profile",
                     )
                     .unwrap(),
@@ -1901,9 +1904,9 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
 
 #[test]
 fn sketch_inputs_bind_owner_dependencies_after_sketch_conversion() {
+    use cadmpeg_ir::design::ids::SpatialSketchId;
     use cadmpeg_ir::features::profiles::{LoftSection, PathRef, PlanarProfileRef};
     use cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide;
-    use cadmpeg_ir::sketches::SpatialSketchId;
 
     let feature = |id: &str, ordinal, definition| Feature {
         product_definition: None,

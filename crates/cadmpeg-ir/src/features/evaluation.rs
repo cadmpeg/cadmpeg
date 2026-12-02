@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature evaluations and their input and result topology.
 
-use super::geometry::FinitePoint3;
 use super::membership;
-use super::selections::{BodySelectionError, DistinctMembers, NonEmptyMembers};
-use super::{FeatureDefinition, FeatureId};
+use super::FeatureDefinition;
+use crate::design::ids::FeatureId;
 use crate::ids::{
     BodyId, FeatureInputTopologyId, FeatureResultTopologyId, HistoricalBodyId, HistoricalEdgeId,
     HistoricalFaceId, HistoricalVertexId,
 };
+use crate::members::{BodySelectionError, DistinctMembers, NonEmptyMembers};
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]

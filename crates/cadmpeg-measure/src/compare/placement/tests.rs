@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use super::class;

@@ -10,7 +10,6 @@ use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve};
 use cadmpeg_ir::geometry::{
@@ -26,6 +25,7 @@ use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_test_support::solids::{closed_edge, solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
 use super::super::super::extrude::profile::{LoopEntry, ProfileLoop};
@@ -41,8 +41,8 @@ use super::{
 
 /// `lines` (see [`planned`]) then one circle per `(center, radius)`, in cm.
 pub(super) fn with_circles<'a>(
-    id: &'a cadmpeg_ir::features::FeatureId,
-    sketch: &'a cadmpeg_ir::sketches::SketchId,
+    id: &'a cadmpeg_ir::design::ids::FeatureId,
+    sketch: &'a cadmpeg_ir::design::ids::SketchId,
     lines: &[([f64; 2], [f64; 2])],
     circles: &[([f64; 2], f64)],
 ) -> PlannedSketch<'a> {

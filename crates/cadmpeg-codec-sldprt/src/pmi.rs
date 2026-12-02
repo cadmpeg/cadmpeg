@@ -214,7 +214,7 @@ pub(crate) fn patch_payload(
     parameters: &[crate::design_read::parameters::Parameter],
     block_id: &str,
     payload: &mut [u8],
-    edited: &dyn Fn(&cadmpeg_ir::features::ParameterId) -> bool,
+    edited: &dyn Fn(&cadmpeg_ir::design::ids::ParameterId) -> bool,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
     use crate::design_read::parameters::{ParameterValue, PmiDimensionSubtype};
@@ -375,7 +375,7 @@ fn patch_bytes(
 /// length: the number and the millimetres in the unit it is displayed in.
 #[derive(Debug, Clone)]
 pub(crate) struct RefinedLength {
-    pub(crate) parameter: cadmpeg_ir::features::ParameterId,
+    pub(crate) parameter: cadmpeg_ir::design::ids::ParameterId,
     pub(crate) displayed: crate::design_v11::DisplayedLength,
 }
 
@@ -393,7 +393,7 @@ pub(crate) fn apply_to_parameters(
     use crate::design_read::parameters::{
         DimensionDisplay, Parameter, ParameterValue, Pmi, PmiDimensionSubtype,
     };
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::scalar::Length;
 
     let mut refined = Vec::new();
@@ -550,7 +550,7 @@ pub(crate) fn apply_to_parameters(
                 ),
             ),
             owner: Some(
-                cadmpeg_ir::features::FeatureId::mint(owner.id.as_str().to_owned())
+                cadmpeg_ir::design::ids::FeatureId::mint(owner.id.as_str().to_owned())
                     .map_err(cadmpeg_core::CodecError::malformed)?,
             ),
             ordinal,

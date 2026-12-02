@@ -11,8 +11,8 @@ use crate::design::edge_resolve::{
 };
 use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::FeatureId;
 
 fn fallback(
     selection: &mut EdgeSelection,

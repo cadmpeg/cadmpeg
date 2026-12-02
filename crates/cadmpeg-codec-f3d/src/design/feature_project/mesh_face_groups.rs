@@ -3,9 +3,9 @@ use crate::records::parameters::DesignParameter;
 use cadmpeg_ir::features::mesh::{
     MeshFaceGroupGenerationSettings, MeshFaceGroupMethod, MeshSelection,
 };
-use cadmpeg_ir::features::selections::{NativeSelections, SelectionReference};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::scalar::{Angle, Fraction, NonNegativeLength};
+use cadmpeg_ir::{design::selection::NativeSelections, features::selections::SelectionReference};
 
 pub(super) fn project(
     scope: &DesignParameterScope,

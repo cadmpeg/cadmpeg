@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::bind;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, LoftGuidance};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation, LoftGuidance},
+};
 use std::collections::HashMap;
 
 fn body_id(id: &str) -> BodyId {
@@ -46,7 +49,7 @@ fn loft(id: &str, op: BooleanOp, outputs: &[&str]) -> Feature {
                 max_degree: None,
                 allow_multi_profile_faces: None,
             }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(
+            cadmpeg_ir::members::DistinctMembers::try_from(
                 outputs.iter().map(|id| body_id(id)).collect::<Vec<_>>(),
             )
             .unwrap(),

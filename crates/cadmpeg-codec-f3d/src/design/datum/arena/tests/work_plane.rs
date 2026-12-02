@@ -20,7 +20,7 @@ fn work_plane_projects_solved_frame_in_millimetres() {
     else {
         panic!("expected solved datum plane");
     };
-    let expected = cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
+    let expected = cadmpeg_ir::units::FeatureDatumPlaneFrame::new(
         Point3::new(30.0, -40.0, 70.0),
         Vector3::new(1.0, 0.0, 0.0),
         Vector3::new(0.0, 1.0, 0.0),
@@ -122,7 +122,7 @@ fn work_plane_modern_solved_frames_project_without_a_construction_inference() {
         } else {
             Point3::new(20.0, 30.0, 40.0)
         };
-        let expected = cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
+        let expected = cadmpeg_ir::units::FeatureDatumPlaneFrame::new(
             origin,
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),

@@ -5,7 +5,6 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::references::DesignClassTag;
 use super::serde_column::SliceColumn;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
@@ -13,6 +12,7 @@ use cadmpeg_ir::scalar::{
 use cadmpeg_ir::sketches::TextPlacement;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_anchor, Point2, "anchor");
@@ -2596,9 +2596,9 @@ mod tests {
     #[test]
     fn sketch_geometry_constructors_preserve_standard_values() {
         use super::{SketchNurbsGeometry, SketchNurbsPoles, SketchSurfaceGeometry};
-        use cadmpeg_ir::features::geometry::FinitePoint3;
         use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::NonNegativeLength;
+        use cadmpeg_ir::units::FinitePoint3;
 
         let point = FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
         let surface = SketchSurfaceGeometry::from_checked_parts(

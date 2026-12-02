@@ -38,7 +38,7 @@ fn feature_lines_and_polylines_close_geometry_bounds_without_changing_wire_field
         let admitted = points
             .iter()
             .copied()
-            .map(crate::features::geometry::FinitePoint3::new)
+            .map(crate::units::FinitePoint3::new)
             .collect::<Option<Vec<_>>>()
             .unwrap();
         assert_eq!(

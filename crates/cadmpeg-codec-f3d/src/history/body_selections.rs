@@ -610,7 +610,7 @@ pub(crate) enum CombineOperandSide {
 /// loss note only when its operand stays native after every binding pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CombineOperandRefusal {
-    pub(crate) feature: cadmpeg_ir::features::FeatureId,
+    pub(crate) feature: cadmpeg_ir::design::ids::FeatureId,
     pub(crate) side: CombineOperandSide,
     /// The operand word of the note: `target`, `tool` or `tools`.
     pub(crate) operand: &'static str,
@@ -676,7 +676,7 @@ pub(super) fn bind_operand_list_combine_bodies(
     ),
     scope: &crate::records::feature::scope::DesignParameterScope,
     operation: &crate::records::feature::combine::DesignCombineOperation,
-    (feature_id, previous_state_id): (&cadmpeg_ir::features::FeatureId, i64),
+    (feature_id, previous_state_id): (&cadmpeg_ir::design::ids::FeatureId, i64),
     (histories, scopes, scope_histories): (
         &[AsmHistory],
         &[crate::records::feature::scope::DesignParameterScope],
@@ -842,7 +842,7 @@ pub(super) fn historical_body_slot(id: &str) -> Option<i64> {
 
 pub(super) fn bind_body_recipe_body_selection(
     selection: &mut cadmpeg_ir::features::selections::BodySelection,
-    feature_id: &cadmpeg_ir::features::FeatureId,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
     previous_state_id: i64,
     scope: &crate::records::feature::scope::DesignParameterScope,
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
@@ -1001,8 +1001,7 @@ pub(super) fn bind_direct_body_recipe_body_selection<'a>(
 
                         selected.push(body);
                     }
-                    let Ok(bodies) =
-                        cadmpeg_ir::features::selections::DistinctMembers::try_from(selected)
+                    let Ok(bodies) = cadmpeg_ir::members::DistinctMembers::try_from(selected)
                     else {
                         return;
                     };

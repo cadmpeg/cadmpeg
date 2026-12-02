@@ -245,7 +245,7 @@ pub(crate) struct EdgeTreatmentInputs<'a> {
     pub(crate) vertex_operands: &'a [DesignEdgeTreatmentVertexOperand],
     pub(crate) histories: &'a [crate::history_records::AsmHistory],
     pub(crate) previous_state_id: Option<i64>,
-    pub(crate) feature_id: &'a cadmpeg_ir::features::FeatureId,
+    pub(crate) feature_id: &'a cadmpeg_ir::design::ids::FeatureId,
     pub(crate) treatment_radius: Option<f64>,
 }
 
@@ -1509,7 +1509,7 @@ pub(crate) struct ScopeTreatmentInputs<'a> {
     pub(crate) vertex_operands: &'a [DesignEdgeTreatmentVertexOperand],
     pub(crate) histories: &'a [crate::history_records::AsmHistory],
     pub(crate) previous_state_id: Option<i64>,
-    pub(crate) feature_id: &'a cadmpeg_ir::features::FeatureId,
+    pub(crate) feature_id: &'a cadmpeg_ir::design::ids::FeatureId,
 }
 
 impl<'a> ScopeTreatmentInputs<'a> {

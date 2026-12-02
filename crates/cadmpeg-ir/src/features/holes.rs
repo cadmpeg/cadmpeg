@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hole construction, placement, and compatible dimensions.
 
-use crate::features::geometry::{FeatureDirection3, FinitePoint3};
 use crate::scalar::{InteriorAngle, Length, PositiveLength};
+use crate::units::{FeatureDirection3, FinitePoint3};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]

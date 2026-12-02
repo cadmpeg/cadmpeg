@@ -2,8 +2,8 @@
 //! Rewrite the identities owned by these fields.
 
 use super::{
-    NativeOperandField, OffsetParameter, OrderedMajorRadius, ReferenceLineDirection, SeededMembers,
-    Sketch, SketchAxis, SketchCircularPattern, SketchCircularPatternInstance, SketchConstraint,
+    NativeOperandField, OffsetParameter, ReferenceLineDirection, SeededMembers, Sketch, SketchAxis,
+    SketchCircularPattern, SketchCircularPatternInstance, SketchConstraint,
     SketchConstraintDefinition, SketchConstraintDefinitionInput, SketchCoordinateAxis,
     SketchDistanceMeasurement, SketchDistancePair, SketchEntity, SketchEntityUse, SketchFontWeight,
     SketchGeometry, SketchGeometryDefinition, SketchInternalAlignment, SketchLabelValue,
@@ -15,6 +15,7 @@ use super::{
     SpatialSketchEntityPair, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchGeometryDefinition, SpatialSketchNurbsCurve, SpatialSketchProfile, TextPlacement,
 };
+use crate::geometry::analytic::OrderedMajorRadius;
 
 rewrite_record!(NativeOperandField, []; {name, role});
 rewrite_record!(OffsetParameter, []; {id, negated});

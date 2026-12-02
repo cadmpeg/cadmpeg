@@ -8,16 +8,20 @@ use crate::features::profiles::{
     GeometryImportPath, LoftPointSection, PathRef, PlanarProfileRef, ProfileRef,
     ThreePointSelection,
 };
-use crate::features::selections::{
-    BodyMembers, BodySelection, NonEmptyMembers, SelectionMembers, VertexSelection,
-};
 use crate::features::tree::TreeChildren;
 use crate::features::FeatureOperation;
-use crate::features::{
-    CombineOperands, Feature, FeatureDefinition, FeatureId, SectionOperands, SewBodySelection,
-    TrimBodyOperands,
-};
 use crate::ids::{BodyId, FeatureInputTopologyId, HistoricalVertexId};
+use crate::{
+    design::ids::FeatureId,
+    features::{
+        CombineOperands, Feature, FeatureDefinition, SectionOperands, SewBodySelection,
+        TrimBodyOperands,
+    },
+};
+use crate::{
+    features::selections::{BodyMembers, BodySelection, SelectionMembers, VertexSelection},
+    members::NonEmptyMembers,
+};
 
 fn feature_id(suffix: &str) -> FeatureId {
     FeatureId::mint(format!("test:model:feature#{suffix}")).unwrap()
@@ -98,19 +102,15 @@ fn local_collection_admission_preserves_order_and_rejects_invalid_membership() {
 #[test]
 fn selection_owners_enforce_local_arity_and_atomic_nonoverlap() {
     let first = BodySelection::Bodies(
-        crate::features::selections::DistinctMembers::try_from(vec![body_id("first")])
-            .expect("distinct bodies"),
+        crate::members::DistinctMembers::try_from(vec![body_id("first")]).expect("distinct bodies"),
     );
     let second = BodySelection::Bodies(
-        crate::features::selections::DistinctMembers::try_from(vec![body_id("second")])
+        crate::members::DistinctMembers::try_from(vec![body_id("second")])
             .expect("distinct bodies"),
     );
     let pair = BodySelection::Bodies(
-        crate::features::selections::DistinctMembers::try_from(vec![
-            body_id("first"),
-            body_id("second"),
-        ])
-        .expect("distinct bodies"),
+        crate::members::DistinctMembers::try_from(vec![body_id("first"), body_id("second")])
+            .expect("distinct bodies"),
     );
     assert!(SewBodySelection::try_from(first.clone()).is_err());
     assert!(SewBodySelection::try_from(pair.clone()).is_ok());
@@ -152,24 +152,22 @@ fn resolved_body_selection_wire_rejects_repeated_bodies_before_sew_arity() {
 fn feature_evaluation_rejects_duplicate_outputs_at_admission() {
     let body = body_id("output");
     let duplicate = vec![body.clone(), body.clone()];
-    assert!(crate::features::selections::DistinctMembers::try_from(duplicate.clone(),).is_err());
+    assert!(crate::members::DistinctMembers::try_from(duplicate.clone(),).is_err());
 
     let definition = FeatureDefinition::Operation(FeatureOperation::BaseFeature {
         bodies: BodySelection::Unresolved,
     });
     let mut evaluation = crate::features::evaluation::FeatureEvaluation::new(
         definition.clone(),
-        crate::features::selections::DistinctMembers::try_from(vec![body.clone()]).unwrap(),
+        crate::members::DistinctMembers::try_from(vec![body.clone()]).unwrap(),
     );
     evaluation.edit(|_, outputs| {
         assert!(!outputs.insert(body.clone(),));
     });
     assert_eq!(evaluation.outputs(), &vec![body.clone()]);
-    evaluation.set_outputs(
-        crate::features::selections::DistinctMembers::try_from(vec![body.clone()]).unwrap(),
-    );
+    evaluation.set_outputs(crate::members::DistinctMembers::try_from(vec![body.clone()]).unwrap());
     let prior = evaluation.clone();
-    assert!(crate::features::selections::DistinctMembers::try_from(duplicate,).is_err());
+    assert!(crate::members::DistinctMembers::try_from(duplicate,).is_err());
     assert_eq!(evaluation, prior);
 }
 
@@ -282,7 +280,7 @@ fn an_inserted_body_selection_does_not_restate_the_feature_outputs() {
         ordinal: 0,
         name: None,
         suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
+        dependencies: crate::members::DistinctMembers::default(),
         source_properties: std::collections::BTreeMap::default(),
         source_tag: None,
         source_text: None,
@@ -291,9 +289,9 @@ fn an_inserted_body_selection_does_not_restate_the_feature_outputs() {
         native_ref: None,
     };
     assert!(feature.evaluation.outputs().is_empty());
-    feature.evaluation.set_outputs(
-        crate::features::selections::DistinctMembers::try_from(vec![body.clone()]).unwrap(),
-    );
+    feature
+        .evaluation
+        .set_outputs(crate::members::DistinctMembers::try_from(vec![body.clone()]).unwrap());
     let wire = json::to_value(&feature).unwrap();
     assert!(wire.get("evaluation").is_none());
     assert_eq!(wire["outputs"], cadmpeg_core::json!([body.as_str()]));
@@ -351,7 +349,7 @@ fn local_feature_wire_rejects_empty_collections_and_invalid_strings() {
 #[test]
 fn a_post_process_inside_a_post_process_is_refused_as_an_unknown_variant() {
     let spatial = ProfileRef::SpatialSketchProfiles {
-        sketch: crate::sketches::SpatialSketchId::mint("test:test:spatial-sketch#one").unwrap(),
+        sketch: crate::design::ids::SpatialSketchId::mint("test:test:spatial-sketch#one").unwrap(),
         profiles: vec![0].try_into().unwrap(),
     };
     assert!(spatial.planar().is_none());
@@ -476,7 +474,7 @@ fn selection_operand_parts_move_retained_storage() {
 
 #[test]
 fn tree_children_wire_and_decode_share_membership_validation() {
-    use crate::features::FeatureCollectionError;
+    use crate::members::FeatureCollectionError;
     let first = feature_id("first");
     let second = feature_id("second");
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -607,7 +605,7 @@ fn three_point_selection_moves_its_points_and_names_a_repeated_target() {
 
 #[test]
 fn tree_children_keep_source_order_and_the_active_child() {
-    use crate::features::FeatureCollectionError;
+    use crate::members::FeatureCollectionError;
     let first = feature_id("left");
     let second = feature_id("next");
     let children =
@@ -623,9 +621,12 @@ fn tree_children_keep_source_order_and_the_active_child() {
 #[test]
 fn selection_reference_constructors_keep_padded_text() {
     use crate::features::profiles::GeneratedCurveRef;
-    use crate::features::selections::{
-        BodySelectionError, EdgeSelection, FaceSelection, GeneratedBodyRef, GeneratedEdgeRef,
-        GeneratedFaceRef, GeneratedVertexRef, SelectionReference,
+    use crate::{
+        features::selections::{
+            EdgeSelection, FaceSelection, GeneratedBodyRef, GeneratedEdgeRef, GeneratedFaceRef,
+            GeneratedVertexRef, SelectionReference,
+        },
+        members::BodySelectionError,
     };
 
     fn finish<T>(result: Result<T, BodySelectionError>) -> Result<(), BodySelectionError> {

@@ -508,7 +508,7 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     document.set_active_row(active("1", "off")).unwrap();
 
     let configurations = natives.attach(&[document]);
-    let state = |id: &cadmpeg_ir::features::FeatureId| {
+    let state = |id: &cadmpeg_ir::design::ids::FeatureId| {
         natives
             .neutral_features
             .iter()
@@ -576,7 +576,7 @@ fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     document.set_active_row(active("1", "off")).unwrap();
 
     let configurations = natives.attach(&[document]);
-    let state = |id: &cadmpeg_ir::features::FeatureId| {
+    let state = |id: &cadmpeg_ir::design::ids::FeatureId| {
         natives
             .neutral_features
             .iter()

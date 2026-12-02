@@ -14,7 +14,10 @@ use crate::records::topology::{
 fn move_body_selection_uses_unique_owning_history() {
     use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
     use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
@@ -135,9 +138,9 @@ fn move_body_selection_uses_unique_owning_history() {
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
             FeatureDefinition::Operation(FeatureOperation::MoveBody {
                 bodies: BodySelection::Native(group_id.into()),
-                translation: cadmpeg_ir::features::geometry::FiniteVector3::new(
-                    cadmpeg_ir::math::Vector3::new(1.0, 2.0, 3.0),
-                )
+                translation: cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
+                    1.0, 2.0, 3.0,
+                ))
                 .unwrap(),
                 rotation: None,
                 copies: 0,
@@ -176,8 +179,9 @@ fn move_body_selection_uses_unique_owning_history() {
 }
 
 fn pattern_seed_feature() -> cadmpeg_ir::features::Feature {
-    use cadmpeg_ir::features::{
-        patterns::PatternKind, Feature, FeatureDefinition, FeatureId, FeatureOperation,
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{patterns::PatternKind, Feature, FeatureDefinition, FeatureOperation},
     };
     let scope = crate::records::feature::scope::DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
@@ -393,7 +397,10 @@ fn a_pattern_seed_without_a_stored_preceding_state_binds_through_its_history() {
     use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
     use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed};
     use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
@@ -737,7 +744,10 @@ fn generated_selection_in_state(
     use cadmpeg_ir::features::operation_settings::BodyRetentionMode;
     use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed};
     use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let scope = |index: u32, state: i64, previous: i64| {
         let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
@@ -807,7 +817,7 @@ fn generated_selection_in_state(
                 },
                 GeneratedSelector::Move => FeatureOperation::MoveBody {
                     bodies: seed,
-                    translation: cadmpeg_ir::features::geometry::FiniteVector3::new(
+                    translation: cadmpeg_ir::units::FiniteVector3::new(
                         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
                     )
                     .unwrap(),
@@ -1384,7 +1394,10 @@ fn assert_seed_with_updated_entity_is_generated(
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed};
     use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let mut body = cadmpeg_ir::examples::unit_cube()
         .unwrap()

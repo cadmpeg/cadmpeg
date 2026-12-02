@@ -19,8 +19,8 @@ const EDGE_SOURCE: u32 = 9;
 const FACE_SOURCE: u32 = 9;
 const EDGE_FACES: [i64; 2] = [21, 22];
 
-fn point(x: f64) -> cadmpeg_ir::features::geometry::FinitePoint3 {
-    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("point")
+fn point(x: f64) -> cadmpeg_ir::units::FinitePoint3 {
+    cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("point")
 }
 
 fn context() -> DecodeContext<'static> {

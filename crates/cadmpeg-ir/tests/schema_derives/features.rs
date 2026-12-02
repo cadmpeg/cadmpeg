@@ -10,13 +10,13 @@ use cadmpeg_ir::features::mesh::{MeshPlaneCut, MeshSeparation, MeshSeparationGro
 use cadmpeg_ir::features::patterns::curve_driven::CurveDrivenPatternParameters;
 use cadmpeg_ir::features::patterns::PatternKind;
 use cadmpeg_ir::features::replace_face::ReplaceFaceOperands;
-use cadmpeg_ir::features::selections::NonEmptyMembers;
 use cadmpeg_ir::features::sheet_metal::{
     SheetMetalContourFlangeConstruction, SheetMetalEdgeFlangeConstruction,
     SheetMetalFlangeSymmetricWidth, SheetMetalFlangeTargetConstruction,
 };
 use cadmpeg_ir::features::sheet_metal_forms::SheetMetalFlangeTwoSidedWidth;
 use cadmpeg_ir::features::FeatureOperation;
+use cadmpeg_ir::members::NonEmptyMembers;
 
 fn no_inputs() -> serde_json::Value {
     json::to_value(FormInputs::default()).unwrap()

@@ -2009,7 +2009,7 @@ pub(crate) fn selected_limit(
 
 pub(crate) fn extrude_profile_sketch_id(
     profile: &cadmpeg_ir::features::profiles::ProfileRef,
-) -> Option<&cadmpeg_ir::sketches::SketchId> {
+) -> Option<&cadmpeg_ir::design::ids::SketchId> {
     use cadmpeg_ir::features::profiles::ProfileRef;
 
     match profile {

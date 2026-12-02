@@ -5,19 +5,19 @@
 //! in model millimetres. The arenas of the old model are a copy of this read.
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::ArrangedEntity;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle, PositiveLength};
-use cadmpeg_ir::sketches::{
-    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 

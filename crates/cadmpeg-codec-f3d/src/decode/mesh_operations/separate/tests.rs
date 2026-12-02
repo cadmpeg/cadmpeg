@@ -116,7 +116,7 @@ fn fixture(
 fn unbound_feature(scope_id: &str) -> Feature {
     Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("test:model:feature#separate").unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint("test:model:feature#separate").unwrap(),
         ordinal: 7,
         name: Some("Saved separation".into()),
         suppressed: Some(false),

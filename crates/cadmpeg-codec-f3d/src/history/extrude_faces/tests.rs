@@ -10,6 +10,7 @@ use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::{distance, extrusion, travel as travel_of};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::extents::ExtrudeDirection;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
@@ -18,7 +19,6 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::Sense;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-9;
@@ -226,7 +226,7 @@ fn extrude_start_offset_runs_along_the_travel_by_the_start_face_sense() {
         let sketch = fixture.sketch.id.clone();
         let mut features = [Feature {
             product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("test:model:feature#start").unwrap(),
+            id: cadmpeg_ir::design::ids::FeatureId::mint("test:model:feature#start").unwrap(),
             ordinal: 0,
             name: None,
             suppressed: None,

@@ -4,12 +4,12 @@ use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::features::selections::BodySelection;
 use cadmpeg_ir::features::surfaces::SilhouetteSplitMode;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FeatureDirection3;
 
 pub(super) fn project(
     scope: &DesignParameterScope,

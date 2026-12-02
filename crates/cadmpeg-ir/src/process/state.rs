@@ -12,8 +12,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::design::evaluation::{self, ChainLink, EvaluationStatus, StateBase, StateDelta};
+use crate::design::ids::{ConfigurationId, FeatureId};
 use crate::design::ids::{OperationId, ProcessStateId, SetupId};
-use crate::features::{ConfigurationId, FeatureId};
 
 /// Stored workpiece geometry at one point of the process.
 ///

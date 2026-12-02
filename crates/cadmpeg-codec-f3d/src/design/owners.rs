@@ -10,11 +10,10 @@ use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::{
+    design::ids::{FeatureId, SketchId},
     document::Model,
-    features::FeatureId,
     ids::{BodyId, ProductDefinitionId},
     report::loss::LossNote,
-    sketches::SketchId,
 };
 
 use super::feature_project::ComponentHistoryNamespace;

@@ -201,7 +201,7 @@ fn dispute(scope: &str, recipes: &BTreeSet<i64>, walls: &[i64]) -> Option<LossNo
 /// its transition opens.
 pub(super) fn bind_shell_removed_faces(
     selection: &mut FaceSelection,
-    feature_id: &cadmpeg_ir::features::FeatureId,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
     walls: &ShellWalls<'_>,

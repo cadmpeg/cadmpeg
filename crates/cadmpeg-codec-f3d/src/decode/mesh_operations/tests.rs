@@ -233,7 +233,7 @@ fn record(index: u32, length: usize) -> Vec<u8> {
 fn feature(id: &str, kind: &str, native_ref: Option<String>) -> Feature {
     Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint(id).unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint(id).unwrap(),
         ordinal: 0,
         name: None,
         suppressed: None,
@@ -620,7 +620,7 @@ fn section_scope_names_an_actual_sketch_feature_of_its_sketch_scope() {
                     .set_definition(FeatureDefinition::Operation(
                         FeatureOperation::SpatialSketch {
                             sketch: Some(
-                                cadmpeg_ir::sketches::SpatialSketchId::mint(
+                                cadmpeg_ir::design::ids::SpatialSketchId::mint(
                                     "synthetic:model:spatial-sketch#section",
                                 )
                                 .unwrap(),
@@ -899,7 +899,7 @@ fn section_prefers_the_linked_model_sketch_plane() {
         DesignFeatureKind::try_from("Sketch".to_owned()).unwrap(),
         5,
     )];
-    let sketch_id = cadmpeg_ir::sketches::SketchId::mint("synthetic:model:sketch#5").unwrap();
+    let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("synthetic:model:sketch#5").unwrap();
     let mut features = [feature(
         "synthetic:model:feature#sketch",
         "Sketch",

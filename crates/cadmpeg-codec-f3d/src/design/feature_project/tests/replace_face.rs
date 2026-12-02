@@ -838,7 +838,7 @@ fn surface_trim_keeps_native_cells_when_entry_values_repeat_below_the_trailing_v
 fn unresolved_trim_feature(scope: &DesignParameterScope) -> cadmpeg_ir::features::Feature {
     cadmpeg_ir::features::Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("f3d:test:feature#1200").unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:test:feature#1200").unwrap(),
         ordinal: 0,
         name: None,
         suppressed: None,
@@ -911,7 +911,7 @@ fn surface_trim_binds_selected_cells_without_inventing_a_side() {
     );
     let mut feature = cadmpeg_ir::features::Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("f3d:test:feature#1200")
+        id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:test:feature#1200")
             .expect("identity grammar"),
         ordinal: 0,
         name: None,
@@ -1006,7 +1006,7 @@ fn surface_trim_selected_cells_keep_cells() {
     );
     let feature = cadmpeg_ir::features::Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("f3d:test:feature#1200").unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:test:feature#1200").unwrap(),
         ordinal: 0,
         name: None,
         suppressed: None,

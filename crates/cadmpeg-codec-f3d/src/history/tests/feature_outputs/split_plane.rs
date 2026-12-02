@@ -8,14 +8,18 @@ use crate::history_records::{
 use crate::test_support::producers::bind_feature_outputs;
 use cadmpeg_ir::features::direct_edit::SplitBodyTool;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame;
 use cadmpeg_ir::features::operation_settings::BooleanKind;
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, FaceSelection};
-use cadmpeg_ir::features::{
-    CombineOperands, Feature, FeatureDefinition, FeatureId, FeatureOperation,
-};
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::FeatureDatumPlaneFrame;
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{CombineOperands, Feature, FeatureDefinition, FeatureOperation},
+};
+use cadmpeg_ir::{
+    features::selections::{BodySelection, FaceSelection},
+    members::DistinctMembers,
+};
 
 fn sample_segment(topology: &mut AsmHistoricalTopology, edge: i64, start: Point3, end: Point3) {
     topology

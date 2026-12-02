@@ -650,7 +650,7 @@ fn attempt(
 struct Attempted {
     coverage: ArenaDispositions,
     losses: Vec<LossNote>,
-    restated_parameters: Option<std::collections::BTreeSet<cadmpeg_ir::features::ParameterId>>,
+    restated_parameters: Option<std::collections::BTreeSet<cadmpeg_ir::design::ids::ParameterId>>,
 }
 
 /// The snapshot stream of a Base Feature design: the B-rep stream of

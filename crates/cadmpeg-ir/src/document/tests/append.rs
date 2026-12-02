@@ -10,7 +10,7 @@ fn staged_document() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         "test:append:point#new".try_into().unwrap(),
-        crate::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        crate::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));

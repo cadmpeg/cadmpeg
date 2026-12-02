@@ -28,11 +28,11 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native_and_its_feature_val
     let bound = joint("bound", Vec::new());
     let feature = cadmpeg_ir::features::Feature {
         product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#joint").unwrap(),
+        id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:model:feature#joint").unwrap(),
         ordinal: 0,
         name: None,
         suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: cadmpeg_ir::members::DistinctMembers::default(),
         source_properties: std::collections::BTreeMap::new(),
         source_tag: Some("Assemble".to_owned()),
         source_text: None,

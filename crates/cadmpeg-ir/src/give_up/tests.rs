@@ -372,7 +372,7 @@ fn a_given_up_face_marks_its_shell_and_a_given_up_region_marks_its_body() {
 fn feature(name: &str, operation: serde_json::Value) -> Feature {
     Feature {
         unstated: None,
-        id: crate::features::FeatureId::mint(format!("test:design:feature#{name}")).unwrap(),
+        id: crate::design::ids::FeatureId::mint(format!("test:design:feature#{name}")).unwrap(),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
@@ -418,7 +418,7 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
         }),
     );
     let mut other = plane.clone();
-    other.id = crate::features::FeatureId::mint("test:design:feature#other").unwrap();
+    other.id = crate::design::ids::FeatureId::mint("test:design:feature#other").unwrap();
     let native = feature(
         "native",
         json!({"kind": "native", "value": {

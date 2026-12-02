@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::design::ParameterValue;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::CadIr;
@@ -2131,7 +2131,7 @@ pub(crate) struct ProjectionIndex<'a> {
     /// The values of the parameters that one read states, by record id.
     parameter_values: HashMap<&'a str, ParameterValue>,
     sketches: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcSketch>>,
-    sketch_ids: HashMap<&'a str, cadmpeg_ir::sketches::SketchId>,
+    sketch_ids: HashMap<&'a str, cadmpeg_ir::design::ids::SketchId>,
     sketches_by_id: HashMap<&'a str, &'a ReadSketch>,
     neutral_entities: HashMap<&'a str, &'a ReadEntity>,
     directions: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcDirection>>,
@@ -3206,7 +3206,7 @@ struct BoundaryProfile<'a> {
     selections: Vec<String>,
     links: Vec<u32>,
     sketch: &'a crate::sketch::PmDcSketch,
-    sketch_id: cadmpeg_ir::sketches::SketchId,
+    sketch_id: cadmpeg_ir::design::ids::SketchId,
 }
 
 impl<'a> BoundaryProfile<'a> {
@@ -3607,10 +3607,7 @@ fn project_plate(
 fn plate_profile(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
-) -> Option<(
-    maps::ProfileRead,
-    cadmpeg_ir::features::geometry::FiniteVector3,
-)> {
+) -> Option<(maps::ProfileRead, cadmpeg_ir::units::FiniteVector3)> {
     let token = source.identity.segment_token.as_str();
     let selection = slot_property(source, 0, index)?;
     let PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } = &selection.kind else {
@@ -4641,12 +4638,12 @@ pub(crate) mod tests {
     };
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, View};
     use cadmpeg_core::CodecError;
+    use cadmpeg_ir::design::ids::ParameterId;
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::features::parameters::DesignParameter;
     use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::features::ParameterId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, Length};
-    use cadmpeg_ir::sketches::SketchId;
     use std::collections::BTreeMap;
 
     #[test]
@@ -5165,7 +5162,7 @@ pub(crate) mod tests {
             expression: String::new(),
             display: None,
             value: Some(value),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
             properties: BTreeMap::new(),
             pmi: None,
             native_ref: Some(raw.id()),
@@ -5182,7 +5179,7 @@ pub(crate) mod tests {
         .expect("placement");
         ReadSketch {
             id: SketchId::mint(format!("inventor:design:sketch#{}-50", segment())).expect("id"),
-            owner: cadmpeg_ir::features::FeatureId::mint("inventor:design:feature#sketch-owner")
+            owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
                 .expect("owner"),
             name: None,
             frame: frame_value(axes.origin, axes.normal, axes.u_axis),

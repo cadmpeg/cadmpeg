@@ -808,15 +808,18 @@ fn typed_profile_status_record_lists_lost_profile_references() {
 
 #[test]
 fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     use cadmpeg_ir::features::extents::{
         ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
     };
     use cadmpeg_ir::features::operation_settings::BooleanOp;
     use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::scalar::NonZeroLength;
-    use cadmpeg_ir::sketches::SketchId;
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 

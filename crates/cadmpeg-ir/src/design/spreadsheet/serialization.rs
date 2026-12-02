@@ -2,7 +2,7 @@
 //! Borrow spreadsheet rows and format bounded coordinates through the serializer.
 
 use super::{CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange};
-use crate::features::ParameterId;
+use crate::design::ids::ParameterId;
 use serde::ser::SerializeSeq;
 use serde::{Serialize, Serializer};
 

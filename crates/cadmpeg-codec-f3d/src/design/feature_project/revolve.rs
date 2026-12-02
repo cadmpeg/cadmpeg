@@ -157,7 +157,7 @@ pub(crate) fn project_fixed_revolve_with_entities(
     }
     let axis = axis.map(|(axis, reference)| RevolutionAxis {
         origin: axis.origin,
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(axis.direction),
+        direction: cadmpeg_ir::units::FeatureDirection3::from(axis.direction),
         reference: Some(cadmpeg_ir::features::profiles::PathRef::Native(reference)),
     });
     let revolve_profile =
@@ -367,7 +367,10 @@ pub(crate) fn orient_revolve_axes(
                     axis.direction.reversed().get(),
                 )
                 .map(|direction| cadmpeg_ir::features::revolve::RevolutionAxis {
-                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::from_unit_without_small_components(direction),
+                    direction:
+                        cadmpeg_ir::units::FeatureDirection3::from_unit_without_small_components(
+                            direction,
+                        ),
                     ..axis
                 }),
                 Some(false) => Some(axis),
@@ -381,7 +384,7 @@ pub(crate) fn orient_revolve_axes(
 pub(super) fn selected_revolve_profile_entities<'a>(
     profile: &'a crate::design::profiles::PlanarProfileRef,
     sketch: &'a crate::design::sketches::Sketch,
-) -> Option<Vec<&'a cadmpeg_ir::sketches::SketchEntityId>> {
+) -> Option<Vec<&'a cadmpeg_ir::design::ids::SketchEntityId>> {
     use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
     let mut entities = Vec::new();
     let mut add_loop = |index: u32| {
@@ -568,9 +571,7 @@ pub(crate) fn bind_revolve_face_axes(
             construction.set_axis(
                 axis.map(|axis| cadmpeg_ir::features::revolve::RevolutionAxis {
                     origin: axis.origin,
-                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(
-                        axis.direction,
-                    ),
+                    direction: cadmpeg_ir::units::FeatureDirection3::from(axis.direction),
                     reference: Some(cadmpeg_ir::features::profiles::PathRef::Native(
                         group.id.clone(),
                     )),
@@ -735,7 +736,7 @@ pub(super) fn design_geometry_axis_selection(
         _ => return None,
     };
     let axis = AxisValue {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::ZERO,
+        origin: cadmpeg_ir::units::FinitePoint3::ZERO,
         direction,
     };
     Some((axis, selection.id.clone()))
@@ -793,7 +794,7 @@ pub(super) fn sketch_line_axis(
     let origin = crate::design::face_resolve::placement_point(placement, foot_origin, start);
     let direction = crate::design::face_resolve::placement_vector(placement, direction);
     Some(AxisValue {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(origin)?,
+        origin: cadmpeg_ir::units::FinitePoint3::new(origin)?,
         direction: cadmpeg_ir::units::UnitVector3::normalized_by_reciprocal(direction)?,
     })
 }

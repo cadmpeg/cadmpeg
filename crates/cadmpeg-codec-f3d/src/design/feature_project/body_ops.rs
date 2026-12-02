@@ -36,7 +36,7 @@ pub(in crate::design) fn project_combine(
             selected.push(selection(tool.record_index));
         }
         BodySelection::NativeSet(
-            cadmpeg_ir::features::selections::NativeSelections::try_from(selected).ok()?,
+            cadmpeg_ir::design::selection::NativeSelections::try_from(selected).ok()?,
         )
     };
     let operands = cadmpeg_ir::features::CombineOperands::new(target, tools).ok()?;
@@ -104,7 +104,7 @@ pub(super) fn move_body(
     }
     Some(FeatureDefinition::Operation(FeatureOperation::MoveBody {
         bodies,
-        translation: cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(
+        translation: cadmpeg_ir::units::FiniteVector3::new(Vector3::new(
             operation.transform[0][3] * 10.0,
             operation.transform[1][3] * 10.0,
             operation.transform[2][3] * 10.0,
@@ -139,7 +139,7 @@ pub(in crate::design) fn project_modify(
     let bodies = match selected.as_slice() {
         [group] => BodySelection::Native(group.clone()),
         _ => BodySelection::NativeSet(
-            cadmpeg_ir::features::selections::NativeSelections::try_from(selected.clone()).ok()?,
+            cadmpeg_ir::design::selection::NativeSelections::try_from(selected.clone()).ok()?,
         ),
     };
     move_body(&operation.motion, bodies)

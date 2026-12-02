@@ -3,7 +3,10 @@ use super::attach;
 use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology, AsmHistory};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 
 const HISTORY: &str = "f3d:Breps.BlobParts/BREP.root.smbh:asm-history#1";
 

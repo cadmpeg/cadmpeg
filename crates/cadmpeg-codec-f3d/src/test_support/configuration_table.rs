@@ -7,8 +7,11 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::features::parameters::{DesignParameter as NeutralParameter, ParameterValue};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::{
+    design::ids::{FeatureId, ParameterId},
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::{Map, Value};
 
@@ -417,7 +420,7 @@ pub(crate) fn neutral_parameter(native: &DesignParameter) -> NeutralParameter {
         expression: "10 mm".into(),
         display: None,
         value: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: cadmpeg_ir::members::DistinctMembers::default(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,

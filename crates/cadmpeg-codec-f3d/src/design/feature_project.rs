@@ -701,7 +701,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             Some([group]) => {
                                 cadmpeg_ir::features::selections::BodySelection::Native(group.clone())
                             }
-                            Some([_, _, ..]) => cadmpeg_ir::features::selections::NativeSelections::try_from(
+                            Some([_, _, ..]) => cadmpeg_ir::design::selection::NativeSelections::try_from(
                                 selected.clone().unwrap_or_default(),
                             )
                             .map_or(
@@ -711,7 +711,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             _ => cadmpeg_ir::features::selections::BodySelection::Unresolved,
                         };
                         let center = match operation.center_position.and_then(|center| {
-                            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+                            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                                 center.value[0].get() * 10.0,
                                 center.value[1].get() * 10.0,
                                 center.value[2].get() * 10.0,
@@ -1084,7 +1084,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                 ordinal: row.ordinal,
                 name: Some(row.name.clone()),
                 suppressed: Some(row.suppressed),
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                dependencies: cadmpeg_ir::members::DistinctMembers::default(),
                 source_properties: if promoted_fillet_source.is_some() || promoted_fillet_sets.is_some() || matches!(
                     &definition,
                     FeatureDefinition::Operation(FeatureOperation::Native { .. } | FeatureOperation::Form(_) | FeatureOperation::FilledSurface { .. } | FeatureOperation::MeshGenerateFaceGroups { .. } | FeatureOperation::MeshCombineFaceGroups { .. })
@@ -1170,7 +1170,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
 
                 evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
                     definition,
-                    cadmpeg_ir::features::selections::DistinctMembers::try_from(outputs)
+                    cadmpeg_ir::members::DistinctMembers::try_from(outputs)
                         .map_err(cadmpeg_core::CodecError::from)?,
                 ),
                 native_ref: Some(scope.id.clone()),
@@ -1257,7 +1257,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
     for feature in &mut features {
         let feature_id = &feature.id;
         let dependencies = &mut feature.dependencies;
-        let mut add_dependency = |dependency: &cadmpeg_ir::features::FeatureId| {
+        let mut add_dependency = |dependency: &cadmpeg_ir::design::ids::FeatureId| {
             if dependency != feature_id {
                 dependencies.insert(dependency.clone());
             }
@@ -1343,7 +1343,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
     }
     let mut history_state_features = HashMap::<
         (String, ComponentHistoryNamespace, String, i64),
-        Option<cadmpeg_ir::features::FeatureId>,
+        Option<cadmpeg_ir::design::ids::FeatureId>,
     >::new();
     {
         for scope in scopes {
@@ -1588,7 +1588,7 @@ fn design_body_selection(
     use cadmpeg_ir::features::selections::BodySelection;
 
     crate::design::stored_results::bound_bodies(scope, entity_suffixes, body_bindings)
-        .and_then(|bodies| cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies).ok())
+        .and_then(|bodies| cadmpeg_ir::members::DistinctMembers::try_from(bodies).ok())
         .map_or_else(
             || BodySelection::Native(scope.id.clone()),
             |bodies| BodySelection::Resolved {
@@ -1912,8 +1912,8 @@ fn matrix_axis_angle(
         };
     let norm = x.hypot(y).hypot(z);
     (norm > EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E12).then_some(AxisAngle {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::ZERO,
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
+        origin: cadmpeg_ir::units::FinitePoint3::ZERO,
+        direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(
             x / norm,
             y / norm,
             z / norm,

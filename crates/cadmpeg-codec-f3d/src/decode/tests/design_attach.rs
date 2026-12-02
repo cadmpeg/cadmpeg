@@ -4,8 +4,8 @@
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json as json_wire;
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::members::DistinctMembers;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::F3dLossCode;

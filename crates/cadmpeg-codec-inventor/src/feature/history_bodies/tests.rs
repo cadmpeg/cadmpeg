@@ -4,12 +4,15 @@ use std::collections::BTreeMap;
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, SketchFeatureBinding,
-};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::members::DistinctMembers;
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{
+        Feature, FeatureContent, FeatureDefinition, FeatureOperation, SketchFeatureBinding,
+    },
+};
 
 use super::*;
 use crate::feature::history_states::{StateRef, UnboundReason};

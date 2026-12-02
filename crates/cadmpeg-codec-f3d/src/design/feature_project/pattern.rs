@@ -50,7 +50,7 @@ pub(super) fn project_circular_pattern(
         scopes,
         authored_ordinals,
     );
-    let axis_origin = cadmpeg_ir::features::geometry::FinitePoint3::new(axis_origin)?;
+    let axis_origin = cadmpeg_ir::units::FinitePoint3::new(axis_origin)?;
     let suppressed = construction
         .suppressed
         .as_ref()
@@ -63,7 +63,7 @@ pub(super) fn project_circular_pattern(
         {
             PatternKind::new(PatternTransform::Circular {
                 axis_origin,
-                axis_dir: cadmpeg_ir::features::geometry::FeatureDirection3::new(axis_dir)?,
+                axis_dir: cadmpeg_ir::units::FeatureDirection3::new(axis_dir)?,
                 angle: construction.angle,
                 count: construction.count.get(),
             })
@@ -299,9 +299,7 @@ pub(super) fn project_rectangular_pattern_scalars(
                 *direction,
                 *symmetric,
                 Some(cadmpeg_ir::features::patterns::LinearPatternDirection {
-                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(
-                        *second_direction,
-                    ),
+                    direction: cadmpeg_ir::units::FeatureDirection3::from(*second_direction),
                     spacing: *second_spacing,
                     count: *second_count,
                     symmetric: *second_symmetric,
@@ -311,7 +309,7 @@ pub(super) fn project_rectangular_pattern_scalars(
         _ => return None,
     };
     let pattern = PatternKind::new(PatternTransform::Linear {
-        direction: direction.map(cadmpeg_ir::features::geometry::FeatureDirection3::from),
+        direction: direction.map(cadmpeg_ir::units::FeatureDirection3::from),
         spacing,
         count,
         second,

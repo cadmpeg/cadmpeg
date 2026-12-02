@@ -2,9 +2,9 @@
 
 use super::{merge_operand_list_bindings, unbound_refusals};
 use crate::history::body_selections::{CombineOperandRefusal, CombineOperandSide};
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::{features::selections::BodySelection, members::DistinctMembers};
 
 fn bodies(name: &str) -> BodySelection {
     BodySelection::Bodies(

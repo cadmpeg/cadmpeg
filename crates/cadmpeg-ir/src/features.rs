@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral construction-feature taxonomy.
 
+use crate::design::ids::{FeatureId, ParameterId};
 use std::collections::BTreeMap;
 
 use crate::assets::AssetId;
@@ -48,6 +49,12 @@ pub mod surface_inputs;
 pub mod sweeps;
 pub mod tree;
 
+use crate::members::{DistinctMembers, NonEmptyMembers};
+use crate::units::{
+    FeatureCoordinateFrame, FeatureDatumPlaneFrame, FeatureDirection3, FeatureImageBounds,
+    FeatureRigidPlacement, FeatureSupportPlaneFrame, FeatureUnitPlaneFrame, FinitePoint3,
+    FiniteVector3,
+};
 use binders::{BinderConstruction, BinderOffset, BinderSource, BinderTarget};
 use datums::{DatumPlaneReference, DatumPointConstruction, DecalMapping};
 use direct_edit::{
@@ -60,10 +67,8 @@ use extents::{
     PlaneTargetSource,
 };
 use geometry::{
-    FeatureCircularArc, FeatureCoordinateFrame, FeatureDatumPlaneFrame, FeatureDirection3,
-    FeatureEllipticArc, FeatureEquationCurve, FeatureImageBounds, FeatureLineSegment,
-    FeaturePolyline, FeatureRigidPlacement, FeatureSupportPlaneFrame, FeatureUnitPlaneFrame,
-    FinitePoint3, FiniteVector3,
+    FeatureCircularArc, FeatureEllipticArc, FeatureEquationCurve, FeatureLineSegment,
+    FeaturePolyline,
 };
 use operation_settings::{
     BodyRetentionMode, BodyTrimSide, BooleanKind, BooleanOp, CombineDestination, FuzzyTolerance,
@@ -78,8 +83,8 @@ use revolve::{
     RevolutionAxis, RevolutionFuseOrder, RevolveConstruction, RevolveExtent, RibConstruction,
 };
 use selections::{
-    BodySelection, DistinctMembers, EdgeSelection, FaceSelection, InsertedBodies,
-    InsertedComponents, NonEmptyMembers, SelectionReference,
+    BodySelection, EdgeSelection, FaceSelection, InsertedBodies, InsertedComponents,
+    SelectionReference,
 };
 use sheet_metal_forms::{
     SheetMetalCornerEffect, SheetMetalHemBendPosition, SheetMetalHemDirection, SheetMetalHemForm,
@@ -98,7 +103,8 @@ use tree::{CapturedComponentPosition, ComponentTransferMode, FeatureTreeNodeRole
 
 mod body_selection;
 mod decode_clone;
-mod membership;
+use crate::members as membership;
+use crate::members::FeatureCollectionError;
 mod operation;
 mod selection_overlap;
 mod source_literals;
@@ -136,29 +142,10 @@ use replace_face::ReplaceFaceOperands;
 pub mod surfaces;
 use surfaces::{SilhouetteSplitMode, SplitFaceMethod, UntrimLoops};
 
-const EPS_FEATURE_UNIT_FRAME: f64 = 1.0e-9;
-
-const EPS_FEATURE_PLANE_ORTHOGONAL: f64 = 1.0e-9;
-
 const EPS_FEATURE_ELLIPSE_AXES_ORTHO: f64 = 1.0e-9;
 
 /// Relative bound on the sine between a draft pull direction and its plane-frame normal.
 const EPS_DRAFT_PULL_FRAME_PARALLEL: f64 = 1.0e-9;
-
-crate::ids::id_type!(
-    /// Identifies a neutral construction feature.
-    FeatureId, compose, into_string, key
-);
-
-crate::ids::id_type!(
-    /// Identifies a neutral design configuration.
-    ConfigurationId, compose
-);
-
-crate::ids::id_type!(
-    /// Identifies a neutral design parameter.
-    ParameterId, compose, key
-);
 
 crate::units::named_field!(deserialize_parameter_real, FiniteReal, "value");
 
@@ -1114,7 +1101,7 @@ pub enum FeatureOperation {
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_sketch"
         )]
-        sketch: Option<crate::sketches::SpatialSketchId>,
+        sketch: Option<crate::design::ids::SpatialSketchId>,
     },
     /// Reusable planar sketch geometry.
     SketchBlockDefinition {
@@ -1124,7 +1111,7 @@ pub enum FeatureOperation {
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_feature_operation_sketch"
         )]
-        sketch: Option<crate::sketches::SketchId>,
+        sketch: Option<crate::design::ids::SketchId>,
     },
     /// Placement of one reusable sketch-block definition.
     SketchBlockInstance {
@@ -2281,12 +2268,12 @@ pub enum SketchFeatureBinding {
     /// The feature's sketch space is unresolved.
     Unresolved,
     /// The source declares a planar sketch, with optional decoded geometry.
-    Planar(Option<crate::sketches::SketchId>),
+    Planar(Option<crate::design::ids::SketchId>),
 }
 
 impl SketchFeatureBinding {
     /// Resolved planar sketch identity, when available.
-    pub fn id(&self) -> Option<&crate::sketches::SketchId> {
+    pub fn id(&self) -> Option<&crate::design::ids::SketchId> {
         match self {
             Self::Unresolved => None,
             Self::Planar(sketch) => sketch.as_ref(),
@@ -2308,7 +2295,7 @@ enum SketchFeatureBindingWire {
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_feature_operation_sketch"
         )]
-        sketch: Option<crate::sketches::SketchId>,
+        sketch: Option<crate::design::ids::SketchId>,
     },
 }
 
@@ -2350,22 +2337,6 @@ selection_field_deserializer!(deserialize_local_object, "object");
 selection_field_deserializer!(deserialize_local_reference, "reference");
 selection_field_deserializer!(deserialize_local_subelements, "subelements");
 selection_field_deserializer!(deserialize_local_value, "value");
-
-/// Invalid collection membership.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum FeatureCollectionError {
-    /// The collection violates its member constraint.
-    #[error("{0}")]
-    Invalid(&'static str),
-}
-
-impl From<FeatureCollectionError> for cadmpeg_core::CodecError {
-    fn from(error: FeatureCollectionError) -> Self {
-        match error {
-            FeatureCollectionError::Invalid(message) => Self::malformed(message),
-        }
-    }
-}
 
 rewrite_scalar!(PlaneTargetSource);
 
@@ -2454,12 +2425,12 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(
     deserialize_sketch,
-    crate::sketches::SpatialSketchId,
+    crate::design::ids::SpatialSketchId,
     "sketch"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_feature_operation_sketch,
-    crate::sketches::SketchId,
+    crate::design::ids::SketchId,
     "sketch"
 );
 cadmpeg_core::named_optional_field!(deserialize_block, FeatureId, "block");

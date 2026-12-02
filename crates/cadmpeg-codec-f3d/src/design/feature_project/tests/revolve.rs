@@ -250,13 +250,10 @@ fn revolve_projects_design_geometry_origin_axis_selections() {
                 "f3d:Design/BulkStream.dat:entity-selection#201".into(),
             ))
         );
-        assert_eq!(
-            axis.origin,
-            cadmpeg_ir::features::geometry::FinitePoint3::ZERO
-        );
+        assert_eq!(axis.origin, cadmpeg_ir::units::FinitePoint3::ZERO);
         assert_eq!(
             axis.direction,
-            cadmpeg_ir::features::geometry::FeatureDirection3::from(direction)
+            cadmpeg_ir::units::FeatureDirection3::from(direction)
         );
     }
     assert_eq!(project(&selection(38)), None);
@@ -345,7 +342,7 @@ fn oriented_direction(
     start: [f64; 2],
     end: [f64; 2],
     axis_direction: cadmpeg_ir::units::UnitVector3,
-) -> Option<cadmpeg_ir::features::geometry::FeatureDirection3> {
+) -> Option<cadmpeg_ir::units::FeatureDirection3> {
     oriented_direction_for_angle(
         start,
         end,
@@ -363,7 +360,7 @@ fn oriented_direction_for_angle(
     angle: cadmpeg_ir::scalar::PositiveAngle,
     has_profile: bool,
     reversed: bool,
-) -> Option<cadmpeg_ir::features::geometry::FeatureDirection3> {
+) -> Option<cadmpeg_ir::units::FeatureDirection3> {
     oriented_direction_for_selection(
         start,
         end,
@@ -383,16 +380,19 @@ fn oriented_direction_for_selection(
     has_profile: bool,
     reversed: bool,
     selection: Option<u32>,
-) -> Option<cadmpeg_ir::features::geometry::FeatureDirection3> {
+) -> Option<cadmpeg_ir::units::FeatureDirection3> {
     use crate::design::profiles::PlanarProfileRef;
     use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::features::extents::AngularTermination;
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::features::operation_settings::BooleanOp;
     use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveConstruction, RevolveExtent};
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#12",
@@ -539,8 +539,8 @@ fn oriented_direction_for_selection(
 
 #[test]
 fn full_turn_revolve_preserves_selected_axis_without_profile_loops() {
-    use cadmpeg_ir::features::geometry::FeatureDirection3;
     use cadmpeg_ir::scalar::PositiveAngle;
+    use cadmpeg_ir::units::FeatureDirection3;
     use cadmpeg_ir::units::UnitVector3;
 
     const PARTIAL_TURN_GAP: f64 = 1.0e-6;
@@ -578,7 +578,7 @@ fn full_turn_revolve_preserves_selected_axis_without_profile_loops() {
 
 #[test]
 fn revolve_axes_turn_the_profile_toward_the_sketch_normal() {
-    use cadmpeg_ir::features::geometry::FeatureDirection3;
+    use cadmpeg_ir::units::FeatureDirection3;
     use cadmpeg_ir::units::UnitVector3;
 
     let oriented = oriented_direction;
@@ -619,9 +619,9 @@ fn revolve_axes_turn_the_profile_toward_the_sketch_normal() {
 #[test]
 fn a_quarter_turn_lands_on_the_positive_normal_side() {
     use cadmpeg_ir::features::extents::AngularTermination;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveExtent};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::UnitVector3;
     use cadmpeg_test_support::revolve::swept_box;
 
@@ -660,10 +660,10 @@ fn a_quarter_turn_lands_on_the_positive_normal_side() {
 #[test]
 fn a_reversed_quarter_turn_lands_on_the_negative_normal_side() {
     use cadmpeg_ir::features::extents::AngularTermination;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveExtent};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::PositiveAngle;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::UnitVector3;
     use cadmpeg_test_support::revolve::swept_box;
 
@@ -717,7 +717,7 @@ fn partial_turn_orientation_uses_selected_profile_curves() {
                 false,
                 Some(selection),
             ),
-            Some(cadmpeg_ir::features::geometry::FeatureDirection3::from(
+            Some(cadmpeg_ir::units::FeatureDirection3::from(
                 cadmpeg_ir::units::UnitVector3::Y_AXIS.reversed(),
             )),
         );

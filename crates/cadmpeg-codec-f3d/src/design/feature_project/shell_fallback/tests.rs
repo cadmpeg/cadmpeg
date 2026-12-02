@@ -5,8 +5,8 @@ use crate::records::topology::construction::{
 };
 use crate::test_support::shell_slots::{fixture, Prefix};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{FeatureContent, FeatureId};
+use cadmpeg_ir::members::DistinctMembers;
+use cadmpeg_ir::{design::ids::FeatureId, features::FeatureContent};
 use std::collections::BTreeMap;
 
 fn group(record: u32, ordinal: u32, role: DesignOperandRole) -> DesignConstructionOperandGroup {

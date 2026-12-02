@@ -168,7 +168,7 @@ pub(super) fn project_full_round_fillet(
     }
     Ok(Some(cadmpeg_ir::features::FeatureDefinition::Operation(
         cadmpeg_ir::features::FeatureOperation::FullRoundFillet {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(or_none!(
+            groups: cadmpeg_ir::members::NonEmptyMembers::one(or_none!(
                 cadmpeg_ir::features::edge_treatments::FullRoundFilletGroup::new(
                     center_faces,
                     cadmpeg_ir::features::edge_treatments::FullRoundSideSelection::Automatic,
@@ -210,7 +210,7 @@ pub(super) fn project_variable_fillet(
     let (points, tangency_weight) = or_none!(variable_fillet_law(parameters));
     Ok(Some(FeatureDefinition::Operation(
         FeatureOperation::Fillet {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(FilletGroup {
+            groups: cadmpeg_ir::members::NonEmptyMembers::one(FilletGroup {
                 edges: resolved_edge_treatment_group_with_corners(
                     group,
                     crate::design::edge_resolve::EdgeTreatmentInputs {
@@ -545,7 +545,7 @@ pub(super) fn project_fixed_chamfer(
         projected.push(ChamferGroup { edges, spec });
     }
     let groups = projected.try_into().unwrap_or_else(|_| {
-        cadmpeg_ir::features::selections::NonEmptyMembers::one(ChamferGroup {
+        cadmpeg_ir::members::NonEmptyMembers::one(ChamferGroup {
             edges: chamfer::unresolved_selection(scope, None),
             spec,
         })

@@ -4,11 +4,14 @@ use crate::design::construction::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::options::NativeOption;
-use crate::features::geometry::{FeatureDirection3, FinitePoint3};
-use crate::features::selections::DistinctMembers;
-use crate::features::{FeatureContent, FeatureOperation, ParameterId, UnresolvedFamily};
 use crate::math::{Point3, Vector3};
+use crate::members::DistinctMembers;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities, TextReplacements};
+use crate::units::{FeatureDirection3, FinitePoint3};
+use crate::{
+    design::ids::ParameterId,
+    features::{FeatureContent, FeatureOperation, UnresolvedFamily},
+};
 use cadmpeg_core::serde_erase::json;
 
 mod validation;

@@ -5,8 +5,9 @@ use cadmpeg_core::serde_erase::json;
 #[test]
 fn fixed_arc_and_ellipse_angles_admit_only_a_positive_angle_on_the_wire() {
     use crate::scalar::PositiveAngle;
-    use crate::sketches::{
-        SketchConstraintDefinition, SketchConstraintDefinitionInput, SketchEntityId,
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{SketchConstraintDefinition, SketchConstraintDefinitionInput},
     };
 
     let entity = SketchEntityId::mint("synthetic:test:sketch-entity#fixed-angle").unwrap();

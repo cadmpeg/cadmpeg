@@ -18,11 +18,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::datums::{
     DatumAxisDraft, DatumPlaneReference, DatumPointConstruction, SketchPointSelection,
 };
-use cadmpeg_ir::features::geometry::{
+use cadmpeg_ir::features::selections::{EdgeSelection, VertexSelection};
+use cadmpeg_ir::units::{
     FeatureCoordinateFrame, FeatureDatumPlaneFrame, FeatureSupportPlaneFrame, FeatureUnitPlaneFrame,
 };
-use cadmpeg_ir::features::selections::{EdgeSelection, VertexSelection};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, UnresolvedFamily};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{FeatureDefinition, FeatureOperation, UnresolvedFamily},
+};
 use std::collections::HashMap;
 
 pub(in crate::design) fn work_point_edge_operand<'a>(

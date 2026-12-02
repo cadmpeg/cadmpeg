@@ -4,7 +4,7 @@ use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 fn parameter(name: &str, text: &str, number: Option<f64>) -> ReadParameter {
@@ -70,7 +70,8 @@ fn parameter_reference_and_feature_owner_keep_identity() {
     let mut half = parameter("half", "width / (2 ul)", Some(5.0));
     half.dependencies.extend([width.id.clone()]);
     half.owner = Some(
-        cadmpeg_ir::features::FeatureId::mint("inventor:design:feature#sketch").expect("feature"),
+        cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch")
+            .expect("feature"),
     );
     let ir = project_parameters(&[width.clone(), half.clone()]);
     let p = &ir.design.parameters[0];

@@ -12,8 +12,8 @@ fn revolve_signature(
     operation: &Operation,
 ) -> (
     &ProfileRead,
-    cadmpeg_ir::features::geometry::FinitePoint3,
-    cadmpeg_ir::features::geometry::FeatureDirection3,
+    cadmpeg_ir::units::FinitePoint3,
+    cadmpeg_ir::units::FeatureDirection3,
     cadmpeg_ir::scalar::PositiveAngle,
     BodyBoolean,
 ) {

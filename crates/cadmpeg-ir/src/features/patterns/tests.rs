@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::features::geometry::{FeatureDirection3, FinitePoint3};
 use crate::features::patterns::{
     CompositePattern, LinearPatternDirection, PatternKind, PatternLengthField, PatternScaleCenter,
     PatternStage, PatternTransform,
@@ -8,6 +7,7 @@ use crate::features::selections::FaceSelection;
 use crate::math::{Point3, Vector3};
 use crate::scalar::{Angle, Length, PositiveAngle, PositiveLength, PositiveReal};
 use crate::units::UnitVector3;
+use crate::units::{FeatureDirection3, FinitePoint3};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 

@@ -203,7 +203,7 @@ pub(super) fn project<'a>(
     };
     Ok(FilletProjection::Existing(FeatureDefinition::Operation(
         FeatureOperation::Fillet {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(FilletGroup {
+            groups: cadmpeg_ir::members::NonEmptyMembers::one(FilletGroup {
                 edges: EdgeSelection::Native(scope.id.clone()),
                 radius: RadiusSpec::Constant { radius },
                 tangency_weight: None,
@@ -254,7 +254,7 @@ fn project_partial<'a>(
                 project_face_selection(scope, group, inputs.face_operands, inputs.histories)?;
             return Ok(FilletProjection::Promoted {
                 definition: FeatureDefinition::Operation(FeatureOperation::FullRoundFillet {
-                    groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
+                    groups: cadmpeg_ir::members::NonEmptyMembers::one(
                         FullRoundFilletGroup::new(
                             center_faces,
                             FullRoundSideSelection::Automatic,

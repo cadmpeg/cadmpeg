@@ -56,7 +56,7 @@ pub(crate) fn bind_loft_sketch_point_sections(
 pub(super) fn loft_sketch_point(
     group_id: &str,
     sources: &LoftPointSources<'_>,
-) -> Option<cadmpeg_ir::features::geometry::FinitePoint3> {
+) -> Option<cadmpeg_ir::units::FinitePoint3> {
     fn only<T>(mut matches: impl Iterator<Item = T>) -> Option<T> {
         let first = matches.next()?;
         matches.next().is_none().then_some(first)

@@ -19,10 +19,13 @@ use cadmpeg_ir::features::sweeps::{
     SheetSweepSection, SolidSweepOperation, SweepGuideRail, SweepMode, SweepOrientation,
     SweepPathExtent, SweepSection, SweepShape,
 };
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{Angle, Fraction};
 use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 

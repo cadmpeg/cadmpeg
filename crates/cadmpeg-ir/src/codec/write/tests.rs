@@ -146,7 +146,7 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
     ir.design
         .parameters
         .push(crate::design::parameter::DesignParameter {
-            id: crate::features::ParameterId::mint(PARAMETER).unwrap(),
+            id: crate::design::ids::ParameterId::mint(PARAMETER).unwrap(),
             scope: crate::ids::ProductDefinitionId::mint("synthetic:test:product-definition#root")
                 .unwrap(),
             owner: None,
@@ -169,13 +169,13 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
             NAMES_PARAMETER,
             AttributeTarget::Document,
             vec![Some(AttributeValue::Parameter(
-                crate::features::ParameterId::mint(PARAMETER).unwrap(),
+                crate::design::ids::ParameterId::mint(PARAMETER).unwrap(),
             ))],
         ),
         attribute(
             ON_CONFIGURATION,
             AttributeTarget::Configuration(
-                crate::features::ConfigurationId::mint("synthetic:test:configuration#large")
+                crate::design::ids::ConfigurationId::mint("synthetic:test:configuration#large")
                     .unwrap(),
             ),
             Vec::new(),
@@ -631,7 +631,7 @@ fn coverage_losses(ir: &CadIr, coverage: ArenaCoverage) -> Vec<crate::report::lo
 
 fn design_parameter(key: &str) -> crate::design::parameter::DesignParameter {
     crate::design::parameter::DesignParameter {
-        id: crate::features::ParameterId::mint(format!("test:design:parameter#{key}")).unwrap(),
+        id: crate::design::ids::ParameterId::mint(format!("test:design:parameter#{key}")).unwrap(),
         scope: crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
         owner: None,
         position: None,
@@ -687,10 +687,10 @@ fn an_omitted_design_sketch_arena_is_charged() {
         state: None,
         status: EvaluationStatus::Current,
     };
-    let owner = crate::features::FeatureId::mint("test:design:feature#1").unwrap();
+    let owner = crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap();
     let mut ir = CadIr::empty();
     ir.design.sketches.push(Sketch {
-        id: crate::sketches::SketchId::mint("test:design:sketch#1").unwrap(),
+        id: crate::design::ids::SketchId::mint("test:design:sketch#1").unwrap(),
         owner: owner.clone(),
         name: None,
         plane: SketchPlane::Block,
@@ -700,7 +700,7 @@ fn an_omitted_design_sketch_arena_is_charged() {
         native_ref: None,
     });
     ir.design.spatial_sketches.push(SpatialSketch {
-        id: crate::sketches::SpatialSketchId::mint("test:design:spatial-sketch#1").unwrap(),
+        id: crate::design::ids::SpatialSketchId::mint("test:design:spatial-sketch#1").unwrap(),
         owner,
         name: None,
         solve: solve(),

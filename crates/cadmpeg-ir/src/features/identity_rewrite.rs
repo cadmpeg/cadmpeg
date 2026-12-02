@@ -12,10 +12,7 @@ use crate::features::evaluation::{
     HistoricalBodyWriter, HistoricalEdgeCarrier, HistoricalEdgeGeometry, HistoricalFaceGeometry,
     HistoricalFaceOwner, HistoricalFaceSurface,
 };
-use crate::features::geometry::{
-    FeatureCircularArc, FeatureCoordinateFrame, FeatureEllipticArc, FeatureImageBounds,
-    FeatureLineSegment, FeatureUnitPlaneFrame,
-};
+use crate::features::geometry::{FeatureCircularArc, FeatureEllipticArc, FeatureLineSegment};
 use crate::features::operation_settings::{
     BodyRetentionMode, BodyTrimSide, BooleanKind, BooleanOp, FuzzyTolerance, GeometryImportFormat,
     RuledCurveOrientation, ShellJoin, ShellMode,
@@ -60,9 +57,7 @@ rewrite_record!(DesignConfiguration, []; {id, ordinal, active, source_index, nam
 rewrite_record!(DesignParameter, []; {id, product_definition, owner, dependencies, pmi, native_ref}; literal {ordinal, name, expression, display, value, properties});
 rewrite_scalar!(DimensionDisplay);
 rewrite_scalar!(FeatureCircularArc);
-rewrite_scalar!(FeatureCoordinateFrame);
 rewrite_scalar!(FeatureEllipticArc);
-rewrite_scalar!(FeatureImageBounds);
 rewrite_record!(FeatureInputTopology, []; {id, input_of, bodies, faces, edges, vertices, edge_geometry, face_owners, face_geometry, body_writers, native_ref});
 rewrite_record!(HistoricalFaceOwner, []; {face, body});
 rewrite_record!(HistoricalBodyWriter, []; {body, writer});
@@ -75,7 +70,6 @@ rewrite_scalar!(FeatureLineSegment);
 rewrite_record!(FeatureResultMembers, []; {bodies, faces, edges, vertices});
 rewrite_record!(FeatureResultTopology, []; {id, output_of, members, native_ref});
 rewrite_scalar!(FeatureTreeNodeRole);
-rewrite_scalar!(FeatureUnitPlaneFrame);
 rewrite_scalar!(FlexForm);
 rewrite_scalar!(FlexMode);
 rewrite_scalar!(FuzzyTolerance);

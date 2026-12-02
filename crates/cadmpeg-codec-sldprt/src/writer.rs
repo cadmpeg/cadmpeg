@@ -40,9 +40,8 @@ use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
 use cadmpeg_ir::design::evaluation::StateDelta;
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -51,6 +50,7 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::topology::{BodyKind, Color, Face, FaceBoundary, LoopBoundary, Region, Sense};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Annotations;
 use cadmpeg_parasolid::precision;
 
@@ -1818,7 +1818,7 @@ struct RetainedBlockPatches<'a> {
     /// The active configuration name in the document XML.
     active_configuration: bool,
     /// The PMI records of these parameters; other records keep their bytes.
-    edited_parameters: &'a HashSet<cadmpeg_ir::features::ParameterId>,
+    edited_parameters: &'a HashSet<cadmpeg_ir::design::ids::ParameterId>,
     configurations: &'a [Configuration],
     parameters: &'a [Parameter],
     /// The native records of the output.

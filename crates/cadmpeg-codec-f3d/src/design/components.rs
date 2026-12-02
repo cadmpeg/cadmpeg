@@ -2461,9 +2461,12 @@ mod tests {
 
     use std::collections::{BTreeMap, BTreeSet};
 
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     use crate::design::decode::components::{ComponentDefinition, StreamComponents};
     use crate::records::bodies::DesignBodyBinding;
@@ -4014,7 +4017,7 @@ mod tests {
             ordinal: 1,
             name: None,
             suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
             source_properties: std::collections::BTreeMap::default(),
             source_tag: None,
             source_text: None,
@@ -4248,7 +4251,7 @@ mod tests {
                 ordinal: 0,
                 name: None,
                 suppressed: None,
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                dependencies: cadmpeg_ir::members::DistinctMembers::default(),
                 source_properties: BTreeMap::new(),
                 source_tag: None,
                 source_text: None,
@@ -4404,7 +4407,7 @@ mod tests {
             ordinal: 1,
             name: None,
             suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
             source_properties: std::collections::BTreeMap::default(),
             source_tag: None,
             source_text: None,

@@ -6,9 +6,9 @@ use crate::design_read::nodes::Node;
 use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
@@ -175,7 +175,7 @@ pub(super) fn component_sketch_marker_transform(
 /// `sketch`, whose own principal-plane component record gave the frame where
 /// the pair is `local`.
 pub(super) fn frame_marker_transform(
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     frame: Frame,
     quantum: f64,
     local: bool,
@@ -201,7 +201,7 @@ pub(super) fn feature_sketch_marker_transform(
 
 /// Whether the marker pairs of `sketch` are sketch coordinates in the frame
 /// of the principal plane that its feature names.
-pub(super) fn local_markers(sketch: &cadmpeg_ir::sketches::SketchId, nodes: &[Node]) -> bool {
+pub(super) fn local_markers(sketch: &cadmpeg_ir::design::ids::SketchId, nodes: &[Node]) -> bool {
     nodes
         .iter()
         .any(|node| node.component.is_some() && node.sketch() == Some(sketch))
@@ -304,7 +304,7 @@ pub(super) const LEGACY_CONFIG_SKETCH_KIND: &str = "legacy-config";
 /// and the legacy-configuration sketches (the same table, or the unique frame of
 /// their lane). `bore:` sketches take their frame from the same table but project
 /// their points from model space, so their pair is not a sketch coordinate.
-fn support_plane_sketch_kind(sketch: &cadmpeg_ir::sketches::SketchId) -> bool {
+fn support_plane_sketch_kind(sketch: &cadmpeg_ir::design::ids::SketchId) -> bool {
     sketch
         .as_str()
         .strip_prefix("sldprt:model:sketch#")

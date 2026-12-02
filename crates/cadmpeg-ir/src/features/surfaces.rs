@@ -2,9 +2,9 @@
 
 use super::FeatureOperation;
 use crate::features::direct_edit::ThickenSide;
-use crate::features::geometry::FiniteVector3;
 use crate::features::selections::{EdgeSelection, FaceSelection};
 use crate::scalar::PositiveLength;
+use crate::units::FiniteVector3;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

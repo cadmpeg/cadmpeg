@@ -132,7 +132,7 @@ fn own_principal_component_record_names_the_profile_plane() {
             );
             let frame = principal_sketch_frame(plane);
             let sketch = crate::design_read::sketches::Sketch {
-                id: cadmpeg_ir::sketches::SketchId::mint("sldprt:model:sketch#markers:1:1")
+                id: cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#markers:1:1")
                     .unwrap(),
                 name: None,
                 configuration: None,
@@ -213,8 +213,8 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
     use crate::resolved_features::holes::{
         feature_input_sketch_frame, feature_input_sketch_marker_transform,
     };
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::sketches::SketchId;
     use std::collections::HashMap;
 
     const QUANTUM: f64 = 1.0e-8;

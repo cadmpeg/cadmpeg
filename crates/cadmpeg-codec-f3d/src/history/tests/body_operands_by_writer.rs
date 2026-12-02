@@ -6,7 +6,10 @@ use crate::history::body_selections::FeatureBodySelectionInputs;
 use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 
 const HISTORY: &str = "f3d:Breps.BlobParts/BREP.root.smbh:asm-history#1";
 const FIRST: &str = "f3d:test:feature#first";
@@ -74,9 +77,9 @@ fn move_case(later_update: bool) -> Feature {
             &scopes[2].id,
             FeatureDefinition::Operation(FeatureOperation::MoveBody {
                 bodies,
-                translation: cadmpeg_ir::features::geometry::FiniteVector3::new(
-                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                )
+                translation: cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
+                    1.0, 0.0, 0.0,
+                ))
                 .unwrap(),
                 rotation: None,
                 copies: 0,

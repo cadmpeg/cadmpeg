@@ -22,7 +22,7 @@ fn feature_ids_preserve_native_key_escaping() {
     ] {
         assert_eq!(
             neutral_feature_id(native).unwrap(),
-            cadmpeg_ir::features::FeatureId::mint(expected).unwrap()
+            cadmpeg_ir::design::ids::FeatureId::mint(expected).unwrap()
         );
     }
 }

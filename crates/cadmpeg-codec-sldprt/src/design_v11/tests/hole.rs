@@ -3,6 +3,8 @@
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, CenterSource, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape, Thread,
     ThreadLength,
@@ -10,9 +12,7 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::sketches::SketchId;
 
 use super::dressup::{dressed, named_natively, unread};
 use super::{
@@ -722,8 +722,8 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
     };
     use crate::records::{SketchInputEntity, SketchInputKind};
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
 
     fn positions(
         (missing, duplicate, other_configuration, indexed): (bool, bool, bool, bool),

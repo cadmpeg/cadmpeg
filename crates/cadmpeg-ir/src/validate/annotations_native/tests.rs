@@ -370,7 +370,7 @@ fn cube_with_vertex_state() -> (crate::CadIr, crate::design::ids::EvaluationId) 
         scope: crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
         configuration: None,
         of: crate::design::refs::Evaluated::Tool(
-            crate::features::FeatureId::mint("test:design:feature#1").unwrap(),
+            crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
         ),
         status: EvaluationStatus::Current,
         content: Some(StateContent {

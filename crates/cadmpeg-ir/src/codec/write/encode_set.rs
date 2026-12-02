@@ -10,15 +10,15 @@ use cadmpeg_core::CodecError;
 use super::OutputNames;
 use crate::design::edit::history::History;
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::FeatureId;
+use crate::design::ids::SpreadsheetId;
+use crate::design::ids::{SketchId, SpatialSketchId};
 use crate::design::refs::Member;
 use crate::document::{CadIr, Design};
-use crate::features::FeatureId;
 use crate::give_up::{Arena, Released, Seed};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::products::{ExternalDocument, ProductDefinition, Storage};
 use crate::report::loss::LossNote;
-use crate::sketches::{SketchId, SpatialSketchId};
-use crate::spreadsheets::SpreadsheetId;
 use crate::tessellation::Meshed;
 
 /// The document that the output of `definition` holds, where `root` is the

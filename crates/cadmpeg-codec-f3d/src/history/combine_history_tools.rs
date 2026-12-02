@@ -11,7 +11,10 @@ use std::collections::HashMap;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::features::selections::{BodySelection, GeneratedBodyRef};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 
 use crate::history_records::AsmHistory;
 use crate::records::bodies::DesignBodyBinding;
@@ -618,7 +621,7 @@ fn tool_selection(
             })
             .collect::<Vec<_>>();
         return Some(BodySelection::Resolved {
-            bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies).ok()?,
+            bodies: cadmpeg_ir::members::DistinctMembers::try_from(bodies).ok()?,
             native,
         });
     }

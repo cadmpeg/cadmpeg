@@ -465,8 +465,8 @@ fn edge_treatments_and_holes_project_typed_dimensions_and_native_selections() {
             }, Some(actual_diameter),) if (faces == &vec![FaceId::mint(crate::ids::brep_entity_id(282)).expect("identity grammar")]
             && native == &scopes[2].id
             && placements == &vec![cadmpeg_ir::features::holes::HolePlacement::Directed {
-                position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3 { x: 12.5, y: -25.0, z: 37.5 }).unwrap(),
-                direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3 { x: -0.0, y: -0.0, z: -1.0 }).unwrap(),
+                position: cadmpeg_ir::units::FinitePoint3::new(Point3 { x: 12.5, y: -25.0, z: 37.5 }).unwrap(),
+                direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3 { x: -0.0, y: -0.0, z: -1.0 }).unwrap(),
             }]) && actual_diameter.get() == 4.0 && actual_length.get() == 10.0)));
 
     hole_parameters[2]

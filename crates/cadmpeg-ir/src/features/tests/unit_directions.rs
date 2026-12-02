@@ -4,7 +4,6 @@ use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn unit_feature_directions_admit_only_unit_vectors_on_the_wire() {
-    use crate::features::geometry::FinitePoint3;
     use crate::features::operation_settings::BooleanOp;
     use crate::features::profiles::{PathRef, PlanarProfileRef};
     use crate::features::selections::{BodySelection, FaceSelection};
@@ -14,6 +13,7 @@ fn unit_feature_directions_admit_only_unit_vectors_on_the_wire() {
     };
     use crate::features::FeatureOperation;
     use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength, PositiveReal};
+    use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
     fn refuses<T: serde::de::DeserializeOwned + std::fmt::Debug>(

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge, face, vertex and body selections and their member sets.
 
-use super::membership;
 use super::{
     deserialize_selection_edges, deserialize_selection_faces, deserialize_selection_local_id,
-    deserialize_selection_native, deserialize_selection_unresolved, FeatureCollectionError,
-    FeatureId,
+    deserialize_selection_native, deserialize_selection_unresolved,
 };
+use crate::design::ids::FeatureId;
+use crate::design::selection::NativeSelections;
 use crate::ids::{
     BodyId, EdgeId, FaceId, FeatureInputTopologyId, HistoricalBodyId, HistoricalEdgeId,
     HistoricalFaceId, HistoricalVertexId, OccurrenceId,
 };
+use crate::members::{self as membership, BodySelectionError, DistinctMembers, NonEmptyMembers};
 use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -210,94 +211,6 @@ pub enum FaceSelection {
     Native(String),
 }
 
-/// A nonempty sequence of members in source order.
-///
-/// The members stay contiguous: the sequence is read through slice patterns
-/// and slice methods. The mint refuses an empty list, `push` only grows, and
-/// `DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no
-/// reader has to ask whether a member is there.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "{T}NonEmptyMembers"))]
-#[serde(transparent)]
-#[cfg_attr(feature = "schema", schemars(extend("minItems" = 1)))]
-pub struct NonEmptyMembers<T>(pub(super) Vec<T>);
-
-impl<T> TryFrom<Vec<T>> for NonEmptyMembers<T> {
-    type Error = BodySelectionError;
-    fn try_from(value: Vec<T>) -> Result<Self, Self::Error> {
-        if value.is_empty() {
-            return Err(BodySelectionError::Empty);
-        }
-        Ok(Self(value))
-    }
-}
-
-impl<T> NonEmptyMembers<T> {
-    /// Construct a sequence with one member.
-    pub fn one(member: T) -> Self {
-        Self(vec![member])
-    }
-
-    /// Append a member while retaining the nonempty witness.
-    pub fn push(&mut self, member: T) {
-        self.0.push(member);
-    }
-
-    /// Map the members in source order while retaining the nonempty witness.
-    pub fn map<U>(self, map: impl FnMut(T) -> U) -> NonEmptyMembers<U> {
-        NonEmptyMembers(self.0.into_iter().map(map).collect())
-    }
-
-    /// The members in source order.
-    pub fn as_slice(&self) -> &[T] {
-        &self.0
-    }
-}
-
-impl<T> std::ops::Deref for NonEmptyMembers<T> {
-    type Target = [T];
-    fn deref(&self) -> &[T] {
-        &self.0
-    }
-}
-
-impl<T> IntoIterator for NonEmptyMembers<T> {
-    type Item = T;
-    type IntoIter = std::vec::IntoIter<T>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'a, T> IntoIterator for &'a NonEmptyMembers<T> {
-    type Item = &'a T;
-    type IntoIter = std::slice::Iter<'a, T>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for NonEmptyMembers<T> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::try_from(Vec::<T>::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-    }
-}
-
-impl<T> std::ops::DerefMut for NonEmptyMembers<T> {
-    fn deref_mut(&mut self) -> &mut [T] {
-        &mut self.0
-    }
-}
-
-impl<'a, T> IntoIterator for &'a mut NonEmptyMembers<T> {
-    type Item = &'a mut T;
-    type IntoIter = std::slice::IterMut<'a, T>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter_mut()
-    }
-}
-
 impl VertexSelection {
     /// Admit a generated vertex and its native reference.
     pub fn generated(
@@ -490,96 +403,6 @@ impl<'de> Deserialize<'de> for SelectionReference {
     }
 }
 
-/// Distinct members in source order, including an empty sequence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(transparent)]
-pub struct DistinctMembers<T>(pub(super) Vec<T>);
-
-impl<T> Default for DistinctMembers<T> {
-    fn default() -> Self {
-        Self(Vec::new())
-    }
-}
-
-impl<T: Eq + std::hash::Hash> TryFrom<Vec<T>> for DistinctMembers<T> {
-    type Error = FeatureCollectionError;
-    /// Admit members that are pairwise distinct, in source order.
-    fn try_from(value: Vec<T>) -> Result<Self, Self::Error> {
-        if !membership::distinct(&value, |_| true) {
-            return Err(FeatureCollectionError::Invalid("members must be distinct"));
-        }
-        Ok(Self(value))
-    }
-}
-
-impl<T: PartialEq> DistinctMembers<T> {
-    /// Append a member unless it is already present, and return whether it was appended.
-    pub fn insert(&mut self, value: T) -> bool {
-        membership::insert(&mut self.0, value)
-    }
-}
-
-impl<T> DistinctMembers<T> {
-    /// Removes all members.
-    pub fn clear(&mut self) {
-        self.0.clear();
-    }
-
-    /// Retains members that satisfy the predicate without changing their order.
-    pub fn retain(&mut self, predicate: impl FnMut(&T) -> bool) {
-        self.0.retain(predicate);
-    }
-
-    /// Whether the sequence contains no members.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// The members in source order.
-    pub fn as_slice(&self) -> &[T] {
-        &self.0
-    }
-}
-
-impl<T: PartialEq> Extend<T> for DistinctMembers<T> {
-    fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
-        for member in iter {
-            membership::insert(&mut self.0, member);
-        }
-    }
-}
-
-impl<T: PartialEq> FromIterator<T> for DistinctMembers<T> {
-    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        let mut members = Self::default();
-        members.extend(iter);
-        members
-    }
-}
-
-impl<T> std::ops::Deref for DistinctMembers<T> {
-    type Target = [T];
-    fn deref(&self) -> &[T] {
-        &self.0
-    }
-}
-
-impl<'a, T> IntoIterator for &'a DistinctMembers<T> {
-    type Item = &'a T;
-    type IntoIter = std::slice::Iter<'a, T>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl<'de, T: Deserialize<'de> + Eq + std::hash::Hash> Deserialize<'de> for DistinctMembers<T> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let values = Vec::<T>::deserialize(deserializer)?;
-        Self::try_from(values).map_err(serde::de::Error::custom)
-    }
-}
-
 /// Nonempty distinct selection members in source order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -635,78 +458,6 @@ impl<'de, T: Deserialize<'de> + Eq + std::hash::Hash> Deserialize<'de> for Selec
         let values = Vec::<T>::deserialize(deserializer)?;
         Self::try_from(values).map_err(serde::de::Error::custom)
     }
-}
-
-/// Nonempty distinct nonblank native selection names.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(transparent)]
-pub struct NativeSelections(pub(super) Vec<String>);
-
-impl TryFrom<Vec<String>> for NativeSelections {
-    type Error = BodySelectionError;
-    /// Admit nonempty, nonblank, pairwise distinct native names, in source order.
-    fn try_from(value: Vec<String>) -> Result<Self, Self::Error> {
-        if value.is_empty() {
-            return Err(BodySelectionError::Empty);
-        }
-        if value.iter().any(|name| name.trim().is_empty()) {
-            return Err(BodySelectionError::BlankNativeMember);
-        }
-        if !membership::distinct(&value, |_| true) {
-            return Err(BodySelectionError::RepeatedNativeMember);
-        }
-        Ok(Self(value))
-    }
-}
-
-impl NativeSelections {
-    /// The native names in source order.
-    pub fn as_slice(&self) -> &[String] {
-        &self.0
-    }
-}
-
-impl IntoIterator for NativeSelections {
-    type Item = String;
-    type IntoIter = std::vec::IntoIter<String>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl std::ops::Deref for NativeSelections {
-    type Target = [String];
-    fn deref(&self) -> &[String] {
-        &self.0
-    }
-}
-
-impl<'de> Deserialize<'de> for NativeSelections {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let values = Vec::<String>::deserialize(deserializer)?;
-        Self::try_from(values).map_err(serde::de::Error::custom)
-    }
-}
-
-/// Failure to construct a body-selection member set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum BodySelectionError {
-    /// A selection set contains no members.
-    #[error("body selection set must not be empty")]
-    Empty,
-    /// A body occurs more than once in the set.
-    #[error("body selection set repeats a body")]
-    RepeatedBody,
-    /// A native selection member is empty or contains only whitespace.
-    #[error("body selection member must not be blank")]
-    BlankNativeMember,
-    /// A native member occurs more than once in the set.
-    #[error("body selection set repeats a native member")]
-    RepeatedNativeMember,
-    /// The standard allocator refused context-free selection storage.
-    #[error("selection member allocation failed")]
-    Allocation,
 }
 
 /// Native selection of the bodies a copy-and-paste operation introduces. The

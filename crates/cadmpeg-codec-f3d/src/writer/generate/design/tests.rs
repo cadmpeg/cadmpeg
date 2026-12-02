@@ -19,6 +19,7 @@ use cadmpeg_ir::design::expr::{
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ArrangementId, ContainerId, EvaluationId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue, Tolerance,
@@ -28,7 +29,6 @@ use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::pmi::{FitZone, LimitsAndFits};
 use cadmpeg_ir::report::export::ExportReport;
@@ -860,7 +860,7 @@ fn planned_parameters_with_no_native_design_record_are_written_and_listed() {
             expression: "1 mm".into(),
             display: None,
             value: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
             properties: BTreeMap::new(),
             pmi: None,
             native_ref: None,
@@ -1428,7 +1428,7 @@ fn a_dropped_design_charges_every_scope_container_feature_and_parameter() {
             expression: "1 mm".into(),
             display: None,
             value: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
             properties: BTreeMap::new(),
             pmi: None,
             native_ref: None,

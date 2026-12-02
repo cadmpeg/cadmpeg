@@ -192,7 +192,7 @@ pub(super) fn project(
                 .map(|transform| &transform.transform)
         })
         .and_then(|transform| {
-            cadmpeg_ir::features::geometry::FeatureUnitPlaneFrame::new(
+            cadmpeg_ir::units::FeatureUnitPlaneFrame::new(
                 Point3::new(
                     transform[0][3] * 10.0,
                     transform[1][3] * 10.0,

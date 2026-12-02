@@ -15,9 +15,12 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::{ConfigurationId, Feature as ArenaFeature, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::{
+    design::ids::{ConfigurationId, FeatureId, ParameterId},
+    features::Feature as ArenaFeature,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -471,8 +474,7 @@ impl Configuration {
                     let state = ConfigurationFeatureState {
                         evaluation: if *computed {
                             ConfigurationEvaluation::Active {
-                                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(
-                                ),
+                                outputs: cadmpeg_ir::members::DistinctMembers::default(),
                             }
                         } else {
                             ConfigurationEvaluation::Suppressed {}
@@ -704,7 +706,7 @@ fn read_row(
 pub(crate) fn attach(
     native: &mut crate::native::F3dNative,
     model: &mut cadmpeg_ir::document::Model,
-    producers: &HashSet<cadmpeg_ir::features::FeatureId>,
+    producers: &HashSet<cadmpeg_ir::design::ids::FeatureId>,
 ) -> Result<(), CodecError> {
     let mut configurations = match project(
         &native.design_configurations,
@@ -734,8 +736,8 @@ pub(crate) fn attach(
 /// not of `producers` (f3d.md §1.2). Returns these states by feature.
 fn configure(
     native: &mut crate::native::F3dNative,
-    producers: &HashSet<cadmpeg_ir::features::FeatureId>,
-) -> BTreeMap<cadmpeg_ir::features::FeatureId, bool> {
+    producers: &HashSet<cadmpeg_ir::design::ids::FeatureId>,
+) -> BTreeMap<cadmpeg_ir::design::ids::FeatureId, bool> {
     let mut configured = BTreeMap::new();
     let documents = native.design_configurations.iter().collect::<Vec<_>>();
     let Ok(Some((document, table))) = projected_table(&documents) else {
@@ -786,7 +788,7 @@ fn configure(
 pub(crate) fn reconcile_active_configurations(
     features: &mut [cadmpeg_ir::features::Feature],
     configurations: &mut [cadmpeg_ir::features::parameters::DesignConfiguration],
-    configured: &BTreeMap<cadmpeg_ir::features::FeatureId, bool>,
+    configured: &BTreeMap<cadmpeg_ir::design::ids::FeatureId, bool>,
 ) -> Result<(), CodecError> {
     for configuration in configurations.iter_mut().filter(|row| row.active) {
         let unresolved_column = configuration

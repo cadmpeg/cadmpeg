@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use super::{differences, projects, same_row, Bases};
 use crate::design::configurations::{read, Configuration, OwnFeature};

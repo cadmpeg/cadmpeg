@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Draft, face motion, scale, thicken, split and flex settings.
 
-use super::geometry::{FeatureDirection3, FeatureSupportPlaneFrame, FinitePoint3};
 use super::profiles::PathRef;
 use super::selections::{FaceSelection, SelectionMembers};
-use super::{deserialize_form, deserialize_pull, FeatureId, EPS_DRAFT_PULL_FRAME_PARALLEL};
+use super::{deserialize_form, deserialize_pull, EPS_DRAFT_PULL_FRAME_PARALLEL};
+use crate::design::ids::FeatureId;
 use crate::math::Vector3;
 use crate::scalar::{Angle, Length, NonZeroReal, PositiveReal, SlopeAngle};
 use crate::transform::Transform;
+use crate::units::{FeatureDirection3, FeatureSupportPlaneFrame, FinitePoint3};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

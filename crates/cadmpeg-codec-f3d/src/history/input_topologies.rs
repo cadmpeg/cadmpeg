@@ -473,7 +473,7 @@ pub(super) fn project_input_edge_geometry(
         vertex_positions
             .get(&vertex)
             .copied()
-            .and_then(cadmpeg_ir::features::geometry::FinitePoint3::new)
+            .and_then(cadmpeg_ir::units::FinitePoint3::new)
     };
     topology
         .edges
@@ -487,7 +487,7 @@ pub(super) fn project_input_edge_geometry(
             faces.sort_unstable();
             Some(cadmpeg_ir::features::evaluation::HistoricalEdgeGeometry {
                 edge: crate::ids::history_input_edge_id(prefix, *slot),
-                interior: cadmpeg_ir::features::geometry::FinitePoint3::new(sample.interior)?,
+                interior: cadmpeg_ir::units::FinitePoint3::new(sample.interior)?,
                 tangent: sample.tangent.and_then(cadmpeg_ir::units::UnitVector3::new),
                 start,
                 end,
@@ -504,7 +504,7 @@ pub(super) fn project_input_edge_geometry(
 pub(super) fn project_input_members<T: Eq + std::hash::Hash>(
     slots: &[i64],
     id: impl FnMut(i64) -> T,
-) -> Option<cadmpeg_ir::features::selections::DistinctMembers<T>> {
+) -> Option<cadmpeg_ir::members::DistinctMembers<T>> {
     let members = slots.iter().copied().map(id).collect::<Vec<_>>();
-    cadmpeg_ir::features::selections::DistinctMembers::try_from(members).ok()
+    cadmpeg_ir::members::DistinctMembers::try_from(members).ok()
 }

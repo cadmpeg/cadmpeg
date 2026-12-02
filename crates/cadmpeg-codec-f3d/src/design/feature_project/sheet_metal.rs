@@ -190,12 +190,10 @@ pub(super) fn project_edge_flange(
                             offsets.push(offset);
                         }
                         SheetMetalFlangeWidth::TwoOffsetsPerEdge {
-                            offsets: or_none!(
-                                cadmpeg_ir::features::selections::NonEmptyMembers::try_from(
-                                    offsets
-                                )
-                                .ok()
-                            ),
+                            offsets: or_none!(cadmpeg_ir::members::NonEmptyMembers::try_from(
+                                offsets
+                            )
+                            .ok()),
                         }
                     } else {
                         let mut widths = Vec::new();

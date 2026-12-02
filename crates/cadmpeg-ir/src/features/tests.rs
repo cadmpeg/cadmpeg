@@ -462,8 +462,11 @@ mod body_selection;
 
 #[test]
 fn body_selection_admission_rejects_invalid_members() {
-    use crate::features::selections::{BodySelection, GeneratedBodyRef, NativeSelections};
     use crate::ids::FeatureInputTopologyId;
+    use crate::{
+        design::selection::NativeSelections,
+        features::selections::{BodySelection, GeneratedBodyRef},
+    };
     for names in [
         vec![],
         vec![" ".to_owned()],
@@ -493,7 +496,7 @@ fn body_selection_admission_rejects_invalid_members() {
 #[test]
 fn topology_membership_admission() {
     use crate::features::evaluation::FeatureResultTopology;
-    use crate::features::selections::DistinctMembers;
+    use crate::members::DistinctMembers;
     let id = crate::ids::FeatureResultTopologyId::mint("test:model:feature-result#1").unwrap();
     let feature = super::FeatureId::mint("test:test:feature#1").unwrap();
     assert!(
@@ -769,7 +772,7 @@ fn polygon_side_counts_reject_degenerate_polygons_at_admission() {
 
 #[test]
 fn feature_geometry_admission_preserves_nonunit_directions_and_zero_displacements() {
-    use crate::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
+    use crate::units::{FeatureDirection3, FinitePoint3, FiniteVector3};
     for point in [Point3::new(0.0, 0.0, 0.0), Point3::new(-1.0, 2.0, f64::MAX)] {
         let admitted = FinitePoint3::new(point).unwrap();
         let wire = json_wire::to_value(point).unwrap();
@@ -843,8 +846,8 @@ fn feature_geometry_admission_preserves_nonunit_directions_and_zero_displacement
 
 #[test]
 fn a_point_from_finite_coordinates_holds_them_bit_for_bit() {
-    use crate::features::geometry::FinitePoint3;
     use crate::scalar::FiniteReal;
+    use crate::units::FinitePoint3;
     for [x, y, z] in [[0.0, -0.0, 1.0], [f64::MAX, f64::MIN, 5.0e-324]] {
         let point = FinitePoint3::from_coordinates(
             FiniteReal::new(x).unwrap(),
@@ -935,8 +938,8 @@ fn feature_arcs_preserve_directed_spans_and_admit_only_valid_frames_and_radii() 
 
 #[test]
 fn block_placement_admission_requires_a_right_handed_rigid_transform() {
-    use crate::features::geometry::FeatureRigidPlacement;
     use crate::transform::Transform;
+    use crate::units::FeatureRigidPlacement;
     for rows in [
         [
             [1.0, 0.0, 0.0, 0.0],
@@ -1037,9 +1040,10 @@ fn helical_sweep_travel_preserves_signed_and_planar_values_but_rejects_zero_trav
 
 #[test]
 fn feature_coordinate_frame_admission_preserves_wire_and_handedness_bound() {
-    use crate::features::geometry::FeatureCoordinateFrame;
-    use crate::features::{FeatureDefinition, FeatureOperation, EPS_FEATURE_UNIT_FRAME};
+    use crate::features::{FeatureDefinition, FeatureOperation};
     use crate::math::{Point3, Vector3};
+    use crate::units::FeatureCoordinateFrame;
+    use crate::units::EPS_FEATURE_UNIT_FRAME;
     let origin = Point3::new(1.0, 2.0, 3.0);
     let x = Vector3::new(1.0, 0.0, 0.0);
     let y = Vector3::new(0.0, 1.0, 0.0);
@@ -1086,11 +1090,11 @@ fn feature_coordinate_frame_admission_preserves_wire_and_handedness_bound() {
 
 #[test]
 fn checked_feature_frame_parts_preserve_wire_and_cross_field_refusal() {
-    use crate::features::geometry::{
+    use crate::units::UnitVector3;
+    use crate::units::{
         FeatureCoordinateFrame, FeatureDatumPlaneFrame, FeatureDirection3,
         FeatureSupportPlaneFrame, FeatureUnitPlaneFrame, FinitePoint3,
     };
-    use crate::units::UnitVector3;
 
     let origin = Point3::new(1.0, 2.0, 3.0);
     let x = Vector3::new(1.0, 0.0, 0.0);
@@ -1136,9 +1140,9 @@ fn checked_feature_frame_parts_preserve_wire_and_cross_field_refusal() {
 
 #[test]
 fn feature_unit_plane_and_image_bounds_reject_degenerate_geometry() {
-    use crate::features::geometry::{FeatureImageBounds, FeatureUnitPlaneFrame};
-    use crate::features::EPS_FEATURE_UNIT_FRAME;
     use crate::math::{Point2, Point3, Vector3};
+    use crate::units::EPS_FEATURE_UNIT_FRAME;
+    use crate::units::{FeatureImageBounds, FeatureUnitPlaneFrame};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let x = Vector3::new(1.0, 0.0, 0.0);
     for other in [
@@ -1243,8 +1247,8 @@ fn reference_image_and_coil_frames_preserve_wire_fields_and_reject_invalid_frame
 #[test]
 fn datum_and_support_plane_frames_preserve_nonunit_geometry_and_wire_fields() {
     use crate::features::datums::DatumPlaneReference;
-    use crate::features::geometry::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
     use crate::features::{FeatureDefinition, FeatureOperation};
+    use crate::units::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
     let origin = Point3::new(1.0, 2.0, 3.0);
     let normal = Vector3::new(0.0, 0.0, 2.0);
     let u_axis = Vector3::new(-3.0, 0.0, 0.0);
@@ -1274,7 +1278,7 @@ fn datum_and_support_plane_frames_preserve_nonunit_geometry_and_wire_fields() {
 
 #[test]
 fn plane_frame_admission_rejects_nonfinite_degenerate_and_nonorthogonal_directions() {
-    use crate::features::geometry::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
+    use crate::units::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let normal = Vector3::new(0.0, 0.0, 2.0);
     for u_axis in [Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 1.0)] {
@@ -1300,8 +1304,8 @@ fn plane_frame_admission_rejects_nonfinite_degenerate_and_nonorthogonal_directio
 
 #[test]
 fn plane_frame_owners_preserve_their_distinct_floating_point_thresholds() {
-    use crate::features::geometry::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
-    use crate::features::EPS_FEATURE_PLANE_ORTHOGONAL;
+    use crate::units::EPS_FEATURE_PLANE_ORTHOGONAL;
+    use crate::units::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let normal = Vector3::new(0.0, 0.0, 0.1);
     let u_axis = Vector3::new(0.7, 0.0, EPS_FEATURE_PLANE_ORTHOGONAL * 0.7);
@@ -1408,9 +1412,9 @@ fn every_payload_free_feature_variant_the_freecad_sweep_reached_refuses_an_unkno
 
 #[test]
 fn a_hole_drilling_direction_admits_only_a_finite_nonzero_vector() {
-    use crate::features::geometry::FeatureDirection3;
     use crate::features::holes::{HoleConstruction, HoleKind, HoleShape};
     use crate::features::FeatureOperation;
+    use crate::units::FeatureDirection3;
 
     for vector in [
         Vector3::new(0.0, 0.0, 0.0),
@@ -1497,7 +1501,7 @@ fn a_hole_wire_refuses_a_degenerate_drilling_direction() {
 
 #[test]
 fn feature_direction_from_unit_vector_keeps_the_admitted_components() {
-    use crate::features::geometry::FeatureDirection3;
+    use crate::units::FeatureDirection3;
     use crate::units::{OrthonormalFrame3, UnitVector3};
 
     for vector in [
@@ -1536,7 +1540,7 @@ fn feature_direction_from_unit_vector_keeps_the_admitted_components() {
 
 #[test]
 fn feature_direction_reversed_negates_the_components_and_stays_admitted() {
-    use crate::features::geometry::FeatureDirection3;
+    use crate::units::FeatureDirection3;
 
     for vector in [
         Vector3::new(0.0, 0.0, 1.0),
@@ -1567,7 +1571,7 @@ fn feature_direction_reversed_negates_the_components_and_stays_admitted() {
 
 #[test]
 fn finite_point_negated_negates_the_coordinates_and_stays_admitted() {
-    use crate::features::geometry::FinitePoint3;
+    use crate::units::FinitePoint3;
 
     for point in [
         Point3::new(0.0, 0.0, 0.0),
@@ -1592,7 +1596,7 @@ fn finite_point_negated_negates_the_coordinates_and_stays_admitted() {
 
 #[test]
 fn feature_frames_replace_the_origin_and_keep_the_admitted_axes() {
-    use crate::features::geometry::{
+    use crate::units::{
         FeatureCoordinateFrame, FeatureDatumPlaneFrame, FeatureSupportPlaneFrame,
         FeatureUnitPlaneFrame, FinitePoint3,
     };
@@ -1644,11 +1648,12 @@ fn feature_frames_replace_the_origin_and_keep_the_admitted_axes() {
 
 #[test]
 fn feature_arcs_rebuild_from_checked_parts() {
-    use crate::features::geometry::{
-        FeatureCircularArc, FeatureDirection3, FeatureEllipticArc, FinitePoint3,
-    };
     use crate::geometry::procedural_curves::DirectedParameterRange;
     use crate::scalar::{PositiveLength, PositiveReal};
+    use crate::{
+        features::geometry::{FeatureCircularArc, FeatureEllipticArc},
+        units::{FeatureDirection3, FinitePoint3},
+    };
 
     let center = Point3::new(1.0, 2.0, 3.0);
     let normal = Vector3::new(0.0, 0.0, 2.0);
@@ -1694,8 +1699,8 @@ fn feature_arcs_rebuild_from_checked_parts() {
 
 #[test]
 fn with_translation_keeps_the_linear_rows_and_the_rigid_admission() {
-    use crate::features::geometry::{FeatureRigidPlacement, FiniteVector3};
     use crate::transform::Transform;
+    use crate::units::{FeatureRigidPlacement, FiniteVector3};
 
     let (sine, cosine) = 0.6_f64.sin_cos();
     let transform = Transform::affine([
@@ -1723,8 +1728,8 @@ fn with_translation_keeps_the_linear_rows_and_the_rigid_admission() {
 
 #[test]
 fn apply_point_hands_back_an_admitted_point_bit_for_bit() {
-    use crate::features::geometry::FinitePoint3;
     use crate::transform::Transform;
+    use crate::units::FinitePoint3;
 
     let transform = Transform::affine([
         [2.0, 0.5, 0.0, 4.0],
@@ -1764,8 +1769,8 @@ fn apply_point_hands_back_an_admitted_point_bit_for_bit() {
 
 #[test]
 fn apply_vector_hands_back_an_admitted_vector_bit_for_bit() {
-    use crate::features::geometry::FiniteVector3;
     use crate::transform::Transform;
+    use crate::units::FiniteVector3;
 
     let transform = Transform::affine([
         [2.0, 0.5, 0.0, 4.0],
@@ -1807,7 +1812,7 @@ fn apply_vector_hands_back_an_admitted_vector_bit_for_bit() {
 
 #[test]
 fn feature_geometry_constants_are_the_admitted_literals() {
-    use crate::features::geometry::{FeatureDirection3, FinitePoint3};
+    use crate::units::{FeatureDirection3, FinitePoint3};
 
     let origin = Point3::new(0.0, 0.0, 0.0);
     assert_eq!(FinitePoint3::new(origin), Some(FinitePoint3::ZERO));
@@ -1860,10 +1865,10 @@ fn wrap_depth_admits_only_a_positive_length_on_the_wire() {
 
 #[test]
 fn feature_frames_hold_their_admitted_unit_axes() {
-    use crate::features::geometry::{
+    use crate::units::UnitVector3;
+    use crate::units::{
         FeatureCoordinateFrame, FeatureDirection3, FeatureUnitPlaneFrame, FiniteVector3,
     };
-    use crate::units::UnitVector3;
 
     let origin = Point3::new(1.0, 2.0, 3.0);
     let u = Vector3::new(0.0, 1.0, 0.0);

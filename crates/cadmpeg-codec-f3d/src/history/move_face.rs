@@ -311,7 +311,7 @@ pub(super) struct MoveFaceStates<'a> {
 pub(super) fn bind_move_face_selection(
     selection: &mut FaceSelection,
     motion: &FaceMotion,
-    feature_id: &cadmpeg_ir::features::FeatureId,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
     scope: &crate::records::feature::scope::DesignParameterScope,
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
     operands: &[DesignFaceOperand],

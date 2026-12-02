@@ -5,12 +5,12 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
-use cadmpeg_ir::features::{FeatureId, PrincipalPlane};
+use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
+use cadmpeg_ir::{design::ids::FeatureId, features::PrincipalPlane};
 
 use crate::classification::{classify, FeatureClass};
 use crate::history::classify::{

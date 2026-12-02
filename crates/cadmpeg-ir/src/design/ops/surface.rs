@@ -17,6 +17,7 @@ use super::sketch::TextContent;
 use super::swept::{CornerTransition, Helix, SpineLimits};
 use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
+use crate::design::ids::SketchId;
 use crate::design::options::{
     Boolean, BooleanOp, NativeOptions, PathRef, ProfileRef, ProjectionDirection, SectionCondition,
     SheetOutput, SolidOutput,
@@ -24,7 +25,6 @@ use crate::design::options::{
 use crate::design::selection::{Continuity, OrderedSelection, SetSelection};
 use crate::document::Topology;
 use crate::scalar::{Angle, Fraction, Length, NonNegativeLength, PositiveLength, PositiveReal};
-use crate::sketches::SketchId;
 
 /// A patch: a sheet spanning a closed boundary, optionally through passing
 /// elements, around inner boundaries.

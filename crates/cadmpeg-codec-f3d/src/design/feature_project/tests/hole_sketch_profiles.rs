@@ -14,13 +14,16 @@ use crate::records::feature::work_geometry::{
     DesignWorkPointInput, DesignWorkPointInputCarrier, DesignWorkPointSketchPointSelection,
     DesignWorkPointSketchPointSelectionDraft,
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::holes::{HoleKind, HoleProfileFilter};
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 
 fn point_native_id(record_index: u32) -> String {
     format!("f3d:Design/BulkStream.dat:sketch-point#{record_index}")

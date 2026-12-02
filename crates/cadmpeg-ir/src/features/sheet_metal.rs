@@ -421,7 +421,7 @@ pub struct SheetMetalContourFlangeConstruction {
         deserialize_with = "deserialize_contour_direction"
     )]
     #[cfg_attr(feature = "schema", schemars(with = "super::FeatureDirection3"))]
-    pub direction: Option<crate::features::geometry::FeatureDirection3>,
+    pub direction: Option<crate::units::FeatureDirection3>,
     #[doc = "Signed travel from the profile plane."]
     #[serde(
         default,
@@ -474,7 +474,7 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(
     deserialize_contour_direction,
-    crate::features::geometry::FeatureDirection3,
+    crate::units::FeatureDirection3,
     "direction"
 );
 cadmpeg_core::named_optional_field!(

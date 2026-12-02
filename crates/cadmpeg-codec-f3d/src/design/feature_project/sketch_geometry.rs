@@ -182,7 +182,7 @@ pub(crate) fn bind_sketch_feature_geometry(
         SketchPointSelection::Unresolved | SketchPointSelection::Native(_) => None,
     };
     for feature in features.iter_mut() {
-        let mut add_dependency = |dependency: Option<&cadmpeg_ir::features::FeatureId>| {
+        let mut add_dependency = |dependency: Option<&cadmpeg_ir::design::ids::FeatureId>| {
             if let Some(dependency) = dependency {
                 if dependency != &feature.id {
                     feature.dependencies.insert(dependency.clone());

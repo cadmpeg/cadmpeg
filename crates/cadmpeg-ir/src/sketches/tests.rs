@@ -5,17 +5,20 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 use super::{
     SpatialSketchConstraintDefinition, SpatialSketchConstraintDefinitionInput,
-    SpatialSketchEntityId, SpatialSketchEntityPair,
+    SpatialSketchEntityPair,
 };
+use crate::design::ids::SpatialSketchEntityId;
 use crate::math::{Point3, Vector3};
 
 #[test]
 fn sketch_entity_ids_are_checked_at_both_construction_boundaries() {
     use crate::math::{Point2, Point3};
-    use crate::sketches::{
-        SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-        SpatialSketchEntity, SpatialSketchEntityId, SpatialSketchGeometry,
-        SpatialSketchGeometryDefinition, SpatialSketchId,
+    use crate::{
+        design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId},
+        sketches::{
+            SketchEntity, SketchGeometry, SketchGeometryDefinition, SpatialSketchEntity,
+            SpatialSketchGeometry, SpatialSketchGeometryDefinition,
+        },
     };
 
     let planar = SketchEntity::new(
@@ -73,23 +76,26 @@ fn sketch_entity_ids_are_checked_at_both_construction_boundaries() {
         assert!(SketchEntityId::mint(invalid).is_err());
         assert!(SpatialSketchId::mint(invalid).is_err());
         assert!(SpatialSketchEntityId::mint(invalid).is_err());
-        assert!(crate::sketches::SketchConstraintId::mint(invalid).is_err());
+        assert!(crate::design::ids::SketchConstraintId::mint(invalid).is_err());
         let wire = json_wire::to_string(invalid).unwrap();
         assert!(serde_json::from_str::<SketchId>(&wire).is_err());
         assert!(serde_json::from_str::<SketchEntityId>(&wire).is_err());
         assert!(serde_json::from_str::<SpatialSketchId>(&wire).is_err());
         assert!(serde_json::from_str::<SpatialSketchEntityId>(&wire).is_err());
-        assert!(serde_json::from_str::<crate::sketches::SketchConstraintId>(&wire).is_err());
+        assert!(serde_json::from_str::<crate::design::ids::SketchConstraintId>(&wire).is_err());
     }
 }
 
 #[test]
 fn locus_aware_sketch_constraints_round_trip() {
-    use crate::sketches::{
-        OffsetParameter, SketchConstraintDefinitionInput, SketchDistanceMeasurement,
-        SketchDistancePair, SketchEntityId, SketchLocus, SketchOffsetPair,
+    use crate::{design::ids::ParameterId, scalar::Length};
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{
+            OffsetParameter, SketchConstraintDefinitionInput, SketchDistanceMeasurement,
+            SketchDistancePair, SketchLocus, SketchOffsetPair,
+        },
     };
-    use crate::{features::ParameterId, scalar::Length};
 
     let entity = SketchEntityId::mint("synthetic:test:entity#0").unwrap();
     let parameter = ParameterId::mint("synthetic:test:parameter#0").expect("identity grammar");
@@ -245,9 +251,9 @@ fn locus_aware_sketch_constraints_round_trip() {
 
 #[test]
 fn sketch_regions_round_trip_with_explicit_boundary_roles() {
+    use crate::design::ids::{SketchEntityId, SketchId};
     use crate::features::profiles::PlanarProfileRef;
     use crate::features::profiles::{ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
-    use crate::sketches::{SketchEntityId, SketchId};
 
     let profile = PlanarProfileRef::sketch_regions(
         SketchId::mint("synthetic:test:sketch#region").unwrap(),
@@ -308,14 +314,17 @@ fn pattern_direction(axis: [f64; 2]) -> crate::sketches::SketchPatternDirection 
 
 #[test]
 fn a_rectangular_pattern_states_its_grid_as_rows() {
-    use crate::sketches::{
-        SketchConstraintDefinitionInput, SketchEntityId, SketchPatternDistance,
-        SketchPatternInstance, SketchRectangularPattern,
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{
+            SketchConstraintDefinitionInput, SketchPatternDistance, SketchPatternInstance,
+            SketchRectangularPattern,
+        },
     };
 
     let mut first_direction = pattern_direction([1.0, 0.0]);
     first_direction.distance = Some(SketchPatternDistance::Spacing {
-        parameter: crate::features::ParameterId::mint("test:test:parameter#spacing")
+        parameter: crate::design::ids::ParameterId::mint("test:test:parameter#spacing")
             .expect("identity grammar"),
     });
     let pattern = SketchRectangularPattern::new(
@@ -401,9 +410,11 @@ fn a_rectangular_pattern_states_its_grid_as_rows() {
 #[test]
 fn a_circular_pattern_count_survives_a_wire_that_states_no_count() {
     use crate::scalar::Angle;
-    use crate::sketches::{
-        SketchCircularPattern, SketchCircularPatternInstance, SketchConstraintDefinitionInput,
-        SketchEntityId,
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{
+            SketchCircularPattern, SketchCircularPatternInstance, SketchConstraintDefinitionInput,
+        },
     };
 
     let instance = |index: u32| SketchCircularPatternInstance {
@@ -464,9 +475,11 @@ fn a_seeded_population_refuses_a_count_the_ir_width_cannot_state() {
 #[test]
 fn an_empty_circular_pattern_instance_array_is_refused_by_the_population() {
     use crate::scalar::Angle;
-    use crate::sketches::{
-        SketchCircularPattern, SketchCircularPatternInstance, SketchConstraintDefinitionInput,
-        SketchEntityId,
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{
+            SketchCircularPattern, SketchCircularPatternInstance, SketchConstraintDefinitionInput,
+        },
     };
 
     let pattern = SketchCircularPattern::new(
@@ -493,7 +506,10 @@ fn an_empty_circular_pattern_instance_array_is_refused_by_the_population() {
 #[test]
 fn a_circular_pattern_count_cannot_disagree_with_its_instances() {
     use crate::scalar::Angle;
-    use crate::sketches::{SketchCircularPattern, SketchCircularPatternInstance, SketchEntityId};
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{SketchCircularPattern, SketchCircularPatternInstance},
+    };
 
     let instance = |index: u32| SketchCircularPatternInstance {
         angle: crate::scalar::NonZeroAngle::new(1.0).unwrap(),
@@ -545,9 +561,11 @@ fn a_circular_pattern_count_cannot_disagree_with_its_instances() {
 #[test]
 fn a_circular_pattern_states_its_count_only_as_instances() {
     use crate::scalar::Angle;
-    use crate::sketches::{
-        SketchCircularPattern, SketchCircularPatternInstance, SketchConstraintDefinitionInput,
-        SketchEntityId,
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{
+            SketchCircularPattern, SketchCircularPatternInstance, SketchConstraintDefinitionInput,
+        },
     };
 
     let pattern = SketchCircularPattern::new(
@@ -608,10 +626,11 @@ fn a_circular_pattern_states_its_count_only_as_instances() {
 
 #[test]
 fn the_offset_parameter_is_one_nested_key_with_an_explicit_sign() {
-    use crate::sketches::{
-        OffsetParameter, SketchConstraintDefinitionInput, SketchEntityId, SketchOffsetPair,
+    use crate::{design::ids::ParameterId, scalar::Length};
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{OffsetParameter, SketchConstraintDefinitionInput, SketchOffsetPair},
     };
-    use crate::{features::ParameterId, scalar::Length};
 
     let definition = SketchConstraintDefinitionInput::Offset {
         pairs: vec![SketchOffsetPair {
@@ -757,8 +776,9 @@ fn the_text_placement_is_one_nested_key_or_absent() {
 
 #[test]
 fn internal_alignment_index_stays_with_bspline_variants() {
-    use crate::sketches::{
-        SketchConstraintDefinitionInput, SketchEntityId, SketchInternalAlignment,
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{SketchConstraintDefinitionInput, SketchInternalAlignment},
     };
 
     let definition = SketchConstraintDefinitionInput::InternalAlignment {
@@ -926,7 +946,10 @@ fn native_operand_requires_nonempty_names_and_keeps_the_role_inside_the_field() 
 
 #[test]
 fn polygon_membership_is_checked_at_admission() {
-    use crate::sketches::{SketchConstraintDefinitionInput, SketchEntityId, SketchPolygon};
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{SketchConstraintDefinitionInput, SketchPolygon},
+    };
 
     let members = (0..3)
         .map(|index| SketchEntityId::mint(format!("test:sketch:entity#{index}")).unwrap())
@@ -954,9 +977,12 @@ fn polygon_membership_is_checked_at_admission() {
 
 #[test]
 fn coordinate_locus_distinctness_is_checked_at_admission() {
-    use crate::sketches::{
-        SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntityId, SketchLocus,
-        SketchSameCoordinate,
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{
+            SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus,
+            SketchSameCoordinate,
+        },
     };
 
     let entity = SketchEntityId::mint("test:sketch:entity#0").unwrap();
@@ -1225,7 +1251,10 @@ fn planar_placement_admits_nonunit_perpendicular_axes_at_both_boundaries() {
 
 #[test]
 fn sketch_profile_collection_rejects_empty_chains_and_rolls_back_failed_edits() {
-    use crate::sketches::{SketchEntityId, SketchEntityUse, SketchProfiles};
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{SketchEntityUse, SketchProfiles},
+    };
 
     let usage = SketchEntityUse {
         entity: SketchEntityId::mint("synthetic:test:sketch-entity#profile").unwrap(),
@@ -1274,7 +1303,10 @@ fn sketch_profile_collection_rejects_empty_chains_and_rolls_back_failed_edits() 
 #[test]
 fn circular_pattern_admission_checks_angles_and_entity_ownership() {
     use crate::scalar::Angle;
-    use crate::sketches::{SketchCircularPattern, SketchCircularPatternInstance, SketchEntityId};
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{SketchCircularPattern, SketchCircularPatternInstance},
+    };
 
     let center = SketchEntityId::mint("test:test:sketch-entity#center").unwrap();
     let seed = SketchEntityId::mint("test:test:sketch-entity#seed").unwrap();
@@ -1322,8 +1354,9 @@ fn circular_pattern_admission_checks_angles_and_entity_ownership() {
 #[test]
 fn rectangular_pattern_admission_checks_directions_and_distinct_members() {
     use crate::scalar::Length;
-    use crate::sketches::{
-        SketchEntityId, SketchPatternDirection, SketchPatternInstance, SketchRectangularPattern,
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{SketchPatternDirection, SketchPatternInstance, SketchRectangularPattern},
     };
 
     for direction in [
@@ -1375,11 +1408,14 @@ fn rectangular_pattern_admission_checks_directions_and_distinct_members() {
 
 #[test]
 fn constraint_admission_rejects_local_arity_and_distinctness_on_every_route() {
-    use crate::sketches::{
-        SketchConstraintDefinition, SketchConstraintDefinitionInput as Kind,
-        SketchDistanceMeasurement, SketchEntityId, SketchLocus, SketchOffsetPair,
+    use crate::{design::ids::ParameterId, scalar::Length};
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{
+            SketchConstraintDefinition, SketchConstraintDefinitionInput as Kind,
+            SketchDistanceMeasurement, SketchLocus, SketchOffsetPair,
+        },
     };
-    use crate::{features::ParameterId, scalar::Length};
 
     let a = SketchEntityId::mint("test:test:sketch-entity#a").unwrap();
     let b = SketchEntityId::mint("test:test:sketch-entity#b").unwrap();
@@ -1523,9 +1559,12 @@ fn constraint_admission_rejects_local_arity_and_distinctness_on_every_route() {
 #[test]
 fn constraint_admission_checks_scalar_bounds_and_polar_angle_presence() {
     use crate::scalar::{Angle, Length};
-    use crate::sketches::{
-        SketchConstraintDefinition, SketchConstraintDefinitionInput as Kind, SketchEntityId,
-        SketchLabelValue, SketchLocus, SketchOffsetPair,
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{
+            SketchConstraintDefinition, SketchConstraintDefinitionInput as Kind, SketchLabelValue,
+            SketchLocus, SketchOffsetPair,
+        },
     };
 
     let a = SketchEntityId::mint("test:test:sketch-entity#a").unwrap();

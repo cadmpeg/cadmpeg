@@ -6,7 +6,10 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureInputTopology};
 use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:scope#42";
 const GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#43";
@@ -146,10 +149,10 @@ fn bind_groups_with_scope(
         body_writers: Vec::new(),
         id: crate::ids::feature_input_topology_id(&feature_id, 1),
         input_of: feature_id,
-        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        faces: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        edges: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        vertices: cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
+        bodies: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
+        faces: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
+        edges: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
+        vertices: cadmpeg_ir::members::DistinctMembers::try_from(Vec::new()).unwrap(),
         edge_geometry: Vec::new(),
         native_ref: None,
     }];

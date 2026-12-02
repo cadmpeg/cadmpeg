@@ -5,8 +5,8 @@
 use std::collections::BTreeSet;
 
 use super::CadIr;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
-use crate::sketches::SketchId;
+use crate::design::ids::SketchId;
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 
 /// The ids of the configurations, parameters, features, and sketches a
 /// document's design holds.

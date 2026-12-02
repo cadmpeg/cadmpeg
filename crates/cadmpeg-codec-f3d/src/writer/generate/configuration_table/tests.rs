@@ -6,11 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    ConfigurationId, Feature, FeatureDefinition, FeatureId, FeatureOperation,
-};
+use cadmpeg_ir::members::DistinctMembers;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::{
+    design::ids::{ConfigurationId, FeatureId},
+    features::{Feature, FeatureDefinition, FeatureOperation},
+};
 
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;

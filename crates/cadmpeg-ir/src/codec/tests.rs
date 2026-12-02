@@ -53,7 +53,7 @@ fn with_parameter(mut ir: CadIr) -> CadIr {
     ir.design
         .parameters
         .push(crate::design::parameter::DesignParameter {
-            id: crate::features::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+            id: crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
             scope,
             owner: None,
             position: None,
@@ -900,10 +900,8 @@ impl CodecBackend for RepeatedIdentityCodec {
             let mut point = ir.geometry.points[0].clone();
             if self.differ {
                 point.set_position(
-                    crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(
-                        at, 0.0, 0.0,
-                    ))
-                    .expect("finite"),
+                    crate::units::FinitePoint3::new(crate::math::Point3::new(at, 0.0, 0.0))
+                        .expect("finite"),
                 );
             }
             ir.geometry.points.push(point);

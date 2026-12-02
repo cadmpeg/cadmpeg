@@ -12,8 +12,8 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::{
     DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeOperand,
 };
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::FeatureId;
 
 const RADIUS: f64 = 0.5;
 const TRANSITION: [i64; 5] = [101, 102, 103, 104, 105];

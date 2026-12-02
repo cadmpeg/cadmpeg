@@ -21,9 +21,10 @@ fn thicken_boolean_targets_are_identity_references() {
         result: Some(SolidFeatureResult::Boolean {
             operation: BooleanKind::Cut,
             targets: BodySelection::Bodies(
-                crate::features::selections::DistinctMembers::try_from(vec![
-                    crate::ids::BodyId::mint("test:model:body#target").unwrap(),
-                ])
+                crate::members::DistinctMembers::try_from(vec![crate::ids::BodyId::mint(
+                    "test:model:body#target",
+                )
+                .unwrap()])
                 .unwrap(),
             ),
         }),

@@ -144,10 +144,10 @@ fn edge_offset_rows_keep_signed_and_missing_members() {
 #[test]
 fn edge_construction_rewrite_visits_optional_height_feature() {
     use super::SheetMetalEdgeFlangeConstruction;
+    use crate::design::ids::FeatureId;
     use crate::features::sheet_metal_forms::{
         SheetMetalFlangeHeight, SheetMetalFlangeHeightTarget,
     };
-    use crate::features::FeatureId;
     use crate::scalar::Length;
     use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -309,8 +309,8 @@ fn contour_construction_roundtrips_signed_travel_and_rejects_named_nulls() {
 #[test]
 fn contour_identity_rewrite_traverses_its_profile_reference() {
     use super::SheetMetalContourFlangeConstruction;
+    use crate::design::ids::FeatureId;
     use crate::features::profiles::PlanarProfileRef;
-    use crate::features::FeatureId;
     use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     let construction = SheetMetalContourFlangeConstruction {

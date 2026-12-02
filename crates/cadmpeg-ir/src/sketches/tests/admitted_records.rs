@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
-use crate::sketches::{
-    EllipseRadii, SketchGeometry, SketchGeometryDefinition, SpatialSketchConstraintDefinition,
-    SpatialSketchConstraintDefinitionInput, SpatialSketchEntityId, SpatialSketchEntityUse,
-    SpatialSketchGeometry, SpatialSketchGeometryDefinition, SpatialSketchProfile, TextPlacement,
-};
 use crate::units::{FinitePoint2, UnitVector3};
+use crate::{
+    design::ids::SpatialSketchEntityId,
+    sketches::{
+        EllipseRadii, SketchGeometry, SketchGeometryDefinition, SpatialSketchConstraintDefinition,
+        SpatialSketchConstraintDefinitionInput, SpatialSketchEntityUse, SpatialSketchGeometry,
+        SpatialSketchGeometryDefinition, SpatialSketchProfile, TextPlacement,
+    },
+};
 use cadmpeg_core::serde_erase::json;
 
 fn length(value: f64) -> Length {
@@ -15,10 +18,13 @@ fn length(value: f64) -> Length {
 
 #[test]
 fn planar_offset_parameter_setter_preserves_admitted_pairs() {
-    use crate::features::ParameterId;
-    use crate::sketches::{
-        OffsetParameter, SketchConstraintDefinition, SketchConstraintDefinitionInput,
-        SketchEntityId, SketchOffsetPair,
+    use crate::design::ids::ParameterId;
+    use crate::{
+        design::ids::SketchEntityId,
+        sketches::{
+            OffsetParameter, SketchConstraintDefinition, SketchConstraintDefinitionInput,
+            SketchOffsetPair,
+        },
     };
 
     let source = SketchEntityId::mint("test:model:entity#source").unwrap();
@@ -272,7 +278,7 @@ fn spatial_sketch_records_hold_their_admitted_frames_and_scalars() {
         reversed: false,
     }];
     let unit = |x, y, z| UnitVector3::new(Vector3::new(x, y, z)).unwrap();
-    let origin = crate::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
+    let origin = crate::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
     assert!(SpatialSketchProfile::from_parts(
         origin,
         unit(0.0, 0.0, 1.0),

@@ -12,7 +12,10 @@ fn sweep_path_binds_a_complete_ordered_multi_member_curve_selection() {
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     use cadmpeg_ir::features::profiles::PlanarProfileRef;
     use cadmpeg_ir::features::sweeps::{SolidSweepOperation, SweepSection, SweepShape};
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
     let placement = placement();
     let sketch = neutral_sketch_id(&placement);
     let curves = [curve(30, 100, 101), curve(31, 200, 201)];
@@ -58,7 +61,7 @@ fn sweep_path_binds_a_complete_ordered_multi_member_curve_selection() {
             ordinal: 0,
             name: None,
             suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
             source_properties: std::collections::BTreeMap::new(),
             source_tag: None,
             source_text: None,

@@ -12,7 +12,10 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::{LoftSection, PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, LoftGuidance};
+use cadmpeg_ir::{
+    design::ids::FeatureId,
+    features::{Feature, FeatureDefinition, FeatureOperation, LoftGuidance},
+};
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
@@ -23,7 +26,7 @@ fn loft_binding(
     Vec<cadmpeg_ir::report::loss::LossNote>,
     crate::records::topology::construction::DesignConstructionOperandGroup,
     Feature,
-    cadmpeg_ir::sketches::SketchId,
+    cadmpeg_ir::design::ids::SketchId,
 ) {
     loft_binding_with_regions(flags, tail_length, None, DesignOperandRole::PROFILE)
 }
@@ -37,7 +40,7 @@ fn loft_binding_with_regions(
     Vec<cadmpeg_ir::report::loss::LossNote>,
     crate::records::topology::construction::DesignConstructionOperandGroup,
     Feature,
-    cadmpeg_ir::sketches::SketchId,
+    cadmpeg_ir::design::ids::SketchId,
 ) {
     let (losses, group, feature, sketch, _) = binding_with_regions(
         flags,
@@ -61,7 +64,7 @@ fn binding_with_regions(
     Vec<cadmpeg_ir::report::loss::LossNote>,
     crate::records::topology::construction::DesignConstructionOperandGroup,
     Feature,
-    cadmpeg_ir::sketches::SketchId,
+    cadmpeg_ir::design::ids::SketchId,
     Feature,
 ) {
     let (archive, _, headers, entities) =
@@ -163,7 +166,7 @@ fn binding_with_regions(
         ordinal: 0,
         name: None,
         suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: cadmpeg_ir::members::DistinctMembers::default(),
         source_properties: std::collections::BTreeMap::default(),
         source_tag: None,
         source_text: None,
@@ -343,7 +346,7 @@ fn a_role_0x5_loft_section_of_planar_sketch_curves_binds_as_sketch_entities() {
         ordinal: 0,
         name: None,
         suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: cadmpeg_ir::members::DistinctMembers::default(),
         source_properties: std::collections::BTreeMap::default(),
         source_tag: None,
         source_text: None,

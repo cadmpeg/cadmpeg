@@ -8,8 +8,8 @@ use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::identity::Located;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::FeatureContent;
+use cadmpeg_ir::members::DistinctMembers;
 use std::collections::BTreeMap;
 
 fn fixture(captured: bool) -> (Feature, DesignParameterScope) {

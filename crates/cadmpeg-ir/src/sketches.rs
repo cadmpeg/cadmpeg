@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral planar sketches, solved entities, and geometric constraints.
 
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
-use crate::features::ParameterId;
+use crate::design::ids::ParameterId;
+use crate::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
+use crate::geometry::analytic::OrderedMajorRadius;
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveAngle, PositiveLength, PositiveReal};
 use crate::transform::Transform;
 use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
+use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
@@ -50,27 +54,6 @@ fn distinct_sketch_members<'id>(identities: impl Iterator<Item = &'id str>) -> b
 }
 
 pub mod scaling;
-
-crate::ids::id_type!(
-    /// Identifies a neutral planar sketch.
-    SketchId, compose, into_string
-);
-crate::ids::id_type!(
-    /// Identifies solved geometry in a sketch.
-    SketchEntityId, compose
-);
-crate::ids::id_type!(
-    /// Identifies a neutral spatial sketch.
-    SpatialSketchId, compose
-);
-crate::ids::id_type!(
-    /// Identifies solved geometry in a spatial sketch.
-    SpatialSketchEntityId, compose
-);
-crate::ids::id_type!(
-    /// Identifies a geometric sketch constraint.
-    SketchConstraintId, compose
-);
 
 /// Font weight admitted by neutral sketch text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -597,40 +580,6 @@ pub struct EllipseRadii<L> {
     pub major_radius: L,
     /// Semi-minor radius.
     pub minor_radius: L,
-}
-
-/// Positive ellipse radii with a major radius at least the minor radius.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct OrderedMajorRadius {
-    major: PositiveLength,
-    minor: PositiveLength,
-}
-
-impl OrderedMajorRadius {
-    /// Admit the relation between two positive radii.
-    pub fn new(major: PositiveLength, minor: PositiveLength) -> Option<Self> {
-        (major.get() >= minor.get()).then_some(Self { major, minor })
-    }
-
-    /// Return the major radius.
-    pub const fn major(self) -> PositiveLength {
-        self.major
-    }
-
-    /// Return the minor radius.
-    pub const fn minor(self) -> PositiveLength {
-        self.minor
-    }
-}
-
-impl Serialize for OrderedMajorRadius {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let mut radii = serializer.serialize_struct("EllipseRadii", 2)?;
-        radii.serialize_field("major_radius", &self.major)?;
-        radii.serialize_field("minor_radius", &self.minor)?;
-        radii.end()
-    }
 }
 
 /// Solved two-dimensional sketch geometry with finite numeric coordinates.
@@ -1726,7 +1675,7 @@ pub enum SpatialSketchConstraintDefinitionInput<U = Vector3, L = crate::scalar::
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_parameter"
         )]
-        parameter: Option<crate::features::ParameterId>,
+        parameter: Option<crate::design::ids::ParameterId>,
         /// Full-fidelity source operands in field order.
         operands: Vec<SketchNativeOperand>,
     },
@@ -1774,7 +1723,7 @@ pub enum SpatialSketchConstraintDefinitionInput<U = Vector3, L = crate::scalar::
         /// Second measured point.
         second: SpatialSketchEntityId,
         /// Driving distance parameter.
-        parameter: crate::features::ParameterId,
+        parameter: crate::design::ids::ParameterId,
     },
     /// Distance from a model-space point to an infinite model-space line.
     PointLineDistance {
@@ -1783,21 +1732,21 @@ pub enum SpatialSketchConstraintDefinitionInput<U = Vector3, L = crate::scalar::
         /// Bounded entity supplying the infinite line carrier.
         line: SpatialSketchEntityId,
         /// Driving distance parameter.
-        parameter: crate::features::ParameterId,
+        parameter: crate::design::ids::ParameterId,
     },
     /// Endpoint-to-endpoint length of one bounded model-space sketch line.
     LineLength {
         /// Measured line.
         entity: SpatialSketchEntityId,
         /// Driving length parameter.
-        parameter: crate::features::ParameterId,
+        parameter: crate::design::ids::ParameterId,
     },
     /// Endpoint-to-endpoint lengths of multiple bounded model-space sketch lines.
     RepeatedLineLength {
         /// Distinct measured lines in spatial-sketch entity order.
         entities: Vec<SpatialSketchEntityId>,
         /// Shared driving length parameter.
-        parameter: crate::features::ParameterId,
+        parameter: crate::design::ids::ParameterId,
     },
     /// Minimum separation between two parallel model-space sketch lines.
     ParallelLineDistance {
@@ -1806,14 +1755,14 @@ pub enum SpatialSketchConstraintDefinitionInput<U = Vector3, L = crate::scalar::
         /// Second measured line.
         second: SpatialSketchEntityId,
         /// Driving distance parameter.
-        parameter: crate::features::ParameterId,
+        parameter: crate::design::ids::ParameterId,
     },
     /// Repeated separation between disjoint pairs of parallel lines.
     RepeatedParallelLineDistance {
         /// Distinct line pairs in profile traversal order.
         pairs: Vec<SpatialSketchEntityPair>,
         /// Shared driving distance parameter.
-        parameter: crate::features::ParameterId,
+        parameter: crate::design::ids::ParameterId,
     },
     /// Minimum separation between two parallel collinear model-space line sets.
     ParallelLineSetDistance {
@@ -1822,7 +1771,7 @@ pub enum SpatialSketchConstraintDefinitionInput<U = Vector3, L = crate::scalar::
         /// Collinear entities forming the second line carrier.
         second: Vec<SpatialSketchEntityId>,
         /// Driving distance parameter.
-        parameter: crate::features::ParameterId,
+        parameter: crate::design::ids::ParameterId,
     },
     /// A model-space curve set generated at one offset distance from a source set.
     Offset {
@@ -4029,7 +3978,7 @@ cadmpeg_core::named_optional_field!(deserialize_document, String, "document");
 cadmpeg_core::named_optional_field!(deserialize_native_state, u64, "native_state");
 cadmpeg_core::named_optional_field!(
     deserialize_parameter,
-    crate::features::ParameterId,
+    crate::design::ids::ParameterId,
     "parameter"
 );
 cadmpeg_core::named_optional_field!(

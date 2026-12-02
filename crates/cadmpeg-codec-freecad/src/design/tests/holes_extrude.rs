@@ -1865,7 +1865,7 @@ fn transfers_sketch_pad_and_pocket_design_history() {
     );
     assert_eq!(*rollback, Some(Rollback::End));
     assert_eq!(pocket.suppressed, Some(Dimension::Literal(true)));
-    let parameter = |id: &cadmpeg_ir::features::FeatureId| {
+    let parameter = |id: &cadmpeg_ir::design::ids::FeatureId| {
         design
             .parameters
             .iter()

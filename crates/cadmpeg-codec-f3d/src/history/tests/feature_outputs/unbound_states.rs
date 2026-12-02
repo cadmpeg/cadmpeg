@@ -555,8 +555,11 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
 /// copies takes the copies, so neither drops anything at an unlinked state.
 #[test]
 fn a_resolved_base_feature_with_an_unlinked_state_is_not_charged() {
-    use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, InsertedBodies};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::{
+        features::selections::{BodySelection, InsertedBodies},
+        members::DistinctMembers,
+    };
     let (mut feature, scope, history, body) = unstored_previous();
     let mut inserted = feature.clone();
     feature
@@ -605,8 +608,11 @@ fn a_resolved_base_feature_with_an_unlinked_state_is_not_charged() {
 
 #[test]
 fn a_base_feature_with_an_owned_result_does_not_require_an_output_chain() {
-    use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, InsertedBodies};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::{
+        features::selections::{BodySelection, InsertedBodies},
+        members::DistinctMembers,
+    };
     let (mut feature, scope, history, body) = unstored_previous();
     let abstaining = abstaining_tail();
     let bound = HashMap::from([(scope.id.clone(), abstaining.id.clone())]);

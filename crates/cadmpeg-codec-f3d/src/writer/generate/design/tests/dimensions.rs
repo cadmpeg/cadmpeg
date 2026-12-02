@@ -229,7 +229,7 @@ pub(super) fn on_xy() -> CadIr {
 }
 
 /// The kind of a decoded constraint and the parameter it binds.
-fn binding(kind: &Kind) -> Option<(&'static str, &cadmpeg_ir::features::ParameterId)> {
+fn binding(kind: &Kind) -> Option<(&'static str, &cadmpeg_ir::design::ids::ParameterId)> {
     Some(match kind {
         Kind::Distance { parameter, .. } => ("distance", parameter),
         Kind::DistanceLoci { parameter, .. } => ("distance_loci", parameter),

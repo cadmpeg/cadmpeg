@@ -98,7 +98,7 @@ pub(crate) fn bind_feature_path_selections(
 
 pub(super) fn bind_entity_selection_path(
     path: &mut cadmpeg_ir::features::profiles::PathRef,
-    feature_id: &cadmpeg_ir::features::FeatureId,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
     previous_state_id: i64,
     scope: &crate::records::feature::scope::DesignParameterScope,
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],

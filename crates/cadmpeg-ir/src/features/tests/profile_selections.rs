@@ -1,8 +1,8 @@
+use crate::design::ids::FeatureId;
+use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::features::profiles::PlanarProfileRef;
 use crate::features::profiles::{GeneratedCurveRef, PathRef, ProfileRef};
-use crate::features::FeatureId;
 use crate::ids::{FeatureInputTopologyId, HistoricalEdgeId, HistoricalFaceId};
-use crate::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -123,7 +123,7 @@ fn path_selection_members_are_checked_at_construction_and_on_wire() {
             "curves",
         ),
         (
-            crate::features::selections::NativeSelections::try_from(vec!["group".into()])
+            crate::design::selection::NativeSelections::try_from(vec!["group".into()])
                 .map(
                     |selections| crate::features::profiles::PathRef::SpatialSketchSelection {
                         sketch: spatial.clone(),
@@ -163,16 +163,14 @@ fn path_selection_members_are_checked_at_construction_and_on_wire() {
         vec![" \t".into()],
         vec!["group".into(), "group".into()],
     ] {
-        assert!(
-            crate::features::selections::NativeSelections::try_from(names)
-                .map(
-                    |selections| crate::features::profiles::PathRef::SpatialSketchSelection {
-                        sketch: spatial.clone(),
-                        selections
-                    }
-                )
-                .is_err()
-        );
+        assert!(crate::design::selection::NativeSelections::try_from(names)
+            .map(
+                |selections| crate::features::profiles::PathRef::SpatialSketchSelection {
+                    sketch: spatial.clone(),
+                    selections
+                }
+            )
+            .is_err());
     }
     assert!(PathRef::historical_edges(state.clone(), vec![], "group".into(),).is_err());
     assert!(PathRef::historical_edges(

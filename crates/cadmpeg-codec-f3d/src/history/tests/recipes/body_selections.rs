@@ -7,8 +7,11 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 fn direct_body_recipe_selection_resolves_compact_coil_target() {
     use cadmpeg_ir::features::direct_edit::{ScaleCenter, ScaleFactors};
     use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let (scope, group_id, group, operand, body, region, shell, face) = direct_body_fixture();
     let inputs = crate::history::body_selections::FeatureBodySelectionInputs {
@@ -41,9 +44,10 @@ fn direct_body_recipe_selection_resolves_compact_coil_target() {
     assert_eq!(
         selection,
         BodySelection::Resolved {
-            bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                BodyId::mint("f3d:brep:body#1").expect("identity grammar")
-            ],)
+            bodies: cadmpeg_ir::members::DistinctMembers::try_from(vec![BodyId::mint(
+                "f3d:brep:body#1"
+            )
+            .expect("identity grammar")],)
             .expect("distinct bodies"),
             native: group_id.into(),
         }
@@ -311,9 +315,9 @@ fn direct_body_recipe_selection_resolves_compact_coil_target() {
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
             FeatureDefinition::Operation(FeatureOperation::MoveBody {
                 bodies: BodySelection::Native(group_id.into()),
-                translation: cadmpeg_ir::features::geometry::FiniteVector3::new(
-                    cadmpeg_ir::math::Vector3::new(1.0, 2.0, 3.0),
-                )
+                translation: cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
+                    1.0, 2.0, 3.0,
+                ))
                 .unwrap(),
                 rotation: None,
                 copies: 0,
@@ -339,8 +343,11 @@ fn direct_body_recipe_selection_resolves_compact_coil_target() {
 #[test]
 fn base_feature_body_selection_uses_active_transition_outputs() {
     use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::ids::BodyId;
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
 
     let mut feature = Feature {
         product_definition: None,
@@ -358,7 +365,7 @@ fn base_feature_body_selection_uses_active_transition_outputs() {
             FeatureDefinition::Operation(FeatureOperation::BaseFeature {
                 bodies: BodySelection::Native("native:scope".into()),
             }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
+            cadmpeg_ir::members::DistinctMembers::try_from(vec![
                 BodyId::mint("test:model:body#2").expect("identity grammar"),
                 BodyId::mint("test:model:body#1").expect("identity grammar"),
             ])
@@ -382,7 +389,10 @@ fn base_feature_body_selection_uses_active_transition_outputs() {
 fn direct_remove_case(slot: Option<i64>) -> cadmpeg_ir::features::selections::BodySelection {
     use cadmpeg_ir::features::operation_settings::BodyRetentionMode;
     use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{Feature, FeatureDefinition, FeatureOperation},
+    };
     let (scope, group_id, group, mut operand, body, region, shell, face) = direct_body_fixture();
     operand.resolved_body_slot = slot;
     let mut feature = Feature {
@@ -451,9 +461,12 @@ fn a_remove_keeps_its_selection_native_when_the_face_match_contradicts_the_recip
 /// body slot `slot` through its recipe identity. Its face match selects the
 /// displayed fixture body, slot 1.
 fn direct_pattern_seed_case(slot: Option<i64>) -> cadmpeg_ir::features::selections::BodySelection {
-    use cadmpeg_ir::features::{
-        patterns::{PatternKind, PatternSeed},
-        Feature, FeatureDefinition, FeatureId, FeatureOperation,
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{
+            patterns::{PatternKind, PatternSeed},
+            Feature, FeatureDefinition, FeatureOperation,
+        },
     };
     let (scope, _, group, mut operand, body, region, shell, face) = direct_body_fixture();
     operand.resolved_body_slot = slot;
@@ -537,8 +550,9 @@ fn a_combine_keeps_its_direct_binding_where_its_header_predecessor_binds_no_body
     use crate::history_records::AsmDeltaState;
     use cadmpeg_ir::features::operation_settings::BooleanKind;
     use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{
-        CombineOperands, Feature, FeatureDefinition, FeatureId, FeatureOperation,
+    use cadmpeg_ir::{
+        design::ids::FeatureId,
+        features::{CombineOperands, Feature, FeatureDefinition, FeatureOperation},
     };
 
     let (scope, group_id, group, operand, body, region, shell, face) = direct_body_fixture();

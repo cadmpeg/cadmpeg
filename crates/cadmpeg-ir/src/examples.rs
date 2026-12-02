@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
     derive_reference_direction, Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry,
@@ -22,6 +21,7 @@ use crate::subd::{
 use crate::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
 };
+use crate::units::FinitePoint3;
 use crate::units::{OrthonormalFrame3, UnitVector3};
 
 const EPS_EXAMPLES_DIRECTED_SUBD_SUM_E9: f64 = 1.0e-9;
@@ -46,7 +46,7 @@ pub enum ExampleError {
     LoopRing(#[from] crate::topology::LoopRingError),
     /// A shell had no admitted members.
     #[error(transparent)]
-    Shell(#[from] crate::features::selections::BodySelectionError),
+    Shell(#[from] crate::members::BodySelectionError),
 }
 
 macro_rules! cube_id {

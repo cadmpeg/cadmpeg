@@ -98,7 +98,7 @@ fn a_sketch_feature_takes_the_name_of_its_sketch() {
         ("other", Some("Sketch2"), true),
         ("hole", None, false),
     ] {
-        let sketch: crate::sketches::SpatialSketchId = fixture::id("spatial-sketch", key);
+        let sketch: crate::design::ids::SpatialSketchId = fixture::id("spatial-sketch", key);
         let mut feature = fixture::unresolved(key, OperationFamily::Hole);
         feature.name = owner_name.map(str::to_owned);
         if sketch_feature {
