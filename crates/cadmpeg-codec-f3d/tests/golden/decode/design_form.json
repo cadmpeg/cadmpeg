@@ -314,8 +314,8 @@
                   0
                 ],
                 "sharpness": [
-                  1.0,
-                  1.0
+                  0.0,
+                  0.0
                 ],
                 "tag": "crease",
                 "knot_interval": 1.0
@@ -326,8 +326,8 @@
                   1
                 ],
                 "sharpness": [
-                  1.0,
-                  1.0
+                  0.0,
+                  0.0
                 ],
                 "tag": "crease",
                 "knot_interval": 1.0
@@ -338,8 +338,8 @@
                   2
                 ],
                 "sharpness": [
-                  1.0,
-                  1.0
+                  0.0,
+                  0.0
                 ],
                 "tag": "crease",
                 "knot_interval": 1.0
@@ -350,8 +350,8 @@
                   3
                 ],
                 "sharpness": [
-                  1.0,
-                  1.0
+                  0.0,
+                  0.0
                 ],
                 "tag": "crease",
                 "knot_interval": 1.0
