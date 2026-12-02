@@ -1274,7 +1274,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
                 component_of(name),
                 Some(Transform::identity()),
             );
-            occurrence.native_ref = native.map(str::to_owned);
+            occurrence.native_ref = native.and_then(cadmpeg_ir::native::native_record_id);
             occurrence
         };
         for name in ["root", "child", "deep", "duplicate"] {
@@ -1395,7 +1395,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             ));
         let mut placing_occurrence =
             Occurrence::new(placing.clone(), document, Some(Transform::identity()));
-        placing_occurrence.native_ref = Some(reference.id.clone());
+        placing_occurrence.native_ref = cadmpeg_ir::native::native_record_id(reference.id.clone());
         ir.model.occurrences.push(placing_occurrence);
         crate::tree::place_top_level(&mut ir.model, placing.clone());
         let root_operand = Operand::root("object".to_owned(), keys.clone());

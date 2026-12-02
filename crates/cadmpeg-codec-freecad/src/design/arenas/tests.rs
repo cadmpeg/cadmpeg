@@ -101,39 +101,27 @@ fn sketch_keeps_no_profiles_when_endpoint_matching_spends_the_work_limit() {
         .iter()
         .filter(|property| property.owner == sketch.id().as_str())
         .collect::<Vec<_>>();
+    let read = super::super::parse_sketch(
+        &ctx,
+        sketch,
+        &owned,
+        &mut Vec::new(),
+        &mut super::super::SketchLosses::default(),
+    )
+    .expect("sketch");
     let decode = |limit| {
-        let mut losses = Vec::new();
-        let read = super::super::parse_sketch(
-            &ctx,
-            sketch,
-            &owned,
-            &mut losses,
-            &mut super::super::SketchLosses::default(),
-        )
-        .expect("sketch");
-        let copies = super::sketch::sketch(
+        super::sketch::sketch(
             &read.stored,
             None,
             &cadmpeg_core::decode::WorkBudget::new(limit),
-            &mut losses,
         )
-        .expect("copies");
-        (copies, losses)
+        .expect("copies")
     };
 
-    let (chained, losses) = decode(super::sketch::MAX_PROFILE_ENDPOINT_CANDIDATES);
+    let chained = decode(super::sketch::MAX_PROFILE_ENDPOINT_CANDIDATES);
     assert_eq!(chained.0.profiles.as_slice().len(), 1);
-    assert!(losses.is_empty());
 
-    let (bounded, losses) = decode(4);
+    let bounded = decode(4);
     assert!(bounded.0.profiles.is_empty());
     assert_eq!(bounded.1.len(), 3);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "sketch.profile-matching-bounded"
-    );
-    assert!(losses[0]
-        .message
-        .contains("MAX_PROFILE_ENDPOINT_CANDIDATES"));
 }

@@ -15,6 +15,7 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::CadIr;
 
 use crate::design::scope::PmDcParameterTable;
@@ -75,7 +76,7 @@ pub(super) fn project(
             comment: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
-            native_ref: Some(parameter.native_ref.clone()),
+            native_ref: native_record_id(parameter.native_ref.clone()),
         });
     }
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));

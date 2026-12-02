@@ -7,7 +7,6 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::{
     Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinition,
     SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
@@ -23,11 +22,10 @@ use crate::design::{
     constraint_kind_name, constraint_loci, copy_constraint_locus, locus_entity, operand_locus,
     relates, ReadFrame,
 };
-use crate::loss::FreecadLossCode;
 
 /// Endpoint relations that profile chaining may examine in one
-/// sketch. A sketch whose chaining passes it keeps no profiles and reports
-/// `sketch.profile-matching-bounded`; later sketches start a new count.
+/// sketch. The copy of a sketch whose chaining passes it has no profiles;
+/// later sketches start a new count.
 // resource-cap: MAX_PROFILE_ENDPOINT_CANDIDATES = 4
 pub(super) const MAX_PROFILE_ENDPOINT_CANDIDATES: usize = 1 << 24;
 
@@ -39,17 +37,15 @@ pub(super) struct Copied {
     pub(super) constraints: Vec<SketchConstraint>,
 }
 
-/// The copies of `stored`, each at its frame in `frames`. A sketch whose
-/// profiles are not chained is a loss in `losses`.
+/// The copies of `stored`, each at its frame in `frames`.
 pub(super) fn copy(
     stored: &StoredSketches,
     frames: &BTreeMap<SketchId, ReadFrame>,
-    losses: &mut Vec<LossNote>,
 ) -> Result<Copied, CodecError> {
     let mut copies = Copied::default();
     for read in &stored.sketches {
         let work = WorkBudget::new(MAX_PROFILE_ENDPOINT_CANDIDATES);
-        let (sketch, entities, constraints) = sketch(read, frames.get(&read.id), &work, losses)?;
+        let (sketch, entities, constraints) = sketch(read, frames.get(&read.id), &work)?;
         copies.sketches.push(sketch);
         copies.entities.extend(entities);
         copies.constraints.extend(constraints);
@@ -62,7 +58,6 @@ pub(super) fn sketch(
     read: &StoredSketch,
     frame: Option<&ReadFrame>,
     work: &WorkBudget,
-    losses: &mut Vec<LossNote>,
 ) -> Result<(Sketch, Vec<SketchEntity>, Vec<SketchConstraint>), CodecError> {
     let entities = read
         .entities
@@ -74,15 +69,7 @@ pub(super) fn sketch(
         .iter()
         .map(|stored| constraint(stored, &read.id, &read.entities))
         .collect::<Result<Vec<_>, _>>()?;
-    let profiles = build_profiles(&entities, &constraints, work).unwrap_or_else(|| {
-        losses.push(FreecadLossCode::SketchProfileMatchingBounded.note(format!(
-            "sketch {} profiles are not chained: endpoint matching reached \
-             MAX_PROFILE_ENDPOINT_CANDIDATES ({MAX_PROFILE_ENDPOINT_CANDIDATES} candidates \
-             per sketch); sketch entities and constraints are retained",
-            read.name
-        )));
-        Vec::new()
-    });
+    let profiles = build_profiles(&entities, &constraints, work).unwrap_or_default();
     let placement = match frame {
         Some(frame) => SketchPlacement::try_resolved(frame.origin, frame.normal, frame.u_axis)
             .map_err(CodecError::malformed)?,

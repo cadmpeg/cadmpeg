@@ -7,26 +7,29 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_ir::assets::Asset;
+use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, NativeOwner, OrderedSelection, PickContext, PickTarget, Picked, Picks,
-    PrincipalEntity, RuleTerm, Selection, SelectionRule, Witness,
+    DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
+    PickContext, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
+    Witness,
 };
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
+use super::combine_tools::{self, Inserted};
 use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
@@ -35,6 +38,7 @@ use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
+use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{derived_base_groups, derived_base_owner};
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -119,6 +123,8 @@ pub(super) struct Scope<'a> {
     /// The definition of the scope that holds each document.
     pub(super) definitions: &'a BTreeMap<String, ProductDefinitionId>,
     pub(super) places: &'a Places<'a>,
+    /// The designs that the archive of the scope inserts, where it is one.
+    pub(super) inserted: Option<&'a Inserted<'a>>,
 }
 
 impl<'a> Index<'a> {
@@ -397,13 +403,19 @@ impl<'a> Read<'a> {
     ) -> Self {
         let planar = sketches.entities.iter().filter_map(|entity| {
             Some((
-                entity.native_ref.as_deref()?,
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
                 PickTarget::SketchEntity(entity.id.clone()),
             ))
         });
         let spatial = sketches.spatial_entities.iter().filter_map(|entity| {
             Some((
-                entity.native_ref.as_deref()?,
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
                 PickTarget::SpatialSketchEntity(entity.id.clone()),
             ))
         });
@@ -481,13 +493,8 @@ impl<'a> Read<'a> {
     pub(super) fn image(&self, record: &str, name: &str) -> Option<&'a Asset> {
         let document = crate::ids::document_prefix(native_stream(record)?);
         let mut embedded = self.index.assets.iter().filter(|asset| {
-            asset
-                .native_ref
-                .as_deref()
-                .and_then(|native| native.rsplit_once(':'))
-                .is_some_and(|(stream, key)| {
-                    key.starts_with("image#") && crate::ids::document_prefix(stream) == document
-                })
+            matches!(asset.content, AssetContent::Embedded { .. })
+                && crate::ids::document_prefix(asset.id.as_str()) == document
                 && asset
                     .name
                     .as_ref()
@@ -495,11 +502,13 @@ impl<'a> Read<'a> {
         });
         match (embedded.next(), embedded.next()) {
             (Some(image), None) => Some(image),
-            _ => self
-                .index
-                .assets
-                .iter()
-                .find(|asset| asset.native_ref.as_deref() == Some(record)),
+            _ => self.index.assets.iter().find(|asset| {
+                asset
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(record)
+            }),
         }
     }
 
@@ -813,6 +822,66 @@ impl<'a> Read<'a> {
             .is_some_and(|owner| self.scope.spanned.contains(*owner))
     }
 
+    /// The path to `occurrence` from `component`, or from the definition of
+    /// the scope.
+    fn path(
+        &self,
+        occurrence: &OccurrenceId,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<OccurrencePath> {
+        self.scope
+            .places
+            .path(occurrence, component.unwrap_or(self.scope.definition))
+    }
+
+    /// The context of a pick in `occurrence` by a feature of `component`, or
+    /// of the definition of the scope: in the assembly of that definition
+    /// where `component` has no path to `occurrence`.
+    fn context(
+        &self,
+        occurrence: &OccurrenceId,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<PickContext> {
+        if let Some(path) = self.path(occurrence, component) {
+            return Some(PickContext::Occurrence(path));
+        }
+        let Scope {
+            definition, places, ..
+        } = self.scope;
+        let target = places.path(occurrence, definition)?;
+        Some(PickContext::InContext {
+            assembly: DefinitionRef {
+                definition: definition.clone(),
+                configuration: None,
+            },
+            own: component
+                .and_then(|component| places.placement(component, definition).ok().flatten()),
+            target: Some(target),
+        })
+    }
+
+    /// The picks of the tools of the Combine `scope`, a feature of
+    /// `component`, or of the definition of the scope.
+    pub(super) fn combine_tools(
+        &self,
+        (feature, scope): (&FeatureId, &'a DesignParameterScope),
+        operation: &DesignCombineOperation,
+        component: Option<&ProductDefinitionId>,
+        losses: &mut Vec<LossNote>,
+    ) -> Vec<Picked> {
+        let mut picks = operation
+            .tools
+            .iter()
+            .map(|tool| self.pick(scope, tool.record_index))
+            .collect::<Vec<_>>();
+        let context = |occurrence: &OccurrenceId| self.context(occurrence, component);
+        losses.extend(combine_tools::refusal(feature, operation).or_else(|| {
+            let inserted = self.scope.inserted?;
+            inserted.state((feature, scope), operation, context, &mut picks)
+        }));
+        picks
+    }
+
     /// The pick of `occurrence` in a feature of `component`, or of the
     /// definition of the scope.
     pub(super) fn component(
@@ -820,13 +889,9 @@ impl<'a> Read<'a> {
         occurrence: &OccurrenceId,
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
-        let path = self
-            .scope
-            .places
-            .path(occurrence, component.unwrap_or(self.scope.definition))?;
         Some(Picked {
             target: PickTarget::Component,
-            context: Some(PickContext::Occurrence(path)),
+            context: Some(PickContext::Occurrence(self.path(occurrence, component)?)),
             native: None,
             domain: None,
             witness: None,

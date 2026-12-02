@@ -5524,7 +5524,10 @@ mod detached_legacy_sketch_tests {
                     .try_into()
                     .unwrap(),
             )
-            .with_endpoint_refs(refs.map(str::to_owned).into())
+            .with_endpoint_refs(
+                refs.map(|key| format!("synthetic:test:record#{key}"))
+                    .into(),
+            )
         };
         let first = line(
             "first",

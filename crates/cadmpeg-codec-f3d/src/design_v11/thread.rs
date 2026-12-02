@@ -104,7 +104,7 @@ pub(super) fn unowned(
         .filter(|feature| {
             matches!(&feature.definition.operation, FeatureOperation::Hole(hole) if hole.thread.is_some())
         })
-        .filter_map(|feature| feature.native_ref.as_deref())
+        .filter_map(|feature| feature.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str))
         .collect::<BTreeSet<_>>();
     let tapped = scopes
         .iter()

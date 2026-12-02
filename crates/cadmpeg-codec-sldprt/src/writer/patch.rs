@@ -419,6 +419,15 @@ impl Patcher<'_> {
                     {
                         extrude.direction.clone_from(&edited.direction);
                     }
+                    for configuration in &mut self.replayed.design.configurations {
+                        let own = configuration.overrides.features.get_mut(&feature.id);
+                        let own = own.and_then(|own| own.definition.as_mut());
+                        if let Some(FeatureOperation::Extrude(extrude)) =
+                            own.map(|definition| &mut definition.operation)
+                        {
+                            extrude.direction.clone_from(&edited.direction);
+                        }
+                    }
                     self.shaped.push((None, feature.id.as_str().to_owned()));
                 }
                 self.settle(

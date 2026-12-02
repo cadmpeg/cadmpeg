@@ -204,7 +204,7 @@ fn native_annotation_field_paths_use_complete_source_records() {
         .unwrap();
     for index in 0..2 {
         let mut candidate = asset_candidate(index);
-        candidate.model.assets[0].native_ref = Some(String::from(source));
+        candidate.model.assets[0].native_ref = Some(crate::ids::Identity::new(source).unwrap());
         let mut changes = annotations.sparse_transaction();
         changes
             .field_exactness(source, "links.0", crate::Exactness::Derived)

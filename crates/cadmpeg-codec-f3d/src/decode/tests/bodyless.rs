@@ -502,8 +502,16 @@ fn a_bodyless_design_reports_its_body_history_tails() {
         let mut native = crate::native::F3dNative::default();
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         let mut losses = Vec::new();
-        crate::decode::store_bodyless_design(ctx, &scan, design, &mut native, &mut ir, &mut losses)
-            .unwrap();
+        crate::decode::store_bodyless_design(
+            ctx,
+            &scan,
+            design,
+            &mut native,
+            &crate::design::sketches::Sketches::default(),
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
         let loss = losses
             .iter()
             .find(|loss| loss.code == F3dLossCode::FeatureBodyHistoryUnread.kind())

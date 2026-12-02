@@ -83,11 +83,13 @@ fn position_resolves_unique_complete_paths_despite_ambiguous_prefixes_and_the_co
         representation: None,
         overrides: Vec::new(),
         name: None,
-        native_ref: Some("f3d:Design/BulkStream.dat:occurrence#key".into()),
+        native_ref: cadmpeg_ir::native::native_record_id(
+            "f3d:Design/BulkStream.dat:occurrence#key",
+        ),
     };
     let carrier = crate::records::feature::assembly_features::DesignComponentOccurrence::try_new(
         crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
-            id: occurrence.native_ref.clone().unwrap(), class_tag: "129".to_owned().try_into().unwrap(),
+            id: occurrence.native_ref.as_ref().unwrap().to_string(), class_tag: "129".to_owned().try_into().unwrap(),
             record_index: 800, byte_offset: 0, component_record_index: 900,
             component_guid: OCCURRENCE_KEY.to_owned().try_into().unwrap(),
             occurrence_guid: OCCURRENCE_KEY.to_owned().try_into().unwrap(),
@@ -113,7 +115,7 @@ fn position_resolves_unique_complete_paths_despite_ambiguous_prefixes_and_the_co
     let mut child_carrier = carrier.clone();
     child_carrier.id = "f3d:Design/BulkStream.dat:occurrence#child".into();
     child_carrier.occurrence_guid = CHILD.to_owned().try_into().unwrap();
-    child.native_ref = Some(child_carrier.id.clone());
+    child.native_ref = cadmpeg_ir::native::native_record_id(child_carrier.id.clone());
     child.id = cadmpeg_ir::ids::OccurrenceId::mint("synthetic:test:occurrence#child").unwrap();
     for ambiguous_full in [false, true] {
         let mut other = if ambiguous_full {

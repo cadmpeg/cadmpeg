@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::features::{Feature, FeatureDefinition};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -698,7 +699,9 @@ impl<'a> Projector<'a> {
         };
         let key = occurrence_id.as_str().to_owned();
         let mut occurrence = Occurrence::new(occurrence_id, definition, Some(transform));
-        occurrence.native_ref = carrier.map(|carrier| carrier.id.clone());
+        occurrence.native_ref = carrier
+            .map(|carrier| carrier.id.clone())
+            .and_then(native_record_id);
         self.occurrences.insert(key, (occurrence, carrier));
         Ok(())
     }
@@ -1083,7 +1086,7 @@ impl<'a> Projector<'a> {
                         );
                         let mut occurrence =
                             Occurrence::new(id.clone(), definition, Some(transform));
-                        occurrence.native_ref = Some(carrier.id.clone());
+                        occurrence.native_ref = native_record_id(carrier.id.clone());
                         self.parents.insert(id.as_str().to_owned(), parent.clone());
                         self.occurrences
                             .insert(id.as_str().to_owned(), (occurrence, Some(carrier)));
@@ -2129,9 +2132,13 @@ pub(crate) fn project_copy_paste_transfer_features(
             let (Some(carrier), None) = (named.next(), named.next()) else {
                 return None;
             };
-            let mut output = projected
-                .iter()
-                .filter(|candidate| candidate.native_ref.as_deref() == Some(carrier.id.as_str()));
+            let mut output = projected.iter().filter(|candidate| {
+                candidate
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(carrier.id.as_str())
+            });
             let (Some(candidate), None) = (output.next(), output.next()) else {
                 return None;
             };
@@ -2421,7 +2428,7 @@ impl ComponentInserts {
             let mut occurrence =
                 Occurrence::new(insert.id.clone(), definition, Some(insert.transform));
             occurrence.name = Some(insert.name.clone());
-            occurrence.native_ref = Some(insert.scope.clone());
+            occurrence.native_ref = native_record_id(insert.scope.clone());
             occurrences.push(occurrence);
         }
         Ok((definitions, occurrences))
@@ -2493,6 +2500,7 @@ mod tests {
         scope::DesignParameterScope,
     };
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_ir::native::native_record_id;
 
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -4346,10 +4354,7 @@ mod tests {
             occurrences[0].id,
             crate::ids::neutral_component_insert_occurrence_id(&unresolved)
         );
-        assert_eq!(
-            occurrences[0].native_ref.as_deref(),
-            Some(unresolved.id.as_str())
-        );
+        assert_eq!(occurrences[0].native_ref, native_record_id(&unresolved.id));
         // §8.1: a link whose target the source left empty places an
         // External definition with no identity.
         assert_eq!(definitions.len(), 1);
@@ -4380,10 +4385,7 @@ mod tests {
 
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
         assert_eq!(occurrences.len(), 1);
-        assert_eq!(
-            occurrences[0].native_ref.as_deref(),
-            Some(listed.id.as_str())
-        );
+        assert_eq!(occurrences[0].native_ref, native_record_id(&listed.id));
         assert_eq!(inserts.occurrence(&operand.id), None);
         assert!(inserts.losses().is_empty());
     }
@@ -4416,10 +4418,7 @@ mod tests {
 
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
         assert_eq!(occurrences.len(), 1);
-        assert_eq!(
-            occurrences[0].native_ref.as_deref(),
-            Some(placed.id.as_str())
-        );
+        assert_eq!(occurrences[0].native_ref, native_record_id(&placed.id));
         assert_eq!(
             occurrences[0].transform.unwrap().rows()[0][3],
             10.0,
