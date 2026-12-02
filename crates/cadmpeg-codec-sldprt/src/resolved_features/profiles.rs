@@ -620,6 +620,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
         let mut objects = native_features
             .iter()
             .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
+            .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
             .filter_map(|feature| {
                 let start = names.of(feature).map(|name| name.offset).or_else(|| {
                     markers_by_feature
@@ -1640,6 +1641,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         for feature in native_features
             .iter()
             .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
+            .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
         {
             let Some((start, feature)) = (|| {
                 let start = names.of(feature).map(|name| name.offset).or_else(|| {
@@ -4507,6 +4509,52 @@ mod detached_legacy_sketch_tests {
     #[test]
     fn compact_profile_projection_binds_rectangle() {
         let (history, lane, feature) = compact_profile_projection_fixture();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (service, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &lane.native_payload,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let mut sketches = Vec::new();
+        let mut entities = Vec::new();
+        let mut losses = Vec::new();
+        let mut admitted = [feature.clone()];
+        super::project_compact_sketch_profiles(
+            &service,
+            &mut admitted,
+            &mut sketches,
+            &mut entities,
+            std::slice::from_ref(&history),
+            std::slice::from_ref(&lane),
+            &mut losses,
+        )
+        .unwrap();
+        assert_eq!(sketches.len(), 1);
+        assert_eq!(sketches[0].profiles.len(), 1);
+        assert_eq!(sketches[0].profiles[0].len(), 4);
+        assert_eq!(entities.len(), 4);
+        assert!(losses.is_empty());
+        assert!(
+            matches!(&admitted[0].role, crate::design_read::nodes::Role::Sketch(Some(id)) if id == &sketches[0].id)
+        );
+    }
+
+    #[test]
+    fn picture_object_does_not_end_the_sketch_geometry_interval() {
+        let (mut history, mut lane, feature) = compact_profile_projection_fixture();
+        let mut picture = history.features[0].clone();
+        picture.id = "picture".into();
+        picture.name = "picture".into();
+        picture.source_id = FeatureSource::from_value(31);
+        picture.input_class = Some("moSketchBitmap_c".into());
+        history.features.push(picture);
+        let mut name = lane.names[0].clone();
+        name.id = "picture-name".into();
+        name.value = "picture".into();
+        name.object_id = ObjectId::from_value(31);
+        name.offset = 1;
+        lane.names.push(name);
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let (service, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
             &lane.native_payload,

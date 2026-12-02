@@ -179,6 +179,7 @@ pub(crate) fn adjacent_extrusion_profiles<'a>(
         let names = FeatureObjectNames::new(&lane.names);
         let mut objects = native_features
             .iter()
+            .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
             .filter_map(|feature| Some((names.of(feature)?, feature)))
             .filter(|(_, feature)| {
                 !history_metadata

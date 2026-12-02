@@ -69,6 +69,18 @@ impl Out {
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
+        let profiles = self
+            .unread
+            .iter()
+            .filter(|(_, operand)| *operand == "the profile of an extrude")
+            .map(|(feature, _)| feature.as_str().to_owned())
+            .collect::<Vec<_>>();
+        if !profiles.is_empty() {
+            notes.push(SldprtLossCode::DesignExtrudeProfileUnresolved.note(format!(
+                "extrudes without a resolved profile sketch or region selection: {}",
+                listed(profiles.into_iter())
+            )));
+        }
         let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
         for (feature, operand) in &self.unread {
             match operands.iter_mut().find(|(known, _)| known == operand) {
@@ -239,5 +251,26 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Rib => Some(swept::rib(reader)),
         OperationFamily::Sweep => Some(swept::sweep(reader)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Out, SldprtLossCode};
+
+    #[test]
+    fn unresolved_extrude_profile_has_a_specific_loss() {
+        let mut out = Out::default();
+        out.unread.push((
+            "profile-owner".to_owned().try_into().expect("feature identity"),
+            "the profile of an extrude",
+        ));
+        let notes = out.notes();
+        assert!(notes.iter().any(|note| {
+            note.code == SldprtLossCode::DesignExtrudeProfileUnresolved.kind()
+        }));
+        assert!(notes.iter().any(|note| {
+            note.code == SldprtLossCode::DesignOperandUnread.kind()
+        }));
     }
 }

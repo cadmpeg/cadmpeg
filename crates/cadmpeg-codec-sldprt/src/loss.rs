@@ -182,6 +182,8 @@ pub(crate) enum SldprtLossCode {
     SketchProfileRejected,
     /// A list line with profile role 1 is marked construction from selector bit 3 (DI-77).
     SketchListedLineConstructionAssumed,
+    /// Sketch geometry uses the feature interval across a picture object (EV-165).
+    SketchBitmapOwnershipAssumed,
     /// A framed list curve drops a constraint-owning reading of +17 (DI-77).
     SketchListedCurveRelationDropped,
     /// Native sketch relation has no projected neutral constraint.
@@ -580,6 +582,8 @@ pub(crate) enum SldprtLossCode {
     /// Operands that a feature's record states and the operation leaves
     /// unstated.
     DesignOperandUnread,
+    /// An extrusion has no resolved profile sketch or region selection.
+    DesignExtrudeProfileUnresolved,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
@@ -694,6 +698,7 @@ impl SldprtLossCode {
             Self::HistoryXmlNormalised => "history.xml-normalised",
             Self::HistorySummaryIgnored => "history.summary-ignored",
             Self::SketchProfileRejected => "sketch.profile-rejected",
+            Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedLineConstructionAssumed => "sketch.listed-line-construction-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
@@ -888,6 +893,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
             Self::DesignOperandUnread => "design.operand-unread",
+            Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1001,6 +1007,7 @@ impl SldprtLossCode {
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
+            | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedLineConstructionAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchRelationUnprojected
@@ -1106,6 +1113,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignOperandUnread
+            | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1240,6 +1248,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignOperandUnread
+            | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -1348,6 +1357,7 @@ impl SldprtLossCode {
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
+            | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedLineConstructionAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchRelationUnprojected
