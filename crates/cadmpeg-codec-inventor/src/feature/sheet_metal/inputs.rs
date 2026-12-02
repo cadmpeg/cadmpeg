@@ -5,7 +5,7 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext},
     CodecError,
 };
-use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId};
+use cadmpeg_ir::ids::HistoricalEdgeId;
 
 use super::operands;
 use crate::feature::node::Node;
@@ -13,14 +13,7 @@ use crate::feature::operation::{
     operands::{EdgeRead, InputEdge},
     Operation, Operations,
 };
-use crate::feature::{FeatureInventory, PmDcFeature};
-
-fn state_id(source: &PmDcFeature) -> Result<FeatureInputTopologyId, CodecError> {
-    Ok(FeatureInputTopologyId::compose(
-        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-input"),
-        source.identity.key()?,
-    ))
-}
+use crate::feature::FeatureInventory;
 
 pub(in crate::feature) fn project(
     ctx: &DecodeContext<'_>,
@@ -106,10 +99,9 @@ pub(in crate::feature) fn project(
                 .ok_or_else(|| {
                     CodecError::malformed("Inventor sheet-metal feature has no source")
                 })?;
-            let id = state_id(source)?;
+            source.identity.key()?;
             for attachment in operation.edges_mut() {
                 *attachment = EdgeRead::Historical {
-                    state: id.clone(),
                     edges: edges.clone(),
                     native: native.clone(),
                 };

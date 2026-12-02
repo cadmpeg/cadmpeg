@@ -154,7 +154,6 @@ fn attached_contour_requires_state_revision_and_operation_form() {
 }
 
 const CONTOUR: &str = "inventor:design:feature#contour";
-const STATE: &str = "inventor:design:feature-input#contour";
 
 fn input_edge(source: u32) -> cadmpeg_ir::ids::HistoricalEdgeId {
     cadmpeg_ir::ids::HistoricalEdgeId::mint(format!("inventor:input-edge#fixture-{source}"))
@@ -188,7 +187,6 @@ fn attached_plate(parent: Flange) -> CadIr {
         thickness: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("thickness"),
         side: crate::feature::operation::operands::PlateSide::Forward,
         attachment: EdgeRead::Historical {
-            state: cadmpeg_ir::ids::FeatureInputTopologyId::mint(STATE).expect("state"),
             edges: [903, 901]
                 .into_iter()
                 .map(|selector| crate::feature::operation::operands::InputEdge {

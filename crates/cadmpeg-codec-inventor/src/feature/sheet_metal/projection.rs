@@ -250,8 +250,8 @@ fn attachment(
     let edges = historical_attachment(source, &collections, index, inventory)?
         .refuse(PlateRefusal::EdgeName)?;
     require(!edges.is_empty(), PlateRefusal::EdgeName)?;
+    source.identity.key()?;
     Ok(EdgeRead::Historical {
-        state: historical::state_id(source)?,
         edges,
         native: selection.id(),
     })

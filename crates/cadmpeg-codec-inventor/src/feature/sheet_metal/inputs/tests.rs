@@ -135,22 +135,18 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
         _ => panic!("feature"),
     };
     let EdgeRead::Historical {
-        state: plate_state,
-        edges: plate_edges,
-        ..
+        edges: plate_edges, ..
     } = attachment(&nodes[0])
     else {
         panic!("plate attachment")
     };
     let EdgeRead::Historical {
-        state: bend_state,
-        edges: bend_edges,
-        ..
+        edges: bend_edges, ..
     } = attachment(&nodes[1])
     else {
         panic!("bend attachment")
     };
-    assert_ne!(plate_state, bend_state);
+    assert_eq!(plate_edges, bend_edges);
     assert_eq!(plate_edges[0].sample, bend_edges[0].sample);
     assert_eq!(plate_edges[0].sample.interior, sample.interior);
 }

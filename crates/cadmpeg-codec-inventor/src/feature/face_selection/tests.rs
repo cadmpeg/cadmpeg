@@ -658,7 +658,6 @@ fn every_joined_face_operand_replaces_the_native_collection_in_one_input_state()
     assert_eq!(states.len(), 1);
     assert_eq!(selected_count(&states[0]), 2);
     let FaceRead::Historical {
-        state,
         faces: selected,
         native,
         ..
@@ -666,7 +665,7 @@ fn every_joined_face_operand_replaces_the_native_collection_in_one_input_state()
     else {
         panic!("historical faces")
     };
-    assert!(matches!(&states[0], FaceRead::Historical { state: actual, .. } if actual == state));
+    assert_eq!(&states[0], faces(&feature));
     assert_eq!(native.as_str(), inventory.properties[0].id());
     assert_eq!(
         selected

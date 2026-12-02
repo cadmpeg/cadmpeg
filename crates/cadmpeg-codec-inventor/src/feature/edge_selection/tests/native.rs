@@ -280,13 +280,11 @@ fn a_projected_fillet_with_only_listed_edge_sets_reports_no_omission_note() {
 }
 
 /// Replaces the selection of the first fillet group with a resolved one.
-fn resolve_first_group(inventory: &FeatureInventory, feature: &mut FeatureRead) {
+fn resolve_first_group(feature: &mut FeatureRead) {
     let Some(Operation::Fillet { sets }) = &mut feature.operation else {
         panic!("fillet")
     };
     sets[0].edges = EdgeRead::Historical {
-        state: crate::feature::edge_selection::historical::state_id(&inventory.features[0])
-            .expect("state"),
         edges: vec![InputEdge {
             id: crate::feature::edge_selection::historical::edge_id("test", 7).expect("edge"),
             selector: 7,
@@ -309,7 +307,7 @@ fn a_resolved_fillet_with_empty_items_beside_listed_items_reports_one_item_omiss
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let (inventory, mut feature) = projected_two_set_fillet(&ctx, &[&[7], &[]], &[&[8]]);
-    resolve_first_group(&inventory, &mut feature);
+    resolve_first_group(&mut feature);
     let notes = native_losses(&inventory, &[feature]);
     assert_eq!(
         note_count(&notes, "feature.fillet-empty-edge-items-omitted"),
@@ -320,7 +318,7 @@ fn a_resolved_fillet_with_empty_items_beside_listed_items_reports_one_item_omiss
         0
     );
     let (inventory, mut feature) = projected_two_set_fillet(&ctx, &[&[7], &[]], &[&[]]);
-    resolve_first_group(&inventory, &mut feature);
+    resolve_first_group(&mut feature);
     let notes = native_losses(&inventory, &[feature]);
     assert_eq!(
         note_count(&notes, "feature.fillet-empty-edge-items-omitted"),

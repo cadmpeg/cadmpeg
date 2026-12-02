@@ -195,19 +195,10 @@ fn the_first_distance_is_slot_two_on_the_support_face_and_the_second_is_slot_thr
         matches!(size, ChamferSize::TwoDistances { first, second, support }
         if *first == length(SLOT_FIRST) && *second == length(SLOT_SECOND) && support.id == face)
     );
-    let EdgeRead::Historical {
-        state,
-        edges,
-        native,
-    } = edges
-    else {
+    let EdgeRead::Historical { edges, native } = edges else {
         panic!("historical edges")
     };
     assert_eq!(native, &inventory.properties[0].id());
-    assert_eq!(
-        *state,
-        historical::state_id(&inventory.features[0]).expect("state")
-    );
     assert_eq!(
         edges[0].id,
         historical::edge_id(&token, EDGE_SOURCE).expect("edge")

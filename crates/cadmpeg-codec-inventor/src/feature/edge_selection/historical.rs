@@ -8,7 +8,7 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext, View},
     CodecError,
 };
-use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId};
+use cadmpeg_ir::ids::HistoricalEdgeId;
 
 use super::{geometry::EdgeGeometry, PmDcFeaturePropertyKind};
 use crate::feature::node::Node;
@@ -258,15 +258,6 @@ fn controls<'a>(
     }
 }
 
-pub(in crate::feature) fn state_id(
-    source: &crate::feature::PmDcFeature,
-) -> Result<FeatureInputTopologyId, CodecError> {
-    Ok(FeatureInputTopologyId::compose(
-        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-input"),
-        source.identity.key()?,
-    ))
-}
-
 pub(in crate::feature) fn edge_id(
     token: &str,
     source: u32,
@@ -399,7 +390,7 @@ pub(crate) fn project(
         }) {
             continue;
         }
-        let state = state_id(source)?;
+        source.identity.key()?;
         let mut owners = HashSet::new();
         let mut revision_sources = HashMap::new();
         for operand in operation.edges_mut() {
@@ -451,7 +442,6 @@ pub(crate) fn project(
                 });
             }
             *operand = EdgeRead::Historical {
-                state: state.clone(),
                 edges,
                 native: std::mem::take(native),
             };

@@ -13,15 +13,13 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext, View},
     CodecError,
 };
-use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalFaceId};
+use cadmpeg_ir::ids::HistoricalFaceId;
 
 use super::edge_selection::{generated_family, matched_qualified, source_names, values};
 use super::node::Node;
 use super::operation::operands::{FaceRead, InputFace};
 use super::operation::{Operation, Operations};
-use super::{
-    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-};
+use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::{state_content_header, u32_list_with_context, Cursor, PmDcReference};
 
 /// Type of a face naming selector record.
@@ -592,13 +590,6 @@ fn feature_tag_sources(record: &Record, fields: &[&Token], schema: u32) -> Optio
         .map(|sources| (*owner, sources))
 }
 
-fn state_id(source: &PmDcFeature) -> Result<FeatureInputTopologyId, CodecError> {
-    Ok(FeatureInputTopologyId::compose(
-        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-input"),
-        source.identity.key()?,
-    ))
-}
-
 pub(in crate::feature) fn face_id(
     token: &str,
     source: u32,
@@ -856,13 +847,12 @@ pub(crate) fn project(
         {
             continue;
         }
-        let state = state_id(source)?;
+        source.identity.key()?;
         ctx.charge_entities(
             1 + cadmpeg_core::decode::u64_from_index(faces.len()),
             "project Inventor historical faces",
         )?;
         *operand = FaceRead::Historical {
-            state,
             faces,
             unresolved,
             native,

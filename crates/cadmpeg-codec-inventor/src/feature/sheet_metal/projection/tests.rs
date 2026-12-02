@@ -815,15 +815,11 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
         .edge_inputs
         .historical_generators
         .insert(key, vec![5]);
-    let EdgeRead::Historical {
-        state,
-        edges,
-        native,
-    } = refusal(attachment(&fixture.plate, &index, &inventory)).expect("historical")
+    let EdgeRead::Historical { edges, native } =
+        refusal(attachment(&fixture.plate, &index, &inventory)).expect("historical")
     else {
         panic!("historical selection");
     };
-    assert_eq!(state, historical::state_id(&fixture.plate).expect("state"));
     assert_eq!(
         edges,
         [InputEdge {
@@ -856,7 +852,6 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
     let mut plate = attached(&fixture);
     if let Some(Operation::AttachedPlate { attachment, .. }) = &mut plate.operation {
         *attachment = EdgeRead::Historical {
-            state: historical::state_id(&fixture.plate).expect("state"),
             edges: vec![InputEdge {
                 id: historical::edge_id("fixture", 61).expect("edge"),
                 selector: 61,

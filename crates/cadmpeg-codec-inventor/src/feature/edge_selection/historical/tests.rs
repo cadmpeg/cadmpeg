@@ -926,8 +926,7 @@ fn attachment_features(_ctx: &DecodeContext<'_>) -> [Feature; 3] {
         node: Node::feature(&source.identity, source.id(), 0, None).expect("node"),
         operation,
     };
-    let attachment = |source: &crate::feature::PmDcFeature| EdgeRead::Historical {
-        state: state_id(source).expect("state"),
+    let attachment = || EdgeRead::Historical {
         edges: vec![InputEdge {
             id: edge_id("fixture", 9).expect("edge"),
             selector: 9,
@@ -941,14 +940,14 @@ fn attachment_features(_ctx: &DecodeContext<'_>) -> [Feature; 3] {
             profile: crate::feature::maps::ProfileRead::Native("plate".into()),
             thickness: values.thickness,
             side: values.side,
-            attachment: attachment(&fixture.plate),
+            attachment: attachment(),
         },
     );
     let bend = make(
         &fixture.bend,
         Operation::Bend(Box::new(Bend {
             plate: plate.node.id.clone(),
-            attachment: attachment(&fixture.bend),
+            attachment: attachment(),
             inside_radius: values.inside_radius,
             relief: values.relief,
             transition: values.transition,

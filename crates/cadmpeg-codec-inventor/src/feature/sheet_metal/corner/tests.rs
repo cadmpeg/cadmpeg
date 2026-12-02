@@ -278,7 +278,7 @@ fn an_unchanged_corner_bend_selects_one_generated_or_stored_edge() {
     use crate::feature::operation::operands::{GeneratedEdge, InputEdge};
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::features::FeatureId;
-    use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId, IdentityKey};
+    use cadmpeg_ir::ids::{HistoricalEdgeId, IdentityKey};
     let native = "inventor:pmdc:feature-property#fixture-10".to_owned();
     let named = |name: &str| GeneratedEdge {
         feature: FeatureId::compose(
@@ -298,10 +298,6 @@ fn an_unchanged_corner_bend_selects_one_generated_or_stored_edge() {
         sample: crate::test_support::records::sample(),
     };
     let historical = |edges| EdgeRead::Historical {
-        state: FeatureInputTopologyId::compose(
-            &cadmpeg_ir::identity_namespace!("test", "design", "feature-input"),
-            IdentityKey::try_new("bend").expect("key"),
-        ),
         edges,
         native: native.clone(),
     };
