@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope property and parameter-expression projection.
 
-use crate::design::feature_project::DESIGN_LENGTH_TO_MILLIMETRE;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::DesignParameter;

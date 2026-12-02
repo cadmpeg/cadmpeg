@@ -1882,7 +1882,7 @@ fn fillet_unit_conversion_rejects_finite_overflow() {
     };
     let start = parameter("StartRadius", f64::MAX);
     let end = parameter("EndRadius", 1.0);
-    assert!(crate::design::feature_project::design_length(&start).is_none());
+    assert!(crate::design::parameters::design_length(&start).is_none());
     assert!(
         crate::design::feature_project::variable_fillet_law(&[(0, &start), (1, &end)]).is_none()
     );

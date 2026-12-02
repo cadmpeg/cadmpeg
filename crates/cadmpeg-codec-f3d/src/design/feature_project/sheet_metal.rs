@@ -3,9 +3,9 @@
 
 use crate::design::edge_resolve::arena::resolved_edge_flange_group;
 use crate::design::face_resolve::design_angle;
-use crate::design::feature_project::design_length;
 use crate::design::feature_project::design_positive_length;
 use crate::design::feature_project::merge_edge_selections;
+use crate::design::parameters::design_length;
 
 use crate::design::feature_project::ProjectInputs;
 use crate::ids::native_stream;

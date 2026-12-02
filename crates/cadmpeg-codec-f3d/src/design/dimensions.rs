@@ -2,8 +2,8 @@
 //! Project dimension constraint relations.
 
 use crate::design::constraints::scalar_close;
-use crate::design::feature_project::{design_dimension_unit, design_length};
 use crate::design::geometry::{angle_in_sweep, sketch_entity_endpoints};
+use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
     NativeOperandField, SketchAxis, SketchConstraintDefinition, SketchGeometry, SketchLocus,
     SketchNativeOperand, SketchOffsetPair, SpatialSketchConstraint,

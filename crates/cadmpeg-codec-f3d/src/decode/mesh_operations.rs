@@ -559,7 +559,7 @@ pub(super) fn bind_features(
                     let length = match parameter.unit() {
                         None => false,
                         Some(unit)
-                            if crate::design::feature_project::design_length_unit(
+                            if crate::design::parameters::design_length_unit(
                                 unit.value.as_str(),
                             ) =>
                         {

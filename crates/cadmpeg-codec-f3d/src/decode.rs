@@ -1536,7 +1536,7 @@ fn design_projection_gaps(
                 })
             })
             .count(),
-        untyped_parameter_units: crate::design::feature_project::untyped_parameter_unit_count(
+        untyped_parameter_units: crate::design::parameters::untyped_parameter_unit_count(
             &native.design_parameters,
         ),
         unresolved_expression_dependencies:
@@ -2119,7 +2119,7 @@ fn refresh_parameter_unit_loss(
     {
         let parameter = parameter?;
         if !typed.contains(parameter.id.as_str())
-            && crate::design::feature_project::untyped_parameter_unit_count(std::slice::from_ref(
+            && crate::design::parameters::untyped_parameter_unit_count(std::slice::from_ref(
                 &parameter,
             )) != 0
         {

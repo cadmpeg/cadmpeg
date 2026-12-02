@@ -6,13 +6,13 @@ use crate::design::face_resolve::resolved_body_recipe_selection;
 use crate::design::face_resolve::resolved_historical_face_group;
 use crate::design::face_resolve::resolved_historical_face_operand;
 use crate::design::feature_project::assumed_split_face_tool;
-use crate::design::feature_project::design_length;
 use crate::design::feature_project::matrix_axis_angle;
+use crate::design::parameters::design_length;
 
 use crate::design::feature_project::selected_work_planes;
 use crate::design::feature_project::single_operand_group;
 use crate::design::feature_project::unique_feature_match;
-use crate::design::feature_project::DESIGN_LENGTH_TO_MILLIMETRE;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::DesignParameter;

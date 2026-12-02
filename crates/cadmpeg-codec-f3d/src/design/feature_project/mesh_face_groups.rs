@@ -72,12 +72,15 @@ pub(super) fn project(
             continue;
         }
         match role {
-            "Angle Threshold" if unit.is_some_and(super::design_angle_unit) => {
+            "Angle Threshold" if unit.is_some_and(crate::design::parameters::design_angle_unit) => {
                 settings.angle_threshold = Angle::new(value);
             }
-            "Boundary Tolerance" if unit.is_some_and(super::design_length_unit) => {
-                settings.boundary_tolerance =
-                    NonNegativeLength::new(value * super::DESIGN_LENGTH_TO_MILLIMETRE);
+            "Boundary Tolerance"
+                if unit.is_some_and(crate::design::parameters::design_length_unit) =>
+            {
+                settings.boundary_tolerance = NonNegativeLength::new(
+                    value * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                );
             }
             "Minimum Face Group Size" if unit.is_none() => {
                 settings.minimum_area_fraction = Fraction::new(value);

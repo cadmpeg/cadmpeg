@@ -31,6 +31,7 @@ use crate::design::feature_project::surface_edit::project_surface_stitch;
 use crate::design::feature_project::surface_edit::project_surface_trim;
 use crate::design::feature_project::sweep_loft::project_fixed_loft;
 use crate::design::feature_project::sweep_loft::project_fixed_sweep;
+use crate::design::parameters::{design_length, DESIGN_LENGTH_TO_MILLIMETRE};
 
 use crate::design::edge_resolve::arena::resolved_edge_group;
 use crate::design::face_resolve::design_angle;
@@ -91,9 +92,6 @@ pub(crate) mod sweep_fallback;
 pub(crate) mod thicken;
 mod thread_companions;
 pub(crate) mod unstitch;
-
-/// Millimetres per Design length unit (the Design stream stores centimetres).
-pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
 
 const EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E12: f64 = 1.0e-12;
 const EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E8: f64 = 1.0e-8;
@@ -1921,43 +1919,6 @@ fn design_positive_length(
     cadmpeg_ir::scalar::PositiveLength::try_from(design_length(parameter)?).ok()
 }
 
-pub(super) fn design_length(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Length> {
-    let value = parameter.evaluated_value().get() * 10.0;
-    (parameter
-        .unit()
-        .map(|field| field.value.as_str())
-        .is_some_and(design_length_unit))
-    .then_some(cadmpeg_ir::scalar::Length::new(value)?)
-}
-
-pub(crate) fn design_length_unit(unit: &str) -> bool {
-    matches!(unit, "mm" | "cm" | "m" | "in" | "ft")
-}
-
-pub(super) fn design_angle_unit(unit: &str) -> bool {
-    matches!(unit, "deg" | "rad")
-}
-
-pub(super) fn design_dimension_unit(parameter: &DesignParameter) -> bool {
-    let unit = parameter.unit().map(|field| field.value.as_str());
-    if parameter.source_kind_str().starts_with("Linear Dimension")
-        || parameter.source_kind_str().starts_with("Radius Dimension")
-        || parameter.source_kind_str().starts_with("Radial Dimension")
-        || parameter
-            .source_kind_str()
-            .starts_with("Diameter Dimension")
-    {
-        return unit.is_some_and(design_length_unit);
-    }
-    if parameter.source_kind_str().starts_with("Angular Dimension") {
-        return unit.is_some_and(design_angle_unit);
-    }
-    if parameter.source_kind_str().starts_with("Tangent Dimension") {
-        return unit.is_some_and(design_length_unit);
-    }
-    false
-}
-
 fn variable_fillet_law(
     parameters: &[(u32, &DesignParameter)],
 ) -> Option<(
@@ -2024,20 +1985,6 @@ fn variable_fillet_law(
     cadmpeg_ir::features::edge_treatments::VariableRadii::new(points)
         .ok()
         .map(|points| (points, tangency_weight))
-}
-
-/// Count parameters whose unit token has no settled neutral quantity kind.
-pub(crate) fn untyped_parameter_unit_count(parameters: &[DesignParameter]) -> usize {
-    parameters
-        .iter()
-        .filter(|parameter| {
-            parameter.text_value().is_none()
-                && parameter
-                    .unit()
-                    .map(|field| field.value.as_str())
-                    .is_some_and(|unit| !design_length_unit(unit) && !design_angle_unit(unit))
-        })
-        .count()
 }
 
 fn resolved_loft_path(

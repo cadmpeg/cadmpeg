@@ -2,8 +2,8 @@
 //! `Extrude` scope projection.
 
 use super::{
-    design_length, selected_work_planes, unique_feature_match,
-    EPS_FEATURE_PROJECT_PROJECT_EXTRUDE_E12, EPS_FEATURE_PROJECT_PROJECT_EXTRUDE_E9,
+    selected_work_planes, unique_feature_match, EPS_FEATURE_PROJECT_PROJECT_EXTRUDE_E12,
+    EPS_FEATURE_PROJECT_PROJECT_EXTRUDE_E9,
 };
 use crate::design::datum::Frame;
 use crate::design::face_resolve::design_angle;
@@ -12,6 +12,7 @@ use crate::design::face_resolve::extrude_profile_group_roots;
 use crate::design::face_resolve::resolved_body_recipe_shape;
 use crate::design::face_resolve::resolved_extrude_profile_face_group;
 use crate::design::face_resolve::selected_limit;
+use crate::design::parameters::design_length;
 use crate::ids::native_stream;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::extrude::DesignExtrudePrologue;

@@ -4,8 +4,8 @@
 use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
-use crate::design::feature_project::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::design::parameters::Parameter;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::records::configuration::table::{
     ColumnTarget, ConfigurationRow, ConfigurationTable, ConfiguredValue,
 };

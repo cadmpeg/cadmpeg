@@ -260,8 +260,8 @@ fn source_scalar<'a>(
     }
     let unit = parameter.unit().map(|field| field.value.as_str());
     let valid_unit = unit.is_some_and(|unit| match slot {
-        Slot::Angle => super::design_angle_unit(unit),
-        _ => super::design_length_unit(unit),
+        Slot::Angle => crate::design::parameters::design_angle_unit(unit),
+        _ => crate::design::parameters::design_length_unit(unit),
     });
     let kinds = match slot {
         Slot::Distance => set_layout::DISTANCE_KINDS,

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral projection of independently dimensioned Fillet sets.
 
-use super::{design_length, design_positive_length, unique_feature_match, ProjectInputs};
+use super::{design_positive_length, unique_feature_match, ProjectInputs};
 use crate::design::edge_resolve::arena::resolved_fillet_scope_groups;
 use crate::design::edge_resolve::{ScopeTreatmentGroup, ScopeTreatmentInputs};
+use crate::design::parameters::design_length;
 use crate::ids::{native_stream, neutral_feature_id};
 use crate::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw,

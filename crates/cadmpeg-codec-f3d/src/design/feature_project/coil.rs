@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{design_length, design_positive_length};
+use super::design_positive_length;
 use crate::design::face_resolve::design_angle;
+use crate::design::parameters::design_length;
 use crate::ids::native_stream;
 use crate::records::feature::coil::{
     DesignCoilExtent, DesignCoilSection, DesignCoilSectionPlacement,

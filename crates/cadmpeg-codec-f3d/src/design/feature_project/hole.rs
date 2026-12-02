@@ -6,7 +6,7 @@ use crate::design::face_resolve::resolved_direct_face_selection;
 use crate::design::feature_project::design_positive_length;
 use crate::design::feature_project::single_operand_group;
 use crate::design::feature_project::unique_feature_match;
-use crate::design::feature_project::DESIGN_LENGTH_TO_MILLIMETRE;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::DesignParameter;

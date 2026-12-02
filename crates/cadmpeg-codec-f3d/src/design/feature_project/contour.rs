@@ -1,6 +1,5 @@
-use super::{
-    design_length, design_length_unit, native_stream, ProjectInputs, DESIGN_LENGTH_TO_MILLIMETRE,
-};
+use super::{native_stream, ProjectInputs};
+use crate::design::parameters::{design_length, design_length_unit, DESIGN_LENGTH_TO_MILLIMETRE};
 use crate::records::{feature::scope::DesignParameterScope, parameters::DesignParameter};
 use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::features::profiles::PlanarProfileRef;

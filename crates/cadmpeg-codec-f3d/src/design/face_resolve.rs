@@ -2,7 +2,7 @@
 //! Resolve face-selection operands and extrude start planes.
 
 use crate::design::dimensions::{planar_point, sketch_normal_sign};
-use crate::design::feature_project::design_angle_unit;
+use crate::design::parameters::design_angle_unit;
 use crate::design::profiles::PlanarProfileRef;
 use crate::ids::native_stream;
 use crate::records::{

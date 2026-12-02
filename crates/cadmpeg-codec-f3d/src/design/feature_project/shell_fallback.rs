@@ -285,8 +285,9 @@ fn project_one(
             })
             .then_some(value)
     });
-    let thickness =
-        amount.and_then(|value| PositiveLength::new(value * super::DESIGN_LENGTH_TO_MILLIMETRE));
+    let thickness = amount.and_then(|value| {
+        PositiveLength::new(value * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE)
+    });
     let eligible = |group: &&DesignConstructionOperandGroup| {
         scope.is_some_and(|scope| {
             group.scope_record_index == scope.record_index

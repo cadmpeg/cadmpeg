@@ -3,8 +3,9 @@
 
 use super::{
     native_stream, unique_feature_match, DesignConstructionOperandGroup, DesignOperandRole,
-    DesignParameterScope, DesignSketchPlacement, DESIGN_LENGTH_TO_MILLIMETRE,
+    DesignParameterScope, DesignSketchPlacement,
 };
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide;

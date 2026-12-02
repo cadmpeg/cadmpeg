@@ -19,9 +19,6 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use crate::design::dimensions::{expression_identifiers, frame_readings};
 use crate::design::feature_project::axis_bindings::{AxisBinding, AxisBindings};
-use crate::design::feature_project::{
-    design_angle_unit, design_length_unit, DESIGN_LENGTH_TO_MILLIMETRE,
-};
 use crate::design::features::Ordinals;
 use crate::ids::{self, native_stream};
 use crate::loss::F3dLossCode;
@@ -30,6 +27,60 @@ use crate::records::dimensions::{
 };
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterKind, DesignParameterOwner};
+
+/// Millimetres per Design length unit (the Design stream stores centimetres).
+pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
+
+pub(super) fn design_length(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Length> {
+    let value = parameter.evaluated_value().get() * 10.0;
+    (parameter
+        .unit()
+        .map(|field| field.value.as_str())
+        .is_some_and(design_length_unit))
+    .then_some(cadmpeg_ir::scalar::Length::new(value)?)
+}
+
+pub(crate) fn design_length_unit(unit: &str) -> bool {
+    matches!(unit, "mm" | "cm" | "m" | "in" | "ft")
+}
+
+pub(super) fn design_angle_unit(unit: &str) -> bool {
+    matches!(unit, "deg" | "rad")
+}
+
+pub(super) fn design_dimension_unit(parameter: &DesignParameter) -> bool {
+    let unit = parameter.unit().map(|field| field.value.as_str());
+    if parameter.source_kind_str().starts_with("Linear Dimension")
+        || parameter.source_kind_str().starts_with("Radius Dimension")
+        || parameter.source_kind_str().starts_with("Radial Dimension")
+        || parameter
+            .source_kind_str()
+            .starts_with("Diameter Dimension")
+    {
+        return unit.is_some_and(design_length_unit);
+    }
+    if parameter.source_kind_str().starts_with("Angular Dimension") {
+        return unit.is_some_and(design_angle_unit);
+    }
+    if parameter.source_kind_str().starts_with("Tangent Dimension") {
+        return unit.is_some_and(design_length_unit);
+    }
+    false
+}
+
+/// Count parameters whose unit token has no settled neutral quantity kind.
+pub(crate) fn untyped_parameter_unit_count(parameters: &[DesignParameter]) -> usize {
+    parameters
+        .iter()
+        .filter(|parameter| {
+            parameter.text_value().is_none()
+                && parameter
+                    .unit()
+                    .map(|field| field.value.as_str())
+                    .is_some_and(|unit| !design_length_unit(unit) && !design_angle_unit(unit))
+        })
+        .count()
+}
 
 /// The records that state the parameters.
 #[derive(Default)]
