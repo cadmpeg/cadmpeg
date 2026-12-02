@@ -4340,3 +4340,15 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** The decoder names the feature with the kind spelling directly followed by the ordinal and charges `feature.construction-name-composed`.
+
+### DR-1100. Role of the instance name of a local occurrence frame
+
+**Question.** Is the nonempty instance name of a local component-occurrence frame the name that the browser shows for the occurrence?
+
+**Known.** `f3d.md` §3.1 "A local component occurrence uses the one-element path grammar" gives the instance name that follows the flag or the matrix. A nonempty name is the name of the occurrence's component definition, a colon, and a short reference designator, for example `Resistor_0603:R4` or `Regulator:U$2` for a definition named `Resistor_0603`. A default browser name of an occurrence is the definition name, a colon, and the occurrence ordinal.
+
+**Need.** Insert an electronics board as a mechanical model, save the design, and record the browser name of each placed part. Then rename one occurrence in the browser, save again, and compare the instance names of the two saves.
+
+**Conflict.** None.
+
+**Note.** The decoder gives the name to the occurrence and charges `assembly.local-occurrence-instance-name-assumed`.

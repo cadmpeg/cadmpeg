@@ -699,6 +699,9 @@ impl<'a> Projector<'a> {
         let key = occurrence_id.as_str().to_owned();
         let mut occurrence = Occurrence::new(occurrence_id, definition, Some(transform));
         occurrence.native_ref = carrier.map(|carrier| carrier.id.clone());
+        occurrence.name = carrier
+            .and_then(DesignComponentOccurrence::instance_name)
+            .map(str::to_owned);
         self.occurrences.insert(key, (occurrence, carrier));
         Ok(())
     }
@@ -1084,6 +1087,7 @@ impl<'a> Projector<'a> {
                         let mut occurrence =
                             Occurrence::new(id.clone(), definition, Some(transform));
                         occurrence.native_ref = Some(carrier.id.clone());
+                        occurrence.name = carrier.instance_name().map(str::to_owned);
                         self.parents.insert(id.as_str().to_owned(), parent.clone());
                         self.occurrences
                             .insert(id.as_str().to_owned(), (occurrence, Some(carrier)));
@@ -1693,6 +1697,14 @@ impl<'a> Projector<'a> {
         }
         let stored_frame_occurrences =
             place_uninstanced_definitions(&mut self.occurrences, &self.definitions)?;
+        let instance_names = self
+            .occurrences
+            .values()
+            .filter(|(occurrence, carrier)| {
+                carrier.is_some_and(|carrier| carrier.instance_name().is_some())
+                    && occurrence.name.is_some()
+            })
+            .count();
         let mut occurrences = self.occurrences.into_values().collect::<Vec<_>>();
         occurrences.sort_by(|(left, left_carrier), (right, right_carrier)| {
             (
@@ -1836,6 +1848,11 @@ impl<'a> Projector<'a> {
         if stored_frame_occurrences != 0 {
             losses.push(F3dLossCode::StoredFrameOccurrence.note(format!(
                 "{stored_frame_occurrences} component definition(s) own bodies but have no placed occurrence; each is placed once below the document root with the identity transform, so its bodies keep their stored frames"
+            )));
+        }
+        if instance_names != 0 {
+            losses.push(F3dLossCode::LocalOccurrenceInstanceNameAssumed.note(format!(
+                "{instance_names} local occurrence(s) take the instance name of their carrier frame as their occurrence name; the role of that name is assumed (DR-1100)"
             )));
         }
         if fallback_owners != 0 {
@@ -2480,6 +2497,7 @@ pub(crate) fn neutral_transform(
 #[cfg(test)]
 mod tests {
     mod copy_paste;
+    mod instance_names;
     mod legacy_inserts;
     mod owners;
     mod path_poses;
