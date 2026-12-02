@@ -524,19 +524,30 @@ pub(crate) fn project(
     ir.design
         .spatial_sketch_constraints
         .extend(sketches.spatial_constraints);
-    let diameter_parameters = ir
+    let diameter = |measure: &RadialMeasure, value: &Dimension<_>| match (measure, value) {
+        (
+            RadialMeasure::Diameter,
+            Dimension::Parameter(parameter) | Dimension::Negated(parameter),
+        ) => Some(parameter.clone()),
+        _ => None,
+    };
+    let planar = ir
         .design
         .sketch_constraints
         .iter()
         .filter_map(|constraint| match &constraint.relation {
-            SketchRelation::Radial {
-                measure: RadialMeasure::Diameter,
-                value: Dimension::Parameter(parameter) | Dimension::Negated(parameter),
-                ..
-            } => Some(parameter),
+            SketchRelation::Radial { measure, value, .. } => diameter(measure, value),
             _ => None,
-        })
-        .collect::<BTreeSet<_>>();
+        });
+    let spatial = ir
+        .design
+        .spatial_sketch_constraints
+        .iter()
+        .filter_map(|constraint| match &constraint.relation {
+            SketchRelation::Radial { measure, value, .. } => diameter(measure, value),
+            _ => None,
+        });
+    let diameter_parameters = planar.chain(spatial).collect::<BTreeSet<_>>();
     for parameter in &mut scoped_parameters {
         if diameter_parameters.contains(&parameter.id) {
             parameter.display = None;

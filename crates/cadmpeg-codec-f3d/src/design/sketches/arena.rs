@@ -596,6 +596,7 @@ fn spatial_definition(
             parameter,
         },
         Read::LineLength { entity, parameter } => Arena::LineLength { entity, parameter },
+        Read::Radial { .. } => return None,
         Read::RepeatedLineLength {
             entities,
             parameter,

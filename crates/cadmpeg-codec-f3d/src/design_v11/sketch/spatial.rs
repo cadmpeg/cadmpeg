@@ -272,6 +272,15 @@ fn relation(kind: &Kind, value: Option<&Value>) -> Option<SketchRelation<Spatial
             of: vec![of.clone()],
             value: value?.length()?,
         }),
+        Kind::Radial {
+            entity: of,
+            measure,
+            ..
+        } => Some(SketchRelation::Radial {
+            of: of.clone(),
+            measure: *measure,
+            value: value?.length()?,
+        }),
         _ => None,
     }
 }
@@ -326,6 +335,7 @@ fn native(
         Kind::PointDistance { first, second, .. } => ("point_distance", vec![first, second]),
         Kind::PointLineDistance { point, line, .. } => ("point_line_distance", vec![point, line]),
         Kind::LineLength { entity, .. } => ("line_length", vec![entity]),
+        Kind::Radial { entity, .. } => ("radial", vec![entity]),
         Kind::RepeatedLineLength { entities, .. } => {
             ("repeated_line_length", entities.iter().collect())
         }
