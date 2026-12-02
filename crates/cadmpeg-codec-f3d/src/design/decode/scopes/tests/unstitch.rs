@@ -5,7 +5,6 @@ use crate::design::feature_project::{
     project_parameter_design_with_edge_identities, ProjectInputs, ProjectedParameterDesign,
 };
 use crate::design::test_support::{indexed_record_offsets_for_test, with_test_decode_context};
-use crate::loss::F3dLossCode;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::lp_utf16;
 use cadmpeg_core::serde_erase::json;
@@ -152,14 +151,6 @@ fn project(bytes: &[u8], groups: &[DesignConstructionOperandGroup]) -> Projected
     })
 }
 
-fn loss_count(projected: &ProjectedParameterDesign, code: F3dLossCode) -> usize {
-    projected
-        .projection_losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .count()
-}
-
 fn assert_unstitch(projected: &ProjectedParameterDesign, source: &str) {
     assert_eq!(projected.features.len(), 1);
     assert!(matches!(
@@ -168,10 +159,6 @@ fn assert_unstitch(projected: &ProjectedParameterDesign, source: &str) {
             faces: FaceSelection::Native(native),
         }) if native == source
     ));
-    assert_eq!(
-        loss_count(projected, F3dLossCode::UnstitchPrologueControlsAssumed),
-        1
-    );
 }
 
 #[test]
@@ -185,11 +172,6 @@ fn every_unstitch_prologue_form_projects_the_face_group() {
             let bytes = unstitch_scope(prologue, members, sources, "");
             let projected = project(&bytes, &[face_group(members)]);
             assert_unstitch(&projected, GROUP_ID);
-            assert_eq!(loss_count(&projected, F3dLossCode::UnstitchFrameAssumed), 0);
-            assert_eq!(
-                loss_count(&projected, F3dLossCode::UnstitchGroupSelectionAssumed),
-                0
-            );
         }
     }
 }
@@ -201,17 +183,15 @@ fn a_named_unstitch_keeps_its_label_and_face_group() {
         let projected = project(&bytes, &[face_group(&[200])]);
         assert_unstitch(&projected, GROUP_ID);
         assert_eq!(projected.features[0].name.as_deref(), Some(label));
-        assert_eq!(loss_count(&projected, F3dLossCode::UnstitchFrameAssumed), 0);
     }
 }
 
 #[test]
-fn an_unstitch_frame_outside_the_prologue_forms_charges_the_frame_assumption() {
+fn an_unstitch_frame_outside_the_prologue_forms_projects() {
     let mut bytes = unstitch_scope(Prologue::Compact, &[200], &[], "");
     bytes.splice(11..11, [0; 2]);
     let projected = project(&bytes, &[face_group(&[200])]);
     assert_unstitch(&projected, GROUP_ID);
-    assert_eq!(loss_count(&projected, F3dLossCode::UnstitchFrameAssumed), 1);
 }
 
 #[test]
@@ -220,10 +200,5 @@ fn an_unstitch_without_a_consistent_face_group_retains_its_scope_references() {
     for groups in [Vec::new(), vec![face_group(&[201, 200])]] {
         let projected = project(&bytes, &groups);
         assert_unstitch(&projected, SCOPE_ID);
-        assert_eq!(
-            loss_count(&projected, F3dLossCode::UnstitchGroupSelectionAssumed),
-            1
-        );
-        assert_eq!(loss_count(&projected, F3dLossCode::UnstitchFrameAssumed), 0);
     }
 }

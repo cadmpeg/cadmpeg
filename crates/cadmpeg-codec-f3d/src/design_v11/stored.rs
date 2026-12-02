@@ -10,6 +10,7 @@ use cadmpeg_ir::ids::BodyId;
 
 use super::body::Source;
 use super::read;
+use crate::loss::F3dLossCode;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 
 fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
@@ -40,6 +41,26 @@ pub(super) fn base(
             .collect();
         return Some(super::surfaces::extract(picks, source));
     }
+    if let Some(offset) = stored.null_reference_flag_offset() {
+        source.assume(
+            F3dLossCode::FeatureBaseFeatureNullFlagAssumed,
+            format_args!(
+                "the marked null reference stores flag 1 at Design offset {offset}, and the result runs are read as the ordinary result set (DR-241)"
+            ),
+        );
+    }
+    if matches!(
+        stored,
+        DesignBaseFeatureConstruction::SuffixResultBodies { .. }
+    ) && count > 1
+    {
+        source.assume(
+            F3dLossCode::FeatureBaseFeatureSuffixRunOrderAssumed,
+            format_args!(
+                "the body, repeated and result entries of {count} bodies are read as three consecutive runs (DR-646)"
+            ),
+        );
+    }
     source
         .read
         .bound_bodies(source.scope, stored.body_entity_suffixes())
@@ -61,17 +82,26 @@ fn outputs(source: &Source<'_>) -> Option<FeatureOperation> {
 }
 
 /// The derived base scopes of one feature each name a result body.
-pub(super) fn derived_base(source: &Source<'_>) -> Option<FeatureOperation> {
+pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let results = source.read.derived_bases(source.scope).and_then(|group| {
         group
             .iter()
             .map(|scope| Some(u64::from(scope.derived_base_owner?.result_body?.value)))
             .collect::<Option<Vec<_>>>()
     });
-    results
+    let operation = results
         .and_then(|results| source.read.bound_bodies(source.scope, results))
         .map(bodies)
-        .or_else(|| outputs(source))
+        .or_else(|| outputs(source))?;
+    let stored = source.scope.derived_base_source.as_ref();
+    source
+        .unread
+        .push(if stored.is_some_and(|stored| stored.snapshot.is_some()) {
+            "the source of the derived bodies"
+        } else {
+            "the source and the frame of the derived bodies"
+        });
+    Some(operation)
 }
 
 /// A mesh import contributes a mesh for each of its bodies.

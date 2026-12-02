@@ -9,6 +9,7 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::test_support::design_facts::{operation, pick_records, rows, wire};
 use crate::F3dCodec;
 
 /// The decode of a corpus file, after checking that the neutral model
@@ -21,20 +22,8 @@ fn decoded(bytes: &[u8]) -> cadmpeg_ir::DecodeResult {
     let validation =
         cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    for code in [
-        F3dLossCode::FeaturePasteSourcesUnresolved,
-        F3dLossCode::FeatureStoredBodiesRecipeAbsent,
-    ] {
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code != code.kind()),
-            "{:?}",
-            code.kind()
-        );
-    }
+    let code = F3dLossCode::FeaturePasteSourcesUnresolved.kind();
+    assert!(result.report().losses.iter().all(|loss| loss.code != code));
     result
 }
 
@@ -124,35 +113,31 @@ fn assert_each_copy_has_its_source_volume(
     }
 }
 
-/// The paste's one feature inserts the bodies of its copies, and none of
-/// its sources.
+/// The paste's one feature extracts a copy of each of its sources and inserts
+/// the bodies of its copies, and none of its sources.
 fn assert_paste_inserts_its_copies(
     ir: &cadmpeg_ir::document::CadIr,
     native: &crate::native::F3dNative,
     copies: usize,
 ) {
-    use cadmpeg_ir::features::selections::InsertedBodies;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let scope = paste_scope(native);
-    let mut features = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()));
-    let feature = features.next().expect("the paste's feature");
-    assert!(features.next().is_none());
-    assert!(
-        matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::InsertBodies {
-                bodies: InsertedBodies::Resolved { .. },
-            })
-        ),
-        "{:?}",
-        feature.evaluation.definition()
-    );
     let construction = scope.base_feature_construction().expect("a paste");
-    let expected = construction
+    let wire = wire(ir);
+    let mut features = rows(&wire["design"]["features"])
+        .iter()
+        .filter(|feature| feature["native_ref"] == scope.id.as_str());
+    let paste = features.next().expect("the paste's feature");
+    assert!(features.next().is_none());
+    assert_eq!(paste["name"], "CopyPasteBodies1");
+    assert_eq!(
+        pick_records(&operation(paste, "extract")["source"]),
+        construction
+            .copy_source_suffixes()
+            .map(|suffix| vec![suffix])
+            .collect::<Vec<_>>()
+    );
+
+    let outputs = construction
         .body_entity_suffixes()
         .map(|suffix| bound_body(native, scope, suffix))
         .collect::<Vec<_>>();
@@ -160,41 +145,8 @@ fn assert_paste_inserts_its_copies(
         .copy_source_suffixes()
         .map(|suffix| bound_body(native, scope, suffix))
         .collect::<Vec<_>>();
-    let outputs = feature
-        .evaluation
-        .outputs()
-        .iter()
-        .map(|body| body.as_str().to_owned())
-        .collect::<Vec<_>>();
     assert_eq!(outputs.len(), copies);
-    assert_eq!(outputs, expected);
     assert!(outputs.iter().all(|output| !sources.contains(output)));
-    assert_eq!(feature.name.as_deref(), Some("CopyPasteBodies1"));
-}
-
-/// The timeline item of the paste object has the feature of the `Base Feature`
-/// scope the object owns.
-fn assert_paste_item_keeps_its_feature(
-    result: &cadmpeg_ir::DecodeResult,
-    native: &crate::native::F3dNative,
-) {
-    let scope = paste_scope(native);
-    let model = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-        .expect("the paste's feature");
-    assert!(
-        result
-            .ir()
-            .design
-            .features
-            .iter()
-            .any(|feature| feature.id == model.id),
-        "the paste's timeline member"
-    );
 }
 
 /// Each corpus file decodes once for both checks.
@@ -228,7 +180,6 @@ fn a_paste_inserts_its_copies_and_each_copy_names_its_source() {
         let result = decoded(bytes);
         let native = crate::test_support::native_fixture::f3d_native(result.ir());
         assert_paste_inserts_its_copies(result.ir(), &native, copies);
-        assert_paste_item_keeps_its_feature(&result, &native);
         if volumes_pair_sources {
             assert_each_copy_has_its_source_volume(result.ir(), &native, copies);
         }

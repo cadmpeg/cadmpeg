@@ -8,6 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{PresetId, ToolId};
 use cadmpeg_ir::design::units::{AngularSpeed, Feed, Quantity};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::process::technology::{FeedRate, FeedRole, Spindle, SpindleDirection, Technology};
 use cadmpeg_ir::process::tool::{Cutter, LibraryRef, NcNumbers, Preset, Tool, ToolClass, Uuid};
 use cadmpeg_ir::process::Choice;
@@ -85,7 +86,7 @@ pub(super) fn read_controller<'a>(
         nc,
         technology,
         unstated,
-        native_ref: Some(controller.id().clone()),
+        native_ref: native_record_id(controller.id().clone()),
     });
     Ok(())
 }
@@ -249,7 +250,7 @@ pub(super) fn read_bit<'a>(
         chip_load,
         catalog: None,
         unstated,
-        native_ref: Some(bit.id().clone()),
+        native_ref: native_record_id(bit.id().clone()),
     });
     Ok(())
 }

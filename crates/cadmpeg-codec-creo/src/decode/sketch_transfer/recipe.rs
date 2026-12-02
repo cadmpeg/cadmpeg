@@ -385,19 +385,6 @@ pub(in super::super) fn feature_row_schema_classes(
     classes
 }
 
-pub(in super::super) fn row_feature_schema_classes(
-    rows: &[crate::feature::rows::FeatureRow],
-    feature_id: u32,
-) -> BTreeSet<SchemaClass> {
-    let mut classes = BTreeSet::new();
-    for row in rows.iter().filter(|row| row.feature_id == feature_id) {
-        if let Some(schema_class) = row.root_schema_class {
-            classes.insert(schema_class);
-        }
-    }
-    classes
-}
-
 pub(in super::super) fn feature_revolution_extent(
     scan: &ContainerScan,
     feature_id: u32,

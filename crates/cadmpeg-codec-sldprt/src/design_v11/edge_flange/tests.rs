@@ -238,7 +238,7 @@ fn a_typed_flange_input_topology_names_the_flange_and_lies_on_the_base_flange_sh
     });
 
     // The rule of the template, 1.5 mm thick with a 2 mm bend.
-    let template = "template-record".to_owned();
+    let template = "synthetic:test:record#template".to_owned();
     let rule = SheetMetalRule {
         id: cadmpeg_ir::design::ids::SheetMetalRuleId::from(cadmpeg_ir::ids::Identity::compose(
             &cadmpeg_ir::identity_namespace!("sldprt", "model", "sheet-metal-rule"),
@@ -255,7 +255,7 @@ fn a_typed_flange_input_topology_names_the_flange_and_lies_on_the_base_flange_sh
         allowance: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-        native_ref: Some(template.clone()),
+        native_ref: cadmpeg_ir::native::native_record_id(template.clone()),
     };
     timeline.features[base].definition.operation =
         FeatureOperation::SheetMetal(Box::new(SheetMetal {
@@ -298,9 +298,9 @@ fn a_typed_flange_input_topology_names_the_flange_and_lies_on_the_base_flange_sh
         radius: Some(0.002),
     }];
     let flanges = [EdgeFlange {
-        feature: edge_record,
+        feature: edge_record.to_string(),
         source: Some(33),
-        bend: Some(bend_record),
+        bend: Some(bend_record.to_string()),
         form: Some(Form {
             position: Some(Position::MaterialInside),
             datum: Some(Datum::OuterSharp),
@@ -341,15 +341,13 @@ fn a_typed_flange_input_topology_names_the_flange_and_lies_on_the_base_flange_sh
     };
     assert_eq!(input.input_of, edge_id);
     assert_ne!(input.input_of, base_id);
-    let model = ir
-        .model
+    let owner = ir
+        .design
         .features
         .iter()
-        .find(|feature| {
-            feature.native_ref.as_deref() == timeline.features[edge].native_ref.as_deref()
-        })
-        .expect("the model feature of the flange");
-    assert_eq!(input.input_of, model.id);
+        .find(|feature| feature.native_ref == timeline.features[edge].native_ref)
+        .expect("the design feature of the flange");
+    assert_eq!(input.input_of, owner.id);
     let (ring, _) = polygon(&inputs, &sketch).expect("the base flange's polygon");
     let sample = &input.edge_geometry[0];
     let (start, end) = (sample.start.unwrap().get(), sample.end.unwrap().get());

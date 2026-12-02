@@ -211,8 +211,6 @@ fn a_flange_input_topology_owner_is_the_design_feature_of_the_model_feature() {
         ],
     ));
     let ir = decoded.ir();
-    // The model feature and the design feature of one record share one id, so
-    // an input topology that names the design feature names the model feature.
     for name in ["Base", "Edge"] {
         let design = ir
             .design
@@ -220,13 +218,11 @@ fn a_flange_input_topology_owner_is_the_design_feature_of_the_model_feature() {
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
             .expect("a design feature");
-        let model = ir
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.native_ref == design.native_ref)
-            .expect("the model feature of the same record");
-        assert_eq!(design.id, model.id, "{name}");
+        let expected = crate::history::project::neutral_feature_id(
+            design.native_ref.as_ref().unwrap().as_str(),
+        )
+        .unwrap();
+        assert_eq!(design.id, expected, "{name}");
     }
     // An input topology is the input of the edge flange itself (the feature
     // evaluated from it), whose picked edge lies on the base flange's sheet.

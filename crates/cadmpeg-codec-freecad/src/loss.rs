@@ -74,6 +74,10 @@ pub(crate) enum FreecadLossCode {
     FeatureOperandNotTransferred,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
+    /// A Body's name cannot be stated on its design container.
+    FeatureBodyNameNotStated,
+    /// The design has no state that identifies a feature's stored output bodies.
+    FeatureOutputNotStated,
     /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
     /// A removal feature starts from an empty body.
@@ -231,6 +235,8 @@ impl FreecadLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
+            Self::FeatureBodyNameNotStated => "feature.body-name-not-stated",
+            Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
@@ -324,6 +330,8 @@ impl FreecadLossCode {
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
             | Self::FeatureNativeValueOmitted
+            | Self::FeatureBodyNameNotStated
+            | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved
@@ -387,7 +395,9 @@ impl FreecadLossCode {
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
-            | Self::FeatureNativeValueOmitted => LossTaxonomy::FeatureHistoryRetained,
+            | Self::FeatureNativeValueOmitted
+            | Self::FeatureBodyNameNotStated
+            | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
@@ -499,6 +509,8 @@ mod tests {
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
                 "feature.native-value-omitted",
+                "feature.body-name-not-stated",
+                "feature.output-not-stated",
                 "feature.revolution-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",

@@ -129,7 +129,27 @@
                       "resolved_in": {}
                     }
                   },
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000003"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "source_settings": {}
                 }
               }

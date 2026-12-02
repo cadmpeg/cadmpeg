@@ -7,8 +7,6 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
 use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
@@ -82,7 +80,7 @@ fn generated_part_decodes_its_default_tree_and_stored_body() {
         .losses
         .iter()
         .all(|loss| loss.code.local_code() != "feature.input-archive-walk-stopped"));
-    let features = &decoded.ir().model.features;
+    let features = &decoded.ir().design.features;
     let named = |name: &str| {
         features
             .iter()
@@ -93,8 +91,8 @@ fn generated_part_decodes_its_default_tree_and_stored_body() {
         named(plane);
     }
     assert!(matches!(
-        named("Imported1").evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
+        named("Imported1").definition.operation,
+        DesignOperation::Native { .. }
     ));
 }
 
@@ -153,16 +151,26 @@ fn loss<'a>(
 
 /// The model-space points of a decoded sketch entity's loci.
 fn model_points(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<[f64; 3]> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+    use cadmpeg_ir::design::ops::sketch::SketchPlane;
+    let owner = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("sketch feature {name} decodes"));
     let sketch = ir
-        .model
+        .design
         .sketches
         .iter()
-        .find(|sketch| sketch.name.as_deref() == Some(name))
+        .find(|sketch| sketch.owner == owner.id)
         .unwrap_or_else(|| panic!("sketch {name} decodes"));
-    let (origin, normal, u_axis) = sketch.resolved_placement().expect("placement");
-    let (origin, normal, u_axis) = (origin.get(), normal.get(), u_axis.get());
-    let v_axis = normal.cross(u_axis);
+    let SketchPlane::Placed(placement) = &sketch.plane else {
+        panic!("placed sketch")
+    };
+    let frame = placement.resolved.as_ref().expect("placement");
+    let origin = frame.origin.get();
+    let u_axis = frame.x_axis.as_raw();
+    let v_axis = frame.y_axis.as_raw();
     let lift = |u: f64, v: f64| {
         [
             origin.x + u * u_axis.x + v * v_axis.x,
@@ -172,29 +180,37 @@ fn model_points(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<[f64; 3]> {
     };
     let mut points = Vec::new();
     for entity in ir
-        .model
+        .design
         .sketch_entities
         .iter()
         .filter(|entity| entity.sketch == sketch.id)
     {
-        match entity.geometry.definition() {
-            SketchGeometryDefinition::Line { start, end } => {
+        let geometry = match &entity.definition {
+            EntityDefinition::Free(curve) => curve,
+            EntityDefinition::Defined {
+                solved: Some(curve),
+                ..
+            } => curve,
+            EntityDefinition::Defined { .. } => continue,
+        };
+        match geometry {
+            PlanarCurve::Line { start, end } => {
                 points.push(lift(start.get().u, start.get().v));
                 points.push(lift(end.get().u, end.get().v));
             }
-            SketchGeometryDefinition::Arc {
+            PlanarCurve::Arc {
                 center,
                 radius,
-                start_angle,
-                end_angle,
+                start,
+                end,
             } => {
                 let (c, r) = (center.get(), radius.get());
-                for angle in [start_angle.get(), end_angle.get()] {
+                for angle in [start.get(), end.get()] {
                     points.push(lift(c.u + r * angle.cos(), c.v + r * angle.sin()));
                 }
                 points.push(lift(c.u, c.v));
             }
-            SketchGeometryDefinition::Circle { center, .. } => {
+            PlanarCurve::Circle { center, .. } => {
                 points.push(lift(center.get().u, center.get().v));
             }
             _ => {}
@@ -288,7 +304,6 @@ fn cstring_end(bytes: &[u8], text: &str, from: usize) -> usize {
 
 #[test]
 fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
     let ir = cube_with_one_circle([0.0, 0.0]);
     let (bytes, losses) = write_with_losses(&ir);
     // The centre's coincidence with the origin point is written, and named.
@@ -407,13 +422,15 @@ fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() 
         .all(|loss| loss.code.local_code() != "feature.input-archive-walk-stopped"));
     let circles = decoded
         .ir()
-        .model
+        .design
         .sketch_entities
         .iter()
-        .filter_map(|entity| match entity.geometry.definition() {
-            SketchGeometryDefinition::Circle { center, radius } => {
-                Some((center.get(), radius.get()))
-            }
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Circle { center, radius })
+            | EntityDefinition::Defined {
+                solved: Some(PlanarCurve::Circle { center, radius }),
+                ..
+            } => Some((center.get(), radius.get())),
             _ => None,
         })
         .collect::<Vec<_>>();

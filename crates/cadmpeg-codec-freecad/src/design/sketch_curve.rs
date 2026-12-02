@@ -202,8 +202,6 @@ pub(crate) struct ReadEntity {
     pub(super) geometry: ReadGeometry,
     pub(super) construction: bool,
     pub(super) native_ref: Option<String>,
-    pub(super) geometry_ref: Option<String>,
-    pub(super) endpoint_refs: Vec<String>,
     /// The planar curve, where the stored numbers admit one.
     pub(super) planar: Option<PlanarCurve>,
 }
@@ -221,8 +219,6 @@ impl ReadEntity {
             geometry: ReadGeometry::Curve(curve),
             construction,
             native_ref,
-            geometry_ref: None,
-            endpoint_refs: Vec::new(),
         }
     }
 
@@ -230,7 +226,7 @@ impl ReadEntity {
     pub(super) fn kind(&self) -> NonBlankString {
         match &self.geometry {
             ReadGeometry::Curve(curve) => stated_kind(curve),
-            ReadGeometry::External { .. } => codec_kind("external_reference"),
+            ReadGeometry::External => codec_kind("external_reference"),
         }
     }
 }
@@ -239,20 +235,12 @@ impl ReadEntity {
 #[derive(Debug)]
 pub(crate) enum ReadGeometry {
     Curve(SketchCurve),
-    External {
-        document: Option<String>,
-        object: NonBlankString,
-        subelements: Vec<String>,
-    },
+    External,
 }
 
 impl ReadGeometry {
     pub(super) fn is_point(&self) -> bool {
         matches!(self, Self::Curve(SketchCurve::Point { .. }))
-    }
-
-    pub(super) fn is_line(&self) -> bool {
-        matches!(self, Self::Curve(SketchCurve::Line { .. }))
     }
 
     pub(super) fn is_linear(&self) -> bool {
@@ -276,7 +264,7 @@ impl ReadGeometry {
     pub(super) fn admits_center(&self) -> bool {
         matches!(
             self,
-            Self::External { .. }
+            Self::External
                 | Self::Curve(
                     SketchCurve::Circle { .. }
                         | SketchCurve::Arc { .. }

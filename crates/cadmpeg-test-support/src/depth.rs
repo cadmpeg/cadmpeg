@@ -323,7 +323,7 @@ fn leave_out_shown_features(full: &CadIr, geometry: &CadIr, outside: &mut [Value
         .features
         .iter()
         .filter_map(|feature| {
-            let (_, key) = feature.native_ref.as_deref()?.split_once('#')?;
+            let (_, key) = feature.native_ref.as_ref()?.as_str().split_once('#')?;
             Some((&feature.id, key))
         })
         .collect::<BTreeMap<_, _>>();
@@ -583,7 +583,11 @@ mod tests {
                 component: None,
                 driven_by: None,
                 unstated: None,
-                native_ref: Some("test:native:object#Box".to_owned()),
+                native_ref: Some(
+                    "test:native:object#Box"
+                        .try_into()
+                        .expect("valid native record id"),
+                ),
             });
             PmiTarget::Feature { feature }
         };

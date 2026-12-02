@@ -129,7 +129,7 @@ pub(super) fn rules(
                 allowance,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
-                native_ref: Some(feature.id.clone()),
+                native_ref: cadmpeg_ir::native::native_record_id(feature.id.clone()),
             })
         })
         .collect()

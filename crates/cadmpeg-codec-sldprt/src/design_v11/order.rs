@@ -40,11 +40,7 @@ pub(super) fn regeneration_order<'a>(
         .filter_map(|&index| slots[index].take())
         .collect();
     let mut dropped = Vec::new();
-    let folders = std::mem::take(&mut timeline.folders)
-        .into_iter()
-        .zip(std::mem::take(&mut timeline.folder_records))
-        .zip(std::mem::take(&mut timeline.folder_children));
-    for ((folder, record), children) in folders {
+    for folder in std::mem::take(&mut timeline.folders) {
         match run(&folder, &position) {
             Some((first, last)) => {
                 timeline.folders.push(Folder {
@@ -52,8 +48,6 @@ pub(super) fn regeneration_order<'a>(
                     last,
                     ..folder
                 });
-                timeline.folder_records.push(record);
-                timeline.folder_children.push(children);
             }
             None => dropped.push(folder.name.unwrap_or_default()),
         }
@@ -160,4 +154,23 @@ fn run(folder: &Folder, position: &[usize]) -> Option<(u32, u32)> {
         return None;
     }
     Some((u32::try_from(low).ok()?, u32::try_from(high).ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dependency_on_a_later_feature_moves_that_feature_before_its_consumer() {
+        let edges = HashSet::from([(2, 0)]);
+        let ordered = sorted(&edges, &[0, 1, 2]).unwrap();
+        let mut position = [0; 3];
+        for (ordinal, index) in ordered.into_iter().enumerate() {
+            position[index] = ordinal;
+        }
+        assert!(position[2] < position[0]);
+        for (source, consumer) in edges {
+            assert!(position[source] < position[consumer]);
+        }
+    }
 }

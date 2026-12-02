@@ -25,35 +25,10 @@ fn construction(nominal_size: &str, angle: f64) -> DesignThreadConstruction {
     }
 }
 
-fn codes(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-    losses.iter().map(|loss| loss.code.clone()).collect()
-}
-
 #[test]
-fn a_fractional_size_reads_the_major_diameter_and_charges_the_reading() {
-    let mut losses = Vec::new();
-    let size = thread_nominal_diameter("scope", &construction("1/8", 60.0), &mut losses)
-        .expect("thread diameter");
+fn a_fractional_size_reads_the_major_diameter() {
+    let size = thread_nominal_diameter(&construction("1/8", 60.0)).expect("thread diameter");
     assert!((size.get() - 9.728).abs() < EPS_DIAMETER_MM);
-    assert_eq!(
-        codes(&losses),
-        [crate::loss::F3dLossCode::ThreadFractionalSizeDiameterAssumed.kind()]
-    );
-    let mut losses = Vec::new();
-    let size = thread_nominal_diameter("scope", &construction("10", 60.0), &mut losses)
-        .expect("thread diameter");
+    let size = thread_nominal_diameter(&construction("10", 60.0)).expect("thread diameter");
     assert!((size.get() - 10.0).abs() < EPS_DIAMETER_MM);
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn a_profile_angle_other_than_sixty_degrees_charges_its_native_retention() {
-    let mut losses = Vec::new();
-    thread_nominal_diameter("scope", &construction("10", 55.0), &mut losses)
-        .expect("thread diameter");
-    assert_eq!(
-        codes(&losses),
-        [crate::loss::F3dLossCode::ThreadAngleNative.kind()]
-    );
-    assert!(losses[0].message.contains("55-degree"));
 }

@@ -118,7 +118,7 @@ fn check_repeated_owners(placements: usize) {
             ]),
         );
         children.push(child.id.clone());
-        child.native_ref = Some(table.references[0].id.clone());
+        child.native_ref = cadmpeg_ir::native::native_record_id(table.references[0].id.clone());
         let child_id = child.id.clone();
         ir.model.occurrences.extend([
             Occurrence::new(parent.clone(), group.clone(), Some(transform)),

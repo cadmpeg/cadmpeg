@@ -42,10 +42,13 @@ pub(super) fn project(
 ) -> BaseFlanges {
     let mut out = BaseFlanges::default();
     for flange in inputs.base_flanges {
-        let Some(at) = features
-            .iter()
-            .position(|feature| feature.native_ref.as_deref() == Some(flange.feature.as_str()))
-        else {
+        let Some(at) = features.iter().position(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(flange.feature.as_str())
+        }) else {
             continue;
         };
         if !matches!(
@@ -98,7 +101,13 @@ fn wall(
         .ok_or("the flange's profile feature is not established")?;
     let profile_at = features
         .iter()
-        .position(|feature| feature.native_ref.as_deref() == Some(profile_native))
+        .position(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(profile_native)
+        })
         .ok_or("the flange's profile feature is no member of the timeline")?;
     context.name(&features[profile_at].id, &features[at].id);
     if profile_at >= at {
@@ -116,7 +125,12 @@ fn wall(
     }
     let rule = rules
         .iter()
-        .find(|rule| rule.native_ref.as_deref() == Some(template))
+        .find(|rule| {
+            rule.native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(template)
+        })
         .ok_or("the flange's template states no rule")?;
     let thickness = rule
         .thickness

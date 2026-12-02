@@ -19,11 +19,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
-use serde_json::Value;
 
 use super::{
     assert_no_design_findings, feature_named, noted, objects, part_with_history, timeline_feature,
-    typed_timeline_with,
+    typed_timeline_with_read,
 };
 use crate::design_v11::parameters::Entries;
 use crate::design_v11::read::objects::Objects;
@@ -137,6 +136,7 @@ fn axis_value((origin, direction): ([f64; 3], [f64; 3])) -> AxisValue {
 struct Part {
     ir: CadIr,
     native: SldprtNative,
+    read: crate::design_read::DesignRead,
     turns: Vec<Turn>,
 }
 
@@ -149,6 +149,13 @@ fn part(dimensions: &str, lines: &[Line], turns: Vec<Turn>) -> Part {
 /// [`part`], with `Sketch1` after the revolves where `sketch_first` is
 /// `false`.
 fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_first: bool) -> Part {
+    use crate::design_read::nodes::Role;
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
+        SketchPlacement, SketchProfiles,
+    };
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     let revolves = &turns;
     let revolve_records = (0..revolves.len())
         .map(|index| {
@@ -193,52 +200,60 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
     if !sketch_first {
         classes.push(("moProfileFeature_c", "Sketch1", 8));
     }
-    let mut ir = part_with_history(keywords.as_bytes(), &classes);
+    let ir = part_with_history(keywords.as_bytes(), &classes);
     let mut native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
     .unwrap();
-    let id = |name: &str| {
-        ir.model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap()
-            .id
-            .clone()
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let datums = crate::resolved_features::datums::Datums::default();
+    let mut read = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(
+            &native.feature_histories,
+            &datums,
+            &native.feature_input_lanes,
+        )
+        .unwrap(),
+        parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
+            .unwrap(),
+        ..Default::default()
     };
-    let sketch_feature = id("Sketch1");
-    ir.model.sketch_entities = json::from_value(Value::Array(
-        lines
-            .iter()
-            .map(|line| {
-                json!({"id": entity(line.key), "sketch": SKETCH,
-                    "construction": line.construction, "endpoint_refs": [],
-                    "geometry": {"kind": "line",
-                        "start": {"u": line.start.0, "v": line.start.1},
-                        "end": {"u": line.end.0, "v": line.end.1}}})
-            })
-            .collect(),
-    ))
-    .unwrap();
-    ir.model.sketches = json::from_value(json!([{
-        "id": SKETCH, "name": "Sketch1",
-        "placement": {"kind": "resolved", "frame": {"origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "normal": {"x": 0.0, "y": 0.0, "z": 1.0}, "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0}}},
-        "profiles": []
-    }]))
-    .unwrap();
-    for feature in &mut ir.model.features {
-        if feature.id != sketch_feature {
-            continue;
-        }
-        let definition = json!({"kind": "operation", "value": {"kind": "sketch",
-            "value": {"sketch": {"kind": "planar", "sketch": SKETCH}}}});
-        let definition = json::from_value(definition).unwrap();
-        feature.evaluation.edit(|current, _| *current = definition);
-    }
+    let sketch = SketchId::mint(SKETCH).unwrap();
+    read.nodes
+        .iter_mut()
+        .find(|node| node.name.as_deref() == Some("Sketch1"))
+        .unwrap()
+        .role = Role::Sketch(Some(sketch.clone()));
+    read.sketches.push(Sketch {
+        id: sketch.clone(),
+        name: Some("Sketch1".into()),
+        configuration: None,
+        placement: SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        profiles: SketchProfiles::default(),
+        native_ref: None,
+    });
+    read.sketch_entities = lines
+        .iter()
+        .map(|line| {
+            SketchEntity::new(
+                SketchEntityId::mint(entity(line.key)).unwrap(),
+                sketch.clone(),
+                SketchGeometry::try_from(Geometry::Line {
+                    start: Point2::new(line.start.0, line.start.1),
+                    end: Point2::new(line.end.0, line.end.1),
+                })
+                .unwrap(),
+            )
+            .with_construction(line.construction)
+        })
+        .collect();
     if let Some(x) = turns.iter().find_map(|turn| turn.derived) {
         let mut records = native.feature_histories.iter();
         let records = records.next().unwrap().features.iter();
@@ -246,7 +261,12 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
         let profile = records.next().unwrap().id.clone();
         draw_axis(&mut native.feature_input_lanes[0], &profile, x);
     }
-    Part { ir, native, turns }
+    Part {
+        ir,
+        native,
+        read,
+        turns,
+    }
 }
 
 /// Draw in `lane` the construction line of `profile` along the model y axis
@@ -282,7 +302,7 @@ fn draw_axis(lane: &mut FeatureInputLane, profile: &str, x: f64) {
 
 impl Part {
     fn timeline(&self) -> (Timeline, Entries<'_>, Typed<'static>) {
-        typed_timeline_with(&self.ir, &self.native, None, self.objects())
+        typed_timeline_with_read(&self.ir, &self.native, None, self.objects(), &self.read)
     }
 
     fn objects(&self) -> Objects<'_> {
@@ -464,7 +484,7 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
         &definition,
         &super::super::parameters::Readings {
             decoded: super::super::parameters::Decoded::new(
-                &super::read_of(&ir).parameters,
+                &part.read.parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -509,7 +529,8 @@ fn the_source_id_of_a_profile_names_one_record() {
                 objects.revolutions.sources.insert(record.id.as_str(), 99);
             }
         }
-        let (timeline, _, _) = typed_timeline_with(&part.ir, &part.native, None, objects);
+        let (timeline, _, _) =
+            typed_timeline_with_read(&part.ir, &part.native, None, objects, &part.read);
         let feature = timeline_feature(&timeline, "Revolve1");
         let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
             panic!("{:?}", feature.definition.operation);
@@ -663,19 +684,23 @@ fn a_revolve_that_adds_material_after_a_body_states_no_boolean() {
 }
 
 #[test]
-fn a_profile_that_is_absent_or_later_is_unread() {
+fn an_absent_profile_is_unread_and_a_later_profile_names_its_feature() {
+    use cadmpeg_ir::design::selection::NativeOwner;
     let absent = Turn {
         profile: None,
         ..about_y()
     };
-    for part in [
-        part(FULL, &with_centreline(), vec![absent]),
-        part_in_order(FULL, &with_centreline(), vec![about_y()], false),
-    ] {
-        let revolve = partly_read(&part, "Revolve1", "the profile of a revolve");
-        assert_eq!(revolve.profile.picks, Picks::Unread);
-        assert!(revolve.axis.unwrap().resolved.is_some());
-    }
+    let part = part(FULL, &with_centreline(), vec![absent]);
+    let revolve = partly_read(&part, "Revolve1", "the profile of a revolve");
+    assert_eq!(revolve.profile.picks, Picks::Unread);
+    assert!(revolve.axis.unwrap().resolved.is_some());
+
+    let later = part_in_order(FULL, &with_centreline(), vec![about_y()], false);
+    let revolve = read(&later, "Revolve1");
+    assert!(
+        matches!(&revolve.profile.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Native { within: Some(NativeOwner::Feature(_)) })))
+    );
+    assert!(revolve.axis.unwrap().resolved.is_some());
 }
 
 #[test]
@@ -762,6 +787,56 @@ fn a_partial_turn_whose_record_stores_its_sense_is_typed_with_a_warning() {
             note.message
         );
     }
+}
+
+#[test]
+fn a_sensed_two_sided_turn_binds_both_angles() {
+    let mut part = part(
+        r#"<Dimension Name="Angle">90deg</Dimension><Dimension Name="Angle2">30deg</Dimension>"#,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Stored)],
+    );
+    let record = part
+        .native
+        .feature_histories
+        .iter_mut()
+        .flat_map(|history| &mut history.features)
+        .find(|record| record.name == "Revolve1")
+        .unwrap();
+    record.properties.insert(
+        cadmpeg_core::nonblank_literal!("EndCondition"),
+        "TwoSided".into(),
+    );
+    let (revolve, unread) = part.revolve("Revolve1");
+    assert!(matches!(revolve.span, Some(Span::Between { start, end })
+        if matches!(*start, Limit::Amount(Dimension::Parameter(_)))
+            && matches!(*end, Limit::Amount(Dimension::Parameter(_)))));
+    assert!(!unread.iter().any(|note| note.contains("second direction")));
+}
+
+#[test]
+fn a_symmetric_turn_is_not_stated_one_sided() {
+    let mut part = part(
+        QUARTER,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Stored)],
+    );
+    let record = part
+        .native
+        .feature_histories
+        .iter_mut()
+        .flat_map(|history| &mut history.features)
+        .find(|record| record.name == "Revolve1")
+        .unwrap();
+    record.properties.insert(
+        cadmpeg_core::nonblank_literal!("EndCondition"),
+        "Symmetric".into(),
+    );
+    let (revolve, unread) = part.revolve("Revolve1");
+    assert!(revolve.span.is_none());
+    assert!(unread
+        .iter()
+        .any(|note| note.contains("the symmetric extent of a revolve")));
 }
 
 #[test]

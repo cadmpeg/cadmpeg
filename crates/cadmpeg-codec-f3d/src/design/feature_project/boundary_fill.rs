@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::ids::native_stream;
-use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, extrude_selection::DesignOperandRole,
@@ -12,13 +11,11 @@ use cadmpeg_ir::features::boundary_fill::BoundaryFillCell;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::selections::{BodySelection, NonEmptyMembers, SelectionReference};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) fn project(
     scope: &DesignParameterScope,
     construction_groups: &[DesignConstructionOperandGroup],
     ctx: &DecodeContext<'_>,
-    losses: &mut Vec<LossNote>,
 ) -> Result<Option<FeatureDefinition>, CodecError> {
     let Some(stream) = native_stream(&scope.id) else {
         return Ok(None);
@@ -40,14 +37,6 @@ pub(super) fn project(
         4 => BooleanOp::NewBody,
         _ => BooleanOp::Unresolved,
     });
-    if operation == Some(BooleanOp::Unresolved) {
-        losses.push(
-            F3dLossCode::FeatureBoundaryFillOperationUnresolved.note(format!(
-                "{} retains an unassigned Boundary Fill operation word.",
-                scope.id
-            )),
-        );
-    }
     let operands = prefix.and_then(|fill| fill.operands.as_ref());
     let (tools, cells) = if let Some((tools, cells)) = legacy_selections(scope, &groups) {
         (tools, cells)
@@ -71,24 +60,8 @@ pub(super) fn project(
                 record: record_reference(stream, *index)?,
             };
         }
-        losses.push(F3dLossCode::FeatureBoundaryFillCellsNative.note(format!(
-            "{} retains its selected-cell records; their neutral cell boundaries are unresolved.",
-            scope.id
-        )));
-        if matches!(tools, BodySelection::Unresolved) {
-            losses.push(
-                F3dLossCode::FeatureBoundaryFillToolsUnresolved
-                    .note(format!("{} has no unique boundary-body group.", scope.id)),
-            );
-        }
         (tools, NonEmptyMembers::try_from(cells)?)
     } else {
-        losses.push(
-            F3dLossCode::FeatureBoundaryFillCellsUnresolved.note(format!(
-                "{} has no admitted body-region partition or selected-cell list.",
-                scope.id
-            )),
-        );
         return Ok(None);
     };
 
@@ -103,25 +76,6 @@ pub(super) fn project(
             .removal
             .as_ref()
             .map(|removal| removal.remove_tools);
-        if !plane_tools.is_empty() {
-            losses.push(
-                F3dLossCode::FeatureBoundaryFillToolsUnresolved.note(format!(
-                    "{} retains the native boundary-plane selectors.",
-                    scope.id
-                )),
-            );
-        }
-    }
-    if matches!(
-        operation,
-        Some(BooleanOp::Join | BooleanOp::Cut | BooleanOp::Intersect)
-    ) {
-        losses.push(
-            F3dLossCode::FeatureBoundaryFillTargetsUnresolved.note(format!(
-                "{} retains its Boolean operation with unresolved target bodies.",
-                scope.id
-            )),
-        );
     }
     Ok(Some(FeatureDefinition::Operation(
         FeatureOperation::BoundaryFill {

@@ -101,7 +101,13 @@ fn producer(
         .map(|(_, base)| base)?;
     features
         .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(base.feature.as_str()))
+        .find(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(base.feature.as_str())
+        })
         .map(|feature| feature.id.clone())
 }
 
@@ -122,10 +128,13 @@ pub(super) fn name(
 ) {
     let sources = sources(context.read.histories);
     for flange in flanges {
-        let Some(consumer) = features
-            .iter()
-            .find(|feature| feature.native_ref.as_deref() == Some(flange.feature.as_str()))
-        else {
+        let Some(consumer) = features.iter().find(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(flange.feature.as_str())
+        }) else {
             continue;
         };
         if let Some(producer) = producer(features, flange, bases, &sources) {
@@ -163,10 +172,13 @@ pub(super) fn project(
 ) -> EdgeFlanges {
     let mut out = EdgeFlanges::default();
     for flange in inputs.edge_flanges {
-        let Some(at) = features
-            .iter()
-            .position(|feature| feature.native_ref.as_deref() == Some(flange.feature.as_str()))
-        else {
+        let Some(at) = features.iter().position(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(flange.feature.as_str())
+        }) else {
             continue;
         };
         if !matches!(
@@ -332,7 +344,8 @@ fn picked_edge(
     let source_of = |feature: &Feature| {
         feature
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|native| sources.get(native))
             .copied()
     };
@@ -363,7 +376,8 @@ fn picked_edge(
         };
         let Some(thickness) = rule
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|template| {
                 inputs
                     .templates
@@ -446,7 +460,13 @@ fn build(
         .ok_or("the flange has no single bend child")?;
     let bend = features
         .iter()
-        .find(|candidate| candidate.native_ref.as_deref() == Some(bend_record))
+        .find(|candidate| {
+            candidate
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(bend_record)
+        })
         .ok_or("the flange's bend child is no member of the timeline")?;
     let height = inputs
         .entries
@@ -467,7 +487,14 @@ fn build(
     let template_radius = inputs
         .templates
         .iter()
-        .find(|item| Some(item.feature.as_str()) == picked.rule.native_ref.as_deref())
+        .find(|item| {
+            Some(item.feature.as_str())
+                == picked
+                    .rule
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .and_then(|item| item.radius)
         .map(|metres| metres * MM_PER_M);
     let radius = match own_radius {
