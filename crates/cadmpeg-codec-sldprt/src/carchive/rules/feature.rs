@@ -3075,6 +3075,50 @@ pub(crate) fn featdimhandle(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(d))
 }
 
+/// The zero bytes that a `moRefDim2E_c` object writes after its three u32 words and before its first f64 `1`.
+const REF_DIM_ZEROS: usize = 41;
+
+/// The first `swVersion` whose `moRefDim2E_c` object writes one more zero byte before its first f64 `1`.
+const REF_DIM_EXTRA_ZERO_VERSION: u32 = 19000;
+
+/// The zero bytes between the second f64 `1` of a `moRefDim2E_c` object and its last two bytes.
+const REF_DIM_TAIL_ZEROS: usize = 17;
+
+/// The zero bytes at the end of a `moRefDim2E_c` object.
+const REF_DIM_END_ZEROS: usize = 9;
+
+/// The little-endian bytes of the f64 `1`.
+const F64_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0x3f];
+
+/// `moRefDimHandle_c`: the dimension handle's prefix and a `moRefDim2E_c` object that the handle opens in place.
+pub(crate) fn refdimhandle(r: &mut Reader<'_>) -> Res<V> {
+    dimhandle_prefix(r)?;
+    let dimension = r.ptr(Some(&["moRefDim2E_c"]))?;
+    Ok(V::from(dimension))
+}
+
+/// `moRefDim2E_c`: u32 `2`, two u32 words, zero bytes ([`REF_DIM_ZEROS`], one more from [`REF_DIM_EXTRA_ZERO_VERSION`]),
+/// f64 `1`, a zero byte, a byte `1`, f64 `1`, [`REF_DIM_TAIL_ZEROS`] zero bytes, a byte `1` and
+/// [`REF_DIM_END_ZEROS`] zero bytes. The two words are not read further (DR-1184).
+pub(crate) fn refdim2e(r: &mut Reader<'_>) -> Res<V> {
+    r.expect_bytes(&2_u32.to_le_bytes(), "reference dimension 2")?;
+    let first = r.u32()?;
+    let second = r.u32()?;
+    let zeros = if ver_or(r, 0) >= REF_DIM_EXTRA_ZERO_VERSION {
+        REF_DIM_ZEROS + 1
+    } else {
+        REF_DIM_ZEROS
+    };
+    r.expect_zeros(zeros, "reference dimension zero")?;
+    r.expect_bytes(&F64_ONE, "reference dimension 1.0")?;
+    r.expect_bytes(&[0, 1], "reference dimension flag")?;
+    r.expect_bytes(&F64_ONE, "reference dimension second 1.0")?;
+    r.expect_zeros(REF_DIM_TAIL_ZEROS, "reference dimension tail zero")?;
+    r.expect_bytes(&[1], "reference dimension last flag")?;
+    r.expect_zeros(REF_DIM_END_ZEROS, "reference dimension end zero")?;
+    Ok(V::map([("a", V::from(first)), ("b", V::from(second))]))
+}
+
 /// The feature dimensions (`ppdd`).
 pub(crate) fn ppdd(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;

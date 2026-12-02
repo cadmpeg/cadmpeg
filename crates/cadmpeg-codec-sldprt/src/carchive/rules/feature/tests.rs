@@ -1896,5 +1896,6 @@ mod hem;
 mod hem_bend;
 mod plane_geometry;
 mod radius_dimension;
+mod reference_dimension;
 mod sheet_metal;
 mod spatial_profile;

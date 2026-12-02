@@ -1631,9 +1631,9 @@ The other axis-parallel support frames include the frames of those families whos
 
 ### DR-1184. The dimensions of a spatial sketch
 
-**Question.** What do the 120 bytes between the parameter trailer of a spatial sketch's `sgPntPntDist` and its operand handles state, and what do the bodies of `moRefDimHandle_c` and `moRefDim2E_c` state?
+**Question.** What do the 120 bytes between the parameter trailer of a spatial sketch's `sgPntPntDist` and its operand handles state, what do the two u32 words of a `moRefDim2E_c` state, and what layout does the `moSkDimHandleValG2_c` that follows it write?
 
-**Known.** The word at +26 of the 32-byte parameter trailer is `1` and the u16 at +30 is `1` where the 120 bytes stand. The 120 bytes are a 3×3 matrix of f64 (the identity), u32 `1`, 28 zero bytes, f64 `1` and eight zero bytes; the operand count `2` of the trailer counts the handles that follow them. A spatial sketch's display dimension writes a `moRefDimHandle_c`: the 42 bytes, sixteen `ff` bytes, the version-dependent run and `00 ff ff ff ff` and six zero bytes of a dimension handle, then an object pointer. The pointer opens a `moRefDim2E_c`: u32 `2`, two u32, 44 zero bytes (45 in files of `swVersion` 19000), f64 `1`, a zero byte, a byte `1`, f64 `1`, 17 zero bytes, a byte `1` and nine zero bytes. A `moSkDimHandleValG2_c` follows it.
+**Known.** The word at +26 of the 32-byte parameter trailer is `1` and the u16 at +30 is `1` where the 120 bytes stand. The 120 bytes are a 3×3 matrix of f64 (the identity), u32 `1`, 28 zero bytes, f64 `1` and eight zero bytes; the operand count `2` of the trailer counts the handles that follow them. The two u32 words of a `moRefDim2E_c` are `197` and `28` in files of `swVersion` 14000 and 16000, and `193` and `26` in files of `swVersion` 19000; the `moSkDimHandleValG2_c` that follows the `moRefDim2E_c` writes the dimension-handle prefix, then 20 bytes (24 in files of `swVersion` 19000) that end in u16 `13`, then the object pointer of a `moCompSketchEntHandle_c`; it does not write the 12 bytes, the four `CString` values and the 310 bytes of a planar sketch's handle.
 
 **Need.** Spatial sketches with a dimension between two points, between a point and a line and between two lines, and with a reference dimension of each kind, saved in one build, and the values of each dimension in the application.
 

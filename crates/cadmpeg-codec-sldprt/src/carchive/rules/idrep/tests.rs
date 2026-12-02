@@ -200,3 +200,46 @@ fn a_radiate_identity_cut_short_at_the_stream_end_stops_the_walk() {
     let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
     assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
 }
+
+#[test]
+fn a_corner_relief_identity_holds_three_u32_after_its_frame() {
+    for own_words in [[0_u32, 0x41, 7], [0, 0x84, 6], [0, 3, 19]] {
+        let mut bytes = declaration("moCornerRelief3IntSurfIdRep_c");
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend(declaration("moFR_c"));
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&5_u32.to_le_bytes());
+        bytes.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
+        let mut own = Vec::new();
+        for value in own_words {
+            own.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&own);
+        let end = bytes.len();
+        bytes.extend_from_slice(&[0xaa, 0xaa]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let Ptr::Obj { value, .. } = reader.ptr(None).expect("the identity reads") else {
+            panic!("an object");
+        };
+        assert_eq!(value.get("own"), &V::Bytes(own), "{own_words:?}");
+        assert_eq!(reader.p, end, "{own_words:?}");
+    }
+}
+
+#[test]
+fn a_corner_relief_identity_cut_short_at_the_stream_end_stops_the_walk() {
+    let mut bytes = declaration("moCornerRelief3IntSurfIdRep_c");
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&[0; 8]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
+}
