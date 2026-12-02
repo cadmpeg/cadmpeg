@@ -472,16 +472,7 @@ impl<'scan> FormProjection<'scan> {
                     }),
                 }),
             };
-            let group = reference
-                .group
-                .map(|group| {
-                    serde_json::to_value(group)
-                        .map_err(CodecError::malformed)
-                        .and_then(|value| {
-                            serde_json::from_value::<u64>(value).map_err(CodecError::malformed)
-                        })
-                })
-                .transpose()?;
+            let group = reference.group.map(FormReferenceGroup::label);
             references.push(native::DesignFormReference {
                 source: reference.source.clone(),
                 role,

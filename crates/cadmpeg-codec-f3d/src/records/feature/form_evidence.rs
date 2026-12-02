@@ -73,7 +73,7 @@ impl DesignFormEvidence {
                     .filter_map(|member| member.ordinal)
                     .all(|ordinal| ordinals.insert(ordinal));
                 let count_fits = value.cardinality.is_none_or(|count| {
-                    value.members.len() <= usize::try_from(count).unwrap_or(usize::MAX)
+                    u32::try_from(value.members.len()).is_ok_and(|len| len <= count)
                 });
                 ordinals_fit
                     && distinct_ordinals
