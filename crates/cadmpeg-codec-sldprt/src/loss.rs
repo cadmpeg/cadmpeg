@@ -523,7 +523,8 @@ pub(crate) enum SldprtLossCode {
     /// bodies of its scope: a scope with no root container has no position
     /// for the stored state of a configuration that is not active.
     DesignConfigurationStateUnplaced,
-    /// A retained body has no resolved configuration state.
+    /// A body outside the current state has no resolved configuration
+    /// evaluation and is retained as an unproduced scope body.
     DesignConfigurationBodyUnplaced,
     /// Configurations that are not active state no suppression of their
     /// own: the decoder reads one suppression per feature, from the feature
@@ -1225,7 +1226,6 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerOutsideTimeline
             | Self::DesignConfigurationActiveUnread
             | Self::DesignConfigurationStateUnplaced
-            | Self::DesignConfigurationBodyUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
             | Self::DesignBodyModifierUnstated
@@ -1233,7 +1233,8 @@ impl SldprtLossCode {
             | Self::DesignFeatureOutsideTimeline
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
-            Self::DesignParameterDisplayRounded
+            Self::DesignConfigurationBodyUnplaced
+            | Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
             | Self::DesignParameterClassAssumed

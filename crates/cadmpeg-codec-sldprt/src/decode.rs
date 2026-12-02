@@ -249,11 +249,7 @@ fn decode_scanned(
     // The root is stated once, after the assembly projection has added its
     // definitions, so an assembly states its own root and no bare part root.
     // A scoped root lists only the bodies of its current states and its
-    // unproduced bodies. In a part with a timeline, a body of a configuration
-    // that is not active and whose state the design does not state stays in
-    // the geometry unlisted, as a scoped CATIA or Rhino root leaves its own
-    // (interim, errata A1). A part whose tree holds no feature lists such a
-    // body with its scope's unproduced bodies (interim).
+    // unproduced bodies.
     // Local digests are stamped after the root is complete.
     let current = if ctx.depth() == DecodeDepth::Geometry && part {
         decoded
@@ -3166,15 +3162,17 @@ fn build_ir(
             &mut pmi_losses,
         )?
     } else if geometry_only && part {
+        let current = crate::design_v11::state_current_model(
+            ctx,
+            &mut ir,
+            &read,
+            &native.feature_histories,
+            length_unit,
+            current_bodies,
+        )?;
+        pmi_losses.extend(current.losses);
         crate::design_v11::Projection {
-            retired: crate::design_v11::state_current_model(
-                ctx,
-                &mut ir,
-                &read,
-                &native.feature_histories,
-                length_unit,
-                current_bodies,
-            )?,
+            retired: current.retired,
             ..Default::default()
         }
     } else {
