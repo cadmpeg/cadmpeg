@@ -762,6 +762,9 @@
             "feature_ordinal_offset": 3078,
             "form_evidence": {
               "associations": [],
+              "direct_references": [
+                "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record#1500"
+              ],
               "membership": {
                 "kind": "partial",
                 "value": {

@@ -12,10 +12,29 @@ cadmpeg_core::named_optional_field!(deserialize_ordinal, u32, "ordinal");
 cadmpeg_core::named_optional_field!(deserialize_asset_guid, String, "asset_guid");
 cadmpeg_core::named_optional_field!(deserialize_type_guid, String, "target_type_guid");
 cadmpeg_core::named_optional_field!(deserialize_version, DesignFormVersion, "version");
+cadmpeg_core::named_optional_field!(deserialize_path, Vec<NativeId>, "source");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignFormEvidence {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) direct_references: Vec<NativeId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) reference_runs: Vec<Vec<NativeId>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lists: Vec<DesignFormList>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) positions: Vec<DesignFormPosition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) orders: Vec<DesignFormOrderClaim>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) cardinalities: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) closures: Vec<DesignFormClosure>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) resources: Vec<DesignFormResource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) resource_states: Vec<DesignFormResourceState>,
     pub(crate) references: Vec<DesignFormReference>,
     pub(crate) observations: Vec<DesignFormObservation>,
     pub(crate) associations: Vec<DesignFormAssociation>,
@@ -67,11 +86,96 @@ impl DesignFormEvidence {
             }
         };
         membership
+            && self.positions.iter().all(|position| {
+                position.observation < self.observations.len()
+                    && position.source.as_ref().is_none_or(|path| !path.is_empty())
+            })
+            && self.orders.iter().all(|order| {
+                order
+                    .members
+                    .iter()
+                    .all(|&index| index < self.observations.len())
+            })
+            && self.closures.iter().all(|closure| {
+                closure
+                    .members
+                    .iter()
+                    .all(|&index| index < self.observations.len())
+            })
+            && self.lists.iter().all(|list| {
+                !list.source.is_empty()
+                    && list
+                        .members
+                        .iter()
+                        .all(|member| member.ordinal < list.declared_count)
+            })
+            && self.reference_runs.iter().all(|run| !run.is_empty())
             && self
                 .observations
                 .iter()
                 .all(|observation| observation.paths.iter().all(|path| !path.is_empty()))
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignFormList {
+    pub(crate) source: Vec<NativeId>,
+    pub(crate) role: DesignFormListRole,
+    pub(crate) declared_count: u32,
+    pub(crate) members: Vec<DesignFormListMember>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignFormListRole {
+    CageObjects,
+    TrackingSelection,
+    TrackingSelectionFixedAssumed,
+    CageCatalog,
+    CageCatalogCompanions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignFormListMember {
+    pub(crate) ordinal: u32,
+    pub(crate) reference: NativeId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignFormPosition {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path"
+    )]
+    pub(crate) source: Option<Vec<NativeId>>,
+    pub(crate) observation: usize,
+    pub(crate) ordinal: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignFormOrderClaim {
+    pub(crate) order: DesignFormKnownOrder,
+    pub(crate) members: Vec<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignFormClosure {
+    pub(crate) members: Vec<usize>,
+    pub(crate) order: DesignFormKnownOrder,
+    pub(crate) certainty: DesignFormKnownOrder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignFormResourceState {
+    pub(crate) resource: DesignFormResource,
+    pub(crate) availability: DesignFormAvailability,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,10 +380,17 @@ pub(crate) enum DesignFormOrder {
 }
 
 rewrite_native_scalar!(DesignFormReferenceRole);
+rewrite_native_scalar!(DesignFormListRole);
+rewrite_native_record!(DesignFormList, []; {source, role, declared_count, members});
+rewrite_native_record!(DesignFormListMember, []; {ordinal, reference});
+rewrite_native_record!(DesignFormPosition, []; {source, observation, ordinal});
+rewrite_native_record!(DesignFormOrderClaim, []; {order, members});
+rewrite_native_record!(DesignFormClosure, []; {members, order, certainty});
+rewrite_native_record!(DesignFormResourceState, []; {resource, availability});
 rewrite_native_scalar!(DesignFormAvailability);
 rewrite_native_scalar!(DesignFormKnownOrder);
 rewrite_native_scalar!(DesignFormOrder);
-rewrite_native_record!(DesignFormEvidence, []; {references, observations, associations, membership});
+rewrite_native_record!(DesignFormEvidence, []; {direct_references, reference_runs, lists, positions, orders, cardinalities, closures, resources, resource_states, references, observations, associations, membership});
 rewrite_native_record!(DesignFormReference, []; {source, role, ordinal, group, inline_type_guid, target, resource});
 rewrite_native_record!(DesignFormSegment, []; {target, segment, asset_guid});
 rewrite_native_record!(DesignFormDocument, []; {target, segment, asset_guid, target_type_guid, link_name, version});
@@ -337,6 +448,15 @@ mod tests {
     #[test]
     fn incomplete_observations_cannot_be_a_complete_membership() {
         let mut evidence = DesignFormEvidence {
+            direct_references: Vec::new(),
+            reference_runs: Vec::new(),
+            lists: Vec::new(),
+            positions: Vec::new(),
+            orders: Vec::new(),
+            cardinalities: Vec::new(),
+            closures: Vec::new(),
+            resources: Vec::new(),
+            resource_states: Vec::new(),
             references: Vec::new(),
             observations: vec![DesignFormObservation {
                 paths: Vec::new(),

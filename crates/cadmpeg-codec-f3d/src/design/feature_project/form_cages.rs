@@ -4690,7 +4690,88 @@ pub(crate) fn native_evidence(
                 .collect(),
         }),
     };
+    let inputs = construction.inputs();
+    let lists = inputs
+        .lists
+        .iter()
+        .map(|list| native::DesignFormList {
+            source: list.source.references.iter().cloned().collect(),
+            role: match list.role {
+                FormListRole::CageObjects => native::DesignFormListRole::CageObjects,
+                FormListRole::TrackingSelection => native::DesignFormListRole::TrackingSelection,
+                FormListRole::TrackingSelectionFixedAssumed => {
+                    native::DesignFormListRole::TrackingSelectionFixedAssumed
+                }
+                FormListRole::CageCatalog => native::DesignFormListRole::CageCatalog,
+                FormListRole::CageCatalogCompanions => {
+                    native::DesignFormListRole::CageCatalogCompanions
+                }
+            },
+            declared_count: list.declared_count,
+            members: list
+                .members
+                .iter()
+                .map(|member| native::DesignFormListMember {
+                    ordinal: member.ordinal,
+                    reference: member.reference.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+    let positions = inputs
+        .position_evidence
+        .iter()
+        .map(|claim| native::DesignFormPosition {
+            source: claim
+                .source
+                .as_ref()
+                .map(|path| path.references.iter().cloned().collect()),
+            observation: claim.observation.0,
+            ordinal: claim.ordinal,
+        })
+        .collect();
+    let orders = inputs
+        .order_evidence
+        .iter()
+        .map(|claim| native::DesignFormOrderClaim {
+            order: known_order(claim.order),
+            members: claim.members.iter().map(|member| member.0).collect(),
+        })
+        .collect();
+    let closures = inputs
+        .closure_evidence
+        .iter()
+        .map(|claim| native::DesignFormClosure {
+            members: claim.members.iter().map(|member| member.0).collect(),
+            order: known_order(claim.order),
+            certainty: known_order(claim.certainty),
+        })
+        .collect();
+    let resource_states = inputs
+        .resource_state_evidence
+        .iter()
+        .map(|state| native::DesignFormResourceState {
+            resource: resource(&state.resource),
+            availability: match state.availability {
+                FormResourceAvailability::ActiveUndecoded => {
+                    native::DesignFormAvailability::ActiveUndecoded
+                }
+                FormResourceAvailability::Inactive => native::DesignFormAvailability::Inactive,
+                FormResourceAvailability::Unknown => native::DesignFormAvailability::Unknown,
+                FormResourceAvailability::Ambiguous => native::DesignFormAvailability::Ambiguous,
+            },
+        })
+        .collect();
     let evidence = native::DesignFormEvidence {
+        direct_references: inputs.references.clone(),
+        reference_runs: inputs.reference_runs.clone(),
+        lists,
+        positions,
+        orders,
+        cardinalities: inputs.cardinality_evidence.clone(),
+        closures,
+        resources: inputs.resource_evidence.iter().map(resource).collect(),
+        resource_states,
         references,
         observations,
         associations,

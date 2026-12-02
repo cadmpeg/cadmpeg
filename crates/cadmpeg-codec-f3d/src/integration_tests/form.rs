@@ -177,6 +177,33 @@ fn f3z_form_evidence_survives_shared_and_distinct_occurrences() {
             .into_iter()
             .find(|prefix| foreign.source.as_str().contains(prefix))
             .unwrap();
+        assert!(!form.direct_references.is_empty());
+        assert!(form
+            .direct_references
+            .iter()
+            .all(|id| id.as_str().contains(prefix)));
+        for list in &form.lists {
+            assert!(list.source.iter().all(|id| id.as_str().contains(prefix)));
+            assert!(list
+                .members
+                .iter()
+                .all(|member| member.reference.as_str().contains(prefix)));
+        }
+        assert!(form
+            .resources
+            .iter()
+            .all(|resource| resource.source.as_str().contains(prefix)));
+        assert!(form.resource_states.iter().all(|state| state
+            .resource
+            .source
+            .as_str()
+            .contains(prefix)));
+        assert!(form
+            .positions
+            .iter()
+            .filter_map(|position| position.source.as_ref())
+            .flatten()
+            .all(|id| id.as_str().contains(prefix)));
         assert!(decoded
             .ir()
             .native
