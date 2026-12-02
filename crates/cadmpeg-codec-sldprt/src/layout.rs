@@ -4242,3 +4242,39 @@ pub(crate) mod profile_line_side_words {
     /// Offset of `identity` (`u32`, little-endian). Spec §5.
     pub(crate) const IDENTITY: usize = 88;
 }
+
+/// Byte offsets for the `wrap_scalar_compact` record.
+///
+/// Spec §Wrap scalar records. Record length 73 B.
+pub(crate) mod wrap_scalar_compact {
+    /// Record length in bytes. Spec §Wrap scalar records.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 73;
+    /// Offset of `header_value` (`f64`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const HEADER_VALUE: usize = 0;
+    /// Offset of `scalar` (`f64`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const SCALAR: usize = 55;
+    /// Offset of `reference` (`u16`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const REFERENCE: usize = 63;
+    /// Offset of `marker` (`u32`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const MARKER: usize = 65;
+    /// Offset of `empty_text` (`bytes[4]`). Spec §Wrap scalar records.
+    pub(crate) const EMPTY_TEXT: usize = 69;
+}
+
+/// Byte offsets for the `wrap_scalar_expanded` record.
+///
+/// Spec §Wrap scalar records. Record length 81 B.
+pub(crate) mod wrap_scalar_expanded {
+    /// Record length in bytes. Spec §Wrap scalar records.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 81;
+    /// Offset of `scalar` (`f64`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const SCALAR: usize = 63;
+    /// Offset of `reference` (`u16`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const REFERENCE: usize = 71;
+    /// Offset of `marker` (`u32`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const MARKER: usize = 73;
+    /// Offset of `empty_text` (`bytes[4]`). Spec §Wrap scalar records.
+    pub(crate) const EMPTY_TEXT: usize = 77;
+}

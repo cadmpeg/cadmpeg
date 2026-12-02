@@ -4748,6 +4748,44 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
+## `wrap_scalar_compact`
+
+Spec §Wrap scalar records · layout: byte offsets · size: 73 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/wrap.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `header_value` | `f64` | little | spec | starts with f64 `2` |
+| 55 | 8 | `scalar` | `f64` | little | spec | scalar at +55 |
+| 63 | 2 | `reference` | `u16` | little | spec | token at +63 |
+| 65 | 4 | `marker` | `u32` | little | spec | u32 `30` at +65 · value `30` |
+| 69 | 4 | `empty_text` | `bytes[4]` | little | spec | CString at +69 · value `[255, 254, 255, 0]` |
+
+Unstated regions:
+
+- `8..55` (47 B): The prefix fields have unresolved meanings.
+
+## `wrap_scalar_expanded`
+
+Spec §Wrap scalar records · layout: byte offsets · size: 81 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/wrap.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `header_value` | `f64` | little | spec | starts with f64 `2` |
+| 63 | 8 | `scalar` | `f64` | little | spec | scalar at +63 |
+| 71 | 2 | `reference` | `u16` | little | spec | token at +71 |
+| 73 | 4 | `marker` | `u32` | little | spec | marker at +73 · value `30` |
+| 77 | 4 | `empty_text` | `bytes[4]` | little | spec | text at +77 · value `[255, 254, 255, 0]` |
+
+Unstated regions:
+
+- `8..63` (55 B): The prefix fields have unresolved meanings.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

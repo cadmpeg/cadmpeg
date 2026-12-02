@@ -16670,3 +16670,105 @@ type = "bytes[14]"
 source = "spec"
 anchor = "which end with fourteen zero bytes after the version"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "wrap_scalar_compact"
+kind = "byte"
+section = "Wrap scalar records"
+anchor = "Its compact form"
+size = 73
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/wrap.rs"
+
+[[record.field]]
+name = "header_value"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "starts with f64 `2`"
+
+[[record.gap]]
+offset = 8
+size = 47
+note = "The prefix fields have unresolved meanings."
+
+[[record.field]]
+name = "scalar"
+offset = 55
+type = "f64"
+source = "spec"
+anchor = "scalar at +55"
+
+[[record.field]]
+name = "reference"
+offset = 63
+type = "u16"
+source = "spec"
+anchor = "token at +63"
+
+[[record.field]]
+name = "marker"
+offset = 65
+type = "u32"
+source = "spec"
+anchor = "u32 `30` at +65"
+value = 30
+
+[[record.field]]
+name = "empty_text"
+offset = 69
+type = "bytes[4]"
+source = "spec"
+anchor = "CString at +69"
+value = [255, 254, 255, 0]
+
+[[record]]
+name = "wrap_scalar_expanded"
+kind = "byte"
+section = "Wrap scalar records"
+anchor = "Its expanded form"
+size = 81
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/wrap.rs"
+
+[[record.field]]
+name = "header_value"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "starts with f64 `2`"
+
+[[record.gap]]
+offset = 8
+size = 55
+note = "The prefix fields have unresolved meanings."
+
+[[record.field]]
+name = "scalar"
+offset = 63
+type = "f64"
+source = "spec"
+anchor = "scalar at +63"
+
+[[record.field]]
+name = "reference"
+offset = 71
+type = "u16"
+source = "spec"
+anchor = "token at +71"
+
+[[record.field]]
+name = "marker"
+offset = 73
+type = "u32"
+source = "spec"
+anchor = "marker at +73"
+value = 30
+
+[[record.field]]
+name = "empty_text"
+offset = 77
+type = "bytes[4]"
+source = "spec"
+anchor = "text at +77"
+value = [255, 254, 255, 0]
