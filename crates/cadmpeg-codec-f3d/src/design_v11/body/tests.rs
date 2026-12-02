@@ -1321,3 +1321,38 @@ fn a_pattern_without_its_construction_keeps_its_seeds_under_the_mark() {
         }
     }
 }
+
+#[test]
+fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
+    let mut source = scope(DesignFeatureKind::MoveFace);
+    source
+        .try_edit(|draft| {
+            let shift = 118;
+            draft.reference_count_offset =
+                u64::try_from(crate::layout::move_face_marker_zero_prologue::REFERENCE_COUNT)
+                    .unwrap();
+            draft.reference_members = ReferenceRun::located(Vec::new());
+            draft.kind_offset = draft.reference_count_offset + 12;
+            draft.feature_ordinal_offset += shift;
+            draft.frame_length += shift;
+            draft.paired_byte_offset += shift;
+        })
+        .unwrap();
+    assert_eq!(source.reference_members().len(), 0);
+    let document = Document::new([source]);
+    let feature_id = document.id();
+    let stated = document.stated();
+    assert!(matches!(
+        stated.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    let losses = stated
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureNativeValueOmitted.kind())
+        .collect::<Vec<_>>();
+    let [loss] = losses.as_slice() else {
+        panic!("one omission: {losses:?}");
+    };
+    assert!(loss.message.contains(feature_id.as_str()));
+}
