@@ -1150,18 +1150,20 @@ fn a_joint_one_placement_of_a_repeated_member_binds_names_the_others() {
             }),
         )
     };
-    let mut model = Model::default();
-    model.product_definitions = vec![
-        ProductDefinition::new(
-            definition.clone(),
-            Storage::File {
-                document: cadmpeg_ir::products::ExternalDocument::path("first.f3d"),
-                source: Some(member_source()),
-            },
-        ),
-        ProductDefinition::new(part.clone(), Storage::Embedded),
-    ];
-    model.occurrences = vec![first.clone(), second.clone(), child.clone(), other.clone()];
+    let mut model = Model {
+        product_definitions: vec![
+            ProductDefinition::new(
+                definition.clone(),
+                Storage::File {
+                    document: cadmpeg_ir::products::ExternalDocument::path("first.f3d"),
+                    source: Some(member_source()),
+                },
+            ),
+            ProductDefinition::new(part.clone(), Storage::Embedded),
+        ],
+        occurrences: vec![first.clone(), second.clone(), child.clone(), other.clone()],
+        ..Model::default()
+    };
     let joints = [
         joint("bound", [&first, &child]),
         joint("inside", [&child, &other]),

@@ -133,7 +133,7 @@ pub(super) fn regenerate<'a, 'f>(
         }
         None => {
             losses.extend(edit_dropped(
-                EntityKind::Configuration,
+                EntityKind::DesignConfiguration,
                 "F3D",
                 "writes no row for these configurations: the configuration table documents hold no table for their rows, or more than one",
                 configurations.iter().map(|configuration| configuration.id.to_string()),
@@ -1790,7 +1790,7 @@ fn compare(
         unresolved,
     ));
     losses.extend(edit_dropped(
-        EntityKind::Configuration,
+        EntityKind::DesignConfiguration,
         "F3D",
         "writes these configurations, whose written rows read back as configurations that differ in these fields: the configuration table holds no cell or row for the field, or its cell reads back otherwise",
         dropped,

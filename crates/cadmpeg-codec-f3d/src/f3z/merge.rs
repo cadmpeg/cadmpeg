@@ -2085,8 +2085,10 @@ impl MemberDefinition {
                 Ok(joint)
             })
             .collect::<Result<Vec<_>, CodecError>>()?;
-        let mut instance = Model::default();
-        instance.occurrences = occurrences;
+        let instance = Model {
+            occurrences,
+            ..Model::default()
+        };
         Ok((instance, joints))
     }
 }
