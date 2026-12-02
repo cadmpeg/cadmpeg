@@ -129,7 +129,27 @@
                       "resolved_in": {}
                     }
                   },
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000003"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "source_settings": {}
                 }
               }
@@ -2922,6 +2942,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000000"
+              },
               "ordinal": 0,
               "raw_object_indices": [
                 "01",
@@ -2929,6 +2952,41 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000000-0000000000"
+                ],
+                "feature_sketch_construction_inputs": [
+                  "nx:feature-history:sketch-construction-inputs#0000000000-0000000000"
+                ],
+                "feature_sketch_construction_payloads": [
+                  "nx:feature-history:sketch-construction-payload#0000000000-0000000000"
+                ],
+                "feature_sketch_named_point_block_uses": [
+                  "nx:feature-history:sketch-named-point-block-use#0000000000-0000000000-0-0-1-0",
+                  "nx:feature-history:sketch-named-point-block-use#0000000000-0000000000-1-0-1-1"
+                ],
+                "feature_sketch_payload_scalars": [
+                  "nx:feature-history:sketch-payload-scalar#0000000000-0000000000-0000000000",
+                  "nx:feature-history:sketch-payload-scalar#0000000000-0000000000-0000000001"
+                ],
+                "feature_sketch_point_groups": [
+                  "nx:feature-history:sketch-point-group#0000000000-0000000000-0000000000"
+                ],
+                "feature_sketch_point_uses": [
+                  "nx:feature-history:sketch-point-use#0000000000-0000000000-0-0-1-0"
+                ],
+                "feature_sketch_points": [
+                  "nx:feature-history:sketch-point#0000000000-0000000000-0000000000"
+                ],
+                "feature_sketch_records": [
+                  "nx:feature-history:sketch-record#0000000000-0000000000"
+                ],
+                "feature_sketch_references": [
+                  "nx:feature-history:sketch-reference#0000000000-0000000000-0000000000",
+                  "nx:feature-history:sketch-reference#0000000000-0000000000-0000000001"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 308,
               "stable_identity": "nx:feature-history:operation-header-identity#content:nx:om:data-block:64234489a7f9fea1dc9fea395989f5a3b6ceaeeaca8f936c65fddf2d5dcaddb7-null-null-null",
@@ -2942,6 +3000,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000001"
+              },
               "ordinal": 1,
               "raw_object_indices": [
                 "06",
@@ -2949,6 +3010,51 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000001-0000000000"
+                ],
+                "feature_sketch_construction_inputs": [
+                  "nx:feature-history:sketch-construction-inputs#0000000000-0000000001"
+                ],
+                "feature_sketch_construction_payloads": [
+                  "nx:feature-history:sketch-construction-payload#0000000000-0000000001"
+                ],
+                "feature_sketch_fixed_points": [
+                  "nx:feature-history:sketch-fixed-point#0000000000-0000000001-0000000001"
+                ],
+                "feature_sketch_named_point_block_uses": [
+                  "nx:feature-history:sketch-named-point-block-use#0000000000-0000000001-0-0-6-0"
+                ],
+                "feature_sketch_payload_coordinate_pairs": [
+                  "nx:feature-history:sketch-construction-payload#0000000000-0000000001-coordinate-pair-0000000000",
+                  "nx:feature-history:sketch-construction-payload#0000000000-0000000001-coordinate-pair-0000000001"
+                ],
+                "feature_sketch_payload_fixed_pairs": [
+                  "nx:feature-history:sketch-construction-payload#0000000000-0000000001-fixed-pair-0000000000",
+                  "nx:feature-history:sketch-construction-payload#0000000000-0000000001-fixed-pair-0000000001"
+                ],
+                "feature_sketch_payload_scalars": [
+                  "nx:feature-history:sketch-payload-scalar#0000000000-0000000001-0000000000",
+                  "nx:feature-history:sketch-payload-scalar#0000000000-0000000001-0000000001"
+                ],
+                "feature_sketch_point_groups": [
+                  "nx:feature-history:sketch-point-group#0000000000-0000000001-0000000000"
+                ],
+                "feature_sketch_point_uses": [
+                  "nx:feature-history:sketch-point-use#0000000000-0000000001-0-0-6-0"
+                ],
+                "feature_sketch_points": [
+                  "nx:feature-history:sketch-point#0000000000-0000000001-0000000000"
+                ],
+                "feature_sketch_records": [
+                  "nx:feature-history:sketch-record#0000000000-0000000001"
+                ],
+                "feature_sketch_references": [
+                  "nx:feature-history:sketch-reference#0000000000-0000000001-0000000000",
+                  "nx:feature-history:sketch-reference#0000000000-0000000001-0000000001"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 350,
               "stable_identity": "nx:feature-history:operation-header-identity#content:nx:om:data-block:12b999bbda6a66f2a22c58008c41a414ddf8a1366b57b5d2fa46529a2ceffb57-null-null-null",
@@ -2962,6 +3068,10 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000002",
+                "terminal_frame": "nx:feature-history:operation-terminal-frame#0000000000-0000000002"
+              },
               "ordinal": 2,
               "raw_object_indices": [
                 "03",
@@ -2969,6 +3079,59 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000002-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000002-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000002-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000002-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000002-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000002-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000002-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000002-0"
+                ],
+                "feature_datum_csys_constructions": [
+                  "nx:feature-history:datum-csys-construction#0000000000-0000000002"
+                ],
+                "feature_datum_csys_descriptors": [
+                  "nx:feature-history:datum-csys-construction#0000000000-0000000002-descriptor-5",
+                  "nx:feature-history:datum-csys-construction#0000000000-0000000002-descriptor-6",
+                  "nx:feature-history:datum-csys-construction#0000000000-0000000002-descriptor-7"
+                ],
+                "feature_datum_csys_payload_fixed_pairs": [
+                  "nx:feature-history:datum-csys-payload#0000000000-0000000002-fixed-pair-0000000000",
+                  "nx:feature-history:datum-csys-payload#0000000000-0000000002-fixed-pair-0000000001"
+                ],
+                "feature_datum_csys_payload_scalar_pairs": [
+                  "nx:feature-history:datum-csys-payload#0000000000-0000000002-scalar-pair-0000000000",
+                  "nx:feature-history:datum-csys-payload#0000000000-0000000002-scalar-pair-0000000001",
+                  "nx:feature-history:datum-csys-payload#0000000000-0000000002-scalar-pair-0000000002",
+                  "nx:feature-history:datum-csys-payload#0000000000-0000000002-scalar-pair-0000000003"
+                ],
+                "feature_datum_csys_payload_scalars": [
+                  "nx:feature-history:datum-csys-payload#0000000000-0000000002-scalar-0000000000",
+                  "nx:feature-history:datum-csys-payload#0000000000-0000000002-scalar-0000000001",
+                  "nx:feature-history:datum-csys-payload#0000000000-0000000002-scalar-0000000002",
+                  "nx:feature-history:datum-csys-payload#0000000000-0000000002-scalar-0000000003"
+                ],
+                "feature_datum_csys_payloads": [
+                  "nx:feature-history:datum-csys-payload#0000000000-0000000002"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000002-0"
+                ],
+                "feature_datum_plane_csys_identity_uses": [
+                  "nx:feature-history:datum-plane-csys-identity-use#0000000000-0000000003-descriptor-0000000000-0000000000-0000000002-descriptor-5",
+                  "nx:feature-history:datum-plane-csys-identity-use#0000000000-0000000003-descriptor-0000000000-0000000000-0000000002-descriptor-6",
+                  "nx:feature-history:datum-plane-csys-identity-use#0000000000-0000000003-descriptor-0000000000-0000000000-0000000002-descriptor-7"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000002-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 392,
               "value": "DATUM_CSYS"
@@ -2981,6 +3144,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000003"
+              },
               "ordinal": 3,
               "raw_object_indices": [
                 "03",
@@ -2988,6 +3154,44 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000003-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000003-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000003-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000003-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000003-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000003-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000003-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000003-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000003-0"
+                ],
+                "feature_datum_plane_csys_identity_uses": [
+                  "nx:feature-history:datum-plane-csys-identity-use#0000000000-0000000003-descriptor-0000000000-0000000000-0000000002-descriptor-5",
+                  "nx:feature-history:datum-plane-csys-identity-use#0000000000-0000000003-descriptor-0000000000-0000000000-0000000002-descriptor-6",
+                  "nx:feature-history:datum-plane-csys-identity-use#0000000000-0000000003-descriptor-0000000000-0000000000-0000000002-descriptor-7"
+                ],
+                "feature_datum_plane_descriptors": [
+                  "nx:feature-history:datum-plane-header#0000000000-0000000003-descriptor-0000000000"
+                ],
+                "feature_datum_plane_headers": [
+                  "nx:feature-history:datum-plane-header#0000000000-0000000003"
+                ],
+                "feature_datum_plane_payload_scalar_pairs": [
+                  "nx:feature-history:datum-plane-payload#0000000000-0000000003-scalar-pair-0000000000"
+                ],
+                "feature_datum_plane_payloads": [
+                  "nx:feature-history:datum-plane-payload#0000000000-0000000003"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000003-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 462,
               "value": "DATUM_PLANE"
@@ -3000,6 +3204,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000004"
+              },
               "ordinal": 4,
               "raw_object_indices": [
                 "03",
@@ -3007,6 +3214,30 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000004-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000004-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000004-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000004-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000004-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000004-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000004-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000004-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000004-0"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000004-0000000000"
+                ],
+                "feature_point_construction_headers": [
+                  "nx:feature-history:point-construction-header#0000000000-0000000004"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 521,
               "value": "POINT"
@@ -3019,6 +3250,10 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000005",
+                "terminal_frame": "nx:feature-history:operation-terminal-frame#0000000000-0000000005"
+              },
               "ordinal": 5,
               "raw_object_indices": [
                 "03",
@@ -3026,6 +3261,39 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000005-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000005-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000005-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000005-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000005-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000005-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000005-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000005-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000005-0"
+                ],
+                "feature_draft_construction_index_lanes": [
+                  "nx:feature-history:draft-construction-index-lane#0000000000-0000000005"
+                ],
+                "feature_draft_construction_references": [
+                  "nx:feature-history:draft-construction-reference#0000000000-0000000005-0000000000",
+                  "nx:feature-history:draft-construction-reference#0000000000-0000000005-0000000001",
+                  "nx:feature-history:draft-construction-reference#0000000000-0000000005-0000000002",
+                  "nx:feature-history:draft-construction-reference#0000000000-0000000005-0000000003"
+                ],
+                "feature_draft_construction_terminal_lanes": [
+                  "nx:feature-history:draft-construction-terminal-lane#0000000000-0000000005"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000005-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 622,
               "value": "DRAFT"
@@ -3038,6 +3306,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000006"
+              },
               "ordinal": 6,
               "raw_object_indices": [
                 "03",
@@ -3045,6 +3316,43 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000006-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000006-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000006-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000006-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000006-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000006-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000006-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000006-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000006-0"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000006-0000000000"
+                ],
+                "feature_surface_construction_references": [
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000000",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000001",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000002",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000003",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000004",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000005",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000006",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000007",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000008",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000009",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000010",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000011",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000012",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000006-0000000013"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 752,
               "value": "SKIN"
@@ -3057,6 +3365,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000007"
+              },
               "ordinal": 7,
               "raw_object_indices": [
                 "03",
@@ -3064,6 +3375,30 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000007-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000007-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000007-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000007-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000007-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000007-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000007-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000007-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000007-0"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000007-0000000000"
+                ],
+                "feature_pattern_references": [
+                  "nx:feature-history:pattern-reference#0000000000-0000000007-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 865,
               "value": "Geometry Instance"
@@ -3076,6 +3411,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000008"
+              },
               "ordinal": 8,
               "raw_object_indices": [
                 "03",
@@ -3083,6 +3421,30 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000008-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000008-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000008-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000008-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000008-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000008-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000008-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000008-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000008-0"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000008-0000000000"
+                ],
+                "feature_pattern_transform_lanes": [
+                  "nx:feature-history:pattern-transform-lane#0000000000-0000000008"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 929,
               "value": "Pattern Feature"
@@ -3095,6 +3457,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000009"
+              },
               "ordinal": 9,
               "raw_object_indices": [
                 "03",
@@ -3102,6 +3467,31 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000009-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000009-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000009-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000009-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000009-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000009-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000009-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000009-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000009-0"
+                ],
+                "feature_extrude_profile_references": [
+                  "nx:feature-history:extrude-profile-reference#0000000000-0000000009-0000000000",
+                  "nx:feature-history:extrude-profile-reference#0000000000-0000000009-0000000001"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000009-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 1034,
               "value": "EXTRUDE"
@@ -3114,6 +3504,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000010"
+              },
               "ordinal": 10,
               "raw_object_indices": [
                 "03",
@@ -3121,6 +3514,30 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000010-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000010-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000010-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000010-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000010-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000010-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000010-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000010-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000010-0"
+                ],
+                "feature_extrude_payload_headers": [
+                  "nx:feature-history:extrude-payload-header#0000000000-0000000010"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000010-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 1086,
               "value": "EXTRUDE"
@@ -3133,6 +3550,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000011"
+              },
               "ordinal": 11,
               "raw_object_indices": [
                 "03",
@@ -3140,6 +3560,27 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000011-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000011-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000011-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000011-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000011-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000011-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000011-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000011-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000011-0"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000011-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 1136,
               "value": "EXTRUDE"
@@ -3152,6 +3593,10 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000012",
+                "terminal_frame": "nx:feature-history:operation-terminal-frame#0000000000-0000000012"
+              },
               "ordinal": 12,
               "raw_object_indices": [
                 "03",
@@ -3159,6 +3604,27 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000012-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000012-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000012-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000012-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000012-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000012-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000012-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000012-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000012-0"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000012-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 1189,
               "value": "BLOCK"
@@ -3171,6 +3637,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000013"
+              },
               "ordinal": 13,
               "raw_object_indices": [
                 "03",
@@ -3178,6 +3647,32 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000013-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000013-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000013-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000013-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000013-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000013-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000013-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000013-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000013-0"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000013-0000000000"
+                ],
+                "feature_projected_curve_references": [
+                  "nx:feature-history:projected-curve-reference#0000000000-0000000013-0000000000",
+                  "nx:feature-history:projected-curve-reference#0000000000-0000000013-0000000001",
+                  "nx:feature-history:projected-curve-reference#0000000000-0000000013-0000000002"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 1277,
               "value": "CPROJ"
@@ -3190,13 +3685,49 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000014"
+              },
               "ordinal": 14,
+              "payload_text": [
+                "Hole_GeneralHole_Simple_Through_StartChamfer_EndChamfer"
+              ],
               "raw_object_indices": [
                 "03",
                 "ff",
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_datum_csys_block_uses": [
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-0-0000000000-0000000014-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-1-0000000000-0000000014-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-2-0000000000-0000000014-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-3-0000000000-0000000014-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-4-0000000000-0000000014-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-5-0000000000-0000000014-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-6-0000000000-0000000014-0",
+                  "nx:feature-history:datum-csys-block-use#0000000000-0000000002-7-0000000000-0000000014-0"
+                ],
+                "feature_datum_plane_block_uses": [
+                  "nx:feature-history:datum-plane-block-use#0000000000-0000000003-object-0-0000000000-0000000014-0"
+                ],
+                "feature_input_block_identity_groups": [
+                  "nx:feature-history:input-block-identity-group#0000000000"
+                ],
+                "feature_input_blocks": [
+                  "nx:feature-history:input-block#0000000000-0000000014-0000000000"
+                ],
+                "feature_simple_hole_repeated_scalar_lane_block_references": [
+                  "nx:feature-history:simple-hole-repeated-scalar-lane-block-references#0000000000-0000000014"
+                ],
+                "feature_simple_hole_repeated_scalar_lanes": [
+                  "nx:feature-history:simple-hole-repeated-scalar-lane#0000000000-0000000014"
+                ],
+                "feature_simple_hole_templates": [
+                  "nx:feature-history:simple-hole-template#0000000000-0000000014-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 1374,
               "value": "SIMPLE HOLE"
@@ -4617,6 +5148,112 @@
             "entity": "derived",
             "fields": {},
             "kind": "entity"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000000": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000001": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000002": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000003": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000004": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000005": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000006": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000007": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000008": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000009": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000010": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000011": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000012": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000013": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000014": {
+            "fields": {
+              "operation": "derived",
+              "payload_text": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
           },
           "nx:feature-history:sketch#0000000000-0000000000": {
             "entity": "derived",

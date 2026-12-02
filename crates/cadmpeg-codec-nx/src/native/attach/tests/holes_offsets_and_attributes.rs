@@ -19,7 +19,6 @@ use crate::native::attach::feature_projection::HoleProjection;
 use crate::native::attach::feature_projection::ProjectionArenas;
 use crate::native::attach::feature_projection::SolidBodyIndex;
 use crate::native::attach::feature_projection::{label_definition, LabelSources};
-use crate::native::attach::preceding_operation_dependency;
 use crate::native::operation::{
     Counterbore, Definition, FaceOperand, Hole, HoleExtent, HoleHead, HolePosition, ThickenSide,
 };
@@ -1046,42 +1045,6 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
             });
         assert!(project_thicken(&ir, std::slice::from_ref(&output)).is_none());
     });
-}
-
-#[test]
-fn nx_construction_dependency_requires_a_preceding_projected_operation() {
-    use std::collections::BTreeMap;
-
-    use cadmpeg_ir::features::FeatureId;
-
-    let positions = BTreeMap::from([("csys", 1), ("consumer", 2), ("later", 3)]);
-    let features = BTreeMap::from([
-        (
-            "csys",
-            FeatureId::mint("nx:test:feature#csys").expect("identity grammar"),
-        ),
-        (
-            "consumer",
-            FeatureId::mint("nx:test:feature#consumer").expect("identity grammar"),
-        ),
-    ]);
-
-    assert_eq!(
-        preceding_operation_dependency("csys", 2, &positions, &features),
-        Some(&FeatureId::mint("nx:test:feature#csys").expect("identity grammar"))
-    );
-    assert_eq!(
-        preceding_operation_dependency("consumer", 2, &positions, &features),
-        None
-    );
-    assert_eq!(
-        preceding_operation_dependency("later", 2, &positions, &features),
-        None
-    );
-    assert_eq!(
-        preceding_operation_dependency("missing", 2, &positions, &features),
-        None
-    );
 }
 
 #[test]

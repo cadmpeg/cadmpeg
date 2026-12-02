@@ -150,7 +150,7 @@ fn decode_rejects_repeated_nx_arrangement_terminators_atomically() {
     let result = NxCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .unwrap();
-    assert!(result.ir().model.configurations.is_empty());
+    assert!(result.ir().design.arrangements.is_empty());
 }
 
 #[test]

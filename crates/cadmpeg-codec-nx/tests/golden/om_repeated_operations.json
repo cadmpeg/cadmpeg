@@ -71,7 +71,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000001"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -111,7 +131,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000002"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -151,7 +191,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000003"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -191,7 +251,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -231,7 +311,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000005"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -271,7 +371,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000006"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -311,7 +431,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000007"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -351,7 +491,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000008"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -391,7 +551,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000009"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -431,7 +611,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000010"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -471,7 +671,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000011"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -1108,6 +1328,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000000"
+              },
               "ordinal": 0,
               "raw_object_indices": [
                 "01",
@@ -1115,6 +1338,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000000-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000000"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 318,
               "value": "UNITE"
@@ -1127,6 +1361,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000001"
+              },
               "ordinal": 1,
               "raw_object_indices": [
                 "01",
@@ -1134,6 +1371,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000001-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000001"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000001"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 392,
               "value": "UNITE"
@@ -1146,6 +1394,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000002"
+              },
               "ordinal": 2,
               "raw_object_indices": [
                 "01",
@@ -1153,6 +1404,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000002-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000002"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000002"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 466,
               "value": "UNITE"
@@ -1165,6 +1427,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000003"
+              },
               "ordinal": 3,
               "raw_object_indices": [
                 "01",
@@ -1172,6 +1437,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000003-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000003"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000003"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 540,
               "value": "UNITE"
@@ -1184,6 +1460,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000004"
+              },
               "ordinal": 4,
               "raw_object_indices": [
                 "01",
@@ -1191,6 +1470,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000004-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000004"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000004"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 614,
               "value": "UNITE"
@@ -1203,6 +1493,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000005"
+              },
               "ordinal": 5,
               "raw_object_indices": [
                 "01",
@@ -1210,6 +1503,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000005-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000005"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000005"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 688,
               "value": "UNITE"
@@ -1222,6 +1526,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000006"
+              },
               "ordinal": 6,
               "raw_object_indices": [
                 "01",
@@ -1229,6 +1536,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000006-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000006"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000006"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 762,
               "value": "UNITE"
@@ -1241,6 +1559,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000007"
+              },
               "ordinal": 7,
               "raw_object_indices": [
                 "01",
@@ -1248,6 +1569,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000007-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000007"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000007"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 836,
               "value": "UNITE"
@@ -1260,6 +1592,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000008"
+              },
               "ordinal": 8,
               "raw_object_indices": [
                 "01",
@@ -1267,6 +1602,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000008-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000008"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000008"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 910,
               "value": "UNITE"
@@ -1279,6 +1625,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000009"
+              },
               "ordinal": 9,
               "raw_object_indices": [
                 "01",
@@ -1286,6 +1635,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000009-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000009"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000009"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 984,
               "value": "UNITE"
@@ -1298,6 +1658,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000010"
+              },
               "ordinal": 10,
               "raw_object_indices": [
                 "01",
@@ -1305,6 +1668,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000010-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000010"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000010"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 1058,
               "value": "UNITE"
@@ -1317,6 +1691,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000011"
+              },
               "ordinal": 11,
               "raw_object_indices": [
                 "01",
@@ -1324,6 +1701,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000011-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000011"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000000-0000000011"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 1132,
               "value": "UNITE"
@@ -1738,6 +2126,90 @@
             "entity": "derived",
             "fields": {},
             "kind": "entity"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000000": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000001": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000002": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000003": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000004": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000005": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000006": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000007": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000008": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000009": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000010": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000011": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
           }
         },
         "provenance": {

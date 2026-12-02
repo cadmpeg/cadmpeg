@@ -5,7 +5,6 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
@@ -28,8 +27,8 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         definition,
         outputs: Vec::new(),
+        parents: Vec::new(),
         uses: Vec::new(),
-        copy: crate::native::arenas::ArenaCopy::default(),
     }
 }
 
@@ -721,36 +720,6 @@ fn an_occurrence_under_the_arrangement_in_force_has_its_stored_placement() {
     );
 }
 
-/// Each arrangement restates the configuration it is minted from, except
-/// its position among the part's configurations, which no design record
-/// orders. A blank configuration name is not an arrangement name.
-#[test]
-fn each_arrangement_restates_its_configuration() {
-    let mut ir = CadIr::empty();
-    let history = History {
-        operations: vec![sketch("a")],
-        arrangements: vec![arrangement(0, "Default", false), arrangement(1, " ", false)],
-        ..History::default()
-    };
-    project_history(&mut ir, &history);
-    let cut = |id: &str| {
-        let by = Restater::Record(id.to_owned());
-        ir.model
-            .restated()
-            .get(id)
-            .expect("restated")
-            .cut_by(|restater| restater == &by)
-    };
-    assert_eq!(
-        cut("nx:arrangements:arrangement#0"),
-        Some(BTreeSet::from(["ordinal"]))
-    );
-    assert_eq!(
-        cut("nx:arrangements:arrangement#1"),
-        Some(BTreeSet::from(["name", "ordinal"]))
-    );
-}
-
 /// The operation that states `source`, and whether the feature is marked.
 fn operation_of(source: Operation) -> (FeatureOperation, bool) {
     let ir = stated(source);
@@ -1078,40 +1047,7 @@ fn a_hole_axis_is_a_coincidence_and_no_direction() {
     assert!(directed.direction.is_some());
 }
 
-/// The fields a CADIR write of `ir` names for the model parameter `id`:
-/// none where it carries the parameter whole.
-fn parameter_charge(ir: &CadIr, id: &str) -> Vec<String> {
-    use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
-
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, None))
-        .expect("the CADIR writer drops what it cannot write");
-    let Some(loss) = plan.report().losses.iter().find(|loss| {
-        loss.code.local_code() == "arena.omitted"
-            && loss.message.contains("model arena `parameters`")
-    }) else {
-        return Vec::new();
-    };
-    let (omitted, part) = loss
-        .message
-        .split_once(" stated in part: ")
-        .unwrap_or((loss.message.as_str(), ""));
-    assert!(
-        !omitted.split([' ', ',']).any(|token| token == id),
-        "{}",
-        loss.message
-    );
-    part.split_once(&format!("{id} ("))
-        .and_then(|(_, fields)| fields.split_once(')'))
-        .map(|(fields, _)| fields.split(", ").map(str::to_owned).collect())
-        .unwrap_or_default()
-}
-
-/// An NX expression is a user parameter of the part (§5.12) and states no
-/// value NX does not store, so its design parameter has no owner and a
-/// formula of references has no cache; the design still holds the
-/// expression table as its owner and the value its tree evaluates to, and
-/// a CADIR write names neither.
+/// The expression tree and the native evaluation survive a CADIR write.
 #[test]
 fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     use cadmpeg_ir::design::edit::{evaluate, Value};
@@ -1119,7 +1055,6 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     use cadmpeg_ir::design::parameter::ParameterDefinition;
 
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::features::parameters::ParameterValue as ModelValue;
     use cadmpeg_test_support::EditableDecodeResult;
 
     let mut payload =
@@ -1143,22 +1078,25 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
         .expect("synthetic NX part");
     let decoded = EditableDecodeResult::from(decoded);
     let ir = decoded.ir();
-    let model = |name: &str| {
-        ir.model
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == name)
-            .expect("model parameter")
-    };
-    let legacy_sum = model("p103");
-    assert!(legacy_sum.owner.is_some());
-    assert!(matches!(legacy_sum.value, Some(ModelValue::Length(value)) if value.get() == 25.0));
     let sum = ir
         .design
         .parameters
         .iter()
-        .find(|parameter| parameter.id == legacy_sum.id)
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "p103")
+        })
         .expect("design parameter");
+    let expressions = &ir.native.namespace("nx").unwrap().arenas()["expressions"];
+    let source = expressions
+        .iter()
+        .map(|record| json::to_value(record).unwrap())
+        .find(|record| record["name"] == "p103")
+        .unwrap();
+    assert_eq!(source["value"], 25.0);
+    assert_eq!(sum.native_ref.as_deref(), source["id"].as_str());
     assert_eq!(sum.owner, None);
     assert_eq!(sum.value, None);
     let ParameterDefinition::Expression(Expression::Neutral(Neutral(tree))) = &sum.definition
@@ -1192,13 +1130,7 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
             quantity: cadmpeg_ir::design::units::Quantity::LENGTH,
         }
     );
-    for name in ["p101", "p102", "p103"] {
-        let charge = parameter_charge(ir, model(name).id.as_str());
-        assert!(
-            !charge
-                .iter()
-                .any(|field| field == "owner" || field == "value"),
-            "{name}: {charge:?}"
-        );
-    }
+    let encoded = ir.to_canonical_json().expect("serialize CADIR");
+    let read = CadIr::from_json(&encoded).expect("read CADIR");
+    assert_eq!(read.design.parameters, ir.design.parameters);
 }

@@ -35,7 +35,7 @@ use operation::Operands;
 mod native_values;
 mod operation;
 mod parameters;
-pub(crate) mod results;
+mod results;
 mod sketches;
 pub(super) mod states;
 mod unread;
@@ -60,7 +60,6 @@ pub(super) fn project(
         Ok(()) => {
             ir.design = design;
             losses.append(&mut raised);
-            crate::native::arenas::restate(ir, history);
         }
         Err(error) => losses
             .push(Cause::Undecoded.note(format!("nx v11 design layer is not stated: {error}"))),

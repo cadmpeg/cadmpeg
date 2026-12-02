@@ -57,7 +57,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000000"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -292,6 +312,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000000"
+              },
               "ordinal": 0,
               "raw_object_indices": [
                 "01",
@@ -299,6 +322,14 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000000-0000000000-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000000-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#1",
               "source_offset": 330,
               "value": "BLOCK"
@@ -311,6 +342,9 @@
                 6099,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000001-0000000000"
+              },
               "ordinal": 0,
               "raw_object_indices": [
                 "01",
@@ -318,6 +352,17 @@
                 "9017d3",
                 "ff"
               ],
+              "records": {
+                "feature_body_reference_occurrences": [
+                  "nx:feature-history:body-reference-occurrence#0000000001-0000000000-0000000000"
+                ],
+                "feature_body_references": [
+                  "nx:feature-history:body-reference#0000000001-0000000000"
+                ],
+                "feature_boolean_operations": [
+                  "nx:feature-history:boolean#0000000001-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 600,
               "value": "UNITE"
@@ -646,6 +691,20 @@
             "entity": "derived",
             "fields": {},
             "kind": "entity"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000000": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000001-0000000000": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
           }
         },
         "provenance": {

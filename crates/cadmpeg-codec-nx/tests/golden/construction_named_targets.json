@@ -393,6 +393,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000000"
+              },
               "ordinal": 0,
               "raw_object_indices": [
                 "ff",
@@ -400,6 +403,14 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_extrude_construction_profiles": [
+                  "nx:feature-history:extrude-construction-profile#0000000000-0000000000"
+                ],
+                "feature_extrude_profile_references": [
+                  "nx:feature-history:extrude-profile-reference#0000000000-0000000000-0000000000"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 308,
               "value": "EXTRUDE"
@@ -412,6 +423,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000001"
+              },
               "ordinal": 1,
               "raw_object_indices": [
                 "ff",
@@ -419,6 +433,25 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_pattern_construction_payloads": [
+                  "nx:feature-history:pattern-construction-payload#0000000000-0000000001"
+                ],
+                "feature_pattern_construction_strings": [
+                  "nx:feature-history:pattern-construction-payload#0000000000-0000000001-string-0000000000"
+                ],
+                "feature_pattern_references": [
+                  "nx:feature-history:pattern-reference#0000000000-0000000001-0000000000",
+                  "nx:feature-history:pattern-reference#0000000000-0000000001-0000000001",
+                  "nx:feature-history:pattern-reference#0000000000-0000000001-0000000002",
+                  "nx:feature-history:pattern-reference#0000000000-0000000001-0000000003",
+                  "nx:feature-history:pattern-reference#0000000000-0000000001-0000000004",
+                  "nx:feature-history:pattern-reference#0000000000-0000000001-0000000005",
+                  "nx:feature-history:pattern-reference#0000000000-0000000001-0000000006",
+                  "nx:feature-history:pattern-reference#0000000000-0000000001-0000000007",
+                  "nx:feature-history:pattern-reference#0000000000-0000000001-0000000008"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 353,
               "value": "Pattern Feature"
@@ -901,6 +934,20 @@
             "entity": "derived",
             "fields": {},
             "kind": "entity"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000000": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000001": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
           }
         },
         "provenance": {

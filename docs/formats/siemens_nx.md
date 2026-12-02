@@ -361,6 +361,15 @@ A `DELETE` payload begins with one nullable reference field `control:u8, 00 00 0
 
 Each explicit slot selects one column fragment of the construction payload. When all slots are non-null and resolve in one offset store, bytewise concatenation of their blocks in field order is the logical `DELETE` construction payload. Physical block boundaries do not delimit payload fields. The payload retains its exact length and hash, reference-field identity, ordered block identities, payload-relative block starts, exact block lengths, and absolute source offsets. A null, unresolved, or cross-store slot leaves the payload unreconstructed.
 
+A feature operation's native label record carries its payload text in source
+order and its associated body-write records. A uniquely resolved body-ID match
+states its stream, body identity, and source record identities on that write.
+The label also states the unique operation record, its admitted common and
+terminal frames, Boolean mode, linked-face fields, and native record links
+grouped by arena. The design feature names the label through `native_ref`.
+The native arrangement record states its source index and the matching active
+attribute-use record when one exists.
+
 An operation label equal to `SKETCH` denotes a sketch history operation. Its
 position in the operation sequence is the sketch's history position. The
 sketch record consists of that label, the operation record beginning at the
@@ -2303,7 +2312,7 @@ Each expression table is one equations feature; equations features follow their 
 
 A source-native feature definition retains every resolved parameter use as `parameter_name -> exact_expression_text` when all referenced expression records exist and their names are unique within the operation. A missing expression record or duplicate parameter name rejects the definition-level parameter map atomically without rejecting the exact parameter-use relations. Typed neutral feature definitions retain their operation-specific parameter fields instead of this source-native map.
 
-A version 11 operation binds an operand to the expression parameter where the operand's role is read. Each other representable parameter use is a Rule N(a) native option `nx:<parameter use id>`, the id without its leading `nx:`, bound to the expression parameter. The uses of a `SKETCH` operation are options of its sketch.
+A version 11 operation binds an operand to the expression parameter where the operand's role is read. Each other representable parameter use is a Rule N(a) native option `nx:<parameter use id>`, the id without its leading `nx:`, bound to the expression parameter. The uses of a `SKETCH` operation are options of its sketch. A preceding body writer or construction dependency is a Rule N(a) feature selection under `nx:parents`.
 
 The `Container` label identifies an object-model grouping record, not a modeling operation. Its bounded native record and payload remain retained, and it does not create a neutral feature. Later feature ordinals retain their physical label positions.
 

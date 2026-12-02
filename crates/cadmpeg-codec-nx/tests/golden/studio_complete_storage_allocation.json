@@ -492,6 +492,9 @@
                 null,
                 null
               ],
+              "operation": {
+                "record": "nx:feature-history:operation-record#0000000000-0000000000"
+              },
               "ordinal": 0,
               "raw_object_indices": [
                 "ff",
@@ -499,6 +502,42 @@
                 "ff",
                 "ff"
               ],
+              "records": {
+                "feature_studio_post_branch_references": [
+                  "nx:feature-history:studio-post-branch-reference#0000000000-0000000000-0000000000",
+                  "nx:feature-history:studio-post-branch-reference#0000000000-0000000000-0000000001",
+                  "nx:feature-history:studio-post-branch-reference#0000000000-0000000000-0000000002",
+                  "nx:feature-history:studio-post-branch-reference#0000000000-0000000000-0000000003",
+                  "nx:feature-history:studio-post-branch-reference#0000000000-0000000000-0000000004",
+                  "nx:feature-history:studio-post-branch-reference#0000000000-0000000000-0000000005",
+                  "nx:feature-history:studio-post-branch-reference#0000000000-0000000000-0000000006",
+                  "nx:feature-history:studio-post-branch-reference#0000000000-0000000000-0000000007"
+                ],
+                "feature_surface_construction_branches": [
+                  "nx:feature-history:surface-construction-branch#0000000000-0000000000-0000000000",
+                  "nx:feature-history:surface-construction-branch#0000000000-0000000000-0000000001",
+                  "nx:feature-history:surface-construction-branch#0000000000-0000000000-0000000002"
+                ],
+                "feature_surface_construction_payloads": [
+                  "nx:feature-history:surface-construction-payload#0000000000-0000000000"
+                ],
+                "feature_surface_construction_references": [
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000000",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000001",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000002",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000003",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000004",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000005",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000006",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000007",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000008",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000009",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000010",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000011",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000012",
+                  "nx:feature-history:surface-construction-reference#0000000000-0000000000-0000000013"
+                ]
+              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 308,
               "value": "Studio Surface"
@@ -1305,6 +1344,13 @@
             "entity": "derived",
             "fields": {},
             "kind": "entity"
+          },
+          "nx:feature-history:operation-label#0000000000-0000000000": {
+            "fields": {
+              "operation": "derived",
+              "records": "derived"
+            },
+            "kind": "fields"
           }
         },
         "provenance": {
