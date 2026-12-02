@@ -1519,6 +1519,7 @@ fn extend_related_design_records(
             groups: &design.design_construction_operand_groups,
         },
         &mut design.design_parameter_scopes,
+        &mut profile_losses,
     )?;
     design.design_loft_legacy_body_carriers =
         crate::design::decode::operands::loft_carriers::decode_loft_legacy_body_carriers(

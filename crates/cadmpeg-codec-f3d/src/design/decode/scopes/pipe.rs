@@ -271,6 +271,7 @@ pub(crate) fn bind_constructions(
     scan: &ContainerScan,
     sources: &PipeSources<'_>,
     scopes: &mut [DesignParameterScope],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     if !scopes
         .iter()
@@ -314,6 +315,36 @@ pub(crate) fn bind_constructions(
             if let Some(construction) = read_construction(bytes, scope, &indexed, &records, &index)
             {
                 bindings.push((ordinal, construction));
+            } else if let Some(observation) =
+                observe_scope(bytes, scope, &indexed, &records, &index)
+            {
+                let mut omitted = Vec::new();
+                if let Some(prefix) = observation.prefix {
+                    if prefix.operation_value.is_some() {
+                        omitted.push("the operation control");
+                    }
+                    if prefix.is_hollow_value.is_some() {
+                        omitted.push("the hollow control");
+                    }
+                    if prefix.opaque_post_operation.is_some() {
+                        omitted.push("the opaque prefix bytes");
+                    }
+                }
+                if !observation.prefix_references.is_empty() {
+                    omitted.push("the prefix references");
+                }
+                if !observation.points.is_empty() {
+                    omitted.push("the point constructions");
+                }
+                if observation.section.is_some() {
+                    omitted.push("the section frame");
+                }
+                if !omitted.is_empty() {
+                    losses.push(crate::loss::F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                        "scope {}: the incomplete Pipe has {} that the design and native records do not state.",
+                        scope.id, omitted.join(", "),
+                    )));
+                }
             }
         }
     }
