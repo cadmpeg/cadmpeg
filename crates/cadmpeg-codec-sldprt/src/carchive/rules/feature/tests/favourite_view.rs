@@ -89,6 +89,8 @@ fn a_standard_view_keeps_its_boundary_when_a_shorter_candidate_also_matches() {
     let mut standard = view_block(true);
     standard[..4].fill(0);
     views.extend(standard);
+    // The shorter candidate at offset 0 needs its own eight zero bytes at +76.
+    views[76..84].fill(0);
     views[109..117].copy_from_slice(&1.0_f64.to_le_bytes());
     views[117..122].copy_from_slice(&[0, 1, 0, 0, 0]);
     super::with_reader(&views, |reader| {
