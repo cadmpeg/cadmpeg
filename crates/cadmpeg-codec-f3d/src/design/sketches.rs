@@ -25,7 +25,6 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::records::sketch_geometry::SketchText;
 
-pub(crate) mod arena;
 mod read;
 
 pub(crate) use read::{read, Sketches, Sources};
