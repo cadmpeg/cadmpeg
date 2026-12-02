@@ -1,6 +1,5 @@
 use super::{merge_edge_selections, native_stream, unique_feature_match, ProjectInputs};
 use crate::design::edge_resolve::arena::resolved_edge_flange_group;
-use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::sheet_metal::{DesignBendPosition, DesignSheetMetalHeightDatum};
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
@@ -12,7 +11,6 @@ use cadmpeg_ir::features::sheet_metal_forms::{
     SheetMetalBendPosition, SheetMetalFlangeHeight, SheetMetalFlangeWidth, SheetMetalHeightDatum,
 };
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 
 mod legacy_inputs;
@@ -63,7 +61,6 @@ fn scalar(
     index: Option<u32>,
     kind: &str,
     inputs: &ProjectInputs<'_>,
-    losses: &mut Vec<LossNote>,
 ) -> Option<f64> {
     let index = index?;
     let stream = native_stream(&scope.id)?;
@@ -90,23 +87,6 @@ fn scalar(
     }
     let angular = kind == "FlangeAngle";
     let value = if let Some(parameter) = parameter {
-        if owner.is_none() {
-            losses.push(F3dLossCode::EdgeParameterOwnerBacklinkAssumed.note(format!(
-                "EdgeFlange scope {} joins missing owner {} to its unique {} definition backlink.",
-                scope.id, index, kind
-            )));
-        }
-        let unit = parameter.unit().map(|field| field.value.as_str());
-        if !unit.is_some_and(if angular {
-            super::design_angle_unit
-        } else {
-            super::design_length_unit
-        }) {
-            losses.push(F3dLossCode::EdgeParameterUnitAssumed.note(format!(
-                "EdgeFlange scope {} reads {} owner {} in database {} units despite its unresolved display unit.",
-                scope.id, kind, index, if angular { "radian" } else { "centimetre" }
-            )));
-        }
         parameter.evaluated_value().get()
     } else {
         let owner = owner?;
@@ -116,9 +96,6 @@ fn scalar(
         }) {
             return None;
         }
-        losses.push(F3dLossCode::EdgeCachedParameterAssumed.note(format!(
-            "EdgeFlange scope {} reads owner {} cached scalar as its missing {} definition in database units.", scope.id, index, kind
-        )));
         owner.evaluated_value().get()
     };
     let value = value * if angular { 1.0 } else { 10.0 };
@@ -129,7 +106,6 @@ fn boundary(
     scope: &DesignParameterScope,
     index: Option<u32>,
     inputs: &ProjectInputs<'_>,
-    losses: &mut Vec<LossNote>,
 ) -> Option<SelectionReference> {
     let group = index.and_then(|index| {
         unique_feature_match(inputs.construction_groups.iter().filter(|group| {
@@ -138,37 +114,13 @@ fn boundary(
                 && group.record_index == index
         }))
     });
-    let (code, source) = match group {
-        Some(group) => (F3dLossCode::EdgeBoundaryReferenceNative, group.id.clone()),
-        None => (
-            F3dLossCode::EdgeBoundaryScopeReferenceAssumed,
-            scope.id.clone(),
-        ),
-    };
-    losses.push(code.note(format!(
-        "EdgeFlange scope {} retains boundary {:?} through source reference {}.",
-        scope.id, index, source
-    )));
-    SelectionReference::new(source).ok()
-}
-
-fn unresolved(
-    scope: &DesignParameterScope,
-    losses: &mut Vec<LossNote>,
-    code: F3dLossCode,
-    field: &str,
-) {
-    losses.push(code.note(format!(
-        "EdgeFlange scope {} retains an unresolved {}.",
-        scope.id, field
-    )));
+    SelectionReference::new(group.map_or_else(|| scope.id.clone(), |group| group.id.clone())).ok()
 }
 
 pub(super) fn project(
     scope: &DesignParameterScope,
     inputs: &ProjectInputs<'_>,
     ctx: &DecodeContext<'_>,
-    losses: &mut Vec<LossNote>,
 ) -> Result<FeatureDefinition, CodecError> {
     let mut explicit_radii = inputs.native.iter().filter(|parameter| {
         native_stream(&parameter.id) == native_stream(&scope.id)
@@ -184,13 +136,7 @@ pub(super) fn project(
     let preferred_radius = if explicit_radii.next().is_none() {
         explicit_radius
             .and_then(|parameter| {
-                scalar(
-                    scope,
-                    parameter.owner_record_index(),
-                    "BendRadius",
-                    inputs,
-                    losses,
-                )
+                scalar(scope, parameter.owner_record_index(), "BendRadius", inputs)
             })
             .and_then(NonNegativeLength::new)
     } else {
@@ -206,28 +152,11 @@ pub(super) fn project(
         {
             construction.bend_radius = Some(radius);
         }
-        if matches!(&definition, FeatureDefinition::Operation(FeatureOperation::SheetMetalEdgeFlange(value))
-            if matches!(value.width, Some(SheetMetalFlangeWidth::TwoOffsetsPerEdge { .. })))
-        {
-            losses.push(F3dLossCode::EdgeSignedOffsetsAssumed.note(format!(
-                "EdgeFlange scope {} reads signed EdgeOffset pairs in source edge order.",
-                scope.id
-            )));
-            losses.push(F3dLossCode::EdgeBoundaryScopeReferenceAssumed.note(format!("EdgeFlange scope {} retains legacy offset boundary programs through its scope reference.", scope.id)));
-        }
         return Ok(definition);
     }
     let reference = scope.edge_flange_construction();
     let legacy = scope.edge_flange_operation();
     let mut construction = SheetMetalEdgeFlangeConstruction::default();
-    if reference.is_none() && legacy.is_none() {
-        unresolved(
-            scope,
-            losses,
-            F3dLossCode::EdgeReferenceEnvelopeUnresolved,
-            "construction frame",
-        );
-    }
     let position = reference
         .and_then(|value| value.bend_position.as_ref())
         .map(|value| DesignBendPosition::from_code(value.value))
@@ -259,14 +188,13 @@ pub(super) fn project(
         .or_else(|| legacy.map(|value| value.angle_owner_record_index))
         .or_else(|| role_owner(scope, "FlangeAngle", inputs));
     construction.height = if legacy.is_some() {
-        legacy_inputs::height(scope, inputs, losses)
+        legacy_inputs::height(scope, inputs)
     } else {
-        scalar(scope, height_owner, "FlangeHeight", inputs, losses)
+        scalar(scope, height_owner, "FlangeHeight", inputs)
             .and_then(PositiveLength::new)
             .map(SheetMetalFlangeHeight::Distance)
     };
-    construction.angle =
-        scalar(scope, angle_owner, "FlangeAngle", inputs, losses).and_then(Angle::new);
+    construction.angle = scalar(scope, angle_owner, "FlangeAngle", inputs).and_then(Angle::new);
     construction.bend_radius = preferred_radius;
     if construction.bend_radius.is_none() {
         construction.bend_radius = reference
@@ -274,11 +202,6 @@ pub(super) fn project(
             .map(|value| value.value.get())
             .or_else(|| legacy.map(|value| value.bend_radius.get()))
             .and_then(|value| NonNegativeLength::new(value * 10.0));
-        if construction.bend_radius.is_some() {
-            losses.push(F3dLossCode::EdgeStoredRadiusInsideAssumed.note(format!(
-                "EdgeFlange scope {} reads its positive scope control as the inside bend radius in database centimetres (DR-161).", scope.id
-            )));
-        }
     }
     let mut selections = Vec::new();
     let indices: Vec<_> = match reference {
@@ -320,15 +243,6 @@ pub(super) fn project(
             )?,
             None => EdgeSelection::Native(scope.id.clone()),
         };
-        if matches!(
-            selection,
-            EdgeSelection::Native(_) | EdgeSelection::Unresolved
-        ) {
-            losses.push(F3dLossCode::EdgeSelectionNative.note(format!(
-                "EdgeFlange scope {} retains edge group {:?} through its source selection.",
-                scope.id, index
-            )));
-        }
         selections.push(selection);
     }
     construction.edges = match selections.len() {
@@ -353,7 +267,6 @@ pub(super) fn project(
                     edge.first_owner.as_ref().map(|value| value.value),
                     "EdgeOffset_1",
                     inputs,
-                    losses,
                 )
                 .and_then(Length::new);
                 row.second = scalar(
@@ -361,82 +274,28 @@ pub(super) fn project(
                     edge.second_owner.as_ref().map(|value| value.value),
                     "EdgeOffset_2",
                     inputs,
-                    losses,
                 )
                 .and_then(Length::new);
                 row.first_reference = boundary(
                     scope,
                     edge.first_boundary.as_ref().map(|value| value.value),
                     inputs,
-                    losses,
                 );
                 row.second_reference = boundary(
                     scope,
                     edge.second_boundary.as_ref().map(|value| value.value),
                     inputs,
-                    losses,
                 );
-                if row.first.is_none() || row.second.is_none() {
-                    unresolved(
-                        scope,
-                        losses,
-                        F3dLossCode::EdgeParameterUnresolved,
-                        "edge offset",
-                    );
-                }
             }
             construction.width = NonEmptyMembers::try_from(offsets)
                 .ok()
                 .map(|offsets| SheetMetalFlangeWidth::TwoOffsetsPerEdge { offsets });
-            losses.push(F3dLossCode::EdgeSignedOffsetsAssumed.note(format!("EdgeFlange scope {} reads wrapper-linked signed EdgeOffset pairs in main-edge order.", scope.id)));
         } else if !reference.edges.is_empty() {
             construction.width = Some(SheetMetalFlangeWidth::FullEdge);
-            losses.push(F3dLossCode::EdgeFullWidthAssumed.note(format!("EdgeFlange scope {} reads reference-framed wrappers without a decoded offset pair as full-edge width.", scope.id)));
         }
     }
     if reference.is_none() {
-        construction.width = legacy_inputs::width(scope, inputs, ctx, losses)?;
-    }
-    for (missing, code, field) in [
-        (
-            construction.bend_position.is_none(),
-            F3dLossCode::EdgePositionUnresolved,
-            "bend position",
-        ),
-        (
-            construction.height_datum.is_none(),
-            F3dLossCode::EdgeDatumUnresolved,
-            "height datum",
-        ),
-        (
-            construction.height.is_none(),
-            F3dLossCode::EdgeParameterUnresolved,
-            "height",
-        ),
-        (
-            construction.angle.is_none(),
-            F3dLossCode::EdgeParameterUnresolved,
-            "angle",
-        ),
-        (
-            construction.bend_radius.is_none(),
-            F3dLossCode::EdgeRadiusUnresolved,
-            "bend radius",
-        ),
-        (
-            construction.edges.is_none(),
-            F3dLossCode::EdgeSelectionNative,
-            "edge selection",
-        ),
-        (
-            construction.width.is_none(),
-            F3dLossCode::EdgeWidthUnresolved,
-            "width law",
-        ),
-    ] {
-        if missing {
-            unresolved(scope, losses, code, field);
-        }
+        construction.width = legacy_inputs::width(scope, inputs, ctx)?;
     }
     Ok(FeatureDefinition::Operation(
         FeatureOperation::SheetMetalEdgeFlange(construction),

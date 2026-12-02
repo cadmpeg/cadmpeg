@@ -922,9 +922,9 @@ impl<'a> Walk<'_, 'a> {
                 continue;
             }
             let child = reference.attribute("swModelRef");
-            let Some((id, instance)) = reference
+            let Some(instance) = reference
                 .attribute("id")
-                .and_then(|id| Some((id, NativePlacement::tree_occurrence_id(id)?)))
+                .and_then(NativePlacement::tree_occurrence_id)
             else {
                 self.tally.unnamed.push(name);
                 self.adopt(child, path)?;
@@ -1028,7 +1028,7 @@ impl<'a> Walk<'_, 'a> {
                 NativePrototype::External { .. } | NativePrototype::Unresolved => None,
             };
             self.native.push_placement(
-                NativePlacement::tree_child(instance, prototype, owner.clone(), id)
+                NativePlacement::tree_child(instance, prototype, owner.clone())
                     .placed(ordinal, transform, name, visible),
             );
             if let (true, Some(child_definition)) = (expands, child_definition) {

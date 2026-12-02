@@ -3,35 +3,93 @@
 
 use crate::history::bind::bind_unique_sketch_feature;
 use crate::history::configuration::align_configuration_parameter_kinds;
-use crate::history::configuration::bind_configuration_topology_selections;
 use crate::history::configuration::configuration_surface_carriers;
-use crate::history::configuration::inherit_configuration_reference_plane_semantics;
-use crate::history::configuration::inherit_configuration_shared_semantics;
-use crate::history::configuration::project_configuration_sketch_states;
-use crate::history::configuration::project_configuration_supplemental_edge_selections;
 use crate::history::configuration::unresolved_configuration_lanes;
-use crate::history::tests::design_configuration;
 use crate::history::tests::feature;
 use crate::history::tests::feature_input_lane;
-use crate::history::tests::with_configuration_id;
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::parameters::DesignConfiguration;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 use std::collections::BTreeMap;
 
+fn configuration(
+    name: &str,
+    ordinal: u32,
+    slot: Option<u32>,
+) -> crate::design_read::configurations::Configuration {
+    crate::design_read::configurations::Configuration {
+        id: cadmpeg_ir::features::ConfigurationId::mint(format!(
+            "synthetic:test:id#configuration-{name}"
+        ))
+        .unwrap(),
+        ordinal,
+        active: ordinal == 0,
+        source_index: slot,
+        name: Some(name.into()),
+        material: None,
+        properties: BTreeMap::new(),
+        bodies: None,
+        native_ref: None,
+    }
+}
+
+fn node(
+    id: cadmpeg_ir::features::FeatureId,
+    native: &str,
+    role: crate::design_read::nodes::Role,
+) -> crate::design_read::nodes::Node {
+    crate::design_read::nodes::Node {
+        id,
+        name: Some(native.into()),
+        suppressed: false,
+        native_ref: native.into(),
+        role,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    }
+}
+
+fn sketch_states(
+    ctx: &DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::CadIr,
+    read: &mut crate::design_read::DesignRead,
+    histories: &[FeatureHistory],
+    lanes: &[crate::records::FeatureInputLane],
+    annotations: &mut cadmpeg_ir::Annotations,
+) {
+    super::project_configuration_sketch_states_with_cache(
+        ctx,
+        ir,
+        super::ConfigurationSketchSources {
+            read,
+            histories,
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
+        crate::resolved_features::lane_cache::CachedLanes {
+            lanes,
+            context: crate::resolved_features::lane_cache::CachedLaneContext::default(),
+        },
+        annotations,
+        &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
+    )
+    .unwrap();
+}
+
 #[test]
 fn configuration_lane_loss_uses_stored_ids_not_partition_indices() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.configurations = vec![
-        with_configuration_id(design_configuration("first", 0, Some(8), None), 1),
-        with_configuration_id(design_configuration("second", 1, Some(9), None), 2),
+    let mut configurations = vec![
+        configuration("first", 0, Some(8)),
+        configuration("second", 1, Some(9)),
     ];
-    let configurations = crate::test_support::design_read::configurations(&ir.model);
+    configurations[0]
+        .properties
+        .insert(cadmpeg_core::nonblank_literal!("id"), "1".into());
+    configurations[1]
+        .properties
+        .insert(cadmpeg_core::nonblank_literal!("id"), "2".into());
 
     assert_eq!(
         unresolved_configuration_lanes(
@@ -72,13 +130,9 @@ fn unresolved_configuration_body_membership_reuses_model_surface_carriers() {
         )),
         source_object: None,
     });
-    ir.model.configurations.push(DesignConfiguration {
-        bodies: None,
-        ..design_configuration("unresolved", 0, Some(0), None)
-    });
 
     assert_eq!(
-        configuration_surface_carriers(&ir, ir.model.configurations[0].bodies.as_deref()),
+        configuration_surface_carriers(&ir, None),
         ir.geometry.surfaces,
     );
 }
@@ -99,25 +153,18 @@ fn resolved_empty_configuration_body_membership_has_no_surface_carriers() {
         )),
         source_object: None,
     });
-    ir.model
-        .configurations
-        .push(design_configuration("empty", 0, Some(0), None));
 
-    assert!(
-        configuration_surface_carriers(&ir, ir.model.configurations[0].bodies.as_deref())
-            .is_empty()
-    );
+    assert!(configuration_surface_carriers(&ir, Some(&[])).is_empty());
 }
 
 #[test]
 fn configuration_sketch_state_reuses_projected_neutral_sketch() {
+    use crate::design_read::nodes::Role;
     use crate::design_read::relations::SketchConstraintDefinitionInput;
     use crate::design_read::sketches::{
         Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
     };
     use crate::design_read::spatial_sketches::SpatialSketch;
-    use cadmpeg_ir::features::parameters::{ConfigurationFeatureState, DesignConfiguration};
-    use cadmpeg_ir::features::{Feature as NeutralFeature, FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 
     let native_feature = feature("sketch-native", Some("7"), 0);
@@ -131,49 +178,10 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
     };
     let feature_id = cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#sketch")
         .expect("identity grammar");
-    let unresolved = FeatureDefinition::Operation(FeatureOperation::Sketch {
-        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-    });
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features.push(NeutralFeature {
-        product_definition: None,
-        id: feature_id.clone(),
-        ordinal: 0,
-        name: Some("sketch-native".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            unresolved.clone(),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: Some("sketch-native".into()),
-    });
-    let spatial_feature_id = cadmpeg_ir::features::FeatureId::mint("sldprt:model:feature#spatial")
-        .expect("identity grammar");
+    let spatial_feature_id =
+        cadmpeg_ir::features::FeatureId::mint("sldprt:model:feature#spatial").unwrap();
     let spatial_sketch_id = SpatialSketchId::mint("sldprt:model:spatial-sketch#spatial").unwrap();
-    ir.model.features.push(NeutralFeature {
-        product_definition: None,
-        id: spatial_feature_id.clone(),
-        ordinal: 1,
-        name: Some("spatial-native".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-                sketch: Some(spatial_sketch_id.clone()),
-            }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: Some("spatial-native".into()),
-    });
     let sketch_id = SketchId::mint("synthetic:test:id#projected-sketch").unwrap();
     let mut read = crate::design_read::DesignRead::default();
     read.sketches.push(Sketch {
@@ -207,44 +215,27 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
         configuration: Some("0".into()),
         native_ref: Some("lane".into()),
     });
-    ir.model.configurations.push(DesignConfiguration {
-        id: cadmpeg_ir::features::ConfigurationId::mint("synthetic:test:id#configuration")
-            .expect("identity grammar"),
-        ordinal: 0,
-        active: true,
-        source_index: Some(0),
-        name: Some("Default".to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::from([
-            (
-                feature_id.clone(),
-                ConfigurationFeatureState {
-                    evaluation: cadmpeg_ir::features::parameters::ConfigurationEvaluation::Active {
-                        outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                    },
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                    definition: unresolved,
-                },
-            ),
-            (
+    let configuration = configuration("default", 0, Some(0));
+    read.nodes = vec![
+        node(feature_id.clone(), "sketch-native", Role::Sketch(None)),
+        node(
+            spatial_feature_id.clone(),
+            "spatial-native",
+            Role::SpatialSketch(Some(spatial_sketch_id.clone())),
+        ),
+    ];
+    read.configuration_nodes.insert(
+        configuration.id.clone(),
+        vec![
+            node(feature_id.clone(), "sketch-native", Role::Sketch(None)),
+            node(
                 spatial_feature_id.clone(),
-                ConfigurationFeatureState {
-                    evaluation: cadmpeg_ir::features::parameters::ConfigurationEvaluation::Active {
-                        outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                    },
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                    definition: FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-                        sketch: None,
-                    }),
-                },
+                "spatial-native",
+                Role::SpatialSketch(None),
             ),
-        ]),
-        native_ref: None,
-    });
+        ],
+    );
+    read.configurations.push(configuration);
     let mut lane = feature_input_lane("lane", Some("0"));
     lane.sketch_entities = vec![
         {
@@ -294,33 +285,21 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
     let mut annotations = cadmpeg_ir::Annotations::default();
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    project_configuration_sketch_states(
+    sketch_states(
         &ctx,
         &mut ir,
-        crate::history::configuration::ConfigurationSketchSources {
-            read: &mut read,
-            histories: &[history],
-            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
-        },
+        &mut read,
+        &[history],
         &[lane],
         &mut annotations,
-        &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
-    )
-    .unwrap();
+    );
 
     assert_eq!(read.sketches.len(), 1);
-    assert!(matches!(
-        &ir.model.configurations[0].feature_states[&feature_id].definition,
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-        }) if sketch == &sketch_id
-    ));
-    assert!(matches!(
-        &ir.model.configurations[0].feature_states[&spatial_feature_id].definition,
-        FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-            sketch: Some(sketch),
-        }) if sketch == &spatial_sketch_id
-    ));
+    let nodes = &read.configuration_nodes[&read.configurations[0].id];
+    assert!(matches!(&nodes[0].role, Role::Sketch(Some(sketch)) if sketch == &sketch_id));
+    assert!(
+        matches!(&nodes[1].role, Role::SpatialSketch(Some(sketch)) if sketch == &spatial_sketch_id)
+    );
     assert!(read.sketch_constraints.iter().any(|constraint| {
         constraint.native_ref.as_deref() == Some("relation-marker")
             && matches!(
@@ -333,7 +312,8 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
 
 #[test]
 fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
-    use cadmpeg_ir::features::{Feature as NeutralFeature, FeatureDefinition, FeatureOperation};
+    use crate::design_read::nodes::{Node, Role};
+    use cadmpeg_ir::features::FeatureId;
 
     let mut owner = feature("owner-native", Some("63"), 0);
     owner.xml_tag = "Sketch".into();
@@ -362,65 +342,32 @@ fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
         configurations: Vec::new(),
         features: vec![owner, alias],
     };
-    let neutral = |id: &str, name: &str, native_ref: &str, ordinal| NeutralFeature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar"),
-        ordinal,
+    let node = |id: &str, name: &str, native_ref: &str| Node {
+        id: FeatureId::mint(id).unwrap(),
         name: Some(name.into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: Some("Sketch".into()),
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: Some(native_ref.into()),
+        suppressed: false,
+        native_ref: native_ref.into(),
+        role: Role::Sketch(None),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
-    let mut features = vec![
-        neutral("synthetic:test:id#owner", "Sketch1", "owner-native", 0),
-        neutral("synthetic:test:id#alias", "Sketch1<3>", "alias-native", 1),
+    let mut nodes = vec![
+        node("synthetic:test:id#owner", "Sketch1", "owner-native"),
+        node("synthetic:test:id#alias", "Sketch1<3>", "alias-native"),
     ];
-    let bindings = crate::test_support::design_read::on_nodes(&mut features, |nodes| {
-        bind_unique_sketch_feature(nodes, &[], std::slice::from_ref(&history))
-    });
-    assert!(bindings.is_empty());
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            ..
-        })
-    ));
-    assert_eq!(
-        features[1].dependencies.as_slice(),
-        [features[0].id.clone()]
-    );
-
-    crate::test_support::design_read::on_nodes(&mut features, |nodes| {
-        crate::resolved_features::component_paths::project_dissected_sketches(nodes, &[history]);
-    });
-    assert!(matches!(
-        features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: cadmpeg_ir::features::tree::FeatureTreeNodeRole::DissectedProfile,
-            ..
-        })
-    ));
+    bind_unique_sketch_feature(&mut nodes, &[], std::slice::from_ref(&history));
+    assert!(matches!(nodes[0].role, Role::Sketch(None)));
+    assert_eq!(nodes[1].references, [nodes[0].id.clone()]);
+    crate::resolved_features::component_paths::project_dissected_sketches(&mut nodes, &[history]);
+    assert_eq!(nodes[1].role, Role::Dissected(nodes[0].id.clone()));
 }
 
 #[test]
 fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
+    use crate::design_read::nodes::Role;
     use crate::design_read::spatial_sketches::SpatialSketch;
-    use cadmpeg_ir::features::parameters::{ConfigurationFeatureState, DesignConfiguration};
-    use cadmpeg_ir::features::{
-        Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
-    };
+    use cadmpeg_ir::features::FeatureId;
     use cadmpeg_ir::sketches::SpatialSketchId;
 
     let feature_id = FeatureId::mint("sldprt:model:feature#spatial").expect("identity grammar");
@@ -430,44 +377,6 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
     let planar_sketch_id =
         SpatialSketchId::mint("sldprt:model:spatial-sketch#planar-state").unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features.push(NeutralFeature {
-        product_definition: None,
-        id: feature_id.clone(),
-        ordinal: 0,
-        name: Some("spatial".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-                sketch: Some(sketch_id.clone()),
-            }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: Some("spatial-native".into()),
-    });
-    ir.model.features.push(NeutralFeature {
-        product_definition: None,
-        id: planar_state_id.clone(),
-        ordinal: 1,
-        name: Some("planar-state".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-                sketch: Some(planar_sketch_id.clone()),
-            }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: Some("planar-state-native".into()),
-    });
     let mut read = crate::design_read::DesignRead::default();
     read.spatial_sketches.push(SpatialSketch {
         id: sketch_id.clone(),
@@ -481,53 +390,36 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
         configuration: None,
         native_ref: Some("first-lane".into()),
     });
+    read.nodes = vec![
+        node(
+            feature_id.clone(),
+            "spatial-native",
+            Role::SpatialSketch(Some(sketch_id.clone())),
+        ),
+        node(
+            planar_state_id.clone(),
+            "planar-state-native",
+            Role::SpatialSketch(Some(planar_sketch_id.clone())),
+        ),
+    ];
     for ordinal in 0..2 {
-        ir.model.configurations.push(DesignConfiguration {
-            id: cadmpeg_ir::features::ConfigurationId::mint(format!(
-                "synthetic:test:id#configuration-{ordinal}"
-            ))
-            .expect("identity grammar"),
-            ordinal,
-            active: ordinal == 0,
-            source_index: Some(ordinal),
-            name: format!("Configuration {ordinal}").into(),
-            material: None,
-            properties: BTreeMap::new(),
-            bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-            parameter_values: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
-            feature_states: BTreeMap::from([
-                (
+        let config = configuration(&format!("{ordinal}"), ordinal, Some(ordinal));
+        read.configuration_nodes.insert(
+            config.id.clone(),
+            vec![
+                node(
                     feature_id.clone(),
-                    ConfigurationFeatureState {
-                        evaluation:
-                            cadmpeg_ir::features::parameters::ConfigurationEvaluation::Active {
-                                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(
-                                ),
-                            },
-                        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                        definition: FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-                            sketch: None,
-                        }),
-                    },
+                    "spatial-native",
+                    Role::SpatialSketch(None),
                 ),
-                (
+                node(
                     planar_state_id.clone(),
-                    ConfigurationFeatureState {
-                        evaluation:
-                            cadmpeg_ir::features::parameters::ConfigurationEvaluation::Active {
-                                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(
-                                ),
-                            },
-                        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                        definition: FeatureDefinition::Operation(FeatureOperation::Sketch {
-                            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                        }),
-                    },
+                    "planar-state-native",
+                    Role::Sketch(None),
                 ),
-            ]),
-            native_ref: None,
-        });
+            ],
+        );
+        read.configurations.push(config);
     }
     let lanes = [
         feature_input_lane("first-lane", Some("0")),
@@ -537,66 +429,29 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
     let mut annotations = cadmpeg_ir::Annotations::default();
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    project_configuration_sketch_states(
-        &ctx,
-        &mut ir,
-        crate::history::configuration::ConfigurationSketchSources {
-            read: &mut read,
-            histories: &[],
-            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
-        },
-        &lanes,
-        &mut annotations,
-        &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
-    )
-    .unwrap();
-
-    assert!(ir.model.configurations.iter().all(|configuration| matches!(
-        &configuration.feature_states[&feature_id].definition,
-        FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-            sketch: Some(projected),
-        }) if projected == &sketch_id
-    )));
-    assert!(ir.model.configurations.iter().all(|configuration| matches!(
-        &configuration.feature_states[&planar_state_id].definition,
-        FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-            sketch: Some(projected),
-        }) if projected == &planar_sketch_id
-    )));
+    sketch_states(&ctx, &mut ir, &mut read, &[], &lanes, &mut annotations);
+    for configuration in &read.configurations {
+        let nodes = &read.configuration_nodes[&configuration.id];
+        assert!(
+            matches!(&nodes[0].role, Role::SpatialSketch(Some(projected)) if projected == &sketch_id)
+        );
+        assert!(
+            matches!(&nodes[1].role, Role::SpatialSketch(Some(projected)) if projected == &planar_sketch_id)
+        );
+    }
 }
 
 #[test]
 fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
+    use crate::design_read::nodes::Role;
     use crate::design_read::spatial_sketches::SpatialSketch;
-    use cadmpeg_ir::features::parameters::ConfigurationFeatureState;
-    use cadmpeg_ir::features::{
-        Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
-    };
+    use cadmpeg_ir::features::FeatureId;
     use cadmpeg_ir::sketches::SpatialSketchId;
 
     let feature_id =
         FeatureId::mint("sldprt:model:feature#scoped-spatial").expect("identity grammar");
     let sketch_id = SpatialSketchId::mint("sldprt:model:spatial-sketch#scoped-spatial").unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features.push(NeutralFeature {
-        product_definition: None,
-        id: feature_id.clone(),
-        ordinal: 0,
-        name: Some("scoped-spatial".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-                sketch: Some(sketch_id.clone()),
-            }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: Some("scoped-spatial-native".into()),
-    });
     let mut read = crate::design_read::DesignRead::default();
     read.spatial_sketches.push(SpatialSketch {
         id: sketch_id.clone(),
@@ -604,676 +459,33 @@ fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
         configuration: Some("1".into()),
         native_ref: Some("supplemental-lane".into()),
     });
-    let mut configuration =
-        with_configuration_id(design_configuration("configuration", 0, Some(1), None), 1);
-    configuration.feature_states.insert(
+    let mut config = configuration("configuration", 0, Some(1));
+    config
+        .properties
+        .insert(cadmpeg_core::nonblank_literal!("id"), "1".into());
+    read.nodes.push(node(
         feature_id.clone(),
-        ConfigurationFeatureState {
-            evaluation: cadmpeg_ir::features::parameters::ConfigurationEvaluation::Active {
-                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            },
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            definition: FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-                sketch: None,
-            }),
-        },
+        "scoped-spatial-native",
+        Role::SpatialSketch(Some(sketch_id.clone())),
+    ));
+    read.configuration_nodes.insert(
+        config.id.clone(),
+        vec![node(
+            feature_id.clone(),
+            "scoped-spatial-native",
+            Role::SpatialSketch(None),
+        )],
     );
-    ir.model.configurations.push(configuration);
-
+    read.configurations.push(config);
     let lanes = [feature_input_lane("resolved-lane", Some("1"))];
     let mut annotations = cadmpeg_ir::Annotations::default();
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    project_configuration_sketch_states(
-        &ctx,
-        &mut ir,
-        crate::history::configuration::ConfigurationSketchSources {
-            read: &mut read,
-            histories: &[],
-            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
-        },
-        &lanes,
-        &mut annotations,
-        &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        &ir.model.configurations[0].feature_states[&feature_id].definition,
-        FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-            sketch: Some(projected),
-        }) if projected == &sketch_id
-    ));
-}
-
-#[test]
-fn supplemental_edge_paths_project_into_matching_configuration_state() {
-    use cadmpeg_ir::features::edge_treatments::{ChamferGroup, ChamferSpec};
-    use cadmpeg_ir::features::parameters::{ConfigurationFeatureState, DesignConfiguration};
-    use cadmpeg_ir::features::selections::EdgeSelection;
-    use cadmpeg_ir::features::{
-        Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-
-    let producer_id = FeatureId::mint("synthetic:test:id#producer").expect("identity grammar");
-    let consumer_id = FeatureId::mint("synthetic:test:id#consumer").expect("identity grammar");
-    let unresolved = FeatureDefinition::Operation(FeatureOperation::Chamfer {
-        groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(ChamferGroup {
-            edges: EdgeSelection::Unresolved,
-            spec: ChamferSpec::Distance {
-                distance: cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
-            },
-        }),
-        flip_direction: false,
-    });
-    let neutral_feature = |id: FeatureId, ordinal, native_ref: &str, definition| NeutralFeature {
-        product_definition: None,
-        id,
-        ordinal,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            definition,
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: Some(native_ref.into()),
-    };
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features = vec![
-        neutral_feature(
-            producer_id.clone(),
-            0,
-            "producer-native",
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-        ),
-        neutral_feature(
-            consumer_id.clone(),
-            1,
-            "consumer-native",
-            unresolved.clone(),
-        ),
-    ];
-    ir.model.configurations.push(DesignConfiguration {
-        id: cadmpeg_ir::features::ConfigurationId::mint("synthetic:test:id#configuration")
-            .expect("identity grammar"),
-        ordinal: 0,
-        active: true,
-        source_index: Some(1),
-        name: Some("Default".to_string()),
-        material: None,
-        properties: BTreeMap::from([(cadmpeg_core::nonblank_literal!("id"), "1".into())]),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::from([
-            (
-                producer_id.clone(),
-                ConfigurationFeatureState {
-                    evaluation: cadmpeg_ir::features::parameters::ConfigurationEvaluation::Active {
-                        outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                    },
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                    definition: FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-                },
-            ),
-            (
-                consumer_id.clone(),
-                ConfigurationFeatureState {
-                    evaluation: cadmpeg_ir::features::parameters::ConfigurationEvaluation::Active {
-                        outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                    },
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                    definition: unresolved,
-                },
-            ),
-        ]),
-        native_ref: None,
-    });
-    let mut lane = feature_input_lane("sldprt:feature-input:config-objects#1", Some("1"));
-    lane.edge_selections
-        .push(crate::records::FeatureInputEdgeSelection {
-            id: "selection".into(),
-            parent: lane.id.clone(),
-            ordinal: 0,
-            offset: 100,
-            object_name_ref: "name".into(),
-            feature_ref: "consumer-native".into(),
-            local_edge_ids: vec![7],
-            components: Vec::new(),
-            references: Vec::new(),
-            producer_feature_refs: vec!["producer-native".into()],
-            terminal_feature_ref: Some("producer-native".into()),
-            mark_reference: false,
-        });
-
-    project_configuration_supplemental_edge_selections(&mut ir, &[lane]).unwrap();
-
-    let state = &ir.model.configurations[0].feature_states[&consumer_id];
-    assert_eq!(state.dependencies.as_slice(), vec![producer_id.clone()]);
-    assert!(matches!(
-        &state.definition,
-        FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. })
-            if matches!(
-                &groups[0].edges,
-                EdgeSelection::Generated { edges, .. }
-                    if edges.len() == 1
-                        && edges[0].feature == producer_id
-                        && edges[0].local_id == "7"
-            )
-    ));
-}
-
-#[test]
-fn supplemental_edge_paths_match_projecting_every_configured_feature() {
-    use cadmpeg_ir::features::edge_treatments::{ChamferGroup, ChamferSpec};
-    use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, ConfigurationFeatureState};
-    use cadmpeg_ir::features::selections::EdgeSelection;
-    use cadmpeg_ir::features::{
-        Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-
-    let id = |name: &str| FeatureId::mint(format!("synthetic:test:id#{name}")).unwrap();
-    let unresolved = FeatureDefinition::Operation(FeatureOperation::Chamfer {
-        groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(ChamferGroup {
-            edges: EdgeSelection::Unresolved,
-            spec: ChamferSpec::Distance {
-                distance: cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
-            },
-        }),
-        flip_direction: false,
-    });
-    let neutral_feature = |name: &str, ordinal, native_ref: &str, definition| NeutralFeature {
-        product_definition: None,
-        id: id(name),
-        ordinal,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition,
-        ),
-        native_ref: Some(native_ref.into()),
-    };
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features = vec![
-        neutral_feature(
-            "producer",
-            0,
-            "producer-native",
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-        ),
-        neutral_feature("consumer-a", 1, "consumer-native", unresolved.clone()),
-        neutral_feature("consumer-b", 2, "consumer-native", unresolved.clone()),
-        neutral_feature("second", 3, "second-native", unresolved.clone()),
-        neutral_feature("unselected", 4, "unselected-native", unresolved.clone()),
-    ];
-    for ordinal in [1, 2] {
-        let mut configuration = design_configuration(
-            &format!("configuration-{ordinal}"),
-            ordinal,
-            Some(ordinal),
-            None,
-        );
-        for feature in &ir.model.features {
-            if ordinal == 1 && feature.id == id("consumer-b") {
-                continue;
-            }
-            let evaluation = if ordinal == 2 && feature.id == id("second") {
-                ConfigurationEvaluation::Suppressed {}
-            } else {
-                ConfigurationEvaluation::Active {
-                    outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                }
-            };
-            configuration.feature_states.insert(
-                feature.id.clone(),
-                ConfigurationFeatureState {
-                    evaluation,
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                    definition: feature.evaluation.definition().clone(),
-                },
-            );
-        }
-        ir.model.configurations.push(configuration);
-    }
-    let mut lanes = Vec::new();
-    for slot in ["1", "2"] {
-        let mut lane = feature_input_lane(
-            &format!("sldprt:feature-input:config-objects#{slot}"),
-            Some(slot),
-        );
-        for (ordinal, (feature_ref, terminal)) in [
-            ("consumer-native", "producer-native"),
-            ("second-native", "consumer-native"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            lane.edge_selections
-                .push(crate::records::FeatureInputEdgeSelection {
-                    id: format!("selection-{ordinal}"),
-                    parent: lane.id.clone(),
-                    ordinal: u32::try_from(ordinal).unwrap(),
-                    offset: 100,
-                    object_name_ref: "name".into(),
-                    feature_ref: feature_ref.into(),
-                    local_edge_ids: vec![7],
-                    components: Vec::new(),
-                    references: Vec::new(),
-                    producer_feature_refs: vec![terminal.into()],
-                    terminal_feature_ref: Some(terminal.into()),
-                    mark_reference: false,
-                });
-        }
-        lanes.push(lane);
-    }
-
-    let mut expected = ir.clone();
-    for (configuration_index, lane) in lanes.iter().enumerate() {
-        let states = &expected.model.configurations[configuration_index].feature_states;
-        let mut features = expected.model.features.clone();
-        for feature in &mut features {
-            if let Some(state) = states.get(&feature.id) {
-                super::apply_configuration_state(feature, state);
-            }
-        }
-        crate::resolved_features::projections::project_compact_edge_selections(
-            &mut features,
-            &[],
-            std::slice::from_ref(lane),
-        )
-        .unwrap();
-        let states = &mut expected.model.configurations[configuration_index].feature_states;
-        for feature in features {
-            if let Some(state) = states.get_mut(&feature.id) {
-                state.dependencies = feature.dependencies;
-                state.definition = feature.evaluation.into_parts().0;
-            }
-        }
-    }
-    project_configuration_supplemental_edge_selections(&mut ir, &lanes).unwrap();
-
-    assert_eq!(ir, expected);
-    for configuration in &ir.model.configurations {
-        assert_ne!(
-            configuration.feature_states[&id("second")].definition,
-            unresolved
-        );
-        assert_eq!(
-            configuration.feature_states[&id("unselected")].definition,
-            unresolved
-        );
-    }
-}
-
-#[test]
-fn configuration_offset_plane_inherits_shared_reference() {
-    use cadmpeg_ir::features::datums::DatumPlaneReference;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::Length;
-
-    let base = FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-        reference: Some(DatumPlaneReference::Face {
-            face: FaceSelection::Faces(vec!["test:model:face#1"
-                .try_into()
-                .expect("valid identity")]),
-        }),
-        distance: Length::new(5.0).unwrap(),
-    });
-    let mut configured = FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-        reference: None,
-        distance: Length::new(8.0).unwrap(),
-    });
-
-    inherit_configuration_shared_semantics(&mut configured, &base).unwrap();
-
-    let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-        reference,
-        distance,
-    }) = configured
-    else {
-        panic!("offset-plane definition retained its variant");
-    };
-    assert!(reference.is_some());
-    assert_eq!(distance, Length::new(8.0).unwrap());
-}
-
-#[test]
-fn configuration_offset_plane_does_not_merge_a_resolved_plane_with_a_face() {
-    use cadmpeg_ir::features::datums::DatumPlaneReference;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::Length;
-
-    let base = FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-        reference: Some(DatumPlaneReference::Face {
-            face: FaceSelection::Faces(vec!["test:model:face#1"
-                .try_into()
-                .expect("valid identity")]),
-        }),
-        distance: Length::new(5.0).unwrap(),
-    });
-    let configured_origin = cadmpeg_ir::math::Point3::new(4.0, 5.0, 6.0);
-    let mut configured = FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-        reference: Some(DatumPlaneReference::ResolvedPlane {
-            frame: cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-                configured_origin,
-                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            )
-            .unwrap(),
-        }),
-        distance: Length::new(8.0).unwrap(),
-    });
-
-    inherit_configuration_shared_semantics(&mut configured, &base).unwrap();
-
-    let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-        reference: Some(DatumPlaneReference::ResolvedPlane { frame }),
-        distance,
-    }) = configured
-    else {
-        panic!("offset-plane definition retained its face reference");
-    };
-    assert_eq!(frame.origin(), configured_origin);
-    assert_eq!(distance, Length::new(8.0).unwrap());
-}
-
-#[test]
-fn scoped_offset_plane_inherits_only_a_frame_matching_reference() {
-    use cadmpeg_ir::features::datums::DatumPlaneReference;
-    use cadmpeg_ir::features::{
-        Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::Length;
-
-    let plane_id = FeatureId::mint("test:model:feature#plane").expect("identity grammar");
-    let offset_id = FeatureId::mint("test:model:feature#offset").expect("identity grammar");
-    let neutral_feature = |id: FeatureId, ordinal, definition| NeutralFeature {
-        product_definition: None,
-        id,
-        ordinal,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            definition,
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: None,
-    };
-    let base_plane = neutral_feature(
-        plane_id.clone(),
-        0,
-        FeatureDefinition::Operation(FeatureOperation::DatumPlane {
-            frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, -1.0),
-            )
-            .unwrap(),
-        }),
+    sketch_states(&ctx, &mut ir, &mut read, &[], &lanes, &mut annotations);
+    let nodes = &read.configuration_nodes[&read.configurations[0].id];
+    assert!(
+        matches!(&nodes[0].role, Role::SpatialSketch(Some(projected)) if projected == &sketch_id)
     );
-    let base_offset = neutral_feature(
-        offset_id.clone(),
-        1,
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature {
-                feature: plane_id.clone(),
-            }),
-            distance: Length::new(12.0).unwrap(),
-        }),
-    );
-    let unresolved_reference = || DatumPlaneReference::ResolvedPlane {
-        frame: cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, -1.0),
-        )
-        .unwrap(),
-    };
-    let mut configured = neutral_feature(
-        offset_id.clone(),
-        1,
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(unresolved_reference()),
-            distance: Length::new(12.0).unwrap(),
-        }),
-    );
-
-    inherit_configuration_reference_plane_semantics(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        std::slice::from_mut(&mut configured),
-        &[base_plane.clone(), base_offset.clone()],
-    )
-    .unwrap();
-
-    assert_eq!(configured.dependencies.as_slice(), vec![plane_id.clone()]);
-    assert!(matches!(
-        configured.evaluation.definition().clone(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature { feature: reference }),
-            ..
-        }) if reference == plane_id
-    ));
-
-    let mut mismatched = neutral_feature(
-        offset_id,
-        1,
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::ResolvedPlane {
-                frame: cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-            }),
-            distance: Length::new(12.0).unwrap(),
-        }),
-    );
-    inherit_configuration_reference_plane_semantics(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        std::slice::from_mut(&mut mismatched),
-        &[base_plane, base_offset],
-    )
-    .unwrap();
-    assert!(matches!(
-        mismatched.evaluation.definition().clone(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::ResolvedPlane { .. }),
-            ..
-        })
-    ));
-}
-
-#[test]
-fn scoped_offset_plane_inherits_an_omitted_resolved_reference() {
-    use cadmpeg_ir::features::datums::DatumPlaneReference;
-    use cadmpeg_ir::features::{
-        Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::Length;
-
-    let plane_id = FeatureId::mint("test:model:feature#plane").expect("identity grammar");
-    let offset_id = FeatureId::mint("test:model:feature#offset").expect("identity grammar");
-    let neutral_feature = |id: FeatureId, definition| NeutralFeature {
-        product_definition: None,
-        id,
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            definition,
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: None,
-    };
-    let base_plane = neutral_feature(
-        plane_id.clone(),
-        FeatureDefinition::Operation(FeatureOperation::DatumPlane {
-            frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        }),
-    );
-    let base_offset = neutral_feature(
-        offset_id.clone(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature {
-                feature: plane_id.clone(),
-            }),
-            distance: Length::new(6.0).unwrap(),
-        }),
-    );
-    let mut configured = neutral_feature(
-        offset_id.clone(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: None,
-            distance: Length::new(6.0).unwrap(),
-        }),
-    );
-
-    inherit_configuration_reference_plane_semantics(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        std::slice::from_mut(&mut configured),
-        &[base_plane.clone(), base_offset.clone()],
-    )
-    .unwrap();
-
-    assert_eq!(configured.dependencies.as_slice(), vec![plane_id]);
-    assert!(matches!(
-        configured.evaluation.definition().clone(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature { feature: reference }),
-            distance: actual_distance,
-        }) if (reference == FeatureId::mint("test:model:feature#plane").expect("identity grammar")) && actual_distance.get() == 6.0
-    ));
-
-    let unresolved_base = neutral_feature(
-        offset_id.clone(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::ResolvedPlane {
-                frame: cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-            }),
-            distance: Length::new(6.0).unwrap(),
-        }),
-    );
-    let mut remains_unresolved = neutral_feature(
-        offset_id,
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: None,
-            distance: Length::new(6.0).unwrap(),
-        }),
-    );
-    inherit_configuration_reference_plane_semantics(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        std::slice::from_mut(&mut remains_unresolved),
-        std::slice::from_ref(&unresolved_base),
-    )
-    .unwrap();
-    assert_eq!(
-        remains_unresolved.evaluation.definition().clone(),
-        unresolved_base.evaluation.definition().clone()
-    );
-}
-
-#[test]
-fn scoped_offset_plane_does_not_merge_a_resolved_plane_with_a_face() {
-    use cadmpeg_ir::features::datums::DatumPlaneReference;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{
-        Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::Length;
-
-    let id = FeatureId::mint("test:model:feature#face-offset").expect("identity grammar");
-    let neutral_feature = |definition| NeutralFeature {
-        product_definition: None,
-        id: id.clone(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            definition,
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: None,
-    };
-    let resolved_plane = || DatumPlaneReference::ResolvedPlane {
-        frame: cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-            Point3::new(2.0, 3.0, 4.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    };
-    let base = neutral_feature(FeatureDefinition::Operation(
-        FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Face {
-                face: FaceSelection::Faces(vec!["test:model:entity#face%231"
-                    .try_into()
-                    .expect("valid identity")]),
-            }),
-            distance: Length::new(7.0).unwrap(),
-        },
-    ));
-    let mut configured = neutral_feature(FeatureDefinition::Operation(
-        FeatureOperation::DatumOffsetPlane {
-            reference: Some(resolved_plane()),
-            distance: Length::new(7.0).unwrap(),
-        },
-    ));
-
-    inherit_configuration_reference_plane_semantics(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        std::slice::from_mut(&mut configured),
-        std::slice::from_ref(&base),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        configured.evaluation.definition().clone(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::ResolvedPlane { .. }),
-            ..
-        })
-    ));
 }
 
 #[test]
@@ -1404,7 +616,7 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
         pmi: None,
         native_ref: None,
     });
-    let configuration = design_configuration("default", 0, Some(0), None).id;
+    let configuration = configuration("default", 0, Some(0)).id;
     read.values.insert(configuration.clone(), BTreeMap::new());
     let below_minimum =
         f64::from_bits((cadmpeg_core::convert::f64_from_i64(i64::MIN).unwrap()).to_bits() + 1);
@@ -1435,235 +647,6 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
         );
     }
 }
-
-#[test]
-fn configuration_topology_binding_updates_snapshot_face_selection() {
-    use cadmpeg_ir::features::datums::DatumPlaneReference;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{
-        Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-    use cadmpeg_ir::ids::{FaceId, LoopId, ShellId, SurfaceId};
-    use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::topology::{Face, Sense};
-
-    let feature_id = FeatureId::mint("test:model:feature#offset").expect("identity grammar");
-    let feature_ref = "test:history:feature#offset";
-    let mut type_signature = [0_u8; 12];
-    type_signature[4..8].copy_from_slice(&7_u32.to_le_bytes());
-    let components = vec![crate::records::FeatureInputComponentPathEntry {
-        instance: Some(0x8001),
-        type_signature: type_signature.into(),
-        local_id: Some(11),
-    }];
-    let native =
-        crate::resolved_features::terminations::compact_surface_selection_value(&components);
-    let selection = || crate::records::FeatureInputSurfaceSelection {
-        id: "selection".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 0,
-        selector: 0,
-        kind: crate::records::FeatureInputSurfaceSelectionKind::Component,
-        object_name_ref: String::new(),
-        feature_ref: feature_ref.into(),
-        producer_feature_refs: Vec::new(),
-        terminal_feature_ref: None,
-        components: components.clone(),
-    };
-    let definition = || {
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Face {
-                face: FaceSelection::Native(native.clone()),
-            }),
-            distance: Length::new(4.0).unwrap(),
-        })
-    };
-    let feature = NeutralFeature {
-        product_definition: None,
-        id: feature_id.clone(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            definition(),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: Some(feature_ref.into()),
-    };
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features.push(feature);
-    ir.geometry.faces.push(Face {
-        id: FaceId::mint("test:model:entity#face").expect("identity grammar"),
-        shell: ShellId::mint("test:model:entity#shell").expect("identity grammar"),
-        surface: SurfaceId::mint("test:model:entity#surface").expect("identity grammar"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![LoopId::mint(
-            "test:model:entity#loop",
-        )
-        .expect("identity grammar")]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
-    ir.model.configurations.push(with_configuration_id(
-        design_configuration("config", 0, Some(0), None),
-        1,
-    ));
-    ir.model.configurations[0].feature_states.insert(
-        feature_id,
-        cadmpeg_ir::features::parameters::ConfigurationFeatureState {
-            evaluation: cadmpeg_ir::features::parameters::ConfigurationEvaluation::Active {
-                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            },
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            definition: definition(),
-        },
-    );
-    let mut lane = feature_input_lane("lane", Some("1"));
-    lane.surface_selections.push(selection());
-
-    bind_configuration_topology_selections(
-        &mut ir,
-        &[],
-        &[lane],
-        &[(
-            cadmpeg_ir::ids::FaceId::mint("test:model:entity#face").expect("identity grammar"),
-            crate::brep::PersistentFaceIdentity {
-                feature_source_id: 7_u32.try_into().unwrap(),
-                local_id: 11,
-                trailing_fields: Vec::new(),
-            },
-        )],
-        crate::history::bind::FeatureOutputSources::default(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        &ir.model.configurations[0].feature_states.values().next().unwrap().definition,
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Face { face: FaceSelection::Resolved {
-                faces,
-                native: resolved_native,
-            } }),
-            ..
-        }) if faces == &[FaceId::mint("test:model:entity#face").expect("identity grammar")] && resolved_native == &native
-    ));
-}
-
-#[test]
-fn configuration_frame_alias_binds_without_body_membership() {
-    use cadmpeg_ir::features::datums::DatumPlaneReference;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{
-        Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::ids::{FaceId, LoopId, ShellId, SurfaceId};
-    use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::topology::{Face, Sense};
-
-    let feature_id = FeatureId::mint("test:model:feature#offset").expect("identity grammar");
-    let definition = || {
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::ResolvedPlane {
-                frame: cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-                    Point3::new(0.0, 0.0, 5.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-            }),
-            distance: Length::new(4.0).unwrap(),
-        })
-    };
-    let feature = NeutralFeature {
-        product_definition: None,
-        id: feature_id.clone(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            definition(),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(Vec::new()).unwrap(),
-        ),
-        native_ref: None,
-    };
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features.push(feature);
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("test:model:entity#surface").expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 5.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    ir.geometry.faces.push(Face {
-        id: FaceId::mint("test:model:entity#face").expect("identity grammar"),
-        shell: ShellId::mint("test:model:entity#shell").expect("identity grammar"),
-        surface: SurfaceId::mint("test:model:entity#surface").expect("identity grammar"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![LoopId::mint(
-            "test:model:entity#loop",
-        )
-        .expect("identity grammar")]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
-    let mut configuration = design_configuration("config", 0, None, None);
-    configuration.bodies = None;
-    configuration
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("id"), "3".into());
-    ir.model.configurations.push(configuration);
-    ir.model.configurations[0].feature_states.insert(
-        feature_id,
-        cadmpeg_ir::features::parameters::ConfigurationFeatureState {
-            evaluation: cadmpeg_ir::features::parameters::ConfigurationEvaluation::Active {
-                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            },
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            definition: definition(),
-        },
-    );
-
-    let lane = feature_input_lane("lane", Some("3"));
-    bind_configuration_topology_selections(
-        &mut ir,
-        &[],
-        &[lane],
-        &[],
-        crate::history::bind::FeatureOutputSources::default(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        &ir.model.configurations[0].feature_states.values().next().unwrap().definition,
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Face { face: FaceSelection::Faces(faces) }),
-            ..
-        }) if faces == &[FaceId::mint("test:model:entity#face").expect("identity grammar")]
-    ));
-}
-
-mod holes;
-mod outputs;
 
 /// A plane offset from a plane offset from the Top plane inherits the
 /// reference whose frame its lane stores, and one whose base references
