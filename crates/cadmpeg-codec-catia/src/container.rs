@@ -12,6 +12,7 @@
 //! [`crate::variant::Variant`]. [`summarize`] converts the scan into the
 //! container view returned by codec inspection.
 
+pub(crate) mod body_metadata;
 pub(crate) mod body_selection;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
@@ -319,21 +320,20 @@ fn external_references_in_segments(
 ) -> Vec<ExternalReference> {
     const STORAGE: &[u8] = b"\x34\x12CATStorageProperty";
     let mut references = Vec::new();
+    let finder = memchr::memmem::Finder::new(STORAGE);
     for segment in segments
         .iter()
         .filter(|segment| segment.kind() == FinjplKind::ProjectFlags)
     {
         let bytes = &data[segment.range.clone()];
-        for (relative, value) in bytes.windows(STORAGE.len()).enumerate() {
-            if value == STORAGE {
-                if let Some((target_offset, target)) = parse_external_reference(bytes, relative) {
-                    let target = target.to_owned();
-                    let reference = ExternalReference {
-                        offset: target_offset + segment.range.start,
-                        target,
-                    };
-                    references.push(reference);
-                }
+        for relative in finder.find_iter(bytes) {
+            if let Some((target_offset, target)) = parse_external_reference(bytes, relative) {
+                let target = target.to_owned();
+                let reference = ExternalReference {
+                    offset: target_offset + segment.range.start,
+                    target,
+                };
+                references.push(reference);
             }
         }
     }
@@ -996,6 +996,11 @@ pub(crate) fn logical_record_streams<'scan>(
     scan: &'scan ContainerScan<'_>,
 ) -> Result<Vec<Cow<'scan, [u8]>>, CodecError> {
     let mut streams = Vec::new();
+    let unpacked_inner_start = scan
+        .inner
+        .as_ref()
+        .filter(|inner| !inner.descriptors.is_empty())
+        .map(|inner| inner.inner);
     for directory in [scan.outer.as_ref(), scan.inner.as_ref()]
         .into_iter()
         .flatten()
@@ -1017,6 +1022,24 @@ pub(crate) fn logical_record_streams<'scan>(
                 .filter(|descriptor| descriptor.name == "SurfacicReps"),
         );
         for descriptor in &directory.descriptors {
+            if !shared_directory {
+                if let Some(inner_start) = unpacked_inner_start {
+                    let encloses_inner = descriptor.extents.iter().any(|extent| {
+                        directory
+                            .inner
+                            .checked_add(index_from_u32(extent.phys_off))
+                            .and_then(|start| {
+                                start
+                                    .checked_add(index_from_u32(extent.phys_len))
+                                    .map(|end| start <= inner_start && inner_start < end)
+                            })
+                            .unwrap_or(false)
+                    });
+                    if encloses_inner {
+                        continue;
+                    }
+                }
+            }
             let shared =
                 if shared_directory && main.is_some_and(|main| std::ptr::eq(main, descriptor)) {
                     scan.main_data_stream()

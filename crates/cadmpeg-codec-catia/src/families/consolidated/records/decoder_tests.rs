@@ -1661,14 +1661,16 @@ fn requested_edge_resolution_preserves_full_resolution_geometry() {
         assert_eq!(selected[0].supports, full[1].supports);
         assert_eq!(selected[0].shared_loci, full[1].shared_loci);
         assert_eq!(selected[0].endpoint_loci, full[1].endpoint_loci);
+        let mut empty_refusal = crate::nurbs::LaneRefusals::new();
         let empty = resolve_selected_consolidated_edge_blocks(
             ctx,
             &bytes,
             &records,
             |_| false,
-            &mut crate::nurbs::LaneRefusals::new(),
+            &mut empty_refusal,
         )
         .expect("empty selection");
         assert!(empty.is_empty());
+        assert_eq!(empty_refusal.note_count(), 0);
     });
 }

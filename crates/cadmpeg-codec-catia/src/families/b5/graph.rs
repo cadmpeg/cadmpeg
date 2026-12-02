@@ -5953,6 +5953,20 @@ fn is_topology_root_frame(frame: ObjectFrame) -> bool {
         || ((frame.family == 0xb5 || frame.family == 0xa8) && frame.class == 0x62)
 }
 
+fn is_valid_topology_root_frame(stream: &[u8], frame: ObjectFrame) -> bool {
+    if frame.family == 0xb5 && frame.class == 0x5f {
+        let Some(payload) = frame
+            .start
+            .checked_add(8)
+            .and_then(|start| stream.get(start..frame.end))
+        else {
+            return false;
+        };
+        return parse_face_payload(frame.object_id, payload).is_some();
+    }
+    is_topology_root_frame(frame)
+}
+
 /// Partition one logical stream into independently resolved object populations.
 pub(in crate::families) fn object_stream_populations<'stream>(
     stream: &'stream [u8],
@@ -6111,7 +6125,7 @@ pub(in crate::families) fn select_object_stream_population(
             let topology = frames[frame_range.clone()]
                 .iter()
                 .copied()
-                .any(is_topology_root_frame);
+                .any(|frame| is_valid_topology_root_frame(stream, frame));
             runs.push(IndexedObjectRun {
                 stream_index,
                 range,
@@ -6480,35 +6494,41 @@ fn parse_face(
     })
 }
 
+/// Return whether a scanned object-stream record satisfies the structural
+/// `b5 03 5f` face payload grammar.
+pub(in crate::families) fn is_valid_face_record(record: &B5Record) -> bool {
+    parse_face_record(record).is_some()
+}
+
 fn parse_face_record(record: &B5Record) -> Option<B5FaceRecord> {
     if record.class != 0x5f {
         return None;
     }
-    if let Some(count) = record
-        .payload
-        .first()
-        .and_then(|lead| lead.checked_sub(0x80))
-    {
+    parse_face_payload(record.object_id, &record.payload)
+}
+
+fn parse_face_payload(object_id: u32, payload: &[u8]) -> Option<B5FaceRecord> {
+    if let Some(count) = payload.first().and_then(|lead| lead.checked_sub(0x80)) {
         if count == 0 {
             return None;
         }
         let mut position = 1;
         let references = (0..count)
-            .map(|_| wire::tokens::object_ref(&record.payload, &mut position, true))
+            .map(|_| wire::tokens::object_ref(payload, &mut position, true))
             .collect::<Option<Vec<_>>>()?;
-        let Some(&[terminal_control]) = record.payload.get(position..) else {
+        let Some(&[terminal_control]) = payload.get(position..) else {
             return None;
         };
         let terminal_control = B5FramingControl::from_byte(terminal_control)?;
         Some(B5FaceRecord {
-            object_id: record.object_id,
+            object_id,
             references,
             terminal_control: Some(terminal_control),
         })
     } else {
-        let references = uncounted_references(&record.payload)?;
+        let references = uncounted_references(payload)?;
         (!references.is_empty()).then_some(B5FaceRecord {
-            object_id: record.object_id,
+            object_id,
             references,
             terminal_control: None,
         })
