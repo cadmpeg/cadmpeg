@@ -1839,3 +1839,88 @@ mod configuration_round_trip;
 mod family_changes;
 mod reversed_edges;
 mod tolerant_tails;
+
+#[test]
+fn geometry_edit_in_a_multi_brep_archive_is_not_reported_as_a_patch() {
+    use cadmpeg_ir::report::export::WritePath;
+    use std::io::Write;
+
+    let smbh = synthetic_geometry_smbh();
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+    for name in ["first", "second"] {
+        zip.start_file(
+            format!("FusionAssetName[Active]/Breps.BlobParts/BREP.{name}.smbh"),
+            stored,
+        )
+        .unwrap();
+        zip.write_all(&smbh).unwrap();
+    }
+    let source = zip.finish().unwrap().into_inner();
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let (mut edited, _, fidelity) = decoded.into_parts();
+    let point = &mut edited.geometry.points[0];
+    let before = point.position().get();
+    point.set_position(
+        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            before.x + 12.5,
+            before.y,
+            before.z,
+        ))
+        .unwrap(),
+    );
+    let mut output = Vec::new();
+    let path = crate::test_support::plan_inherited_write(&edited, &fidelity, &mut output).unwrap();
+    assert!(matches!(path, WritePath::Synthesized { .. }), "{path:?}");
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    assert!(round_trip
+        .ir()
+        .geometry
+        .points
+        .iter()
+        .any(|point| point.position().get().x == before.x + 12.5));
+}
+
+#[test]
+fn geometry_edit_inside_a_retained_archive_is_not_reported_as_a_patch() {
+    use cadmpeg_ir::report::export::WritePath;
+
+    let root = f3d_with_smbh(&synthetic_geometry_smbh());
+    let source = crate::test_support::assembly_fixture::f3z_archive(
+        "root.f3d",
+        &[("root.f3d", root.as_slice())],
+    );
+    let decoded = crate::test_support::archive_session::decode(
+        &mut Cursor::new(source),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
+    let (mut edited, _, fidelity) = decoded.into_parts();
+    let point = &mut edited.geometry.points[0];
+    let before = point.position().get();
+    point.set_position(
+        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            before.x + 12.5,
+            before.y,
+            before.z,
+        ))
+        .unwrap(),
+    );
+    let mut output = Vec::new();
+    let path = crate::test_support::plan_inherited_write(&edited, &fidelity, &mut output).unwrap();
+    assert!(matches!(path, WritePath::Synthesized { .. }), "{path:?}");
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    assert!(round_trip
+        .ir()
+        .geometry
+        .points
+        .iter()
+        .any(|point| point.position().get().x == before.x + 12.5));
+}
