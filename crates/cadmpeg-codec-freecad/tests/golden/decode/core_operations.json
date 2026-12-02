@@ -40990,30 +40990,6 @@
         },
         "message": "Feature fcstd:design:feature#RevolutionProfile names output bodies fcstd:model:body#RevolutionProfile:Shape:RevolutionProfile.Shape.brp:4%40location1 that no design state identifies as its results.",
         "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "sketch.profile-chains-not-stated",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "Sketch fcstd:design:sketch#RevolutionProfile has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "sketch.profile-chains-not-stated",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "Sketch fcstd:design:sketch#HoleProfile has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
-        "severity": "warning"
       }
     ],
     "notes": [

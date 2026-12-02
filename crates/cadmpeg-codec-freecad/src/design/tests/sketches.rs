@@ -894,15 +894,7 @@ pub(crate) fn transfers_full_and_bounded_sketch_conics() {
         &entities[5].definition,
         EntityDefinition::Free(PlanarCurve::Ellipse { range: Some(_), .. })
     ));
-    assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .map(|loss| loss.code.local_code())
-            .collect::<Vec<_>>(),
-        ["sketch.profile-chains-not-stated"]
-    );
+    assert!(result.report().losses.is_empty());
     assert_valid_document(result.ir());
 }
 

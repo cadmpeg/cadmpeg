@@ -8257,30 +8257,6 @@
         },
         "message": "Body fcstd:design:feature#Body is named \"Body\"; its design container has no name.",
         "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "sketch.profile-chains-not-stated",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "Sketch fcstd:design:sketch#PadSketch has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "sketch.profile-chains-not-stated",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "Sketch fcstd:design:sketch#PocketSketch has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
-        "severity": "warning"
       }
     ],
     "notes": [

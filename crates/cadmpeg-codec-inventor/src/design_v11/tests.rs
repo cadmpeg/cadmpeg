@@ -415,7 +415,6 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     let body = BodyId::mint("inventor:model:body#result").expect("body id");
     let wrapper = "inventor:native:body#result";
     let result = crate::feature::result::FeatureResult {
-        key: node.id.key(),
         output_of: node.id.clone(),
         bodies: vec![cadmpeg_core::text::NonBlankString::new(wrapper.to_owned()).unwrap()],
         edges: Vec::new(),
@@ -478,7 +477,8 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     omissions::charge(&ir, reads, &[missing], &bodies, &mut losses);
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, code);
-    assert!(losses[0].message.contains("feature-result#output"));
+    assert!(losses[0].message.contains(node.id.as_str()));
+    assert!(losses[0].message.contains(wrapper));
     assert!(losses[0].message.contains("members"));
 }
 

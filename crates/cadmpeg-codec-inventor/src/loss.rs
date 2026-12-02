@@ -44,10 +44,6 @@ pub(crate) enum InventorLossCode {
     FeatureRecordMalformed,
     /// A feature's output bodies or result-topology members are not stated.
     FeatureOutputNotStated,
-    /// Derived profile chains are not stated by a design sketch.
-    SketchProfileChainsNotStated,
-    /// The evaluation order of parameters is not stated by their design positions.
-    ParameterOrderNotStated,
     /// A non-part document has design records without a design projection.
     DesignRecordsNotStated,
     /// A decoded operation has operands outside the v11 operation contract.
@@ -375,8 +371,6 @@ impl InventorLossCode {
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
             Self::FeatureDesignOperationNative => "feature.design-operation-native",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
-            Self::SketchProfileChainsNotStated => "sketch.profile-chains-not-stated",
-            Self::ParameterOrderNotStated => "parameter.order-not-stated",
             Self::DesignRecordsNotStated => "design.records-not-stated",
             Self::SketchDesignConstraintNative => "sketch.design-constraint-native",
             Self::FeatureRecordMalformed => "feature.record-malformed",
@@ -617,7 +611,6 @@ impl InventorLossCode {
             | Self::FeatureStitchControlsNative
             | Self::FeatureDesignOperationNative
             | Self::FeatureOutputNotStated
-            | Self::SketchProfileChainsNotStated
             | Self::SketchDesignConstraintNative
             | Self::FeatureShellDefinitionPartial
             | Self::FeatureSheetMetalAttachmentControlsNative
@@ -713,7 +706,6 @@ impl InventorLossCode {
             | Self::ParameterExpressionNative
             | Self::ParameterUnitLayoutAssumed
             | Self::ParameterScopeUnresolved
-            | Self::ParameterOrderNotStated
             | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
             | Self::FeatureLabelUnusable
@@ -786,8 +778,6 @@ mod tests {
                 "rse.segment-pair-untyped",
                 "feature.record-malformed",
                 "feature.output-not-stated",
-                "sketch.profile-chains-not-stated",
-                "parameter.order-not-stated",
                 "design.records-not-stated",
                 "feature.design-operation-native",
                 "sketch.design-constraint-native",

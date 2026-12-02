@@ -281,33 +281,6 @@ fn a_parameter_is_placed_by_its_table_member_list() {
 }
 
 #[test]
-fn loss_names_parameter_evaluation_order_only_when_design_positions_do_not_state_it() {
-    let mut first = parameter("first", "1", Some(1.0));
-    let mut second = parameter("second", "2", Some(2.0));
-    first.closure_ordinal = 0;
-    second.closure_ordinal = 1;
-    let reads = [first, second];
-    let mut ir = project_parameters(&reads);
-    let mut losses = Vec::new();
-    crate::design_v11::omissions::parameter_order(&ir, &reads, &mut losses);
-    assert_eq!(losses.len(), 2);
-    assert!(losses.iter().all(|loss| loss.code
-        == crate::loss::InventorLossCode::ParameterOrderNotStated
-            .note("")
-            .code));
-    for (position, parameter) in ir.design.parameters.iter_mut().enumerate() {
-        parameter.position = Some(u32::try_from(position).expect("position"));
-    }
-    losses.clear();
-    crate::design_v11::omissions::parameter_order(&ir, &reads, &mut losses);
-    assert!(losses.is_empty());
-    ir.design.parameters[0].position = Some(1);
-    ir.design.parameters[1].position = Some(0);
-    crate::design_v11::omissions::parameter_order(&ir, &reads, &mut losses);
-    assert_eq!(losses.len(), 2);
-}
-
-#[test]
 fn non_part_read_parameters_without_design_records_are_reported() {
     let reads = [
         parameter("first", "1", Some(1.0)),

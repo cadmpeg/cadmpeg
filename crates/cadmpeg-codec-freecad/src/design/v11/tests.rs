@@ -55,7 +55,7 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> CadIr {
 }
 
 #[test]
-fn reports_unstated_body_names_profile_chains_and_feature_outputs_at_decode() {
+fn reports_unstated_body_names_and_feature_outputs_at_decode() {
     let decoded = FcstdCodec
         .decode(
             &mut Cursor::new(CORE_OPERATIONS),
@@ -66,7 +66,6 @@ fn reports_unstated_body_names_profile_chains_and_feature_outputs_at_decode() {
         )
         .expect("decode");
     for code in [
-        crate::loss::FreecadLossCode::SketchProfileChainsNotStated,
         crate::loss::FreecadLossCode::FeatureOutputNotStated,
         crate::loss::FreecadLossCode::FeatureBodyNameNotStated,
     ] {
@@ -84,9 +83,7 @@ fn reports_unstated_body_names_profile_chains_and_feature_outputs_at_decode() {
         .expect("empty document");
     assert!(decoded.report().losses.iter().all(|loss| !matches!(
         loss.code.local_code(),
-        "sketch.profile-chains-not-stated"
-            | "feature.output-not-stated"
-            | "feature.body-name-not-stated"
+        "feature.output-not-stated" | "feature.body-name-not-stated"
     )));
 }
 
@@ -224,38 +221,6 @@ fn constraint_source_is_reachable_from_the_sketch_feature_after_cadir_write() {
         .expect("object XML")
         .text()
         .contains(property.xml.text()));
-}
-
-#[test]
-fn reports_parameter_order_when_constraints_and_placement_share_an_owner() {
-    let bytes =
-        include_bytes!("../../../../../corpus/freecad_fcstd/fixtures/recipe-0.21.2-F14b.FCStd");
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode");
-    let code = crate::loss::FreecadLossCode::ParameterOrderNotStated
-        .note("")
-        .code;
-    let messages = result
-        .report()
-        .losses
-        .iter()
-        .filter(|note| note.code == code)
-        .map(|note| note.message.as_str())
-        .collect::<Vec<_>>();
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("#Sketch:constraint:1")));
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("#Sketch:Placement.Base.x")));
-    let empty = archive(
-        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#,
-    );
-    let empty = FcstdCodec
-        .decode(&mut Cursor::new(empty), &DecodeOptions::default())
-        .expect("decode empty");
-    assert!(empty.report().losses.iter().all(|note| note.code != code));
 }
 
 fn root_bodies(ir: &CadIr) -> BTreeSet<String> {
@@ -1374,81 +1339,4 @@ fn missing_unreadable_and_empty_tip_have_distinct_rollback() {
                 .any(|loss| loss.code.to_string().contains("persistence")));
         }
     }
-}
-
-#[test]
-fn constraint_formula_reports_the_unstated_dependency_order() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="3">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="2"><Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="0" EndX="12" EndY="0"/></Geometry><Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="5" EndX="7" EndY="5"/></Geometry></GeometryList></Property>
-<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="2">
-<Constrain Name="first" Type="6" First="0" FirstPos="1" Second="0" SecondPos="2" Value="12" IsDriving="1"/>
-<Constrain Name="width" Type="6" First="1" FirstPos="1" Second="1" SecondPos="2" Value="7" IsDriving="1"/>
-</ConstraintList></Property>
-<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Constraints[0]" expression="Constraints.width"/></ExpressionEngine></Property>
-</Properties></Object></ObjectData></Document>"#;
-    let code = crate::loss::FreecadLossCode::ParameterOrderNotStated
-        .note("")
-        .code;
-    let decode_losses = |document: &str| {
-        FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            )
-            .expect("sketch")
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == code)
-            .map(|loss| loss.message.clone())
-            .collect::<Vec<_>>()
-    };
-    let messages = decode_losses(document);
-    assert_eq!(messages.len(), 2, "{messages:?}");
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("#Sketch:constraint:1")));
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("#Sketch:constraint:2")));
-    assert!(decode_losses(&document.replace("Constraints.width", "7 mm")).is_empty());
-}
-
-#[test]
-fn spreadsheet_formula_reports_the_unstated_dependency_order() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Spreadsheet::Sheet" name="Sheet" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sheet"><Properties Count="1">
-<Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="2">
-<Cell address="A1" content="=A2+1"/><Cell address="A2" content="2"/>
-</Cells></Property></Properties></Object></ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("spreadsheet");
-    let code = crate::loss::FreecadLossCode::ParameterOrderNotStated
-        .note("")
-        .code;
-    let messages = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code)
-        .map(|loss| loss.message.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(messages.len(), 2);
-    assert!(messages.iter().any(|message| message.contains(":cell:A1")));
-    assert!(messages.iter().any(|message| message.contains(":cell:A2")));
-    let without_reference = document.replace("=A2+1", "=2+1");
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(&without_reference)),
-            &DecodeOptions::default(),
-        )
-        .expect("literal formula");
-    assert!(result.report().losses.iter().all(|loss| loss.code != code));
 }

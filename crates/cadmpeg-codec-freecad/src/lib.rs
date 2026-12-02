@@ -1208,13 +1208,7 @@ impl CodecBackend for FcstdCodec {
                 &mut transfer_losses,
             )?;
             if ctx.depth() >= DecodeDepth::Design {
-                design::v11::omissions::charge(
-                    &ir,
-                    &read_features,
-                    &stored_sketches,
-                    &read.parameters,
-                    &mut transfer_losses,
-                );
+                design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);
             }
             // A persistent name binds the record of the current model it names;
             // the records of other states are not bound.

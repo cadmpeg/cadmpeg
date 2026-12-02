@@ -111,9 +111,8 @@ fn split_and_body_motion_resolve_only_complete_distinct_selections() {
     }
 }
 
-fn result_read(feature: FeatureId, key: &str, wrappers: &[&str], native: &str) -> FeatureResult {
+fn result_read(feature: FeatureId, wrappers: &[&str], native: &str) -> FeatureResult {
     FeatureResult {
-        key: cadmpeg_ir::ids::IdentityKey::try_new(key).expect("key"),
         output_of: feature,
         bodies: wrappers
             .iter()
@@ -127,7 +126,7 @@ fn result_read(feature: FeatureId, key: &str, wrappers: &[&str], native: &str) -
 #[test]
 fn unresolved_result_wrappers_emit_the_pinned_loss() {
     let feature = FeatureId::mint("test:model:feature#feature").expect("feature");
-    let result = result_read(feature, "result", &["target"], "selection");
+    let result = result_read(feature, &["target"], "selection");
     let operations = std::collections::BTreeMap::new();
     let losses = native_losses(std::slice::from_ref(&result), &operations, &HashMap::new());
     assert_eq!(losses.len(), 1);
@@ -495,7 +494,7 @@ fn body_selection_refuses_missing_groups_partial_motion_and_aliased_motion() {
 #[test]
 fn combine_target_and_producing_feature_outputs_share_the_result_wrapper_join() {
     let id = FeatureId::mint("test:model:feature#combine").expect("feature");
-    let result = result_read(id.clone(), "result", &["target"], "selector");
+    let result = result_read(id.clone(), &["target"], "selector");
     let mut operation = read_combine(BodyOperand::one("tool".into()));
     operation.resolve(&joins(), &HashSet::new(), None, false);
     let Operation::Combine { target, .. } = operation else {
@@ -528,7 +527,7 @@ fn combine_keeps_native_operands_when_current_body_identities_overlap() {
 #[test]
 fn producing_outputs_keep_exact_joins_in_member_order_and_report_missing_wrappers() {
     let feature = FeatureId::mint("test:model:feature#producer").expect("feature");
-    let result = result_read(feature, "ordered", &["other", "absent", "target"], "result");
+    let result = result_read(feature, &["other", "absent", "target"], "result");
     let joined = joins();
     assert_eq!(
         result
@@ -887,12 +886,7 @@ fn plain_feature(name: &str, ordinal: u64, suppressed: Option<bool>) -> Node {
 }
 
 fn result_of(feature: &Node, wrappers: &[&str]) -> FeatureResult {
-    result_read(
-        feature.id.clone(),
-        feature.id.as_str().rsplit('#').next().expect("name"),
-        wrappers,
-        "result",
-    )
+    result_read(feature.id.clone(), wrappers, "result")
 }
 
 #[test]

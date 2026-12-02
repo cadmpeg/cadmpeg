@@ -196,7 +196,6 @@ pub(crate) fn parameters(
         }
     }
     super::parameters::project(ctx, ir, &selected, records)?;
-    super::omissions::parameter_order(ir, &selected, losses);
     Ok(())
 }
 

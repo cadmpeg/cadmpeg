@@ -78,8 +78,6 @@ pub(crate) enum FreecadLossCode {
     FeatureBodyNameNotStated,
     /// The design has no state that identifies a feature's stored output bodies.
     FeatureOutputNotStated,
-    /// Derived sketch profile chains are not stated in the design.
-    SketchProfileChainsNotStated,
     /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
     /// A removal feature starts from an empty body.
@@ -126,8 +124,6 @@ pub(crate) enum FreecadLossCode {
     /// An expression references a property that is no parameter; the
     /// reference stays the source's text.
     ParameterDependencyDropped,
-    /// The design does not state a parameter group's former evaluation order.
-    ParameterOrderNotStated,
     /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
@@ -241,7 +237,6 @@ impl FreecadLossCode {
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureBodyNameNotStated => "feature.body-name-not-stated",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
-            Self::SketchProfileChainsNotStated => "sketch.profile-chains-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
@@ -249,7 +244,6 @@ impl FreecadLossCode {
             Self::ParameterIntegerAssumed => "parameter.integer-assumed",
             Self::ParameterValueNonFinite => "parameter.value-non-finite",
             Self::ParameterDependencyDropped => "parameter.dependency-dropped",
-            Self::ParameterOrderNotStated => "parameter.order-not-stated",
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
             Self::SketchNurbsNative => "sketch.nurbs-native",
@@ -328,7 +322,6 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
-            | Self::ParameterOrderNotStated
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
@@ -339,7 +332,6 @@ impl FreecadLossCode {
             | Self::FeatureNativeValueOmitted
             | Self::FeatureBodyNameNotStated
             | Self::FeatureOutputNotStated
-            | Self::SketchProfileChainsNotStated
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved
@@ -405,8 +397,7 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureNativeValueOmitted
             | Self::FeatureBodyNameNotStated
-            | Self::FeatureOutputNotStated
-            | Self::SketchProfileChainsNotStated => LossTaxonomy::FeatureHistoryRetained,
+            | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
@@ -418,7 +409,6 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
-            | Self::ParameterOrderNotStated
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -521,7 +511,6 @@ mod tests {
                 "feature.native-value-omitted",
                 "feature.body-name-not-stated",
                 "feature.output-not-stated",
-                "sketch.profile-chains-not-stated",
                 "feature.revolution-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
@@ -537,7 +526,6 @@ mod tests {
                 "parameter.integer-assumed",
                 "parameter.value-non-finite",
                 "parameter.dependency-dropped",
-                "parameter.order-not-stated",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
                 "sketch.native-constraint",

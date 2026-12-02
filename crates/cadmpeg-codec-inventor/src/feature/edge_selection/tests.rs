@@ -232,7 +232,6 @@ fn feature_with_generated_group() -> (Vec<Node>, Operations) {
 
 fn result_of(node: &Node, body: &str, native: &str) -> FeatureResult {
     FeatureResult {
-        key: node.id.key().clone(),
         output_of: node.id.clone(),
         bodies: vec![NonBlankString::new(body).expect("body")],
         edges: Vec::new(),

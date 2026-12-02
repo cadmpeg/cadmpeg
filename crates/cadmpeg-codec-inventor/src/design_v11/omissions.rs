@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read facts that the design does not state.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::TopoName;
@@ -10,14 +10,12 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use crate::design::ReadParameter;
 use crate::feature::result::FeatureResult;
 use crate::loss::InventorLossCode;
 
 use super::Reads;
 
-/// Report read output bodies, profile chains, and parameter order that no
-/// design record states. No omitted model arena is needed for the comparison.
+/// Report read output bodies that no design record states.
 pub(crate) fn charge(
     ir: &CadIr,
     reads: Reads<'_>,
@@ -108,8 +106,8 @@ pub(crate) fn charge(
                 fields.push("native reference");
             }
             losses.push(InventorLossCode::FeatureOutputNotStated.note(format!(
-                "Result topology inventor:design:feature-result#{} of feature {} has {} that design and native feature properties do not state.",
-                result.key, result.output_of, fields.join(" and ")
+                "Feature {} has result {} in native record {} that design and native feature properties do not state.",
+                result.output_of, fields.join(" and "), result.native_ref
             )));
         }
     }
@@ -142,50 +140,6 @@ pub(crate) fn charge(
                 "Feature {id} names output bodies {} that no design state identifies as its results.",
                 missing.into_iter().collect::<Vec<_>>().join(", ")
             )));
-        }
-    }
-    for sketch in &reads.sketches.sketches {
-        if !sketch.profiles.is_empty() {
-            losses.push(InventorLossCode::SketchProfileChainsNotStated.note(format!(
-                "Sketch {} has derived profile chains that the design does not state; its source curves and constraints remain.", sketch.id
-            )));
-        }
-    }
-    parameter_order(ir, reads.parameters, losses);
-}
-
-/// Compare the evaluated order of each owner's parameters with the positions
-/// that the design states in their one source list.
-pub(super) fn parameter_order(ir: &CadIr, reads: &[ReadParameter], losses: &mut Vec<LossNote>) {
-    let stated = ir
-        .design
-        .parameters
-        .iter()
-        .map(|parameter| (&parameter.id, parameter))
-        .collect::<HashMap<_, _>>();
-    let mut groups = BTreeMap::new();
-    for parameter in reads {
-        groups
-            .entry(parameter.owner.as_ref())
-            .or_insert_with(Vec::new)
-            .push(parameter);
-    }
-    for mut group in groups.into_values().filter(|group| group.len() > 1) {
-        group.sort_by_key(|parameter| (parameter.closure_ordinal, &parameter.id));
-        let mut positioned = group
-            .iter()
-            .filter_map(|parameter| Some((stated.get(&parameter.id)?.position?, &parameter.id)))
-            .collect::<Vec<_>>();
-        positioned.sort_unstable();
-        let complete = positioned.len() == group.len()
-            && positioned.windows(2).all(|pair| pair[0].0 != pair[1].0);
-        for (index, parameter) in group.iter().enumerate() {
-            if !complete || positioned[index].1 != &parameter.id {
-                losses.push(InventorLossCode::ParameterOrderNotStated.note(format!(
-                    "Parameter {} has evaluation order {} that its design position does not state.",
-                    parameter.id, parameter.closure_ordinal
-                )));
-            }
         }
     }
 }
