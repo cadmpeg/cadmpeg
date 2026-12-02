@@ -3,6 +3,26 @@
 
 use super::*;
 
+fn parameter_readings(
+    native: &crate::native::SldprtNative,
+) -> Vec<crate::design_read::parameters::Parameter> {
+    crate::history::parameters::project_parameters(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &native.feature_histories,
+    )
+    .unwrap()
+}
+
+fn owner(native: &crate::native::SldprtNative, name: &str) -> cadmpeg_ir::features::FeatureId {
+    let record = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .find(|record| record.name == name)
+        .unwrap();
+    crate::history::project::neutral_feature_id(&record.id).unwrap()
+}
+
 fn parameter_named<'a>(
     ir: &'a CadIr,
     name: &str,
@@ -109,15 +129,14 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
 
     let d1 = parameter_named(&ir, "D1");
     assert_eq!(d1.owner, Some(ParameterOwner::Feature(boss.clone())));
+    let native = crate::test_support::native::sldprt_native(&ir);
     assert_eq!(
-        d1.id.as_str(),
-        ir.model
-            .parameters
+        d1.id,
+        parameter_readings(&native)
             .iter()
             .find(|parameter| parameter.name == "D1")
             .unwrap()
             .id
-            .as_str()
     );
     assert_eq!(d1.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
@@ -200,16 +219,15 @@ fn a_bare_display_is_no_cache() {
         </Keywords>"#,
         &[],
     );
-    let read = ir
-        .model
-        .parameters
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let readings = parameter_readings(&native);
+    let read = readings
         .iter()
         .find(|parameter| parameter.name == "D1")
         .unwrap();
-    assert!(matches!(
-        read.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(length)) if length.get() == 25.0
-    ));
+    assert!(
+        matches!(read.value, Some(crate::design_read::parameters::ParameterValue::Length(length)) if length.get() == 25.0)
+    );
     let d1 = parameter_named(&ir, "D1");
     assert_eq!(d1.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(d1.value, None);
@@ -272,18 +290,12 @@ fn parameters_with_scalars(
         ir.tolerances.linear,
     )
     .unwrap();
-    let mut read = read_of(&ir).parameters;
+    let mut read = parameter_readings(&native);
     for (feature, name, value, scalar) in readings {
-        let owner = &ir
-            .model
-            .features
-            .iter()
-            .find(|candidate| candidate.name.as_deref() == Some(*feature))
-            .unwrap()
-            .id;
+        let owner = owner(&native, feature);
         let parameter = read
             .iter_mut()
-            .find(|parameter| parameter.owner.as_ref() == Some(owner) && parameter.name == *name)
+            .find(|parameter| parameter.owner.as_ref() == Some(&owner) && parameter.name == *name)
             .unwrap();
         parameter.value = Some(value.clone());
         parameter.native_ref = scalar.map(str::to_owned);
@@ -1498,21 +1510,14 @@ fn parameters_with_manager(
         ir.tolerances.linear,
     )
     .unwrap();
-    let position = |feature: &str, name: &str| {
-        let owner = &ir
-            .model
-            .features
-            .iter()
-            .find(|candidate| candidate.name.as_deref() == Some(feature))
-            .unwrap()
-            .id;
-        ir.model
-            .parameters
-            .iter()
-            .position(|parameter| parameter.owner.as_ref() == Some(owner) && parameter.name == name)
-            .unwrap()
-    };
-    let mut read = read_of(&ir).parameters;
+    let mut read = parameter_readings(&native);
+    let positions = read
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| ((parameter.owner.clone(), parameter.name.clone()), index))
+        .collect::<std::collections::HashMap<_, _>>();
+    let position =
+        |feature: &str, name: &str| positions[&(Some(owner(&native, feature)), name.to_owned())];
     for (feature, name) in pmi {
         read[position(feature, name)].pmi = Some(Pmi {
             subtype: PmiDimensionSubtype::Linear,
@@ -1887,7 +1892,7 @@ fn a_literal_dimension_caches_the_value_its_bound_scalar_stores() {
 
     let stored = 0.785_398_163_397_446_7;
     assert_ne!(stored, 45f64.to_radians());
-    let (mut ir, parameters, _) = parameters_with_readings(
+    let (ir, parameters, _) = parameters_with_readings(
         r#"<Keywords Name="Bracket">
             <Feature Name="Chamfer" Type="Chamfer" id="7">
                 <Dimension Name="D1">45°</Dimension>
@@ -1918,17 +1923,4 @@ fn a_literal_dimension_caches_the_value_its_bound_scalar_stores() {
         matches!(&design.value, Some(ParameterValue::Number(value)) if value.get() == stored),
         "{design:#?}"
     );
-    let model = ir
-        .model
-        .parameters
-        .iter_mut()
-        .find(|parameter| parameter.id == design.id)
-        .unwrap();
-    model.value = Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
-        Angle::new(stored).unwrap(),
-    ));
-    model.native_ref = Some("scalar-angle".to_owned());
-    ir.design.parameters = vec![design.clone()];
-    let fields = super::restated::charge(&ir, "parameters", design.id.as_str());
-    assert!(!fields.iter().any(|field| field == "value"), "{fields:?}");
 }

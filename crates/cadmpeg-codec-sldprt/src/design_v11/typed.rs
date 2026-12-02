@@ -122,6 +122,23 @@ pub(super) fn project<'a>(
         .map(|(index, feature)| (feature.id.clone(), index))
         .collect();
     let no_solid = Topology::default();
+    let hole_bores = if read
+        .histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .any(|record| {
+            crate::classification::classify(record)
+                == Some(crate::classification::FeatureClass::Hole)
+        }) {
+        crate::resolved_features::hole_bores::spans(scope.geometry)
+    } else {
+        Vec::new()
+    };
+    let active_nodes = scope
+        .active
+        .filter(|active| scope.configured.iter().any(|(id, _)| id == *active))
+        .and_then(|active| stated.configuration_nodes.get(active))
+        .unwrap_or(&stated.nodes);
     let mut context = swept::Context {
         read,
         entries,
@@ -129,6 +146,9 @@ pub(super) fn project<'a>(
         features: &timeline.features_by_record,
         order,
         named: RefCell::default(),
+        stated_profiles: stated_profiles(active_nodes),
+        sketch_aliases: sketch_aliases(active_nodes, &stated.sketches),
+        spatial: &sketches.spatial,
         sketch_of: timeline
             .features
             .iter()
@@ -140,6 +160,7 @@ pub(super) fn project<'a>(
         entities: &sketches.entities,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
+        hole_bores: &hole_bores,
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),
@@ -151,23 +172,35 @@ pub(super) fn project<'a>(
     let mut configured_kinds = Vec::new();
     let mut active = Vec::new();
     let mut lanes = scope.configured.iter();
-    if let Some((_, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
+    if let Some((id, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
         context.read = read;
+        let nodes = stated.configuration_nodes.get(id).unwrap_or(&stated.nodes);
+        context.stated_profiles = stated_profiles(nodes);
+        context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
         active.clone_from(&untyped);
         ops::project(&mut active, &context);
     }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
+    context.hole_bores = &[];
     for (configuration, read) in scope.configured {
         context.read = read;
+        let nodes = stated
+            .configuration_nodes
+            .get(configuration)
+            .unwrap_or(&stated.nodes);
+        context.stated_profiles = stated_profiles(nodes);
+        context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
         let mut features = untyped.clone();
         configured_kinds.extend(ops::project(&mut features, &context).bound);
         configured.push(Stated {
             configuration: configuration.clone(),
             features,
+            held: read.objects.held.clone(),
             unread: read.objects.unread.clone(),
         });
     }
+    named.extend(context.named.take());
     named.extend(
         supports
             .into_iter()
@@ -224,6 +257,50 @@ pub(super) fn project<'a>(
         named,
         inferred: operations.inferred,
     })
+}
+
+/// The uniquely identified sketch that each alias repeats.
+fn sketch_aliases(
+    nodes: &[crate::design_read::nodes::Node],
+    sketches: &[crate::design_read::sketches::Sketch],
+) -> HashMap<FeatureId, FeatureId> {
+    use crate::design_read::nodes::Role;
+    nodes
+        .iter()
+        .filter_map(|node| {
+            if let Some(owner) = &node.repeats {
+                return Some((node.id.clone(), owner.clone()));
+            }
+            let Role::Dissected(owner) = &node.role else {
+                return None;
+            };
+            let sketch = nodes
+                .iter()
+                .find(|candidate| &candidate.id == owner)?
+                .sketch()?;
+            sketches
+                .iter()
+                .find(|candidate| &candidate.id == sketch && candidate.profiles.len() == 1)?;
+            Some((node.id.clone(), owner.clone()))
+        })
+        .collect()
+}
+
+/// The profiles bound to swept features by a decode's node pass.
+fn stated_profiles(
+    nodes: &[crate::design_read::nodes::Node],
+) -> HashMap<String, crate::design_read::nodes::Profile> {
+    nodes
+        .iter()
+        .filter_map(|node| match &node.role {
+            crate::design_read::nodes::Role::Sweep { profile, .. }
+            | crate::design_read::nodes::Role::Extrude(profile)
+            | crate::design_read::nodes::Role::Revolve(profile) => {
+                Some((node.native_ref.clone(), profile.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// One note for each kind of sketch fact the design restates with a loss:

@@ -18,9 +18,51 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+fn parameter<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    name: &str,
+) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
+    ir.design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored.as_str() == name)
+        })
+        .unwrap()
+}
+
+fn assert_parameter_value(ir: &cadmpeg_ir::CadIr, name: &str, expected: f64) {
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    let parameter = parameter(ir, name);
+    assert!(
+        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12),
+        "{parameter:?}"
+    );
+    assert!(parameter.native_ref.is_some());
+}
+
+fn constraint<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    record: &str,
+) -> &'a cadmpeg_ir::design::ops::sketch::SketchConstraint<cadmpeg_ir::design::ops::sketch::Planar>
+{
+    ir.design
+        .sketch_constraints
+        .iter()
+        .find(|constraint| constraint.native_ref.as_deref() == Some(record))
+        .unwrap()
+}
+
 #[test]
 fn decode_projects_owned_native_sketch_relation() {
-    use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
+    use cadmpeg_ir::design::{
+        feature::FeatureOperation,
+        ops::sketch::SketchRelation,
+        parameter::{ParameterOwner, ParameterValue},
+    };
 
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
@@ -34,71 +76,39 @@ fn decode_projects_owned_native_sketch_relation() {
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap(),
     );
-    let feature = decoded
-        .ir()
-        .model
+    let ir = decoded.ir();
+    let feature = ir
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sketch1"))
-        .expect("projected sketch feature");
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-        },
-    ) = feature.evaluation.definition()
-    else {
-        panic!("bound sketch feature");
+        .expect("sketch feature");
+    let FeatureOperation::Sketch(sketch) = &feature.definition.operation else {
+        panic!("bound sketch feature")
     };
-    let native = sldprt_native(decoded.ir());
-    assert!(native.feature_input_lanes[0]
+    let native = sldprt_native(ir);
+    let lane = &native.feature_input_lanes[0];
+    assert!(lane
         .sketch_entities
         .iter()
         .all(|entity| entity.feature_ref.as_deref() == feature.native_ref.as_deref()));
-    let parameter = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.owner.as_ref() == Some(&feature.id) && parameter.name == "D1")
-        .expect("projected relation parameter");
-    assert_eq!(parameter.expression, "25mm");
+    let parameter = parameter(ir, "D1");
     assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(25.0).unwrap()
-        ))
+        parameter.owner,
+        Some(ParameterOwner::Feature(feature.id.clone()))
     );
-    let constraint = decoded
-        .ir()
-        .model
-        .sketch_constraints
-        .iter()
-        .find(|constraint| constraint.native_ref.is_some())
-        .expect("projected native relation");
+    assert!(matches!(parameter.value, Some(ParameterValue::Number(value)) if value.get() == 25.0));
+    let [relation] = lane.relation_instances.as_slice() else {
+        panic!("one relation")
+    };
+    let constraint = constraint(ir, &relation.id);
     assert_eq!(&constraint.sketch, sketch);
-    assert!(constraint
-        .native_ref
-        .as_deref()
-        .is_some_and(|id| id.starts_with("sldprt:feature-input:relation-instance#")));
-    assert!(matches!(
-        constraint.definition.kind(),
-        SketchConstraintDefinitionInput::Native {
-            native_kind,
-            entities,
-            parameter: Some(relation_parameter),
-            operands,
-            ..
-        } if native_kind == "sgPntPntDist"
-            && entities.is_empty()
-            && relation_parameter == &parameter.id
-            && operands.len() == 2
-            && operands[0].native_kind == "d6"
-            && operands[0].object_index == Some(0)
-            && operands[0].native_ref.is_some()
-            && operands[1].native_kind == "d6"
-            && operands[1].object_index == Some(2)
-            && operands[1].native_ref.is_none()
-    ));
+    assert!(
+        matches!(&constraint.relation, SketchRelation::Native { kind, .. } if kind.as_str() == "sldprt:sgPntPntDist")
+    );
+    assert_eq!(relation.operands.len(), 2);
+    assert_eq!(relation.operands[0].entity_index, 0);
+    assert_eq!(relation.operands[1].entity_index, 2);
     let findings = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
         .expect("validate the neutral model")
         .findings;
@@ -113,7 +123,7 @@ fn decode_projects_owned_native_sketch_relation() {
 
 #[test]
 fn decode_groups_compact_relation_scalar_pair() {
-    use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
+    use cadmpeg_ir::design::ops::sketch::SketchRelation;
 
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
@@ -147,25 +157,16 @@ fn decode_groups_compact_relation_scalar_pair() {
     assert_eq!(relation.operands[0].entity_index, 0);
     assert_eq!(relation.operands[1].entity_index, 2);
 
-    let constraint = decoded
+    let constraint = constraint(decoded.ir(), &relation.id);
+    assert!(
+        matches!(&constraint.relation, SketchRelation::Native { kind, .. } if kind.as_str() == "sldprt:sgPntPntDist")
+    );
+    assert!(decoded
         .ir()
-        .model
-        .sketch_constraints
+        .design
+        .parameters
         .iter()
-        .find(|constraint| constraint.native_ref.as_deref() == Some(relation.id.as_str()))
-        .expect("projected compact relation");
-    assert!(matches!(
-        constraint.definition.kind(),
-        SketchConstraintDefinitionInput::Native {
-            native_kind,
-            parameter: Some(parameter),
-            ..
-        } if native_kind == "sgPntPntDist"
-            && decoded.ir().model.parameters.iter().any(|candidate| {
-                &candidate.id == parameter
-                    && candidate.native_ref.as_deref() == Some(driving.id.as_str())
-            })
-    ));
+        .any(|parameter| parameter.native_ref.as_deref() == Some(driving.id.as_str())));
     crate::test_support::plan_inherited_write(
         decoded.ir(),
         decoded.source_fidelity(),
@@ -204,7 +205,7 @@ fn decode_starts_another_relation_after_two_repeated_operand_scalars() {
 
 #[test]
 fn decode_groups_native_tagged_point_line_relations() {
-    use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
+    use cadmpeg_ir::design::ops::sketch::SketchRelation;
 
     let mut source = sldprt_with_tagged_compact_relation(
         &triangle_body(),
@@ -221,20 +222,7 @@ fn decode_groups_native_tagged_point_line_relations() {
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap(),
     );
-    let parameter = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "D2")
-        .expect("driving point-line parameter");
-    assert_eq!(parameter.expression, "25mm");
-    assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(25.0).unwrap()
-        ))
-    );
+    assert_parameter_value(decoded.ir(), "D2", 25.0);
     let native = sldprt_native(decoded.ir());
     let lane = &native.feature_input_lanes[0];
     assert_eq!(lane.references.len(), 4);
@@ -257,23 +245,18 @@ fn decode_groups_native_tagged_point_line_relations() {
         relation.family,
         crate::records::FeatureInputRelationFamily::PointLineDistance
     );
-    let constraint = decoded
-        .ir()
-        .model
-        .sketch_constraints
-        .iter()
-        .find(|constraint| constraint.native_ref.as_deref() == Some(relation.id.as_str()))
-        .expect("projected point-line relation");
-    assert!(matches!(
-        constraint.definition.kind(),
-        SketchConstraintDefinitionInput::Native {
-            native_kind,
-            operands,
-            ..
-        } if native_kind == "sgPntLineDist"
-            && operands[0].native_kind == "7b83"
-            && operands[1].native_kind == "8683"
-    ));
+    let constraint = constraint(decoded.ir(), &relation.id);
+    assert!(
+        matches!(&constraint.relation, SketchRelation::Native { kind, .. } if kind.as_str() == "sldprt:sgPntLineDist")
+    );
+    assert_eq!(
+        relation.operands[0].kind,
+        crate::records::FeatureInputOperandKind::Native(NativeOperandTag::TAG_837B)
+    );
+    assert_eq!(
+        relation.operands[1].kind,
+        crate::records::FeatureInputOperandKind::Native(NativeOperandTag::TAG_8386)
+    );
     crate::test_support::plan_inherited_write(
         decoded.ir(),
         decoded.source_fidelity(),
@@ -284,9 +267,6 @@ fn decode_groups_native_tagged_point_line_relations() {
 
 #[test]
 fn decode_uses_relation_units_for_bare_integer_dimensions() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::Length;
-
     let mut source = sldprt_with_tagged_compact_relation(
         &triangle_body(),
         "sgPntPntVertDist",
@@ -300,26 +280,11 @@ fn decode_uses_relation_units_for_bare_integer_dimensions() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let parameter = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "D2")
-        .expect("driving vertical-distance parameter");
-    assert_eq!(parameter.expression, "25");
-    assert_eq!(
-        parameter.value,
-        Some(ParameterValue::Length(Length::new(25.0).unwrap()))
-    );
-    assert!(parameter.native_ref.is_some());
+    assert_parameter_value(decoded.ir(), "D2", 25.0);
 }
 
 #[test]
 fn decode_uses_relation_units_for_boolean_shaped_dimensions() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::Length;
-
     let mut source = sldprt_with_tagged_compact_relation_scalar(
         &triangle_body(),
         "sgPntPntDist",
@@ -334,26 +299,11 @@ fn decode_uses_relation_units_for_boolean_shaped_dimensions() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let parameter = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "D2")
-        .expect("driving distance parameter");
-    assert_eq!(parameter.expression, "1");
-    assert_eq!(
-        parameter.value,
-        Some(ParameterValue::Length(Length::new(1.0).unwrap()))
-    );
-    assert!(parameter.native_ref.is_some());
+    assert_parameter_value(decoded.ir(), "D2", 1.0);
 }
 
 #[test]
 fn decode_uses_relation_units_for_bare_integer_angles() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::Angle;
-
     let mut source =
         sldprt_with_tagged_compact_relation(&triangle_body(), "sgAnglDim", [[0xda, 0x8d]; 2]);
     source.extend(make_block(
@@ -364,24 +314,12 @@ fn decode_uses_relation_units_for_bare_integer_angles() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let parameter = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "D2")
-        .expect("driving angle parameter");
-    assert_eq!(parameter.expression, "25");
-    assert_eq!(
-        parameter.value,
-        Some(ParameterValue::Angle(Angle::new(0.025).unwrap()))
-    );
-    assert!(parameter.native_ref.is_some());
+    assert_parameter_value(decoded.ir(), "D2", 0.025);
 }
 
 #[test]
 fn decode_groups_unary_circle_diameter_relations() {
-    use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
+    use cadmpeg_ir::design::ops::sketch::SketchRelation;
 
     let mut source = sldprt_with_tagged_compact_relation(
         &triangle_body(),
@@ -411,37 +349,15 @@ fn decode_groups_unary_circle_diameter_relations() {
         relation.operands[0].kind,
         crate::records::FeatureInputOperandKind::Native(NativeOperandTag::TAG_83FE)
     );
-    let parameter = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "D2")
-        .expect("diameter parameter");
+    let parameter = parameter(decoded.ir(), "D2");
     assert_eq!(
         relation.parameter_scalar_ref(),
         parameter.native_ref.as_deref()
     );
-    assert!(decoded
-        .ir()
-        .model
-        .sketch_constraints
-        .iter()
-        .any(|constraint| {
-            constraint.native_ref.as_deref() == Some(relation.id.as_str())
-                && matches!(
-                    constraint.definition.kind(),
-                    SketchConstraintDefinitionInput::Native {
-                        native_kind,
-                        parameter: Some(bound_parameter),
-                        operands,
-                        ..
-                    } if native_kind == "sgCircleDim"
-                        && bound_parameter == &parameter.id
-                        && operands.len() == 1
-                        && operands[0].native_kind == "fe83"
-                )
-        }));
+    let constraint = constraint(decoded.ir(), &relation.id);
+    assert!(
+        matches!(&constraint.relation, SketchRelation::Native { kind, .. } if kind.as_str() == "sldprt:sgCircleDim")
+    );
     crate::test_support::plan_inherited_write(
         decoded.ir(),
         decoded.source_fidelity(),
@@ -575,30 +491,12 @@ fn decode_uses_declaration_to_disambiguate_native_relation_tags() {
         let decoded = SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap();
-        let parameter = decoded
-            .ir()
-            .model
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "D2")
-            .expect("driving relation parameter");
-        if family == crate::records::FeatureInputRelationFamily::Angle {
-            assert_eq!(parameter.expression, "0.025rad");
-            assert_eq!(
-                parameter.value,
-                Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
-                    cadmpeg_ir::scalar::Angle::new(0.025).unwrap()
-                ))
-            );
+        let expected = if family == crate::records::FeatureInputRelationFamily::Angle {
+            0.025
         } else {
-            assert_eq!(parameter.expression, "25mm");
-            assert_eq!(
-                parameter.value,
-                Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-                    cadmpeg_ir::scalar::Length::new(25.0).unwrap()
-                ))
-            );
-        }
+            25.0
+        };
+        assert_parameter_value(decoded.ir(), "D2", expected);
         let native = sldprt_native(decoded.ir());
         let [relation] = native.feature_input_lanes[0].relation_instances.as_slice() else {
             panic!("one native-tagged relation instance for {class}");
@@ -608,20 +506,9 @@ fn decode_uses_declaration_to_disambiguate_native_relation_tags() {
             == crate::records::FeatureInputOperandKind::Native(
                 u16::from_le_bytes(tag).try_into().unwrap()
             )));
-        assert!(decoded
-            .ir()
-            .model
-            .sketch_constraints
-            .iter()
-            .any(|constraint| {
-                constraint.native_ref.as_deref() == Some(relation.id.as_str())
-                    && matches!(
-                        constraint.definition.kind(),
-                        cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native {
-                            native_kind,
-                            ..
-                        } if native_kind == class
-                    )
-            }));
+        let projected = constraint(decoded.ir(), &relation.id);
+        assert!(
+            matches!(&projected.relation, cadmpeg_ir::design::ops::sketch::SketchRelation::Native { kind, .. } if kind.as_str() == format!("sldprt:{class}"))
+        );
     }
 }

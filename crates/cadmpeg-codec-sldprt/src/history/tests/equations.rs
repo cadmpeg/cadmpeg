@@ -16,13 +16,33 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
-const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
+fn parameter<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    name: &str,
+) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
+    ir.design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|value| value.as_str() == name)
+        })
+        .unwrap()
+}
+
+fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap()
+}
 
 #[test]
 fn decode_projects_every_dimension_as_a_neutral_parameter() {
-    use cadmpeg_ir::features::parameters::{DimensionDisplay, ParameterValue};
-    use cadmpeg_ir::scalar::Length;
-
+    use cadmpeg_ir::design::parameter::ParameterValue;
     let mut source = sldprt_with_body(&triangle_body());
     let keywords = format!(
         r#"<Keywords><Feature Name="Inputs" Type="EquationDriven" id="16">
@@ -54,95 +74,47 @@ fn decode_projects_every_dimension_as_a_neutral_parameter() {
         )
         .unwrap();
     let decoded = EditableDecodeResult::from(decoded);
-    let parameters = &decoded.ir().model.parameters;
-    assert_eq!(parameters.len(), 10);
+    let parameters = &decoded.ir().design.parameters;
+    assert_eq!(parameters.len(), 10, "{parameters:#?}");
+    assert!(parameters.iter().all(|parameter| parameter.owner.is_none()));
+    for (name, expected) in [
+        ("Angle", std::f64::consts::FRAC_PI_2),
+        ("DisplayAngle", std::f64::consts::FRAC_PI_4),
+        ("Length", 12.7),
+    ] {
+        let parameter = parameter(decoded.ir(), name);
+        assert!(
+            matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12),
+            "{parameter:?}"
+        );
+    }
     assert_eq!(
-        parameters
-            .iter()
-            .map(|parameter| (parameter.ordinal, parameter.name.as_str()))
-            .collect::<Vec<_>>(),
-        vec![
-            (0, "Angle"),
-            (1, "DisplayAngle"),
-            (2, "Count"),
-            (3, "Diameter"),
-            (4, "ModifiedDiameter"),
-            (5, "Enabled"),
-            (6, "Expression"),
-            (7, "Length"),
-            (8, "Radius"),
-            (9, "Ratio"),
-        ]
+        parameter(decoded.ir(), "Enabled").value,
+        Some(ParameterValue::Boolean(true))
     );
-    let value = |name: &str| {
-        parameters
-            .iter()
-            .find(|parameter| parameter.name == name)
-            .and_then(|parameter| parameter.value.as_ref())
-    };
-    assert!(matches!(
-        value("Angle"),
-        Some(ParameterValue::Angle(angle))
-            if (angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12
-    ));
-    assert!(matches!(
-        value("DisplayAngle"),
-        Some(ParameterValue::Angle(angle))
-            if (angle.get() - std::f64::consts::FRAC_PI_4).abs() < 1.0e-12
-    ));
-    assert_eq!(value("Count"), Some(&ParameterValue::Integer(4)));
-    assert_eq!(
-        value("Diameter"),
-        Some(&ParameterValue::Length(Length::new(2.5).unwrap()))
-    );
-    assert_eq!(
-        parameters
-            .iter()
-            .find(|parameter| parameter.name == "Diameter")
-            .and_then(|parameter| parameter.display),
-        Some(DimensionDisplay::Diameter)
-    );
-    assert_eq!(
-        value("ModifiedDiameter"),
-        Some(&ParameterValue::Length(Length::new(3.18).unwrap()))
-    );
-    assert_eq!(
-        parameters
-            .iter()
-            .find(|parameter| parameter.name == "ModifiedDiameter")
-            .and_then(|parameter| parameter.display),
-        Some(DimensionDisplay::Diameter)
-    );
-    assert_eq!(value("Enabled"), Some(&ParameterValue::Boolean(true)));
-    assert_eq!(value("Expression"), None);
-    assert_eq!(
-        value("Length"),
-        Some(&ParameterValue::Length(Length::new(12.7).unwrap()))
-    );
-    assert_eq!(
-        value("Radius"),
-        Some(&ParameterValue::Length(Length::new(0.5).unwrap()))
-    );
-    assert_eq!(
-        parameters
-            .iter()
-            .find(|parameter| parameter.name == "Radius")
-            .and_then(|parameter| parameter.display),
-        Some(DimensionDisplay::Radius)
-    );
-    assert_eq!(
-        value("Ratio"),
-        Some(&ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(1.25).unwrap()
-        ))
-    );
-    assert!(parameters
-        .iter()
-        .all(|parameter| parameter.owner.as_ref() == Some(&decoded.ir().model.features[0].id)));
+    let native = sldprt_native(decoded.ir());
+    let record = &native.feature_histories[0].features[0];
+    for (name, value) in [
+        ("Count", "4"),
+        ("Diameter", "⌀2.5"),
+        ("ModifiedDiameter", "<MOD-DIAM>3.18"),
+        ("Expression", "D1@Sketch1 * 2"),
+        ("Radius", "R0.5"),
+        ("Ratio", "1.25"),
+    ] {
+        assert_eq!(record.parameters[name], value);
+    }
+    let report = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
 }
 
 #[test]
 fn parameter_references_distinguish_reserved_expression_syntax() {
+    use cadmpeg_ir::design::{
+        dimension::RefTarget,
+        expr::{Expression, ExpressionToken},
+        parameter::ParameterDefinition,
+    };
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -152,42 +124,33 @@ fn parameter_references_distinguish_reserved_expression_syntax() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    let parameter_id = |name: &str| {
-        decoded
-            .ir()
-            .model
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == name)
-            .unwrap()
-            .id
-            .clone()
+    let ir = decoded.ir();
+    let expected = ["Width", "sin", "pi", "iif"].map(|name| parameter(ir, name).id.clone());
+    let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
+        &parameter(ir, "Driven").definition
+    else {
+        panic!("source expression")
     };
-    let expected_dependencies = vec![
-        parameter_id("Width"),
-        parameter_id("sin"),
-        parameter_id("pi"),
-        parameter_id("iif"),
-    ];
-    assert_eq!(
-        decoded
-            .ir()
-            .model
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "Driven")
-            .unwrap()
-            .dependencies
-            .as_slice(),
-        expected_dependencies
-    );
+    let references = tokens
+        .iter()
+        .filter_map(|token| match token {
+            ExpressionToken::Reference(reference) => match &reference.target {
+                RefTarget::Parameter(id) => Some(id.clone()),
+                RefTarget::External { .. } => None,
+            },
+            ExpressionToken::Text(_) => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(references, expected);
 }
 
 #[test]
 fn decode_evaluates_parameter_dependency_expressions() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::design::{
+        dimension::RefTarget,
+        expr::{Expression, ExpressionToken},
+        parameter::{ParameterDefinition, ParameterValue},
+    };
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -199,97 +162,48 @@ fn decode_evaluates_parameter_dependency_expressions() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let values = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .map(|parameter| (parameter.name.as_str(), parameter.value.clone()))
-        .collect::<std::collections::HashMap<_, _>>();
-    assert_eq!(
-        values["Double width"],
-        Some(ParameterValue::Length(Length::new(8.0).unwrap()))
-    );
-    assert_eq!(
-        values["Per copy"],
-        Some(ParameterValue::Length(Length::new(8.0 / 3.0).unwrap()))
-    );
-    assert_eq!(
-        values["Forward"],
-        Some(ParameterValue::Length(Length::new(3.0).unwrap()))
-    );
-    assert_eq!(
-        values["Scientific"],
-        Some(ParameterValue::Length(Length::new(0.004).unwrap()))
-    );
-    assert_eq!(
-        values["Mixed units"],
-        Some(ParameterValue::Length(
-            Length::new(304.8 + 25.4 + 0.0254 + 25.4e-6 + 1.0e-3 + 1.0e-6 + 1.0e-7).unwrap()
-        ))
-    );
-    assert_eq!(values["Power"], Some(ParameterValue::Integer(512)));
-    assert!(
-        matches!(values["Sine"], Some(ParameterValue::Real(value)) if (value.get() - 0.5).abs() < EPS_PARAMETER_VALUE)
-    );
-    assert!(matches!(
-        values["Inverse sine"],
-        Some(ParameterValue::Angle(value))
-            if (value.get() - std::f64::consts::FRAC_PI_6).abs() < 1.0e-12
-    ));
-    assert_eq!(
-        values["Absolute"],
-        Some(ParameterValue::Length(Length::new(2.0).unwrap()))
-    );
-    assert_eq!(
-        values["Root"],
-        Some(ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(3.0).unwrap()
-        ))
-    );
-    assert_eq!(values["Sign negative"], Some(ParameterValue::Integer(-1)));
-    assert_eq!(values["Sign zero"], Some(ParameterValue::Integer(0)));
-    assert_eq!(values["Sign positive"], Some(ParameterValue::Integer(1)));
-    assert_eq!(
-        values["Pi"],
-        Some(ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(std::f64::consts::PI).unwrap()
-        ))
-    );
-    assert_eq!(
-        values["Conditional"],
-        Some(ParameterValue::Length(Length::new(8.0).unwrap()))
-    );
-    assert_eq!(values["Leading equals"], Some(ParameterValue::Integer(2)));
-    assert_eq!(values["Comparison"], Some(ParameterValue::Boolean(true)));
-    assert_eq!(values["Invalid"], None);
-    assert_eq!(values["Invalid area"], None);
-    assert_eq!(values["Invalid branches"], None);
-    assert_eq!(values["Invalid nested domain"], None);
-    let ordinal = |name: &str| {
-        decoded
-            .ir()
-            .model
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == name)
-            .unwrap()
-            .ordinal
+    let ir = decoded.ir();
+    let native = sldprt_native(ir);
+    let expressions = &native.feature_histories[0].features[0].parameters;
+    assert_eq!(ir.design.parameters.len(), expressions.len());
+    for (name, source) in [
+        ("Double width", "Width * 2"),
+        ("Per copy", "\"Double width\" / Copies"),
+        ("Forward", "Later + 1mm"),
+        ("Power", "2^3^2"),
+        ("Invalid nested domain", "sgn(arcsin(2))"),
+    ] {
+        assert_eq!(expressions[name], source);
+        let ParameterDefinition::Expression(Expression::Source { .. }) =
+            &parameter(ir, name).definition
+        else {
+            panic!("{name}: source expression")
+        };
+    }
+    let forward = parameter(ir, "Forward");
+    let later = parameter(ir, "Later");
+    let ParameterDefinition::Expression(Expression::Source { tokens, .. }) = &forward.definition
+    else {
+        panic!("forward expression")
     };
-    assert!(ordinal("Later") < ordinal("Forward"));
-    assert!(!cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.message.contains("parameter dependency")));
+    assert!(tokens.iter().any(|token| matches!(token, ExpressionToken::Reference(reference) if reference.target == RefTarget::Parameter(later.id.clone()))));
+    assert!(matches!(later.value, Some(ParameterValue::Number(value)) if value.get() == 2.0));
+    assert_eq!(forward.value, None);
+    let findings = cadmpeg_ir::validate_neutral(ir, Vec::new())
+        .unwrap()
+        .findings;
+    assert!(findings.is_empty(), "{findings:#?}");
 }
 
 #[test]
 fn decode_projects_evaluated_equations_into_feature_semantics() {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::design::{
+        dimension::{Dimension, RefTarget},
+        expr::{Expression, ExpressionToken},
+        feature::FeatureOperation,
+        ops::shared::{Limit, Span},
+        parameter::{ParameterDefinition, ParameterValue},
+    };
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -307,39 +221,38 @@ fn decode_projects_evaluated_equations_into_feature_semantics() {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length
-                    },
-                    ..
-                }
-            },
-            op: BooleanOp::Join,
-            ..
-        }) if actual_length.get() == 8.0
-    ));
-    let depth = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "Depth")
-        .expect("depth parameter");
-    assert_eq!(depth.expression, "Base * 2");
-    assert_eq!(
-        depth.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            Length::new(8.0).unwrap()
-        ))
-    );
+    let ir = decoded.ir();
+    let boss = feature(ir, "Equation boss");
+    let FeatureOperation::Extrude(extrude) = &boss.definition.operation else {
+        panic!("extrude")
+    };
+    let Some(Span::Between { end, .. }) = &extrude.span else {
+        panic!("span")
+    };
+    let Limit::Amount(Dimension::Parameter(id)) = &**end else {
+        panic!("depth")
+    };
+    let depth = parameter(ir, "Depth");
+    let base = parameter(ir, "Base");
+    assert_eq!(id, &depth.id);
+    let ParameterDefinition::Expression(Expression::Source { tokens, .. }) = &depth.definition
+    else {
+        panic!("source equation")
+    };
+    assert!(tokens.iter().any(|token| matches!(token, ExpressionToken::Reference(reference) if reference.target == RefTarget::Parameter(base.id.clone()))));
+    assert!(matches!(base.value, Some(ParameterValue::Number(value)) if value.get() == 4.0));
+    assert_eq!(depth.value, None);
     let native = &sldprt_native(decoded.ir()).feature_histories[0].features[0];
     assert_eq!(native.parameters["Depth"], "Base * 2");
 
-    decoded.ir_mut().model.features[0].name = Some("Renamed equation boss".into());
+    decoded
+        .ir_mut()
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Equation boss"))
+        .unwrap()
+        .name = Some("Renamed equation boss".into());
     let mut encoded = Vec::new();
     crate::test_support::plan_fixture_write_with_native_envelope(
         decoded.ir(),
@@ -354,28 +267,24 @@ fn decode_projects_evaluated_equations_into_feature_semantics() {
         sldprt_native(regenerated.ir()).feature_histories[0].features[0].parameters["Depth"],
         "Base * 2"
     );
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length
-                    },
-                    ..
-                }
-            },
-            ..
-        }) if actual_length.get() == 8.0
-    ));
+    let FeatureOperation::Extrude(extrude) = &feature(regenerated.ir(), "Renamed equation boss")
+        .definition
+        .operation
+    else {
+        panic!("extrude")
+    };
+    assert!(
+        matches!(&extrude.span, Some(Span::Between { end, .. }) if matches!(&**end, Limit::Amount(Dimension::Parameter(_))))
+    );
 }
 
 #[test]
 fn equations_container_projects_a_typed_tree_node_owning_global_parameters() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::design::{
+        dimension::RefTarget,
+        expr::{Expression, ExpressionToken},
+        parameter::{ParameterDefinition, ParameterValue},
+    };
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -392,41 +301,22 @@ fn equations_container_projects_a_typed_tree_node_owning_global_parameters() {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    let equations = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Equations"))
-        .expect("equations node");
-    assert!(matches!(
-        equations.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::Equations,
-            ..
-        })
-    ));
-    let width = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "Width")
-        .expect("width parameter");
-    assert_eq!(width.owner.as_ref(), Some(&equations.id));
-    let depth = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "Depth")
-        .expect("depth parameter");
-    assert_eq!(depth.dependencies.as_slice(), vec![width.id.clone()]);
+    let ir = decoded.ir();
+    let width = parameter(ir, "Width");
+    assert_eq!(width.owner, None);
+    assert!(matches!(width.value, Some(ParameterValue::Number(value)) if value.get() == 4.0));
+    let depth = parameter(ir, "Depth");
+    let ParameterDefinition::Expression(Expression::Source { tokens, .. }) = &depth.definition
+    else {
+        panic!("source equation")
+    };
+    assert!(tokens.iter().any(|token| matches!(token, ExpressionToken::Reference(reference) if reference.target == RefTarget::Parameter(width.id.clone()))));
+    assert_eq!(depth.value, None);
+    let native = sldprt_native(ir);
     assert_eq!(
-        depth.value,
-        Some(ParameterValue::Length(Length::new(8.0).unwrap()))
+        native.feature_histories[0].features[0].parameters["Width"],
+        "4mm"
     );
-
     crate::test_support::set_dimension(
         &mut decoded.ir_mut(),
         "Width",
@@ -434,22 +324,22 @@ fn equations_container_projects_a_typed_tree_node_owning_global_parameters() {
         cadmpeg_ir::design::units::UnitSymbol::Mm,
     );
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
-    let depth = regenerated
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "Depth")
-        .expect("depth parameter");
-    assert_eq!(depth.expression, "Width * 2");
+    let depth = parameter(regenerated.ir(), "Depth");
+    assert_eq!(depth.value, None);
+    let native = sldprt_native(regenerated.ir());
     assert_eq!(
-        depth.value,
-        Some(ParameterValue::Length(Length::new(12.0).unwrap()))
+        native.feature_histories[0].features[0].parameters["Width"],
+        "6mm"
+    );
+    assert_eq!(
+        native.feature_histories[0].features[1].parameters["Depth"],
+        "Width * 2"
     );
 }
 
 #[test]
 fn decode_applies_owned_feature_units_to_resolved_scalar() {
+    use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -465,40 +355,29 @@ fn decode_applies_owned_feature_units_to_resolved_scalar() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let feature = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Round1"))
-        .expect("projected fillet feature");
-    let parameter = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.owner.as_ref() == Some(&feature.id) && parameter.name == "D1")
-        .expect("projected D1 parameter");
-    assert_eq!(parameter.expression, "25mm");
+    let feature = feature(decoded.ir(), "Round1");
+    let parameter = parameter(decoded.ir(), "D1");
     assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(25.0).unwrap()
-        ))
+        parameter.owner,
+        Some(ParameterOwner::Feature(feature.id.clone()))
     );
+    assert!(matches!(parameter.value, Some(ParameterValue::Number(value)) if value.get() == 25.0));
     assert!(parameter.native_ref.is_some());
 }
 
 #[test]
 fn configuration_lanes_state_parameter_values_and_their_dependents() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::design::{
+        dimension::RefTarget,
+        expr::{Expression, ExpressionToken},
+        parameter::{ParameterDefinition, ParameterValue},
+    };
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
         "swXmlContents/KeyWords",
-        br#"<Keywords><Configuration Name="Default"/><Configuration Name="Large"/><Fillet Name="Round1" Type="Fillet"><Dimension Name="D1">30mm</Dimension><Dimension Name="D2">D1 * 2</Dimension></Fillet></Keywords>"#,
+        br#"<Keywords><Configuration Name="Default" SourceIndex="0"/><Configuration Name="Large" SourceIndex="1"/><Fillet Name="Round1" Type="Fillet"><Dimension Name="D1">30mm</Dimension><Dimension Name="D2">D1 * 2</Dimension></Fillet></Keywords>"#,
     ));
     source.extend(make_block(
         0x45,
@@ -521,78 +400,66 @@ fn configuration_lanes_state_parameter_values_and_their_dependents() {
         ),
     ));
 
-    let decoded = EditableDecodeResult::from(
-        SldprtCodec
-            .decode(
-                &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                    &(source),
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap(),
-    );
-    assert!(!decoded.report().losses.iter().any(|loss| loss
-        .message
-        .contains("parameter expression(s) cannot regenerate")));
-    let parameter = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "D1")
+    source.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Default"/></swSolidWorks>"#,
+    ));
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
+                &source,
+            )),
+            &DecodeOptions::default(),
+        )
         .unwrap();
-    let dependent = decoded
-        .ir()
-        .model
-        .parameters
+    let ir = decoded.ir();
+    let d1 = parameter(ir, "D1");
+    let d2 = parameter(ir, "D2");
+    assert!(
+        matches!(d1.value, Some(ParameterValue::Number(value)) if value.get() == 25.0),
+        "D1: {d1:#?}"
+    );
+    let large = ir
+        .design
+        .configurations
         .iter()
-        .find(|parameter| parameter.name == "D2")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Large")
+        })
         .unwrap();
-    assert_eq!(
-        parameter.value,
-        Some(ParameterValue::Length(Length::new(30.0).unwrap()))
+    let own = large.overrides.parameters.get(&d1.id).expect("large D1");
+    assert!(
+        matches!(own.value, Some(ParameterValue::Number(value)) if value.get() == 50.0),
+        "override: {own:#?}"
     );
-    assert_eq!(parameter.native_ref, None);
-    assert_eq!(
-        decoded.ir().model.configurations[0]
-            .parameter_values
-            .get(&parameter.id),
-        Some(&ParameterValue::Length(Length::new(25.0).unwrap()))
-    );
-    assert_eq!(
-        decoded.ir().model.configurations[1]
-            .parameter_values
-            .get(&parameter.id),
-        Some(&ParameterValue::Length(Length::new(50.0).unwrap()))
-    );
-    assert_eq!(
-        decoded.ir().model.configurations[0]
-            .parameter_values
-            .get(&dependent.id),
-        Some(&ParameterValue::Length(Length::new(50.0).unwrap()))
-    );
-    assert_eq!(
-        decoded.ir().model.configurations[1]
-            .parameter_values
-            .get(&dependent.id),
-        Some(&ParameterValue::Length(Length::new(100.0).unwrap()))
-    );
-    let round_trip: Vec<cadmpeg_ir::features::parameters::DesignConfiguration> =
-        serde_json::from_str(&json::to_string(&decoded.ir().model.configurations).unwrap())
-            .unwrap();
-    assert_eq!(
-        round_trip[1].parameter_values.get(&parameter.id),
-        Some(&ParameterValue::Length(Length::new(50.0).unwrap()))
-    );
+    assert_eq!(d2.value, None);
+    let ParameterDefinition::Expression(Expression::Source { tokens, .. }) = &d2.definition else {
+        panic!("D2 expression")
+    };
+    assert!(tokens.iter().any(|token| matches!(token, ExpressionToken::Reference(reference) if reference.target == RefTarget::Parameter(d1.id.clone()))));
+    let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    let native = sldprt_native(ir);
+    let source_feature = &native.feature_histories[0].features[0];
+    assert_eq!(source_feature.parameters["D1"], "30mm");
+    assert_eq!(source_feature.parameters["D2"], "D1 * 2");
+    let round_trip: Vec<cadmpeg_ir::design::configuration::DesignConfiguration> =
+        serde_json::from_str(&json::to_string(&ir.design.configurations).unwrap()).unwrap();
+    assert_eq!(round_trip, ir.design.configurations);
 }
 
 #[test]
 fn decode_separates_document_expression_from_evaluated_feature_scalar() {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::design::{
+        dimension::Dimension,
+        feature::FeatureOperation,
+        ops::shared::{Limit, Span},
+        parameter::{ParameterOwner, ParameterValue},
+    };
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -609,39 +476,27 @@ fn decode_separates_document_expression_from_evaluated_feature_scalar() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let feature = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Boss"))
-        .expect("projected extrusion");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length
-                    },
-                    ..
-                }
-            },
-            op: BooleanOp::Join,
-            ..
-        }) if actual_length.get() == 25.0
-    ));
-    let parameter = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.owner.as_ref() == Some(&feature.id) && parameter.name == "D1")
-        .expect("projected D1 parameter");
-    assert_eq!(parameter.expression, "2.5");
+    let ir = decoded.ir();
+    let feature = feature(ir, "Boss");
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("extrude")
+    };
+    let Some(Span::Between { end, .. }) = &extrude.span else {
+        panic!("span")
+    };
+    let Limit::Amount(Dimension::Parameter(bound)) = &**end else {
+        panic!("end")
+    };
+    let parameter = parameter(ir, "D1");
+    assert_eq!(bound, &parameter.id);
     assert_eq!(
-        parameter.value,
-        Some(ParameterValue::Length(Length::new(25.0).unwrap()))
+        parameter.owner,
+        Some(ParameterOwner::Feature(feature.id.clone()))
     );
+    assert!(matches!(parameter.value, Some(ParameterValue::Number(value)) if value.get() == 25.0));
     assert!(parameter.native_ref.is_some());
+    let native = sldprt_native(ir);
+    let record = &native.feature_histories[0].features[0];
+    assert_eq!(feature.native_ref.as_deref(), Some(record.id.as_str()));
+    assert_eq!(record.parameters["D1"], "2.5");
 }

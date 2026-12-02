@@ -33,11 +33,18 @@ pub(super) struct Context<'a> {
     pub(super) named: RefCell<Vec<(FeatureId, FeatureId)>>,
     /// The sketch of each planar sketch feature.
     pub(super) sketch_of: HashMap<FeatureId, SketchId>,
+    /// Sketch features that repeat a unique earlier sketch.
+    pub(super) sketch_aliases: HashMap<FeatureId, FeatureId>,
+    /// Spatial sketches and their restated entities.
+    pub(super) spatial: &'a [super::sketch::spatial::Restated],
+    /// The profile that each swept feature's decoded node names.
+    pub(super) stated_profiles: HashMap<String, crate::design_read::nodes::Profile>,
     /// The entities of those sketches.
     pub(super) entities: &'a [SketchEntity<Planar>],
     /// What the decoder read of those sketches besides their records.
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],
+    pub(super) hole_bores: &'a [crate::resolved_features::hole_bores::BoreSpan],
     /// What the solid says of an extrude's travel.
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,

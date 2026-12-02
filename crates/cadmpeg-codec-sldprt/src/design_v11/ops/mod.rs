@@ -138,6 +138,14 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     for feature in features {
         let before = body;
         body |= makes_body(feature);
+        if matches!(
+            &feature.definition.operation,
+            FeatureOperation::Native { .. }
+        ) {
+            if let Some(record) = context.read.record(feature) {
+                native_parents(context, feature, record);
+            }
+        }
         let FeatureOperation::Unresolved { family, .. } = feature.definition.operation else {
             continue;
         };
@@ -174,9 +182,26 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             if out.unread.len() > unread {
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             }
+        } else {
+            native_parents(context, feature, record);
         }
     }
     out
+}
+
+/// Preserve the ordering of features named in an untyped operation's native paths.
+fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Feature) {
+    for face in context.read.faces(record) {
+        for native in face.producers.iter().map(String::as_str).chain(face.owner) {
+            if let Some(parent) = context
+                .features
+                .get(native)
+                .filter(|parent| *parent != &feature.id)
+            {
+                context.name(parent, &feature.id);
+            }
+        }
+    }
 }
 
 /// The operation of `family` that the record states; `None` for a sketch,

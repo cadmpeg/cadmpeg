@@ -10,16 +10,40 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, Targets, Thickness,
 };
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, OrderedSelection, PickTarget, Selection};
+use cadmpeg_ir::design::selection::{
+    Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Selection,
+};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::sketches::SketchId;
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::profile;
+use super::picks::{named, text};
 use super::sizes::LENGTH;
 use super::{Out, Reader};
 use crate::history::classify::matches_alnum_ascii;
+
+/// A Boolean explicitly named by the feature's history record.
+pub(super) enum SourceBoolean {
+    NewBody,
+    Apply(BooleanOp),
+}
+
+pub(super) fn source_boolean(record: &crate::records::Feature) -> Option<SourceBoolean> {
+    let value = record.properties.get("Operation")?;
+    if value.eq_ignore_ascii_case("newbody") || value.eq_ignore_ascii_case("new_body") {
+        Some(SourceBoolean::NewBody)
+    } else if value.eq_ignore_ascii_case("join") {
+        Some(SourceBoolean::Apply(BooleanOp::Join))
+    } else if value.eq_ignore_ascii_case("cut") {
+        Some(SourceBoolean::Apply(BooleanOp::Cut))
+    } else if value.eq_ignore_ascii_case("intersect") {
+        Some(SourceBoolean::Apply(BooleanOp::Intersect))
+    } else {
+        None
+    }
+}
 
 impl Reader<'_> {
     /// The sketch or the curve of the history record `record`.
@@ -40,7 +64,7 @@ impl Reader<'_> {
     }
 
     /// The form of a result that is a `sheet` or a solid.
-    fn form(&mut self, sheet: bool) -> Option<BodyForm> {
+    pub(super) fn form(&mut self, sheet: bool) -> Option<BodyForm> {
         if self.thin() {
             self.unread("the wall of a thin feature");
             return None;
@@ -141,7 +165,14 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let objects = &context.read.objects;
     let stored = objects.sweeps.get(&reader.record.id);
-    let path = stored.and_then(|stored| stored.path.as_deref());
+    let path = stored
+        .and_then(|stored| stored.path.as_deref())
+        .or_else(|| {
+            context
+                .read
+                .property_record(reader.record, "Path")
+                .map(|record| record.id.as_str())
+        });
     let section = match stored.and_then(|stored| stored.radius) {
         Some(radius) => SweepSection::Generated {
             shape: SectionShape::Circle {
@@ -151,15 +182,39 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             turn: None,
         },
         None => {
-            let owned = context.read.children(reader.record);
-            let mut profiles = owned
-                .iter()
-                .filter(|child| Some(child.id.as_str()) != path)
-                .filter(|_| path.is_some());
-            let profile = match (profiles.next(), profiles.next()) {
-                (Some(profile), None) => reader.sketch(&profile.id),
-                _ => None,
+            use crate::design_read::nodes::Profile;
+            let from_node = match context.stated_profiles.get(&reader.record.id) {
+                Some(Profile::Sketch(sketch)) => {
+                    Some(Reader::picked(PickTarget::Sketch(sketch.clone())))
+                }
+                Some(Profile::Record(record)) => reader
+                    .sketch(record)
+                    .or_else(|| reader.profile_feature())
+                    .or_else(|| {
+                        if context.features.contains_key(record) {
+                            return None;
+                        }
+                        let picks = named(std::iter::once(text(record, None)))?;
+                        Some(reader.selection(picks))
+                    }),
+                Some(Profile::Unread) | None => reader
+                    .context
+                    .read
+                    .profile(reader.record)
+                    .and_then(|record| reader.sketch(record))
+                    .or_else(|| reader.profile_feature()),
             };
+            let profile = from_node.or_else(|| {
+                let owned = context.read.children(reader.record);
+                let mut profiles = owned
+                    .iter()
+                    .filter(|child| Some(child.id.as_str()) != path)
+                    .filter(|_| path.is_some());
+                match (profiles.next(), profiles.next()) {
+                    (Some(profile), None) => reader.sketch(&profile.id),
+                    _ => None,
+                }
+            });
             SweepSection::Profile(
                 profile.unwrap_or_else(|| reader.unread_picks("the section of a sweep")),
             )
@@ -167,6 +222,23 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     };
     let path = path
         .and_then(|path| reader.chain(path))
+        .or_else(|| {
+            let stated = objects.sweep_paths.get(&reader.record.id)?;
+            let mut named_features = Vec::new();
+            for record in &stated.records {
+                if let Some(feature) = context.features.get(record) {
+                    if context.precedes(feature, &reader.feature.id) {
+                        named_features.push(feature.clone());
+                    }
+                }
+            }
+            let within = match named_features.as_slice() {
+                [feature] => Some(NativeOwner::Feature(feature.clone())),
+                _ => None,
+            };
+            let picks = named(std::iter::once(text(&stated.native, within)))?;
+            Some(reader.selection(picks))
+        })
         .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
     reader.unread("the orientation and the twist of a sweep");
     let joined = objects.joined_sweeps.contains(&reader.record.id);
@@ -239,11 +311,9 @@ pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
-    let owned = reader.context.read.children(reader.record);
-    let profile = match &owned[..] {
-        [profile] => reader.sketch(&profile.id),
-        _ => None,
-    };
+    let profile = reader
+        .profile_sketch()
+        .map(|sketch| Reader::picked(PickTarget::Sketch(sketch)));
     reader.unread("the side, the direction and the extent of a rib");
     FeatureOperation::Rib(Box::new(Rib {
         profile: profile.unwrap_or_else(|| reader.unread_picks("the sketch of a rib")),

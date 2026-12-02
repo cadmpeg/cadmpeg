@@ -84,7 +84,6 @@ use relations::{native_name, native_options, Minted, Relations};
 
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::design_read::nodes::Node;
-use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
 use crate::resolved_features::transforms::Frame;
@@ -105,8 +104,6 @@ pub(super) struct Sketches {
     pub(super) records: Vec<Sketch>,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
-    /// The coincidences of one point, each with that point.
-    pub(super) coincidences: Vec<(SketchConstraintId, SketchEntityId)>,
     /// The `Driven` parameters minted for reference dimensions.
     pub(super) driven: Vec<DesignParameter>,
     /// The tree parameters a reference dimension binds.
@@ -151,6 +148,7 @@ pub(super) struct Sketches {
 
 /// The frame and the profile loops of a planar sketch, each loop by its curves.
 pub(super) struct Stored {
+    pub(super) configuration: Option<String>,
     pub(super) frame: Option<Frame>,
     pub(super) loops: Vec<Vec<SketchEntityId>>,
 }
@@ -644,7 +642,6 @@ fn restate(
     }));
     sketch_entities.extend(points.minted(&record.id));
     let mut constraints = Vec::new();
-    let mut coincidences = Vec::new();
     let mut minted = Minted::default();
     let mut references = Vec::new();
     let mut bound = Vec::new();
@@ -678,9 +675,6 @@ fn restate(
         } = &relation
         {
             if a == b {
-                if matches!(constraint.definition.kind(), Kind::CoincidentLoci { .. }) {
-                    coincidences.push((constraint.id.clone(), a.clone()));
-                }
                 out.single_point.push(constraint.id.clone());
                 continue;
             }
@@ -742,6 +736,7 @@ fn restate(
     out.stored.insert(
         record.id.clone(),
         Stored {
+            configuration: record.configuration.clone(),
             frame: record.resolved_placement(),
             loops: record
                 .profiles
@@ -754,7 +749,6 @@ fn restate(
         },
     );
     out.entities.extend(sketch_entities);
-    out.coincidences.extend(coincidences);
     out.outside_profile.extend(outside_profile);
     out.dimension_circles.extend(
         dimension_circles

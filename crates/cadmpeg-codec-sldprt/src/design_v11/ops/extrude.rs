@@ -8,7 +8,9 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
-use cadmpeg_ir::design::options::{BooleanOp, NativeOption, NativeOptions, SymmetricMeasure};
+use cadmpeg_ir::design::options::{
+    Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
+};
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -20,7 +22,7 @@ use super::super::swept::suppressed;
 use super::super::typed::{listed, profile_differs, profile_unchecked, sketch_empty};
 use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
-use super::swept::Profiles;
+use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::classify::{is_legacy_history_extrusion, source_depth};
@@ -124,7 +126,17 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let record = reader.record;
     let spec = objects.end_specs.get(&record.id);
     let termination = spec.and_then(|spec| spec.termination.as_ref());
-    let op = context.read.extrusion_operation(record);
+    let source_op = source_boolean(record);
+    let new_body = matches!(source_op, Some(SourceBoolean::NewBody));
+    let explicit = match source_op {
+        Some(SourceBoolean::Apply(op)) => Some(op),
+        _ => None,
+    };
+    let op = if new_body {
+        None
+    } else {
+        explicit.or_else(|| context.read.extrusion_operation(record))
+    };
     let sheet = record.input_class.as_deref().map(native_object_class)
         == Some(NativeClassKind::SurfaceExtrusion);
     let mut native_options = NativeOptions::new();
@@ -147,10 +159,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let reversed = spec.is_some_and(|spec| spec.reversed)
         && matches!(op, Some(BooleanOp::Join))
         && !matches!(termination, Some(Termination::BlindTwoDirections { .. }));
-    let sketch = context
-        .read
-        .profile(record)
-        .and_then(|profile| reader.sketch_of(profile));
+    let sketch = reader.profile_sketch();
     let swept = sketch
         .as_ref()
         .and_then(|sketch| reader.travel(sketch, sheet, reversed, &span));
@@ -162,9 +171,17 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         }
         Some(StartCondition::ProfilePlane) | None => Some(ExtrudeOrigin::ProfilePlane),
     };
-    let profile =
-        sketch.and_then(|sketch| reader.profile(&sketch, solid, |out| &mut out.extrudes.profiles));
-    let mut output = reader.output(sheet, op.as_ref(), false);
+    let profile = sketch
+        .and_then(|sketch| reader.profile(&sketch, solid, |out| &mut out.extrudes.profiles))
+        .or_else(|| reader.profile_feature());
+    let mut output = if new_body && !sheet {
+        SolidOutput {
+            body: reader.form(false),
+            boolean: Some(Boolean::NewBody),
+        }
+    } else {
+        reader.output(sheet, op.as_ref(), false)
+    };
     if walled {
         output.body = None;
     }
@@ -321,6 +338,9 @@ impl Reader<'_> {
         termination: Option<&Termination>,
         native_options: &mut NativeOptions,
     ) -> Span<Length> {
+        if let Some(condition) = self.record.properties.get("EndCondition").cloned() {
+            return self.source_span(&condition, native_options);
+        }
         let end = match termination {
             Some(Termination::Symmetric) => {
                 let amount = self.depth(0).or_else(|| self.sole_depth());
@@ -399,8 +419,102 @@ impl Reader<'_> {
             }
             None => self.unstated_depth(),
         };
+        let second = self
+            .record
+            .properties
+            .get("EndCondition2")
+            .map(String::as_str)
+            .map(str::to_owned);
+        let start = match second.as_deref() {
+            Some("ThroughAll") => Some(Limit::ThroughAll),
+            Some("Blind") => self.depth(1).map(Limit::Amount),
+            Some(_) => None,
+            None => Some(Limit::AtOrigin),
+        };
         Span::Between {
-            start: Box::new(Limit::AtOrigin),
+            start: Box::new(self.limit(start)),
+            end: Box::new(self.limit(end)),
+        }
+    }
+
+    /// The end condition explicitly stated by the history record.
+    fn source_span(&mut self, condition: &str, native_options: &mut NativeOptions) -> Span<Length> {
+        if condition == "Symmetric" {
+            let amount = self.depth(0).or_else(|| self.sole_depth());
+            if amount.is_none() {
+                self.unread("the depth of an extrude");
+            }
+            return Span::Symmetric {
+                amount,
+                measure: Some(SymmetricMeasure::Total),
+            };
+        }
+        if condition == "ThroughAllBoth" {
+            return Span::Between {
+                start: Box::new(Limit::ThroughAll),
+                end: Box::new(Limit::ThroughAll),
+            };
+        }
+        let end = match condition {
+            "Blind" => self
+                .depth(0)
+                .or_else(|| self.sole_depth())
+                .map(Limit::Amount),
+            "TwoSided" => self.depth(0).map(Limit::Amount),
+            "ThroughAll" => Some(Limit::ThroughAll),
+            "ThroughNext" => {
+                self.out.extrudes.through_next.push(self.feature.id.clone());
+                Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+                    "sldprt:ThroughNext"
+                )))
+            }
+            "ToVertex" => self
+                .record
+                .properties
+                .get("Vertex")
+                .cloned()
+                .and_then(|reference| self.vertex(&reference)),
+            "ToFace" | "OffsetFromFace" => {
+                if condition == "OffsetFromFace" {
+                    if let Some(offset) = self.depth(0).or_else(|| self.sole_depth()) {
+                        native_options.insert(
+                            cadmpeg_ir::codec_name!("sldprt:face_offset"),
+                            NativeOption::Length(offset),
+                        );
+                        self.out.extrudes.offset_sense.push(self.feature.id.clone());
+                        self.unread("the sense of an extrude's offset from its face");
+                    } else {
+                        self.unread("the offset of an extrude from its face");
+                    }
+                }
+                let reference = self.record.properties.get("Face").cloned();
+                reference.and_then(|reference| {
+                    let picks = named(std::iter::once(text(&reference, None)))?;
+                    Some(Limit::ToGeometry {
+                        target: self.selection(picks),
+                        offset: None,
+                        extend: None,
+                        far: None,
+                    })
+                })
+            }
+            _ => None,
+        };
+        let second = self
+            .record
+            .properties
+            .get("EndCondition2")
+            .map(String::as_str)
+            .map(str::to_owned);
+        let start = match second.as_deref() {
+            Some("ThroughAll") => Some(Limit::ThroughAll),
+            Some("Blind") => self.depth(1).map(Limit::Amount),
+            Some(_) => None,
+            None if condition == "TwoSided" => self.depth(1).map(Limit::Amount),
+            None => Some(Limit::AtOrigin),
+        };
+        Span::Between {
+            start: Box::new(self.limit(start)),
             end: Box::new(self.limit(end)),
         }
     }
@@ -415,9 +529,10 @@ impl Reader<'_> {
     /// The depth of an extrude whose lanes state no termination.
     fn unstated_depth(&mut self) -> Option<Limit<Length>> {
         let record = self.record;
-        let named = DEPTHS[0]
-            .iter()
-            .any(|name| record.parameters.contains_key(*name));
+        let named = DEPTHS[0].iter().any(|name| {
+            record.parameters.contains_key(*name)
+                || self.context.entries.owned(&self.feature.id, name).is_some()
+        });
         let blind = named
             || is_legacy_history_extrusion(record)
             || (record.input_class.as_deref() == Some("moExtrusion_c")

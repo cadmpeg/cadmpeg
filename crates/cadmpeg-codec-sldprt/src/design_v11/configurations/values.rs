@@ -10,7 +10,7 @@ use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::UnitSymbol;
-use cadmpeg_ir::features::{ConfigurationId, ParameterId};
+use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::Configurations;
@@ -29,12 +29,11 @@ pub(in crate::design_v11) fn project(
     samples: &ConfigurationSamples,
     parameters: &mut [DesignParameter],
     length_unit: Option<UnitSymbol>,
-) -> (HashSet<ConfigurationId>, Vec<LossNote>) {
-    let mut cuts = HashSet::new();
+) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let none = BTreeMap::new();
     let Some(active) = configurations.active.clone() else {
-        return (cuts, losses);
+        return losses;
     };
     let base = decoded.get(&active).unwrap_or(&none);
     if let Some(observed) = samples.get(&active) {
@@ -154,23 +153,6 @@ pub(in crate::design_v11) fn project(
                 },
             );
         }
-        if state.iter().any(|(id, value)| {
-            if let Some(&position) = graph.by_id.get(id) {
-                let effective = effective[position].as_ref();
-                let matched = match parameters[position]
-                    .kind
-                    .as_ref()
-                    .and_then(|kind| typed_cache(kind, value.clone()))
-                {
-                    Some(value) => effective.is_some_and(|effective| same_value(&value, effective)),
-                    None => repeats_base(position, effective),
-                };
-                return !matched && (observed.contains(id) || base.get(id) != Some(value));
-            }
-            base.get(id) != Some(value)
-        }) {
-            cuts.insert(record.id.clone());
-        }
         if !unread.is_empty() {
             let mut named = NamedCount::default();
             for id in &unread {
@@ -199,7 +181,7 @@ pub(in crate::design_v11) fn project(
             parameter.value = value;
         }
     }
-    (cuts, losses)
+    losses
 }
 
 fn sample(

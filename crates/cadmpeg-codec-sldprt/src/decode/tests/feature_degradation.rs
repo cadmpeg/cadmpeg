@@ -10,10 +10,32 @@ use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+/// Each invalid expression remains on the native record named by its design feature.
+fn assert_native_dimensions(ir: &cadmpeg_ir::CadIr, expected: &[(&str, &str, &str)]) {
+    let native = crate::test_support::native::sldprt_native(ir);
+    for &(name, dimension, expression) in expected {
+        let record = native
+            .feature_histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .find(|feature| feature.name == name)
+            .unwrap();
+        assert_eq!(
+            record.parameters.get(dimension).map(String::as_str),
+            Some(expression)
+        );
+        assert!(
+            ir.design
+                .features
+                .iter()
+                .any(|feature| feature.native_ref.as_deref() == Some(record.id.as_str())),
+            "missing design feature for {name}"
+        );
+    }
+}
+
 #[test]
 fn decode_degrades_nonfinite_feature_dimensions() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -29,62 +51,20 @@ fn decode_degrades_nonfinite_feature_dimensions() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().model.features.len(), 5);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-                side: cadmpeg_ir::features::extents::ExtrudeSide {
-                    termination: cadmpeg_ir::features::extents::LinearTermination::Unresolved {},
-                    ..
-                },
-            },
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-            ..
-        })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Unresolved { form: Some(cadmpeg_ir::features::edge_treatments::RadiusForm::Constant) },
-            ..
-        }])
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Shell {
-            removed_faces: cadmpeg_ir::features::selections::FaceSelection::Unresolved,
-            thickness: None,
-            outward: Some(false),
-            ..
-        })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[3].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Dome {
-            faces: cadmpeg_ir::features::selections::FaceSelection::Native(_),
-            height: None,
-            elliptical: Some(false),
-            reverse: Some(false),
-        })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[4].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            ref construction,
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-        }) if construction.profile().is_none()
-            && construction.axis().is_some()
-            && construction.extent().is_none()
-    ));
+    assert_native_dimensions(
+        decoded.ir(),
+        &[
+            ("Extrude", "Depth", "NaNmm"),
+            ("Fillet", "Radius", "infmm"),
+            ("Shell", "Thickness", "NaNmm"),
+            ("Dome", "Height", "infmm"),
+            ("Revolve", "Angle", "NaNrad"),
+        ],
+    );
 }
 
 #[test]
 fn decode_degrades_nonpositive_feature_dimensions() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -101,74 +81,21 @@ fn decode_degrades_nonpositive_feature_dimensions() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().model.features.len(), 6);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-                side: cadmpeg_ir::features::extents::ExtrudeSide {
-                    termination: cadmpeg_ir::features::extents::LinearTermination::Unresolved {},
-                    ..
-                },
-            },
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-            ..
-        })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Unresolved { form: Some(cadmpeg_ir::features::edge_treatments::RadiusForm::Constant) },
-            ..
-        }])
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Shell {
-            removed_faces: cadmpeg_ir::features::selections::FaceSelection::Unresolved,
-            thickness: None,
-            outward: Some(false),
-            ..
-        })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[3].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Dome {
-            faces: cadmpeg_ir::features::selections::FaceSelection::Native(_),
-            height: None,
-            elliptical: Some(false),
-            reverse: Some(false),
-        })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[4].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-            extent: Some(cadmpeg_ir::features::extents::LinearTermination::Blind {
-                length: actual_length,
-            }),
-            ..
-        }) if matches!((shape.construction(), &shape.diameter(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: cadmpeg_ir::features::holes::HoleKind::Simple,
-                ..
-            }, None,) if actual_length.get() == 5.0)));
-    assert!(matches!(
-        decoded.ir().model.features[5].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            ref groups,
-            ..
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-            spec: cadmpeg_ir::features::edge_treatments::ChamferSpec::Unresolved { form: Some(cadmpeg_ir::features::edge_treatments::ChamferForm::Distance) },
-            ..
-        }])
-    ));
+    assert_native_dimensions(
+        decoded.ir(),
+        &[
+            ("Extrude", "Depth", "0mm"),
+            ("Fillet", "Radius", "-1mm"),
+            ("Shell", "Thickness", "0mm"),
+            ("Dome", "Height", "-2mm"),
+            ("Hole", "Diameter", "0mm"),
+            ("Chamfer", "Distance", "-3mm"),
+        ],
+    );
 }
 
 #[test]
 fn decode_retains_invalid_feature_directions_and_angles_as_native() {
-    use cadmpeg_ir::features::{patterns::PatternTransform, FeatureDefinition, FeatureOperation};
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -186,53 +113,26 @@ fn decode_retains_invalid_feature_directions_and_angles_as_native() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().model.features.len(), 7);
-    assert!(
-        matches!(&(decoded.ir().model.features[1].evaluation.definition()),
-            FeatureDefinition::Operation(FeatureOperation::Pattern {
-                pattern: admitted_pattern,
-                ..
-            }) if matches!(admitted_pattern.definition(), PatternTransform::Unresolved { form: Some(cadmpeg_ir::features::patterns::PatternForm::Linear) })
-        )
+    assert_native_dimensions(
+        decoded.ir(),
+        &[
+            ("Chamfer", "Angle", "180deg"),
+            ("Revolve", "Angle", "-1deg"),
+            ("Sweep", "Scale", "inf"),
+            ("Rib", "Thickness", "2mm"),
+        ],
     );
-    assert!(matches!(
-        decoded.ir().model.features[4].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            ref construction,
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-        }) if construction.profile().is_none()
-            && construction.axis().is_some()
-            && construction.extent().is_none()
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[6].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Rib {
-            construction: cadmpeg_ir::features::revolve::RibConstruction {
-                profile: Some(_),
-                direction: None,
-                thickness: Some(actual_thickness),
-                side: Some(cadmpeg_ir::features::revolve::RibSide::OneSided),
-                draft: cadmpeg_ir::features::revolve::RibDraft::None,
-            },
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-        }) if actual_thickness.get() == 2.0
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[3].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            ref groups,
-            ..
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-            spec: cadmpeg_ir::features::edge_treatments::ChamferSpec::Unresolved {
-                form: Some(cadmpeg_ir::features::edge_treatments::ChamferForm::DistanceAngle)
-            },
-            ..
-        }])
-    ));
-    for index in [2, 5] {
-        assert!(matches!(
-            decoded.ir().model.features[index].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ));
+    let native = crate::test_support::native::sldprt_native(decoded.ir());
+    for name in ["Pattern", "Move", "Rib"] {
+        let feature = native
+            .feature_histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .find(|feature| feature.name == name)
+            .unwrap();
+        assert_eq!(
+            feature.properties.get("Direction").map(String::as_str),
+            Some("0,0,0")
+        );
     }
 }

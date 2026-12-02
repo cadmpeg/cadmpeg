@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-use cadmpeg_ir::features::{holes::HoleKind, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -46,41 +46,6 @@ fn profile_reference_plane_payload(with_component_frame: bool) -> Vec<u8> {
         payload.extend(component);
     }
     payload
-}
-
-fn model_hole() -> cadmpeg_ir::features::Feature {
-    cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#hole").expect("identity grammar"),
-        ordinal: 0,
-        name: Some("Hole".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Hole {
-                profile: None,
-                profile_filter: None,
-                face: None,
-                direction: None,
-                placements: None,
-                shape: cadmpeg_ir::features::holes::HoleShape::new(
-                    cadmpeg_ir::features::holes::HoleConstruction::form(HoleKind::Simple),
-                    None,
-                    Some(cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap()),
-                )
-                .unwrap(),
-                extent: None,
-                bottom: None,
-                taper_angle: None,
-                allow_multi_profile_faces: None,
-            }),
-        ),
-        native_ref: Some("native-hole".into()),
-    }
 }
 
 fn native_history() -> FeatureHistory {
@@ -167,7 +132,7 @@ fn lane_with_position_reference(position_source: u32) -> FeatureInputLane {
 fn table_top_position_sketch() -> (
     FeatureHistory,
     Vec<FeatureInputLane>,
-    cadmpeg_ir::features::Feature,
+    crate::design_read::nodes::Node,
 ) {
     let mut history = native_history();
     history.features.push(crate::records::Feature {
@@ -233,30 +198,22 @@ fn table_top_position_sketch() -> (
     point.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.002, 0.003]);
     marker_lane.sketch_entities.push(point);
 
-    let position = cadmpeg_ir::features::Feature {
-        product_definition: None,
+    let position = crate::design_read::nodes::Node {
         id: FeatureId::mint("synthetic:test:id#position-sketch").expect("identity grammar"),
-        ordinal: 1,
         name: Some("Position".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            }),
-        ),
-        native_ref: Some("native-position-sketch".into()),
+        suppressed: false,
+        native_ref: "native-position-sketch".into(),
+        role: crate::design_read::nodes::Role::Sketch(None),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
     (history, vec![record_lane, marker_lane], position)
 }
 
 /// Runs the marker-backed sketch projection over `lanes`.
 fn project_marker_sketches(
-    features: &mut [cadmpeg_ir::features::Feature],
+    nodes: &mut [crate::design_read::nodes::Node],
     history: &FeatureHistory,
     lanes: &[FeatureInputLane],
 ) -> (Vec<crate::design_read::sketches::Sketch>, Vec<SketchEntity>) {
@@ -272,23 +229,21 @@ fn project_marker_sketches(
     .expect("fixture fits service policy");
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
-    crate::test_support::design_read::on_nodes(features, |read_nodes| {
-        project_marker_backed_sketches(
-            &ctx,
-            read_nodes,
-            &mut sketches,
-            MarkerSketchEntities {
-                projected: &mut entities,
-                held: &mut HeldMarkerGeometry::default(),
-            },
-            MarkerSources {
-                histories: std::slice::from_ref(history),
-                lanes,
-                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-            },
-            &mut Vec::new(),
-        )
-    })
+    project_marker_backed_sketches(
+        &ctx,
+        nodes,
+        &mut sketches,
+        MarkerSketchEntities {
+            projected: &mut entities,
+            held: &mut HeldMarkerGeometry::default(),
+        },
+        MarkerSources {
+            histories: std::slice::from_ref(history),
+            lanes,
+            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+        },
+        &mut Vec::new(),
+    )
     .expect("marker projection fits service policy");
     (sketches, entities)
 }
@@ -319,7 +274,6 @@ fn profile_line(sketch: &SketchId, ordinal: usize, start: Point2, end: Point2) -
 
 mod admission;
 mod axial_profile;
-mod dependencies;
 mod feature_ranges;
 mod hole_axis;
 mod position;

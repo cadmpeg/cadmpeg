@@ -19,7 +19,6 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::parameters::DesignConfiguration as ModelConfiguration;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
@@ -120,8 +119,19 @@ fn configurations_whose_active_one_does_not_resolve_are_named_in_a_note() {
     else {
         panic!("one note: {losses:#?}");
     };
-    for configuration in &ir.model.configurations {
-        assert!(message.contains(configuration.id.as_str()), "{message}");
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    for configuration in native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.configurations)
+    {
+        let id = crate::history::project::neutral_configuration_id(&configuration.id).unwrap();
+        assert!(message.contains(id.as_str()), "{message}");
     }
     assert!(message.starts_with("2 configurations"), "{message}");
 }
@@ -228,14 +238,6 @@ fn parameter_named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
         .unwrap()
 }
 
-fn stored<'a>(ir: &'a CadIr, name: &str) -> &'a ModelConfiguration {
-    ir.model
-        .configurations
-        .iter()
-        .find(|configuration| configuration.name.as_deref() == Some(name))
-        .unwrap()
-}
-
 /// `Twin` stores the active configuration's radius, which differs from the
 /// history's text at the literal's digits, and states no override; `Large`
 /// stores another radius and states one.
@@ -244,9 +246,24 @@ fn a_configuration_storing_the_active_configurations_values_states_no_override()
     let active = 0.012_345_666_666_666_7;
     let ir = with_configured_radius("12.34567mm", &[active, 0.05, active]);
     let radius = parameter_named(&ir, "D1");
-    assert!(stored(&ir, "Twin")
-        .parameter_values
-        .contains_key(&radius.id));
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    assert!(native
+        .feature_input_lanes
+        .iter()
+        .any(|lane| lane.configuration.as_deref() == Some("2")
+            && lane
+                .scalars
+                .iter()
+                .any(|scalar| scalar.value.get() == active
+                    && lane
+                        .names
+                        .iter()
+                        .any(|name| name.id == scalar.name && name.value == "D1"))));
     assert!(named(&ir, "Default").overrides.parameters.is_empty());
     assert!(named(&ir, "Large")
         .overrides
@@ -273,11 +290,7 @@ fn millimetres(value: f64) -> Expression {
 fn project_samples(
     ir: &mut CadIr,
     values: &[(&str, &[(&str, Stored)])],
-) -> (
-    DesignConfiguration,
-    bool,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> (DesignConfiguration, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use super::super::configurations::{values::project, Configurations};
 
     let mut read = crate::design_read::ConfigurationValues::new();
@@ -287,12 +300,7 @@ fn project_samples(
             .iter()
             .map(|(name, value)| (parameter_named(ir, name).id.clone(), value.clone()))
             .collect::<std::collections::BTreeMap<_, _>>();
-        let lane = ir
-            .model
-            .configurations
-            .iter()
-            .find(|lane| lane.name.as_deref() == Some(configuration))
-            .unwrap();
+        let lane = named(ir, configuration);
         samples.insert(lane.id.clone(), parameters.keys().cloned().collect());
         read.insert(lane.id.clone(), parameters);
     }
@@ -309,7 +317,7 @@ fn project_samples(
             .collect(),
         active: ir.design.scopes[0].active_configuration.clone(),
     };
-    let (cuts, losses) = project(
+    let losses = project(
         &mut configurations,
         &read,
         &samples,
@@ -321,15 +329,14 @@ fn project_samples(
         .into_iter()
         .find(|record| record.name.as_ref().is_some_and(|name| name == "Large"))
         .unwrap();
-    let cut = cuts.contains(&alternate.id);
-    (alternate, cut, losses)
+    (alternate, losses)
 }
 
 #[test]
 fn a_stored_result_overrides_the_expression_evaluated_with_the_alternate_inputs() {
     for (driving, result) in [(25.0, 70.0), (50.0, 50.0), (50.0, 70.0)] {
         let mut ir = with_configured_radius("30mm", &[0.025, 0.025]);
-        let (large, cut, losses) = project_samples(
+        let (large, losses) = project_samples(
             &mut ir,
             &[
                 ("Default", &[("D1", length(25.0)), ("D2", length(50.0))]),
@@ -345,7 +352,6 @@ fn a_stored_result_overrides_the_expression_evaluated_with_the_alternate_inputs(
         let entry = &large.overrides.parameters[&parameter_named(&ir, "D2").id];
         assert_eq!(entry.expression, Some(millimetres(result)));
         assert_eq!(entry.value, Some(number(result)));
-        assert!(!cut);
         assert!(losses.is_empty(), "{losses:#?}");
     }
 }
@@ -354,7 +360,7 @@ fn a_stored_result_overrides_the_expression_evaluated_with_the_alternate_inputs(
 fn an_incompatible_value_repeats_the_base_when_the_inherited_result_agrees() {
     for (driving, reading, unread) in [(25.0, 50, false), (25.0, 70, true), (50.0, 50, true)] {
         let mut ir = with_configured_radius("25mm", &[0.025, 0.025]);
-        let (large, cut, losses) = project_samples(
+        let (large, losses) = project_samples(
             &mut ir,
             &[
                 (
@@ -371,7 +377,6 @@ fn an_incompatible_value_repeats_the_base_when_the_inherited_result_agrees() {
             .overrides
             .parameters
             .contains_key(&parameter_named(&ir, "D2").id));
-        assert_eq!(cut, unread, "{driving}, {reading}");
         assert_eq!(losses.len(), usize::from(unread), "{losses:#?}");
     }
 }
@@ -398,7 +403,7 @@ fn a_missing_intermediate_sample_uses_its_inherited_expression() {
     ))));
     c.value = Some(number(21.0));
     ir.design.parameters.insert(0, c);
-    let (large, cut, losses) = project_samples(
+    let (large, losses) = project_samples(
         &mut ir,
         &[
             (
@@ -417,7 +422,6 @@ fn a_missing_intermediate_sample_uses_its_inherited_expression() {
         .overrides
         .parameters
         .contains_key(&parameter_named(&ir, "D1").id));
-    assert!(!cut);
     assert!(losses.is_empty(), "{losses:#?}");
 }
 
@@ -438,11 +442,10 @@ fn an_unread_expression_preserves_the_sample_as_a_charged_cache() {
         tokens: vec![ExpressionToken::Text("\"Unresolved\" * 2".to_owned())],
         unplaced: Vec::new(),
     });
-    let (large, cut, losses) = project_samples(&mut ir, &[("Large", &[("D2", length(70.0))])]);
+    let (large, losses) = project_samples(&mut ir, &[("Large", &[("D2", length(70.0))])]);
     let entry = &large.overrides.parameters[&id];
     assert_eq!(entry.expression, None);
     assert_eq!(entry.value, Some(number(70.0)));
-    assert!(!cut);
     let [loss] = losses.as_slice() else {
         panic!("{losses:#?}")
     };
@@ -488,13 +491,29 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
     let ir = decode(&source);
     let d1 = &parameter_named(&ir, "D1").id;
     let d2 = &parameter_named(&ir, "D2").id;
-    let values = super::read_of(&ir).values;
-    let active = &values[&stored(&ir, "Default").id];
-    let alternate = &values[&stored(&ir, "Large").id];
-    assert_eq!(active[d1], length(25.0));
-    assert_eq!(alternate[d1], length(25.0));
-    assert_eq!(alternate[d2], length(70.0));
+    assert_eq!(parameter_named(&ir, "D1").value, Some(number(25.0)));
+    assert_eq!(parameter_named(&ir, "D2").value, None);
+    assert!(matches!(&parameter_named(&ir, "D2").definition,
+        cadmpeg_ir::design::parameter::ParameterDefinition::Expression(Expression::Source { tokens, .. }) if tokens.is_empty()));
+    assert_eq!(
+        named(&ir, "Large")
+            .overrides
+            .parameters
+            .get(d2)
+            .unwrap_or_else(|| panic!(
+                "D2: {:#?}; overrides: {:#?}",
+                parameter_named(&ir, "D2"),
+                named(&ir, "Large").overrides.parameters
+            ))
+            .value,
+        Some(number(70.0))
+    );
     assert!(!named(&ir, "Large").overrides.parameters.contains_key(d1));
+    assert_no_design_findings(&ir);
+    assert_eq!(
+        round_trip(&ir).design.configurations,
+        ir.design.configurations
+    );
 }
 
 /// A part whose configurations `Default` and `Long`, of which `active` is the
@@ -606,12 +625,16 @@ fn an_end_that_a_lane_holds_unread_is_named_and_not_stated() {
 #[test]
 fn an_operation_that_a_lane_holds_unread_is_named() {
     let mut base = objects(&[], &[]);
-    let operations = ["held", "absent"].map(|record| (record.to_owned(), BooleanOp::Join));
+    let operations =
+        ["held", "absent", "explicit"].map(|record| (record.to_owned(), BooleanOp::Join));
     base.operations.extend(operations);
     let mut own = objects(&[], &[]);
     own.held.insert("held".to_owned());
+    own.operations.insert("explicit".to_owned(), BooleanOp::Cut);
     own.inherit(&base);
-    assert_eq!(own.operations, base.operations);
+    assert_eq!(own.operations["held"], BooleanOp::Join);
+    assert_eq!(own.operations["absent"], BooleanOp::Join);
+    assert_eq!(own.operations["explicit"], BooleanOp::Cut);
     assert_eq!(own.unread.into_iter().collect::<Vec<_>>(), ["held"]);
 }
 
@@ -723,6 +746,7 @@ fn stated(ir: &CadIr, name: &str, feature: &Feature) -> Stated {
     Stated {
         configuration: named(ir, name).id.clone(),
         features: vec![feature.clone()],
+        held: std::collections::HashSet::new(),
         unread: std::collections::HashSet::new(),
     }
 }

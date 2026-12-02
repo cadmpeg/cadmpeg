@@ -77,8 +77,14 @@ impl<'a> Read<'a> {
             .collect()
     }
 
-    /// The record of the profile of the extrusion or the revolution `owner`.
+    /// The record of the profile of `owner`, where the history or its lanes
+    /// name one unambiguously.
     pub(super) fn profile(&self, owner: &records::Feature) -> Option<&str> {
+        if owner.properties.contains_key("Profile") {
+            let profile = self.property_record(owner, "Profile")?;
+            return (classify(profile) == Some(FeatureClass::Sketch))
+                .then_some(profile.id.as_str());
+        }
         if let [profile] = self.children(owner)[..] {
             return Some(&profile.id);
         }
@@ -92,6 +98,24 @@ impl<'a> Read<'a> {
             record.source_value().or(assigned) == Some(source)
         })?;
         Some(&profile.id)
+    }
+
+    /// The uniquely named record of an individual source-id property, in
+    /// the same history as its owner.
+    pub(super) fn property_record(
+        &self,
+        owner: &records::Feature,
+        property: &str,
+    ) -> Option<&'a records::Feature> {
+        let source = owner.properties.get(property)?.trim().parse::<u32>().ok()?;
+        let mut records = self
+            .histories
+            .iter()
+            .filter(|history| history.id == owner.parent)
+            .flat_map(|history| &history.features)
+            .filter(|record| record.source_value() == Some(source));
+        let record = records.next()?;
+        records.next().is_none().then_some(record)
     }
 
     /// The operation of the extrusion `record`: the one that it or its lanes

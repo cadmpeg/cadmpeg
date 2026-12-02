@@ -68,29 +68,39 @@ fn assert_close(actual: f64, expected: f64, tolerance: f64) {
 }
 
 fn assert_active_body_target(ir: &CadIr, measure: &DeclaredMeasure) {
+    let scope = &ir.design.scopes[0];
     let mut active = ir
-        .model
+        .design
         .configurations
         .iter()
-        .filter(|config| config.active);
+        .filter(|config| Some(&config.id) == scope.active_configuration.as_ref());
     let configuration = active.next().expect("active configuration");
     assert!(active.next().is_none(), "one active configuration");
+    let native = crate::test_support::native::sldprt_native(ir);
+    let record = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.configurations)
+        .find(|record| configuration.native_ref.as_deref() == Some(record.id.as_str()))
+        .expect("native configuration");
     assert!(
-        configuration.source_index.is_some(),
+        record.partition_index().is_some(),
         "configuration source index"
     );
-    let bodies = configuration
-        .bodies
-        .as_ref()
-        .expect("configuration body set");
-    let [body] = bodies.as_slice() else {
-        panic!("one active configuration body")
+    let [body] = ir.geometry.bodies.as_slice() else {
+        panic!("one current body")
     };
-    assert_eq!(ir.geometry.bodies.len(), 1, "one document body");
+    let definition = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.id == scope.definition)
+        .unwrap();
+    assert_eq!(definition.bodies.as_slice(), std::slice::from_ref(&body.id));
     assert_eq!(
         measure.target,
         DeclaredTarget::Bodies {
-            bodies: vec![body.clone()]
+            bodies: vec![body.id.clone()]
         }
     );
 }

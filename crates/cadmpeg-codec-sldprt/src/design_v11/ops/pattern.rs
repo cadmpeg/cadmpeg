@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::shared::{
     CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, Spacing,
 };
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked};
+use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
@@ -93,17 +93,48 @@ impl Reader<'_> {
                 .precedes(feature, &self.feature.id)
                 .then(|| pick(PickTarget::FeatureResult(feature.clone())))
         };
-        let seeds = match context.read.seeds(self.record) {
-            Some((lane, list)) if !list.seeds.is_empty() => {
-                let seeds = list.seeds.iter().enumerate().map(|(slot, name)| {
-                    let seed = name
-                        .as_deref()
-                        .and_then(|name| result(context.read.record_of_name(name)?));
-                    seed.or_else(|| native_seed(&lane.id, list.at, slot, name.as_deref()))
+        let seeds = if let Some(sources) = self.record.properties.get("Seeds") {
+            let seeds = sources.split(',').map(str::trim).map(|source| {
+                let record = source.parse::<u32>().ok().and_then(|id| {
+                    let mut matching = context
+                        .read
+                        .histories
+                        .iter()
+                        .filter(|history| history.id == self.record.parent)
+                        .flat_map(|history| &history.features)
+                        .filter(|record| record.source_value() == Some(id));
+                    let first = matching.next()?;
+                    matching.next().is_none().then_some(first)
                 });
-                picks::named(seeds)
+                if let Some(record) = record {
+                    if let Some(pick) = result(record) {
+                        return Some(pick);
+                    }
+                    if let Some(feature) = context
+                        .features
+                        .get(&record.id)
+                        .filter(|feature| *feature != &self.feature.id)
+                    {
+                        return picks::text(source, Some(NativeOwner::Feature(feature.clone())));
+                    }
+                }
+                picks::text(source, None)
+            });
+            picks::named(seeds)
+        } else {
+            match context.read.seeds(self.record) {
+                Some((lane, list)) if !list.seeds.is_empty() => {
+                    let seeds = list.seeds.iter().enumerate().map(|(slot, name)| {
+                        let seed = name
+                            .as_deref()
+                            .and_then(|name| result(context.read.record_of_name(name)?));
+                        seed.or_else(|| native_seed(&lane.id, list.at, slot, name.as_deref()))
+                    });
+                    picks::named(seeds)
+                }
+                _ => one(&operands.seeds)
+                    .and_then(|seed| picks::named(std::iter::once(result(seed)))),
             }
-            _ => one(&operands.seeds).and_then(|seed| picks::named(std::iter::once(result(seed)))),
         };
         match seeds {
             Some(picks) => self.selection(picks),
@@ -134,6 +165,9 @@ impl Reader<'_> {
     fn linear(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let parameters = &self.record.parameters;
         let [count, pitch] = match operands.run {
+            _ if parameters.contains_key("Count") || parameters.contains_key("Spacing") => {
+                ["Count", "Spacing"]
+            }
             Some(typed) if !parameters.contains_key("D1") || !parameters.contains_key("D3") => {
                 [typed.count.0, typed.spacing.0]
             }

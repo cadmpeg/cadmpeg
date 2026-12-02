@@ -214,22 +214,31 @@ fn metadata_fallback_binds_resolved_feature_scalars() {
     assert!(!decoded.report().geometry_transferred());
     let feature = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Round1"))
         .expect("metadata fillet feature");
     let parameter = decoded
         .ir()
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.owner.as_ref() == Some(&feature.id) && parameter.name == "D1")
+        .find(|parameter| {
+            parameter.owner.as_ref()
+                == Some(&cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                    feature.id.clone(),
+                ))
+                && parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "D1")
+        })
         .expect("metadata D1 parameter");
     assert_eq!(
         parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(25.0).unwrap()
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+            cadmpeg_ir::scalar::FiniteReal::new(25.0).unwrap()
         ))
     );
     assert!(parameter.native_ref.is_some());
@@ -265,20 +274,28 @@ fn metadata_fallback_binds_resolved_extrusion_operation() {
     assert!(!decoded.report().geometry_transferred());
     let feature = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Boss"))
         .expect("metadata extrusion feature");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Extrude {
-                op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-                ..
-            }
-        )
-    ));
+    let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
+        &feature.definition.operation
+    else {
+        panic!("extrude")
+    };
+    assert_eq!(
+        extrude.output.boolean,
+        Some(cadmpeg_ir::design::options::Boolean::NewBody)
+    );
+    let native = crate::test_support::native::sldprt_native(decoded.ir());
+    let source_feature = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .find(|source| feature.native_ref.as_deref() == Some(source.id.as_str()))
+        .unwrap();
+    assert_eq!(source_feature.input_class.as_deref(), Some("moExtrusion_c"));
 }
 
 #[test]
