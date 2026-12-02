@@ -423,9 +423,7 @@ mod tests {
             id,
             native_ref: native_ref.to_string(),
             ordinal: 0,
-            class: "Sketch".to_string(),
             operation,
-            owner: None,
             parents: Vec::new(),
         }
     }

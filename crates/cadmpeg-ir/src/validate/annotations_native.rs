@@ -378,7 +378,7 @@ fn field_path_resolves(mut value: &serde_json::Value, path: &str) -> bool {
 /// Whether native link `target` resolves: `owns` holds it, or the document
 /// holds no native namespace of its format, so the link is provenance of a
 /// source whose native records the document does not carry.
-pub(super) fn native_link_resolves(ir: &CadIr, owns: impl Fn(&str) -> bool, target: &str) -> bool {
+fn native_link_resolves(ir: &CadIr, owns: impl Fn(&str) -> bool, target: &str) -> bool {
     owns(target)
         || target
             .split_once(':')

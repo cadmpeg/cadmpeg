@@ -246,7 +246,7 @@ fn an_unnamed_joint_takes_no_name_from_its_native_record() {
         panic!("one joint feature");
     };
     feature.name = None;
-    feature.native_ref = Some("other:stream/part.dat:scope#12".to_owned());
+    feature.native_ref = cadmpeg_ir::native::native_record_id("other:stream/part.dat:scope#12");
     let (text, _) = encode(&ir);
     assert!(text.contains("def PhysicsFixedJoint \"Joint\""), "{text}");
 }

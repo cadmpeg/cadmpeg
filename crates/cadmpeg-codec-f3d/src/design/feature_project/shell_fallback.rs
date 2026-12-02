@@ -1,10 +1,9 @@
 use crate::container::ContainerScan;
-use crate::design::decode::scopes::shell_observation::{self, Form, Frame, Readout, Slot};
+use crate::design::decode::scopes::shell_observation::{self, Frame, Readout, Slot};
 #[cfg(test)]
 use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::face_resolve::resolved_historical_face_group;
 use crate::ids::native_stream;
-use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -16,7 +15,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::operation_settings::{ShellJoin, ShellMode};
 use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{HashMap, HashSet};
 
@@ -39,17 +37,14 @@ fn is_native(feature: &Feature) -> bool {
     matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "Shell")
 }
 
-pub(crate) fn project(
-    features: &mut [Feature],
-    inputs: &Inputs<'_>,
-) -> Result<Vec<LossNote>, CodecError> {
+pub(crate) fn project(features: &mut [Feature], inputs: &Inputs<'_>) -> Result<(), CodecError> {
     let candidates = features
         .iter()
         .enumerate()
         .filter_map(|(index, feature)| is_native(feature).then_some(index))
         .collect::<Vec<_>>();
     if candidates.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let native_refs = candidates
         .iter()
@@ -85,16 +80,15 @@ pub(crate) fn project(
         }
     }
     let mut planned = Vec::new();
-    let mut losses = Vec::new();
     for index in candidates {
         let mut feature = features[index].clone();
-        losses.extend(project_one(&mut feature, inputs, &readouts)?);
+        project_one(&mut feature, inputs, &readouts)?;
         planned.push((index, feature));
     }
     for (index, feature) in planned {
         features[index] = feature;
     }
-    Ok(losses)
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -160,7 +154,7 @@ fn project_one(
     feature: &mut Feature,
     inputs: &Inputs<'_>,
     readouts: &HashMap<String, Vec<Readout>>,
-) -> Result<Vec<LossNote>, CodecError> {
+) -> Result<(), CodecError> {
     let scopes = inputs
         .scopes
         .iter()
@@ -212,36 +206,6 @@ fn project_one(
             })
         })
         .collect::<Vec<_>>();
-    let mut losses = Vec::new();
-    let mut note = |code: F3dLossCode, message: &str| {
-        losses.push(code.note(format!("feature {}: {message}", feature.id)));
-    };
-    if complete.is_none() && frame.is_none() {
-        note(F3dLossCode::FeatureShellSourceUnavailable, "a unique readable Shell envelope is unavailable; all source candidates remain in shell:source");
-    }
-    if let Some(frame) = frame {
-        if !frame.aligned {
-            note(F3dLossCode::FeatureShellEnvelopeAssumed, "the available wall references select a partial prefix; its incomplete tail is assumed to leave the wall slots unchanged");
-        }
-        if frame
-            .control
-            .as_ref()
-            .is_some_and(|control| control.value != 0)
-        {
-            note(F3dLossCode::FeatureShellCountedControlAssumed, "the counted control byte is interpreted as a separate field before the aligned wall slots");
-            note(F3dLossCode::FeatureShellSlotDirectionAssumed, "the aligned first and second slots of the nonzero-control counted envelope are assumed to mean inside and outside");
-        }
-        if frame.form != Form::Cornered {
-            note(F3dLossCode::FeatureShellPrefixFlagAssumed, "the prefix Boolean is retained while the Shell option it selects remains unresolved");
-        }
-        if frame
-            .groups
-            .as_ref()
-            .is_some_and(|run| run.entries.iter().any(Option::is_none))
-        {
-            note(F3dLossCode::FeatureShellSelectionUnresolved, "some group references are unreadable; the readable groups and full prefix remain in source evidence");
-        }
-    }
     let (walls, join) = if let Some(operation) = complete {
         let inside = Wall::Present(Some(operation.thickness.get()));
         let outside = operation
@@ -274,9 +238,9 @@ fn project_one(
     } else {
         ([Wall::Unknown; 2], None)
     };
-    let (amount, outward, mode, unequal) = match walls {
-        [Wall::Present(value), Wall::Absent] => (value, Some(false), None, false),
-        [Wall::Absent, Wall::Present(value)] => (value, Some(true), None, false),
+    let (amount, outward, mode) = match walls {
+        [Wall::Present(value), Wall::Absent] => (value, Some(false), None),
+        [Wall::Absent, Wall::Present(value)] => (value, Some(true), None),
         [Wall::Present(inside), Wall::Present(outside)] => {
             let equal = inside
                 .zip(outside)
@@ -285,10 +249,9 @@ fn project_one(
                 equal.map(|(inside, outside)| inside + outside),
                 None,
                 Some(ShellMode::BothSides),
-                inside.zip(outside).is_some() && equal.is_none(),
             )
         }
-        _ => (None, None, None, false),
+        _ => (None, None, None),
     };
     let amount = amount.or_else(|| {
         if complete.is_some() || frame.is_some() {
@@ -324,11 +287,6 @@ fn project_one(
     });
     let thickness =
         amount.and_then(|value| PositiveLength::new(value * super::DESIGN_LENGTH_TO_MILLIMETRE));
-    if unequal {
-        note(F3dLossCode::FeatureShellIndependentWallsNative, "unequal inside and outside wall values remain independent in source evidence; neutral thickness is unset");
-    } else if thickness.is_none() || (outward.is_none() && mode != Some(ShellMode::BothSides)) {
-        note(F3dLossCode::FeatureShellWallValueUnresolved, "the neutral wall magnitude or side distribution is unresolved; independent source values and references are retained");
-    }
     let eligible = |group: &&DesignConstructionOperandGroup| {
         scope.is_some_and(|scope| {
             group.scope_record_index == scope.record_index
@@ -342,25 +300,6 @@ fn project_one(
                     .any(|entry| entry.value == group.record_index)
             })
     };
-    if let (Some(scope), Some(frame)) = (scope, frame) {
-        let mut expected = HashMap::<u32, usize>::new();
-        for group in groups.iter().filter(|group| eligible(group)) {
-            *expected.entry(group.record_index).or_default() += 1;
-            for member in group.members() {
-                *expected.entry(member.value).or_default() += 1;
-            }
-        }
-        for record in frame.slots.iter().flatten().filter_map(|slot| slot.record) {
-            *expected.entry(record).or_default() += 1;
-        }
-        let mut stored = HashMap::<u32, usize>::new();
-        for record in scope.reference_members().values() {
-            *stored.entry(*record).or_default() += 1;
-        }
-        if stored != expected {
-            note(F3dLossCode::FeatureShellTableMembersAssumed, "the ordered table differs from the readable group memberships and wall references; that mismatch is assumed to leave the wall construction unchanged");
-        }
-    }
     let faces = only(
         groups
             .iter()
@@ -381,25 +320,8 @@ fn project_one(
             inputs.faces,
         )
         .unwrap_or_else(|| FaceSelection::Native(group.id.clone())),
-        _ => {
-            note(F3dLossCode::FeatureShellSelectionUnresolved, "the removed-face selection has no unique readable group; all candidates are retained");
-            FaceSelection::Unresolved
-        }
+        _ => FaceSelection::Unresolved,
     };
-    if bodies.is_none()
-        && groups
-            .iter()
-            .any(|group| eligible(group) && group.role() == DesignOperandRole::BODIES_A)
-    {
-        note(
-            F3dLossCode::FeatureShellSelectionUnresolved,
-            "the body selection has competing groups; all candidates are retained",
-        );
-    }
-    if faces.is_some() && bodies.is_some() {
-        note(F3dLossCode::FeatureShellGroupRolesAssumed, "the removed-face and target-body groups are assumed to participate jointly in the Shell");
-    }
-    note(F3dLossCode::FeatureShellControlsUninterpreted, "unmapped Shell controls, tangent-chain settings and auxiliary references remain in source evidence");
     let readouts = feature.native_ref.as_ref().and_then(|id| readouts.get(id));
     let evidence = cadmpeg_core::serde_erase::to_json_string(&ShellEvidence {
         groups: &groups,
@@ -429,7 +351,7 @@ fn project_one(
             resolve_intersections: None,
             allow_self_intersections: None,
         }));
-    Ok(losses)
+    Ok(())
 }
 
 #[derive(serde::Serialize)]

@@ -473,7 +473,6 @@ fn serialized_marks_order_the_timeline_and_replay_a_nonempty_earlier_brep() {
     let [current] = ir.design.scopes[0].current.as_slice() else {
         panic!("expected Current to hold the newer sphere");
     };
-    assert_eq!(current.native_ref.as_deref(), Some("PMARK 43"));
     let [earlier] = ir.design.evaluations.as_slice() else {
         panic!(
             "expected the boss evaluation: {:#?}",
@@ -484,7 +483,6 @@ fn serialized_marks_order_the_timeline_and_replay_a_nonempty_earlier_brep() {
         earlier.of,
         Evaluated::State(Position::After(Member::Feature(boss)))
     );
-    assert_eq!(earlier.native_ref.as_deref(), Some("PMARK 17"));
     let content = earlier.content.as_ref().unwrap();
     assert_eq!(content.base, StateBase::Current(current.at.clone()));
     assert_eq!(current.bodies.len(), 1);
@@ -516,8 +514,9 @@ fn an_empty_current_partition_replays_the_deleted_body_from_empty() {
 }
 
 #[test]
-fn a_nonactive_configuration_tip_keeps_its_mark_and_bases_its_earlier_state() {
+fn a_nonactive_configuration_tip_bases_its_earlier_state() {
     use cadmpeg_ir::design::evaluation::StateBase;
+    use cadmpeg_ir::design::refs::Evaluated;
 
     let result = part_with_earlier_sphere(SphereTip::Alternate);
     let [tip, earlier] = result.ir().design.evaluations.as_slice() else {
@@ -526,9 +525,12 @@ fn a_nonactive_configuration_tip_keeps_its_mark_and_bases_its_earlier_state() {
             result.report().losses
         );
     };
-    assert_eq!(tip.native_ref.as_deref(), Some("PMARK 43"));
-    assert_eq!(earlier.native_ref.as_deref(), Some("PMARK 17"));
     assert_eq!(tip.configuration, earlier.configuration);
+    let boss = feature_named(result.ir(), "Boss").id.clone();
+    assert_eq!(
+        earlier.of,
+        Evaluated::State(Position::After(Member::Feature(boss)))
+    );
     let content = earlier.content.as_ref().unwrap();
     assert_eq!(content.base, StateBase::Evaluation(tip.id.clone()));
     assert_eq!(content.delta.records.surfaces.len(), 1);

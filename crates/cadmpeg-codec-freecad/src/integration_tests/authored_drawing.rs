@@ -103,7 +103,9 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
     assert_eq!(view.scale, None);
     assert_eq!(view.scale_from, Some(ScaleFrom::Sheet));
     assert!((page.scale.unwrap().get() - 1.0).abs() < SCALE_TOLERANCE);
-    let model_box = model
+    let model_box = decoded
+        .ir()
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Model"))

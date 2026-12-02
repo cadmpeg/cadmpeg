@@ -15,7 +15,6 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use crate::container;
 
 pub(crate) mod analytic;
-mod arenas;
 mod assembly;
 mod build;
 mod coverage;
@@ -23,7 +22,6 @@ mod curve_expressions;
 mod expanded;
 mod feature_history;
 mod feature_record;
-mod feature_result;
 mod holes;
 mod native;
 mod native_records;

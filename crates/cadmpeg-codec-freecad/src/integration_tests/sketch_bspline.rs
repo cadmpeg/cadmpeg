@@ -3,15 +3,8 @@
 use std::{io::Cursor, path::Path};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection, ExtrudeExtent, ExtrusionDirectionSource, LinearTermination,
-};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, PlanarCurve, SketchPlane};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchGeometryDefinition};
 use cadmpeg_ir::topology::{EdgeCarrier, LoopBoundary};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use cadmpeg_measure::test_support::round_trip::measured;
@@ -50,49 +43,43 @@ fn recipe_sketch_bspline_knots_and_points() {
                 .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
                 .unwrap_or_else(|error| panic!("{label}: {error}"));
             assert_valid_document(decoded.ir());
-            let entities = &decoded.ir().model.sketch_entities;
+            let design = &decoded.ir().design;
+            let entities = &design.sketch_entities;
             assert_eq!(entities.len(), 1, "{label}");
-            let [sketch] = decoded.ir().model.sketches.as_slice() else {
-                panic!("{label}: expected one sketch")
+            let [sketch] = design.sketches.as_slice() else {
+                panic!("{label}: one sketch")
             };
             assert_eq!(entities[0].sketch, sketch.id, "{label}");
-            let features = &decoded.ir().model.features;
-            let pad = features
+            let pad = design
+                .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some("Pad"))
+                .find(|f| f.name.as_deref() == Some("Pad"))
                 .unwrap();
-            let body_feature = features
+            let container = design
+                .containers
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some("Body"))
+                .find(|c| c.id().as_str() == "fcstd:design:container#Body")
                 .unwrap();
-            let sketch_feature = features
-                .iter()
-                .find(|feature| feature.name.as_deref() == Some("Sketch"))
-                .unwrap();
-            let FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::SolidBodies,
-                children,
-            }) = body_feature.evaluation.definition()
-            else {
-                panic!("{label}: expected Body membership node")
+            let container = cadmpeg_core::serde_erase::json::to_value(container).unwrap();
+            assert_eq!(
+                container["value"]["members"][0]["value"],
+                "fcstd:design:feature#Sketch"
+            );
+            assert_eq!(
+                container["value"]["members"][1]["value"],
+                "fcstd:design:feature#Pad"
+            );
+            assert_eq!(container["value"]["rollback"]["kind"], "end");
+            let SketchPlane::Placed(plane) = &sketch.plane else {
+                panic!("{label}: placed plane")
             };
+            let frame = plane.resolved.as_ref().unwrap();
             assert_eq!(
-                &**children,
-                &[sketch_feature.id.clone(), pad.id.clone()],
-                "{label}: Body.Group source order"
+                frame.origin.get(),
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
             );
-            assert_eq!(
-                children.active_child().as_ref(),
-                Some(&pad.id),
-                "{label}: Body.Tip"
-            );
-
-            let (origin, normal, u_axis) = sketch.resolved_placement().unwrap_or_else(|| {
-                panic!("{label}: expected the attached sketch plane to resolve")
-            });
-            assert_eq!([origin.x, origin.y, origin.z], [0.0, 0.0, 0.0], "{label}");
-            assert_eq!([normal.x, normal.y, normal.z], [0.0, 0.0, 1.0], "{label}");
-            assert_eq!([u_axis.x, u_axis.y, u_axis.z], [1.0, 0.0, 0.0], "{label}");
+            assert_eq!(frame.z_axis, cadmpeg_ir::units::UnitVector3::Z_AXIS);
+            assert_eq!(frame.x_axis, cadmpeg_ir::units::UnitVector3::X_AXIS);
 
             let source_properties = decoded
                 .ir()
@@ -147,62 +134,49 @@ fn recipe_sketch_bspline_knots_and_points() {
                 let actual = offset_value.attributes[field].parse::<f64>().unwrap();
                 assert_eq!(actual, expected, "{label}: AttachmentOffset.{field}");
             }
-            let [constraint] = decoded.ir().model.sketch_constraints.as_slice() else {
-                panic!("{label}: expected one fixed constraint")
+            let [constraint] = design.sketch_constraints.as_slice() else {
+                panic!("{label}: one constraint")
             };
-            assert!(
-                matches!(constraint.definition.kind(), SketchConstraintDefinitionInput::Fixed { entity } if entity == entities[0].id()),
-                "{label}"
+            let constraint = cadmpeg_core::serde_erase::json::to_value(constraint).unwrap();
+            assert_eq!(constraint["relation"]["kind"], "fixed");
+            assert_eq!(
+                constraint["relation"]["value"]["of"]["value"],
+                entities[0].id.as_str()
             );
             let expected_length = if variant == "b" { 6.0 } else { 5.0 };
-            let FeatureDefinition::PostProcess {
-                operation, refine, ..
-            } = pad.evaluation.definition()
-            else {
-                panic!("{label}: expected the authored Pad refine flag")
-            };
-            assert_eq!(*refine, version != "0.21.2", "{label}: Pad.Refine");
-            let FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(PlanarProfileRef::Sketch(profile)),
-                direction,
-                extent: ExtrudeExtent::OneSided { side },
-                op: BooleanOp::NewBody,
-                length_along_profile_normal: Some(true),
-                allow_multi_profile_faces: Some(true),
-                ..
-            } = operation
-            else {
-                panic!("{label}: expected extrusion")
-            };
-            assert_eq!(profile, &sketch.id, "{label}");
-            let ExtrudeDirection::Explicit {
-                vector,
-                source: Some(ExtrusionDirectionSource::ProfileNormal {}),
-            } = direction
-            else {
-                panic!("{label}: expected the attached sketch normal as Pad direction")
-            };
+            assert_eq!(pad.definition.refine, Some(version != "0.21.2"));
+            let operation =
+                cadmpeg_core::serde_erase::json::to_value(&pad.definition.operation).unwrap();
+            assert_eq!(operation["kind"], "extrude");
             assert_eq!(
-                [vector.get().x, vector.get().y, vector.get().z],
-                [0.0, 0.0, 1.0],
-                "{label}: Pad.Reversed and profile direction"
+                operation["value"]["profile"]["picks"]["value"][0]["target"]["value"],
+                sketch.id.as_str()
             );
-            let LinearTermination::Blind { length } = side.termination else {
-                panic!("{label}: expected blind pad")
-            };
+            assert_eq!(operation["value"]["direction"]["kind"], "profile_normal");
+            assert_eq!(operation["value"]["direction"]["reversed"]["value"], false);
+            assert_eq!(operation["value"]["output"]["boolean"]["kind"], "new_body");
+            assert_eq!(
+                operation["value"]["span"]["end"]["value"]["value"],
+                "fcstd:design:parameter#Pad:Length"
+            );
+            let parameter = design
+                .parameters
+                .iter()
+                .find(|p| p.id.as_str() == "fcstd:design:parameter#Pad:Length")
+                .unwrap();
             assert!(
-                (length.get() - expected_length).abs() < POINT_TOLERANCE,
-                "{label}"
+                matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected_length).abs() < POINT_TOLERANCE)
             );
-            assert_eq!(side.draft, None, "{label}: zero Pad.TaperAngle");
             assert_eq!(
-                crate::test_support::result_of(decoded.ir(), pad).1.len(),
-                1,
-                "{label}"
+                crate::test_support::state_of(decoded.ir(), "Pad", false)
+                    .unwrap()
+                    .geometry
+                    .bodies
+                    .len(),
+                1
             );
-            let SketchGeometryDefinition::Nurbs { curve } = entities[0].geometry.definition()
-            else {
-                panic!("{label}: expected neutral B-spline");
+            let EntityDefinition::Free(PlanarCurve::Nurbs(curve)) = &entities[0].definition else {
+                panic!("{label}: expected neutral B-spline")
             };
             assert_eq!(curve.degree(), 2);
             assert_eq!(curve.periodic(), periodic);
@@ -276,14 +250,14 @@ fn check_recipe_sketch_bspline_body_measures(version: &str) {
         let decoded = FcstdCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .unwrap();
-        let model = &decoded.ir().model;
-        let pad = model
-            .features
+        assert_recipe_pad_topology(decoded.ir(), periodic, height, &label);
+        let state = crate::test_support::state_of(decoded.ir(), "Pad", false).unwrap();
+        let bodies = state
+            .geometry
+            .bodies
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Pad"))
-            .unwrap();
-        assert_recipe_pad_topology(decoded.ir(), pad, periodic, height, &label);
-        let (state, bodies) = crate::test_support::result_of(decoded.ir(), pad);
+            .map(|body| body.id.clone())
+            .collect::<Vec<_>>();
         let report = measured(&label, &state).unwrap();
         let [result] = bodies.as_slice() else {
             panic!("{label}: expected one pad body")
@@ -374,13 +348,7 @@ fn check_recipe_sketch_bspline_body_measures(version: &str) {
     }
 }
 
-fn assert_recipe_pad_topology(
-    ir: &cadmpeg_ir::CadIr,
-    pad: &cadmpeg_ir::features::Feature,
-    periodic: bool,
-    height: f64,
-    label: &str,
-) {
+fn assert_recipe_pad_topology(ir: &cadmpeg_ir::CadIr, periodic: bool, height: f64, label: &str) {
     let native = ir.native.namespace("fcstd").unwrap();
     let properties = native
         .arena_as::<crate::native::PropertyRecord>("properties")
@@ -467,7 +435,13 @@ fn assert_recipe_pad_topology(
         "{label}: source face surfaces"
     );
 
-    let (state, bodies) = crate::test_support::result_of(ir, pad);
+    let state = crate::test_support::state_of(ir, "Pad", false).unwrap();
+    let bodies = state
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<Vec<_>>();
     let ir = &state;
     let [body_id] = bodies.as_slice() else {
         panic!("{label}: one Pad output body")
@@ -691,8 +665,8 @@ fn sketch_bspline_rational_periodic_weights_and_point() {
         )
         .unwrap();
     assert_valid_document(result.ir());
-    let SketchGeometryDefinition::Nurbs { curve } =
-        result.ir().model.sketch_entities[0].geometry.definition()
+    let EntityDefinition::Free(PlanarCurve::Nurbs(curve)) =
+        &result.ir().design.sketch_entities[0].definition
     else {
         panic!("neutral rational curve");
     };
@@ -771,8 +745,8 @@ fn sketch_bspline_unprojected_form_has_native_loss() {
             .unwrap();
         assert_valid_document(result.ir());
         assert!(matches!(
-            result.ir().model.sketch_entities[0].geometry.definition(),
-            SketchGeometryDefinition::Native { .. }
+            &result.ir().design.sketch_entities[0].definition,
+            EntityDefinition::Defined { form, .. } if matches!(form.as_ref(), EntityForm::Native(_))
         ));
         assert!(result
             .report()
@@ -795,8 +769,8 @@ fn sketch_bspline_keeps_near_unit_weights() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let SketchGeometryDefinition::Nurbs { curve } =
-        result.ir().model.sketch_entities[0].geometry.definition()
+    let EntityDefinition::Free(PlanarCurve::Nurbs(curve)) =
+        &result.ir().design.sketch_entities[0].definition
     else {
         panic!("neutral rational curve");
     };

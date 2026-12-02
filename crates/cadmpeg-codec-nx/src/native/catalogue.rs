@@ -8,6 +8,8 @@
 
 use cadmpeg_core::CodecError;
 
+mod evidence;
+
 use super::parasolid::deltas_instance::{ParasolidDeltasInstance, ParasolidDeltasSchema};
 use super::parasolid::deltas_metadata::ParasolidDeltasMetadata;
 
@@ -26,6 +28,7 @@ use cadmpeg_ir::annotations::{AnnotationKey, StreamHandle};
 use cadmpeg_ir::ids::Identity;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 
@@ -98,6 +101,41 @@ fn emit_arena<T: Serialize>(
         ns.set_arena(ctx, catalogue_row.arena, records)?;
     }
     Ok(())
+}
+
+/// The source ordering and active-use relation retained by an arrangement.
+#[derive(Serialize)]
+struct ConfigurationWithEvidence<'a> {
+    #[serde(flatten)]
+    configuration: &'a super::om::Configuration,
+    source_index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_attribute_use: Option<&'a str>,
+}
+
+fn emit_configurations(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    model: &NativeModel,
+    row: &CatalogueRow,
+    ns: &mut NativeNamespace,
+) -> Result<(), NativeConvertError> {
+    let mut uses = BTreeMap::new();
+    for record in &model.om.configuration_attribute_uses {
+        uses.entry(record.configuration.as_str())
+            .or_insert(record.id.as_str());
+    }
+    let records = model
+        .om
+        .configurations
+        .iter()
+        .enumerate()
+        .map(|(source_index, configuration)| ConfigurationWithEvidence {
+            configuration,
+            source_index,
+            active_attribute_use: uses.get(configuration.id.as_str()).copied(),
+        })
+        .collect::<Vec<_>>();
+    emit_arena(ctx, &records, row, ns)
 }
 
 /// The annotation key of the native record `id`.
@@ -1980,9 +2018,9 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         exactness: Exactness::ByteExact,
         phase: Phase::GroupA {
             tag: Some("FEATURE_OPERATION_RECORD"),
-            note: |m, r, tag, a| note_container(&m.features.feature_operation_records, r, tag, a),
+            note: evidence::note_operations,
         },
-        emit: |ctx, m, r, ns| emit_arena(ctx, &m.features.feature_operation_records, r, ns),
+        emit: evidence::emit_operations,
         len: |m| m.features.feature_operation_records.len(),
         counts_toward_emptiness: true,
     },
@@ -2031,11 +2069,9 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         exactness: Exactness::ByteExact,
         phase: Phase::GroupA {
             tag: Some("FEATURE_OPERATION_BODY_WRITE"),
-            note: |m, r, tag, a| {
-                note_container(&m.features.feature_operation_body_writes, r, tag, a)
-            },
+            note: evidence::note_writes,
         },
-        emit: |ctx, m, r, ns| emit_arena(ctx, &m.features.feature_operation_body_writes, r, ns),
+        emit: evidence::emit_writes,
         len: |m| m.features.feature_operation_body_writes.len(),
         counts_toward_emptiness: true,
     },
@@ -3756,7 +3792,7 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         arena: "configurations",
         exactness: Exactness::ByteExact,
         phase: Phase::ArenaOnly,
-        emit: |ctx, m, r, ns| emit_arena(ctx, &m.om.configurations, r, ns),
+        emit: emit_configurations,
         len: |m| m.om.configurations.len(),
         counts_toward_emptiness: true,
     },
