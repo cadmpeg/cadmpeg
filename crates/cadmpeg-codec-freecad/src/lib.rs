@@ -1212,6 +1212,7 @@ impl CodecBackend for FcstdCodec {
                     &ir,
                     &read_features,
                     &stored_sketches,
+                    &read.parameters,
                     &mut transfer_losses,
                 );
             }

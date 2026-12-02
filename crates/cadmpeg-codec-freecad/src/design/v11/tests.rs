@@ -88,6 +88,38 @@ fn reports_unstated_body_names_profile_chains_and_feature_outputs_at_decode() {
     )));
 }
 
+#[test]
+fn reports_parameter_order_when_constraints_and_placement_share_an_owner() {
+    let bytes =
+        include_bytes!("../../../../../corpus/freecad_fcstd/fixtures/recipe-0.21.2-F14b.FCStd");
+    let result = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode");
+    let code = crate::loss::FreecadLossCode::ParameterOrderNotStated
+        .note("")
+        .code;
+    let messages = result
+        .report()
+        .losses
+        .iter()
+        .filter(|note| note.code == code)
+        .map(|note| note.message.as_str())
+        .collect::<Vec<_>>();
+    assert!(messages
+        .iter()
+        .any(|message| message.contains("#Sketch:constraint:1")));
+    assert!(messages
+        .iter()
+        .any(|message| message.contains("#Sketch:Placement.Base.x")));
+    let empty = archive(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#,
+    );
+    let empty = FcstdCodec
+        .decode(&mut Cursor::new(empty), &DecodeOptions::default())
+        .expect("decode empty");
+    assert!(empty.report().losses.iter().all(|note| note.code != code));
+}
+
 fn root_bodies(ir: &CadIr) -> BTreeSet<String> {
     ir.model
         .product_definitions

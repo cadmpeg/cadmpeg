@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Facts read from a document that its design state does not state.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::TopoName;
@@ -20,6 +20,7 @@ pub(crate) fn charge(
     ir: &CadIr,
     features: &[ReadFeature],
     sketches: &StoredSketches,
+    parameters: &[crate::design::stored::StoredParameter],
     losses: &mut Vec<LossNote>,
 ) {
     let mut produced = HashSet::new();
@@ -86,12 +87,86 @@ pub(crate) fn charge(
             )));
         }
     }
+    parameter_order(ir, parameters, losses);
     for sketch in &sketches.sketches {
         if sketch.entities.iter().any(|entity| !entity.construction) {
             losses.push(FreecadLossCode::SketchProfileChainsNotStated.note(format!(
                 "Sketch {} has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
                 sketch.id
             )));
+        }
+    }
+}
+
+/// Groups with missing or incomparable positions cannot state the former
+/// evaluation order. Spreadsheet cell positions count as positions too.
+fn parameter_order(
+    ir: &CadIr,
+    parameters: &[crate::design::stored::StoredParameter],
+    losses: &mut Vec<LossNote>,
+) {
+    use cadmpeg_ir::design::parameter::ParameterOwner;
+    #[derive(PartialEq, Eq)]
+    enum List<'a> {
+        Owner(&'a str, Option<&'a ParameterOwner>),
+        Sheet(&'a str),
+    }
+    let sheets = ir
+        .design
+        .spreadsheets
+        .iter()
+        .flat_map(|sheet| {
+            sheet
+                .cells()
+                .iter()
+                .enumerate()
+                .map(move |(index, cell)| (&cell.parameter, (index, sheet.id.as_str())))
+        })
+        .collect::<HashMap<_, _>>();
+    let design = ir
+        .design
+        .parameters
+        .iter()
+        .map(|parameter| (&parameter.id, parameter))
+        .collect::<HashMap<_, _>>();
+    let mut groups = BTreeMap::new();
+    for parameter in parameters {
+        groups
+            .entry(parameter.owner.as_ref())
+            .or_insert_with(Vec::new)
+            .push(parameter);
+    }
+    for group in groups.into_values().filter(|group| group.len() > 1) {
+        let places = group
+            .iter()
+            .map(|parameter| {
+                if let Some((index, sheet)) = sheets.get(&parameter.id) {
+                    return Some((*index, List::Sheet(sheet)));
+                }
+                let parameter = design.get(&parameter.id)?;
+                Some((
+                    usize::try_from(parameter.position?).ok()?,
+                    List::Owner(parameter.scope.as_str(), parameter.owner.as_ref()),
+                ))
+            })
+            .collect::<Option<Vec<_>>>();
+        let complete = places.as_ref().is_some_and(|places| {
+            places.iter().all(|(_, list)| *list == places[0].1)
+                && places
+                    .iter()
+                    .map(|(index, _)| index)
+                    .collect::<HashSet<_>>()
+                    .len()
+                    == places.len()
+        });
+        if !complete {
+            for parameter in group {
+                if design.contains_key(&parameter.id) {
+                    losses.push(FreecadLossCode::ParameterOrderNotStated.note(format!(
+                        "Parameter {} belongs to a group whose evaluation order is not stated by the design positions.", parameter.id
+                    )));
+                }
+            }
         }
     }
 }
