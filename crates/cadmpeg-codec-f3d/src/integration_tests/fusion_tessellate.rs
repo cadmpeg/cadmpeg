@@ -4,7 +4,6 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
-use serde_json::Value;
 
 use crate::test_support::design_facts::{operation, rows, wire};
 use crate::F3dCodec;
@@ -111,21 +110,6 @@ fn a_converted_produced_body_leaves_an_empty_collection() {
     );
 }
 
-fn tessellate_feature(bytes: &[u8]) -> Value {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
-    let ir = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    let mut features = ir["model"]["features"]
-        .as_array()
-        .expect("feature list")
-        .iter()
-        .filter(|feature| feature["source_tag"] == "MeshTessellate");
-    let feature = features.next().expect("one MeshTessellate feature").clone();
-    assert!(features.next().is_none());
-    feature
-}
-
 fn tessellation(
     bytes: &[u8],
 ) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
@@ -187,41 +171,62 @@ fn a_tessellate_scope_counts_one_operand_per_source_body() {
     }
 }
 
-fn features_by_tag(bytes: &[u8], tag: &str) -> Vec<Value> {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
-    let ir = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    ir["model"]["features"]
-        .as_array()
-        .expect("feature list")
-        .iter()
-        .filter(|feature| feature["source_tag"] == tag)
-        .cloned()
-        .collect()
-}
-
 /// The later Mesh Reduce and Convert Mesh take the mesh body that the
 /// Tessellate produces as their source.
 #[test]
 fn a_later_mesh_operation_takes_the_produced_body() {
-    for (bytes, tag, key) in [
+    for (bytes, tag) in [
         (
             &include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d")[..],
             "MeshReduce",
-            "mesh-body-reference:0",
         ),
         (
             &include_bytes!("../../../../corpus/f3d/tessellate_convert.f3d")[..],
             "Convert Mesh",
-            "mesh-conversion-body:0:0",
         ),
     ] {
-        let produced =
-            tessellate_feature(bytes)["source_properties"]["mesh-tessellate-body:0"].clone();
-        let later = features_by_tag(bytes, tag);
-        assert_eq!(later.len(), 1, "{tag}");
-        assert_eq!(later[0]["source_properties"][key], produced, "{tag}");
+        let root = crate::test_support::assembly_fixture::f3d_with_identity_xrefs(
+            "assembly-design",
+            "root.f3d",
+            &[("part.f3d", crate::test_support::assembly_fixture::XREF_ROLE)],
+        );
+        let archive = crate::test_support::assembly_fixture::f3z_archive(
+            "root.f3d",
+            &[("root.f3d", &root), ("part.f3d", bytes)],
+        );
+        for document in [bytes.to_vec(), archive] {
+            let result = F3dCodec
+                .decode(&mut Cursor::new(document), &DecodeOptions::default())
+                .expect("decode");
+            let native = crate::test_support::native_fixture::f3d_native(result.ir());
+            let producer = native
+                .design_parameter_scopes
+                .iter()
+                .find(|scope| scope.mesh_tessellation.is_some())
+                .expect("tessellation scope");
+            let produced = producer
+                .mesh_tessellation
+                .as_ref()
+                .and_then(|tessellation| tessellation.operands.first())
+                .and_then(Option::as_ref)
+                .and_then(|operand| operand.body)
+                .expect("produced mesh body");
+            let mut candidates = native
+                .design_parameter_scopes
+                .iter()
+                .filter(|scope| scope.kind_name() == tag);
+            let later = candidates.next().expect("later mesh operation");
+            assert!(candidates.next().is_none());
+            assert_eq!(
+                crate::ids::native_stream(&producer.id),
+                crate::ids::native_stream(&later.id)
+            );
+            let [source] = later.mesh_sources.as_slice() else {
+                panic!("one mesh source: {tag}");
+            };
+            assert!(source.complete, "{tag}");
+            assert_eq!(source.bodies, [produced], "{tag}");
+        }
     }
 }
 

@@ -7,9 +7,14 @@ use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::paramesh_operation_member_prefix as member;
+use crate::records::feature::mesh_sources::DesignMeshSource;
+use crate::records::feature::mesh_tessellation::{
+    DesignMeshTessellation, DesignMeshTessellationOperand,
+};
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) fn scope_bytes<'a>(
     scan: &ContainerScan<'a>,
@@ -19,6 +24,136 @@ pub(crate) fn scope_bytes<'a>(
     let entry = crate::ids::decode_identity_key_component(stream)?;
     let bytes = scan.entry_view(&entry)?;
     Some((entry, bytes))
+}
+
+/// Native evidence for the mesh operations of the timeline.
+#[derive(Default)]
+pub(crate) struct Read {
+    pub(crate) tessellations: Vec<(String, DesignMeshTessellation)>,
+    pub(crate) sources: Vec<(String, Vec<DesignMeshSource>)>,
+}
+
+/// Read mesh tessellation and source records once per Design stream.
+pub(crate) fn read(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    scopes: &[DesignParameterScope],
+    timeline_scopes: &HashSet<String>,
+) -> Result<Read, CodecError> {
+    let mut streams = HashMap::<String, Option<MeshOperationRecords<'_>>>::new();
+    let mut out = Read::default();
+    for scope in scopes
+        .iter()
+        .filter(|scope| timeline_scopes.contains(&scope.id))
+    {
+        let kind = scope.kind_name();
+        if !matches!(kind, "MeshTessellate" | "MeshReduce" | "Convert Mesh") {
+            continue;
+        }
+        let Some((entry, bytes)) = scope_bytes(scan, scope) else {
+            continue;
+        };
+        let indexed = match streams.entry(entry) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let meta = match crate::design::decode::meta::metadata_for_bulk_stream(
+                    scan,
+                    entry.key(),
+                ) {
+                    Ok(meta) => meta,
+                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(_) => None,
+                };
+                entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta)))
+            }
+        };
+        let Some(records) = indexed.as_ref() else {
+            continue;
+        };
+        if kind == "MeshTessellate" {
+            let Ok(parsed) = records.tessellate_scope(ctx, scope.record_index)? else {
+                continue;
+            };
+            let mut deviations = parsed.deviations;
+            let mut operands = ctx.alloc_filled(
+                parsed.operands.len(),
+                None,
+                "retain F3D tessellation operands",
+            )?;
+            for (ordinal, operand) in parsed.operands.into_iter().enumerate() {
+                let Some(record_index) = operand else {
+                    continue;
+                };
+                let mut held = DesignMeshTessellationOperand {
+                    record_index,
+                    group: None,
+                    body: None,
+                };
+                if let Ok(read) = records.tessellate_operand(record_index) {
+                    held.group = Some(read.group);
+                    held.body = Some(read.body);
+                    deviations.extend(read.deviations);
+                }
+                operands[ordinal] = Some(held);
+            }
+            out.tessellations.push((
+                scope.id.clone(),
+                DesignMeshTessellation {
+                    owners: parsed.owners,
+                    operand_count: parsed.operand_count,
+                    operands,
+                    refinement: parsed.refinement,
+                    deviations: deviations
+                        .into_iter()
+                        .map(|(field, value)| (field.to_owned(), value))
+                        .collect(),
+                },
+            ));
+            continue;
+        }
+        let source = |wrapper, group: Option<u32>| -> Result<DesignMeshSource, CodecError> {
+            let Some(group) = group else {
+                return Ok(DesignMeshSource {
+                    wrapper,
+                    ..Default::default()
+                });
+            };
+            let held = records.group_body_references(ctx, group)?;
+            Ok(DesignMeshSource {
+                wrapper,
+                group: Some(group),
+                declared_count: held.declared_count,
+                members: held.member_references,
+                bodies: held.references,
+                complete: held.framing.is_none(),
+            })
+        };
+        let sources = if kind == "MeshReduce" {
+            let Ok(frame) = records.validate_scope(MeshOperationKind::Reduce, scope.record_index)
+            else {
+                continue;
+            };
+            let Ok(parsed) = read_scope(MeshOperationKind::Reduce, frame.window()) else {
+                continue;
+            };
+            vec![source(None, Some(parsed.source_group))?]
+        } else {
+            let Ok(parsed) = records.conversion_scope(ctx, scope.record_index)? else {
+                continue;
+            };
+            let mut sources = ctx.alloc_filled(
+                parsed.input_wrappers.len(),
+                DesignMeshSource::default(),
+                "retain F3D mesh conversion sources",
+            )?;
+            for (held, wrapper) in sources.iter_mut().zip(parsed.input_wrappers) {
+                *held = source(Some(wrapper), records.conversion_input_group(wrapper).ok())?;
+            }
+            sources
+        };
+        out.sources.push((scope.id.clone(), sources));
+    }
+    Ok(out)
 }
 
 pub(crate) const MESH_GROUP_GUID: &str = "22975A91-16AD-4CC9-A5E4-B4F8B4C27881";

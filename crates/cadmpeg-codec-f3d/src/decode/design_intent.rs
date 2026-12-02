@@ -1423,7 +1423,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.features,
         &design.design_parameter_scopes,
     )?;
-    let tessellations = crate::design::decode::mesh_operations::tessellate::read(
+    let mesh_records = crate::design::decode::mesh_operations::read(
         ctx,
         scan,
         &design.design_parameter_scopes,
@@ -1436,7 +1436,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             owners: &prereqs.design_parameter_owners,
             parameters: &prereqs.design_parameters,
         },
-        &tessellations,
+        &mesh_records.tessellations,
     )?;
     super::mesh_operations::plane_cut::bind_features(
         ctx,
@@ -1577,10 +1577,16 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
     );
-    let mut tessellations = tessellations
+    let mut sources = mesh_records
+        .sources
+        .into_iter()
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut tessellations = mesh_records
+        .tessellations
         .into_iter()
         .collect::<std::collections::HashMap<_, _>>();
     for scope in &mut design.design_parameter_scopes {
+        scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
         scope.mesh_tessellation = tessellations.remove(&scope.id);
     }
     crate::design::swept_selections::bind_operand_regions(

@@ -1,14 +1,8 @@
-use super::{scope_bytes, Cursor, MeshOperationFraming, MeshOperationRecords};
-use crate::container::ContainerScan;
+use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
 use crate::layout::mesh_tessellate_operand as operand;
 use crate::layout::mesh_tessellate_scope_prefix as prefix;
-use crate::records::feature::mesh_tessellation::{
-    DesignMeshTessellation, DesignMeshTessellationOperand,
-};
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
-use std::collections::{HashMap, HashSet};
 
 const TAIL: [u8; 6] = [1, 1, 0, 0, 0, 0];
 
@@ -85,80 +79,6 @@ impl MeshOperationRecords<'_> {
         }
         Ok(operand)
     }
-}
-
-/// Read the tessellation records of the timeline scopes.
-pub(crate) fn read(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan<'_>,
-    scopes: &[DesignParameterScope],
-    timeline_scopes: &HashSet<String>,
-) -> Result<Vec<(String, DesignMeshTessellation)>, CodecError> {
-    let mut streams = HashMap::<String, Option<MeshOperationRecords<'_>>>::new();
-    let mut captured = Vec::new();
-    for scope in scopes.iter().filter(|scope| {
-        scope.kind_name() == "MeshTessellate" && timeline_scopes.contains(&scope.id)
-    }) {
-        let Some((entry, bytes)) = scope_bytes(scan, scope) else {
-            continue;
-        };
-        let indexed = match streams.entry(entry) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                let meta = match crate::design::decode::meta::metadata_for_bulk_stream(
-                    scan,
-                    entry.key(),
-                ) {
-                    Ok(meta) => meta,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => None,
-                };
-                entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta)))
-            }
-        };
-        let Some(records) = indexed.as_ref() else {
-            continue;
-        };
-        let Ok(parsed) = records.tessellate_scope(ctx, scope.record_index)? else {
-            continue;
-        };
-        let mut deviations = parsed.deviations;
-        let mut operands = ctx.alloc_filled(
-            parsed.operands.len(),
-            None,
-            "retain F3D tessellation operands",
-        )?;
-        for (ordinal, operand) in parsed.operands.into_iter().enumerate() {
-            let Some(record_index) = operand else {
-                continue;
-            };
-            let mut held = DesignMeshTessellationOperand {
-                record_index,
-                group: None,
-                body: None,
-            };
-            if let Ok(read) = records.tessellate_operand(record_index) {
-                held.group = Some(read.group);
-                held.body = Some(read.body);
-                deviations.extend(read.deviations);
-            }
-            operands[ordinal] = Some(held);
-        }
-        captured.push((
-            scope.id.clone(),
-            DesignMeshTessellation {
-                owners: parsed.owners,
-                operand_count: parsed.operand_count,
-                operands,
-                refinement: parsed.refinement,
-                deviations: deviations
-                    .into_iter()
-                    .map(|(field, value)| (field.to_owned(), value))
-                    .collect(),
-            },
-        ));
-    }
-    Ok(captured)
 }
 
 fn expect_tail(

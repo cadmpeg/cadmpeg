@@ -1185,6 +1185,9 @@ pub(crate) struct DesignParameterScope {
     /// What an extrusion or a revolution selects as its profile and its axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) swept_selection: Option<super::swept_selection::DesignSweptSelection>,
+    /// The stored source groups and mesh body references.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) mesh_sources: Vec<super::mesh_sources::DesignMeshSource>,
     /// The stored tessellation operands and refinement selector.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
@@ -1309,6 +1312,8 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_swept_selection"
     )]
     swept_selection: Option<super::swept_selection::DesignSweptSelection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mesh_sources: Vec<super::mesh_sources::DesignMeshSource>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2909,6 +2914,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let occurrence_transfer_intent = wire.occurrence_transfer_intent.take();
         let placed_occurrences = wire.placed_occurrences.take();
         let swept_selection = wire.swept_selection.take();
+        let mesh_sources = std::mem::take(&mut wire.mesh_sources);
         let mesh_tessellation = wire.mesh_tessellation.take();
         let form_cages = std::mem::take(&mut wire.form_cages);
         let input_states = std::mem::take(&mut wire.input_states);
@@ -3054,6 +3060,21 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 "mesh_tessellation disagrees with scope".into(),
             ));
         }
+        if !mesh_sources.is_empty()
+            && (!matches!(admitted.kind_name(), "MeshReduce" | "Convert Mesh")
+                || mesh_sources.iter().any(|source| {
+                    source.members.len() != source.bodies.len()
+                        || (source.complete
+                            && (source.group.is_none()
+                                || u32::try_from(source.bodies.len()).ok()
+                                    != source.declared_count))
+                }))
+        {
+            return Err(DesignParameterScopePayloadError(
+                "mesh_sources disagrees with scope".into(),
+            ));
+        }
+        admitted.mesh_sources = mesh_sources;
         admitted.mesh_tessellation = mesh_tessellation;
         admitted.form_cages = form_cages;
         admitted.input_states = input_states;
@@ -3095,6 +3116,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             occurrence_transfer_intent: scope.occurrence_transfer_intent,
             placed_occurrences: scope.placed_occurrences,
             swept_selection: scope.swept_selection,
+            mesh_sources: scope.mesh_sources,
             mesh_tessellation: scope.mesh_tessellation,
             form_cages: scope.form_cages,
             input_states: scope.input_states,
@@ -3718,6 +3740,7 @@ impl DesignParameterScope {
             occurrence_transfer_intent: None,
             placed_occurrences: None,
             swept_selection: None,
+            mesh_sources: Vec::new(),
             mesh_tessellation: None,
             form_cages: Vec::new(),
             input_states: Vec::new(),

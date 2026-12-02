@@ -21,6 +21,7 @@ pub(crate) mod hole;
 pub(crate) mod input_state;
 pub(crate) mod joint_motion;
 pub(crate) mod mesh_face_groups;
+pub(crate) mod mesh_sources;
 pub(crate) mod mesh_tessellation;
 pub(crate) mod mirror;
 pub(crate) mod motion_link;

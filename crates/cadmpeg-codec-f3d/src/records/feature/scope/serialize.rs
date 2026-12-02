@@ -103,6 +103,7 @@ impl Serialize for DesignParameterScope {
                 }
             };
         }
+        emit_some!("mesh_sources", self.mesh_sources);
         emit_some!("form_cages", self.form_cages);
         emit_some!("input_states", self.input_states);
         emit_some!("output_bodies", self.output_bodies);
