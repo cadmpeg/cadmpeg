@@ -421,10 +421,9 @@ fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
         ],
     );
     let motion = motion(60, &[6], Some(lanes((1, 1), 0.0, 2.0, None)));
-    let mut features = [unresolved("slide")];
+    let mut features = [unresolved("slide", &joint)];
     let losses = restate(
         &mut features,
-        &[legacy("slide", &joint)],
         &[joint],
         &[(
             60,
