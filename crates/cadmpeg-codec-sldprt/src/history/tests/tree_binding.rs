@@ -531,3 +531,44 @@ fn keywords_root_id_does_not_create_feature_parentage() {
     .unwrap()
     .is_empty());
 }
+
+#[test]
+fn decode_types_feature_surface_body_folder() {
+    use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
+    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Feature Name="Surfaces" Type="Surface Bodies" id="101"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &resolved_feature_classes_with_ids(&[("moFeatSurfaceBodyFolder_c", "Surfaces", 101)]),
+    ));
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
+                &source,
+            )),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let features = &decoded.ir().model.features;
+    assert_eq!(features.len(), 1);
+    assert!(matches!(
+        features[0].evaluation.definition(),
+        FeatureDefinition::Operation(FeatureOperation::TreeNode {
+            role: FeatureTreeNodeRole::SurfaceBodies,
+            ..
+        })
+    ));
+    assert_eq!(
+        sldprt_native(decoded.ir()).feature_histories[0].features[0]
+            .input_class
+            .as_deref(),
+        Some("moFeatSurfaceBodyFolder_c")
+    );
+}
