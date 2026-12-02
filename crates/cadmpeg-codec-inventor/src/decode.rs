@@ -1920,6 +1920,22 @@ fn decode_container<'a>(
             &mut body,
             &assembly_projection.grounded,
         )?;
+        if ctx.depth() >= DecodeDepth::Design {
+            if let Some(projected) = &projected {
+                project_layer(ctx, "inventor", &mut ir, &mut body.losses, |ir, losses| {
+                    crate::design_v11::assembly::parameters(
+                        ctx,
+                        ir,
+                        &projected.parameters,
+                        crate::design_v11::ParameterRecords {
+                            parameters: &design_inventory.parameters,
+                            tables: &design_inventory.parameter_tables,
+                        },
+                        losses,
+                    )
+                })?;
+            }
+        }
     }
     if document_kind != DocumentKind::Part && ctx.depth() >= DecodeDepth::Design {
         if let Some(projected) = &projected {

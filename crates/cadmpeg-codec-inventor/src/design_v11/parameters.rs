@@ -34,7 +34,12 @@ pub(super) fn project(
     let super::ParameterRecords {
         parameters, tables, ..
     } = records;
-    let Some(part) = ir.model.product_definitions.first() else {
+    let Some(part) = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+    else {
         return Ok(());
     };
     let raw = unique_index(

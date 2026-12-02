@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence grounding from the assembly state reader.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
@@ -30,6 +30,62 @@ pub(crate) fn project(
     Ok(())
 }
 
+/// State user parameters of the root assembly when their entire dependency
+/// closure is also made of user parameters. Feature-owned parameters wait for
+/// their feature; a user parameter depending on one waits with it.
+pub(crate) fn parameters(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    reads: &[crate::design::ReadParameter],
+    records: super::ParameterRecords<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    let mut ordered = reads
+        .iter()
+        .filter(|parameter| parameter.owner.is_none())
+        .collect::<Vec<_>>();
+    ordered.sort_by_key(|parameter| (parameter.closure_ordinal, &parameter.id));
+    let mut admitted = HashSet::new();
+    let mut selected = Vec::new();
+    for parameter in ordered {
+        if parameter
+            .dependencies
+            .iter()
+            .all(|id| admitted.contains(id))
+        {
+            admitted.insert(parameter.id.clone());
+            selected.push(parameter.clone());
+        }
+    }
+    if selected.is_empty() {
+        return Ok(());
+    }
+    let Some(root) = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+    else {
+        return Ok(());
+    };
+    let root_id = root.id.clone();
+    if !ir
+        .design
+        .scopes
+        .iter()
+        .any(|scope| scope.definition == root_id)
+    {
+        let Some(scope) = scope_for(ir, &BTreeSet::new(), true)? else {
+            return Ok(());
+        };
+        ctx.charge_entities(1, "project Inventor assembly design scope")?;
+        ir.design.scopes.push(scope);
+    }
+    super::parameters::project(ctx, ir, &selected, records)?;
+    super::omissions::parameter_order(ir, &selected, losses);
+    Ok(())
+}
+
 /// The design scope of the root assembly definition whose occurrences `grounded`
 /// names: those occurrences with their grounding, and as unproduced bodies the
 /// bodies of the definitions the scope spans (§5.1), which no member produces
@@ -38,7 +94,15 @@ pub(crate) fn scope(
     ir: &CadIr,
     grounded: &BTreeSet<OccurrenceId>,
 ) -> Result<Option<DesignScope>, CodecError> {
-    if grounded.is_empty() {
+    scope_for(ir, grounded, false)
+}
+
+fn scope_for(
+    ir: &CadIr,
+    grounded: &BTreeSet<OccurrenceId>,
+    has_parameters: bool,
+) -> Result<Option<DesignScope>, CodecError> {
+    if grounded.is_empty() && !has_parameters {
         return Ok(None);
     }
     let Some(root) = ir
@@ -54,6 +118,7 @@ pub(crate) fn scope(
     let occurrences = root
         .occurrences
         .iter()
+        .filter(|_| !grounded.is_empty())
         .map(|id| {
             (
                 id.clone(),
@@ -109,6 +174,119 @@ mod tests {
 
     fn decode_body(depth: DecodeDepth) -> DecodeBody {
         DecodeBody::new(DecodeTransfer::at(depth, true))
+    }
+
+    #[test]
+    fn assembly_user_parameters_keep_their_dependency_closed_values() {
+        use crate::design::{PmDcUnitDimension, ReadParameter};
+        use cadmpeg_ir::design::expr::Expression;
+        use cadmpeg_ir::design::parameter::ParameterDefinition;
+        use cadmpeg_ir::features::{FeatureId, ParameterId};
+        use cadmpeg_ir::scalar::FiniteReal;
+
+        let read = |name: &str, expression: &str, ordinal: u32| ReadParameter {
+            id: ParameterId::mint(format!("inventor:design:parameter#{name}")).expect("id"),
+            owner: None,
+            source_ordinal: ordinal,
+            closure_ordinal: ordinal,
+            name: name.into(),
+            expression: expression.into(),
+            dependencies: Vec::new(),
+            dimension: PmDcUnitDimension::Length,
+            number: FiniteReal::new(2.0),
+            symbol: None,
+            native_ref: String::new(),
+        };
+        let first = read("first", "2 mm", 0);
+        let mut dependent = read("dependent", "first", 1);
+        dependent.dependencies.push(first.id.clone());
+        let mut owned = read("owned", "3 mm", 0);
+        owned.owner = Some(FeatureId::mint("inventor:design:feature#owner").expect("feature"));
+        let mut blocked = read("blocked", "owned", 2);
+        blocked.dependencies.push(owned.id.clone());
+        let mut ir = crate::test_support::root_part_ir();
+        ir.model.product_definitions[0].kind =
+            Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let mut losses = Vec::new();
+        let reads = vec![blocked, dependent.clone(), owned, first.clone()];
+        parameters(
+            &ctx,
+            &mut ir,
+            &reads,
+            super::super::ParameterRecords::default(),
+            &mut losses,
+        )
+        .expect("projection");
+        assert_eq!(ir.design.scopes.len(), 1);
+        assert!(ir.design.scopes[0].roots.is_empty());
+        assert_eq!(ir.design.parameters.len(), 2);
+        let errors = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+            .expect("validation")
+            .findings
+            .into_iter()
+            .filter(|finding| {
+                finding.check == cadmpeg_ir::report::check::Check::Design
+                    && finding.severity == cadmpeg_ir::report::Severity::Error
+            })
+            .map(|finding| finding.message)
+            .collect::<Vec<_>>();
+        assert!(errors.is_empty(), "{errors:?}");
+        let selected = ir
+            .design
+            .parameters
+            .iter()
+            .find(|p| p.id == dependent.id)
+            .expect("dependent");
+        let ParameterDefinition::Expression(Expression::Neutral(value)) = &selected.definition
+        else {
+            panic!("neutral expression");
+        };
+        let wire = cadmpeg_ir::design::expr::print(&value.0).expect("expression");
+        assert_eq!(
+            wire.refs[0].target,
+            cadmpeg_ir::design::dimension::RefTarget::Parameter(first.id)
+        );
+        assert_eq!(losses.len(), 2);
+        losses.clear();
+        super::super::omissions::charge_unprojected(
+            &ir,
+            super::super::Reads {
+                parameters: &reads,
+                ..super::super::Reads::EMPTY
+            },
+            &mut losses,
+        );
+        assert_eq!(losses.len(), 2);
+        assert!(losses.iter().all(|loss| loss.code
+            == crate::loss::InventorLossCode::DesignRecordsNotStated
+                .note("")
+                .code));
+
+        let (mut grounded_ir, occurrence) = document();
+        project(
+            &ctx,
+            &mut grounded_ir,
+            &mut decode_body(DecodeDepth::Design),
+            &grounded(&occurrence),
+        )
+        .expect("grounding");
+        parameters(
+            &ctx,
+            &mut grounded_ir,
+            &reads,
+            super::super::ParameterRecords::default(),
+            &mut Vec::new(),
+        )
+        .expect("projection into existing scope");
+        assert_eq!(grounded_ir.design.scopes.len(), 1);
+        assert_eq!(
+            grounded_ir.design.scopes[0].occurrences[&occurrence].grounded,
+            Some(true)
+        );
+        assert_eq!(grounded_ir.design.parameters.len(), 2);
     }
 
     #[test]
