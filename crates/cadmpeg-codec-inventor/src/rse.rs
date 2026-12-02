@@ -597,7 +597,7 @@ impl<'a> RseInventory<'a> {
                     .push("segment registry is unavailable".to_owned());
             }
         }
-        let segments = frame_segment_records(segments, streams)?;
+        let segments = frame_segment_records(ctx, segments, streams)?;
         let unpaired_metadata: Vec<_> = metadata
             .iter()
             .filter(|(token, (storage, _))| !has_partner(token, *storage, &bulk))
@@ -756,7 +756,33 @@ fn parse_bulk_stream<'a>(
     })
 }
 
+/// Gives each `PmDc` record of a segment major version with class-offset
+/// words its payload without those words (section 12). A record whose type
+/// has no class-offset layout, or whose layout positions do not hold their
+/// own offsets, keeps its stored payload.
+fn remove_class_offsets<'a>(
+    ctx: &DecodeContext<'a>,
+    table: &mut RseRecordTable<'a>,
+    version: u8,
+) -> Result<(), CodecError> {
+    if !crate::pmdc::class_offsets::stores_class_offsets(version) {
+        return Ok(());
+    }
+    for record in &mut table.records {
+        if let Some(derived) = crate::pmdc::class_offsets::without_class_offsets(
+            ctx,
+            record.type_id,
+            version,
+            record.payload,
+        )? {
+            record.derive_payload(derived);
+        }
+    }
+    Ok(())
+}
+
 fn frame_segment_records<'a>(
+    ctx: &DecodeContext<'a>,
     segments: Vec<SegmentDescriptor<'a, BulkEnvelope<'a>>>,
     streams: &mut Streams<'a>,
 ) -> Result<Vec<SegmentDescriptor<'a>>, CodecError> {
@@ -776,8 +802,11 @@ fn frame_segment_records<'a>(
                                 )
                             } else {
                                 match frame_bulk_records(bulk.expanded, tables, registry.version_major, token) {
-                                    Ok((records, trailer)) => {
+                                    Ok((mut records, trailer)) => {
                                         streams.add([trailer]);
+                                        if segment.kind == SegmentKind::PmDc {
+                                            remove_class_offsets(ctx, &mut records, registry.version_major)?;
+                                        }
                                         RecordFrameState::Framed(records)
                                     },
                                     Err(error) => {

@@ -476,7 +476,7 @@ Parameter ownership requires exactly one document model root in the segment, exa
 
 ## 12. Planar sketches
 
-PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 23, 25, and 28 through 31. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
+PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 23, 25, and 28 through 31. In segment major versions 10 and 13, the record types in the class-offset table below follow the segment-major-15 grammar after their class-offset words are removed. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
 
 ```text
 header_value u32
@@ -500,6 +500,29 @@ source_index u32
 ```
 
 Records whose body starts with a state value store no stamps: planar sketches, sketch constraints, features, pattern features, and end-of-features records. A stamp is −1 or a nonnegative value. Model roots and parameter tables, which have no context and source fields, store `flags_extension` after `flags` from version 28.
+
+In PmDc segment major versions 10 and 13, each class layer of a record stores one u32 class-offset word. The value of a class-offset word is its own byte offset in the record payload. The words of a record type occupy fixed positions. A position counts from the payload start, or it is a distance from the payload end to the start of the word. A record without its class-offset words has the segment-major-15 layout of its type. The reference rule of section 4 for segment major versions 15 and below applies.
+
+| Record type | Versions | Word offsets from the start | Distances from the end |
+|---|---|---|---|
+| `914d8790d011f8d10008cabc0663dc09` feature | 10, 13 | 6, 18, 30, 38, 42 | 8 |
+| `2ba4482bd2115864600074b79b49ebb0` feature label | 10, 13 | 6, 18, 34 | |
+| `24fd418fd211ac6e00082aab32a3dc09` end of features | 10, 13 | 6, 18, 30, 38, 42 | |
+| `28be9a72d111440900084eba32a3dc09`, `297d6392d1113cb9000831bd0663dc09`, `117ccd43d2119658a00021803603c8c9`, `3200aa7dd2112b836000f3a89dccefb0`, `7339fdce7a4e4011bee343897908ba92`, `4a374949d211001d00083bab1b14dc09` enumerations | 10, 13 | 6, 18, 30, 34, 38, 46 | |
+| `2788f278c54dd7be4313b3986039b52e` fillet form | 13 | 6, 18, 30, 34, 38, 46 | |
+| `474d8790d011f8d10008cabc0663dc09` body reference | 10, 13 | 6, 18, 30, 34 | |
+| `42df52ced011d0d20008ccbc0663dc09` work plane | 10, 13 | 6, 18, 30, 34, 38, 46, 58, 62 | |
+| `896cf08ed1113c0460007cb801f31bb0` work axis | 10, 13 | 6, 18, 30, 34, 38, 46, 58, 70 | |
+| `3edf52ced011d0d20008ccbc0663dc09` work point | 10, 13 | 6, 18, 30, 34, 38, 46, 58 | |
+| `1641d6aad211db2c00083eab1b14dc09` fillet edge set | 13 | 6, 18, 30, 34, 38 | |
+| `dae9481bd211dc2c00083eab1b14dc09`, `82695c37d111516b0008a1ba32a3dc09`, `ccb59f50d1114f6b0008a1ba32a3dc09` fillet edge sets, edge item, face item | 10, 13 | 6, 18, 30, 34, 38 | |
+| `21750fccd1112780e38619962259017a` kernel-entity link | 10, 13 | 6 | |
+| `bc204162d2119b0b60006ab760fec3b0`, `f679a7f8d2118f09c0005a9a2378d04f`, `f0cd305cd2113f0d60006ab760fec3b0`, `f6cd305cd2113f0d60006ab760fec3b0` base units | 10, 13 | 6, 10, 30, 34 | |
+| `fd79a7f8d2118f09c0005a9a2378d04f` unit definition | 13 | 6, 10 | |
+| `164d8790d011f8d10008cabc0663dc09` model root | 13 | 6, 18 | 106, 94, 74, 50 |
+| `634d8790d011f8d10008cabc0663dc09` parameter table | 10, 13 | 6, 18 | |
+
+In a content record, the first two class-offset words follow `header_id` and `flags`. In a feature record, the three words after the content header surround `state`, and the word at distance 8 precedes the final u32 value. An extrusion property vector has 26 slots in segment major version 13 and 25 slots in segment major version 10. Slots 0 through 23 have the roles of the segment-major-15 extrusion slots, and slot 14 selects a `474d8790d011f8d10008cabc0663dc09` body-reference record.
 
 Type `114d8790d011f8d10008cabc0663dc09` is a planar sketch. The content header is followed by `state:i32`, `count_value:u32`, a type-8 entity-reference array, transform and direction references, and two u32 values. A trailing type-2 reference list is optional. The entity-reference array contains geometric entities, constraints, and helper records.
 

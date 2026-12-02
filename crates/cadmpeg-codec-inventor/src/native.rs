@@ -1373,7 +1373,7 @@ impl RseRecordRecord {
             type_id: { crate::pmdc::type_id_string(frame.type_id) },
             payload_offset: frame.payload_offset,
             payload_len: u64::from(frame.payload_len()?),
-            payload_sha256: cadmpeg_ir::hash::sha256_hex(frame.payload.window()),
+            payload_sha256: cadmpeg_ir::hash::sha256_hex(frame.stored().window()),
             trailing_payload_len: frame.trailing_payload_len()?,
             trailer_len: cadmpeg_core::decode::u64_from_index(frame.trailer.window().len()),
             trailer_sha256: cadmpeg_ir::hash::sha256_hex(frame.trailer.window()),

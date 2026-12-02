@@ -472,6 +472,14 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** Each of these versions requires its selector prefix before its edge and face operands join the construction-history archive.
 
+### DE-34. PmDc record fields of segment major versions 10 and 13
+
+**Question.** Which fields do the PmDc record types outside the class-offset table of section 12 add or omit in segment major versions 10 and 13, after their class-offset words are removed?
+
+**Known.** Section 12 lists the types whose payloads without class-offset words have the segment-major-15 layout. Without its class-offset words, a parameter record has no `name_value` field, a value expression has no `value_state` field, and a `284d8790d011f8d10008cabc0663dc09` Boolean stores only its value byte after the content header. Planar sketches, sketch entities, entity-style links, transforms, and the segment-major-10 model root differ from the segment-major-15 layout in more fields.
+
+**Need.** Parameters, Booleans, and planar sketches supply the extrusion lengths, directions, and profiles. Features of these versions stay native until their property records and consumed sketches parse.
+
 ## 5. Adjacent envelopes
 
 ### EN-01. Other CFB and RSe versions

@@ -151,17 +151,30 @@ pub(crate) struct RseRecordFrame<'a> {
     pub(crate) type_id: [u8; 16],
     pub(crate) payload_offset: u64,
     pub(crate) payload: View<'a>,
+    /// The stored payload bytes when `payload` holds a derived grammar form.
+    stored_payload: Option<View<'a>>,
     trailing_length_written: bool,
     pub(crate) trailer: View<'a>,
 }
 
-impl RseRecordFrame<'_> {
+impl<'a> RseRecordFrame<'a> {
+    /// The payload bytes as the bulk stream stores them.
+    pub(crate) fn stored(&self) -> View<'a> {
+        self.stored_payload.unwrap_or(self.payload)
+    }
+
+    /// Replaces the grammar payload with `derived` and keeps the stored bytes.
+    pub(crate) fn derive_payload(&mut self, derived: View<'a>) {
+        self.stored_payload = Some(self.stored());
+        self.payload = derived;
+    }
+
     pub(crate) fn type_index(&self) -> Result<u8, CodecError> {
         u8::try_from(self.selector & 0xff)
             .map_err(|_| CodecError::Malformed("RSe selector low byte exceeds u8".into()))
     }
     pub(crate) fn payload_len(&self) -> Result<u32, CodecError> {
-        u32::try_from(self.payload.window().len())
+        u32::try_from(self.stored().window().len())
             .map_err(|_| CodecError::Malformed("RSe payload length exceeds u32".into()))
     }
     pub(crate) fn trailing_payload_len(&self) -> Result<u32, CodecError> {
@@ -514,6 +527,7 @@ pub(crate) fn frame_bulk_records<'a>(
             type_id: descriptor.id,
             payload_offset,
             payload,
+            stored_payload: None,
             trailing_length_written: trailing_payload_len != 0,
             trailer,
         });

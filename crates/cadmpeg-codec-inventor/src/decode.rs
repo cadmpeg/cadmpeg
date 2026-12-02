@@ -2242,7 +2242,7 @@ fn rse_record_part<'s>(
         "rse-record",
         (key, frame.ordinal),
         frame.payload_offset,
-        frame.payload.window(),
+        frame.stored().window(),
         holds,
     )
 }
