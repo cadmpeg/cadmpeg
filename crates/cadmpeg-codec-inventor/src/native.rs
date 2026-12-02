@@ -536,6 +536,14 @@ impl AssemblyPlacementRecordWire {
     }
 }
 
+impl AssemblyPlacementRecord {
+    pub(crate) fn matches_component_key(&self, key: u32) -> bool {
+        self.suffix_len.get() == 4
+            && self.suffix_sha256
+                == cadmpeg_ir::hash::digest::Sha256Digest::digest(&key.to_le_bytes())
+    }
+}
+
 impl TryFrom<AssemblyPlacementRecordWire> for AssemblyPlacementRecord {
     type Error = String;
     fn try_from(wire: AssemblyPlacementRecordWire) -> Result<Self, Self::Error> {
@@ -628,6 +636,8 @@ impl DesignViewVisibilityOffRecord {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AssemblyGroundingRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) placement_key: Option<u32>,
     pub(crate) id: String,
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
@@ -652,6 +662,7 @@ impl AssemblyGroundingRecord {
             ),
             segment_token: grounding.segment_token.clone(),
             record_ordinal: grounding.record_ordinal,
+            placement_key: grounding.placement_key,
             header_value: grounding.header_value,
             header_id: grounding.header_id,
             next_reference: grounding.next_reference,

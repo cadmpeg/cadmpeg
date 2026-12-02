@@ -164,13 +164,13 @@ Records of type `553a6b21d31123656000f587346bfbb0` in the `AmDc` segment start w
 
 **Need.** Each of these segment major versions requires its record grammar before its occurrences, placements, grounding, and hidden state are transferred.
 
-### AS-11. Grounding and hidden state of schema-26 component instances
+### AS-11. Hidden state of schema-26 component instances
 
-**Question.** Which record joins a schema-26 component instance to its `AmDc` occurrence state record of type `614d8790d011f8d10008cabc0663dc09`, and what is the payload form of a visibility-off record of type `2123c271d21187a9a0002ea976d456c9` in segment major version 10?
+**Question.** Which field selects the active schema-26 design view, and which trailer-byte value of a visibility record of type `2123c271d21187a9a0002ea976d456c9` hides its component instance in segment major version 10?
 
-**Known.** A schema-26 assembly stores one `614d8790d011f8d10008cabc0663dc09` state record for each component instance. The state record has the version-word prefix of section 9, and flag bit `0x02000000` is set in some of these records. A u32 value in the state record suffix equals the `suffix` value of one `AmGraphics` placement. A segment-major-10 visibility-off record stores the u32 version word 6 after its kind, a u32 value, a record reference, and a u32 value 18; it has no key-list marker. The decoder states no grounding and no hidden state for a component instance and does not read these visibility-off records.
+**Known.** A schema-26 assembly stores one `614d8790d011f8d10008cabc0663dc09` state record for each component instance. The state record has the version-word prefix of section 9, and flag bit `0x02000000` is set in some of these records. A u32 value in the state record suffix equals the `suffix` value of one `AmGraphics` placement. A segment-major-10 visibility-off record stores the u32 version word 6 after its kind, a u32 value 10, a record reference, a u32 value 18, and a trailer byte with value 0 or 1; it has no key-list marker. The reference selects a component instance through the stored-record index of the component segment. The trailer-byte meaning and the active representation selector are unknown. The decoder joins grounding through the placement key and states no hidden state for a component instance. It does not read these visibility-off records.
 
-**Need.** The join from a component instance or its placement to its state record, and the meaning of the visibility-off fields, before grounding and design-view visibility of schema-26 assemblies are transferred.
+**Need.** Save a schema-26 assembly with two named design views. Hide a different component instance in each view. Save after each hide and after each active-view change. Compare the visibility trailer bytes and the document and component-segment headers. Repeat with a second assembly.
 
 ## 4. Properties, materials, and design intent
 
