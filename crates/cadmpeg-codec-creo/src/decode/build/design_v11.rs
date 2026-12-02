@@ -235,6 +235,7 @@ fn project_scope(
         });
         scope.roots.push(id.clone());
         ir.design.containers.push(Container::Ordered {
+            name: None,
             id,
             kind: OrderedKind::Timeline,
             members: timeline
@@ -261,6 +262,7 @@ fn project_scope(
         ctx.charge_entities(1, "project Creo v11 section group")?;
         scope.roots.push(id.clone());
         ir.design.containers.push(Container::Unordered {
+            name: None,
             id,
             kind: UnorderedKind::Group,
             members,

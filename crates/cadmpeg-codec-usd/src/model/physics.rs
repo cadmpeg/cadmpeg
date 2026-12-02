@@ -800,6 +800,7 @@ impl super::Builder<'_, '_, '_, '_> {
         }
         let group = crate::ids::joint_group();
         self.ir.design.containers.push(Container::Unordered {
+            name: None,
             id: group.clone(),
             kind: UnorderedKind::Group,
             members: self

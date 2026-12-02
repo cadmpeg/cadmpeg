@@ -119,6 +119,7 @@ pub fn cube() -> CadIr {
         unstated: None,
     });
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: root,
         kind: OrderedKind::Timeline,
         members: Vec::new(),

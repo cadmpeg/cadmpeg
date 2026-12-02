@@ -113,7 +113,15 @@ pub(crate) fn project(
     places.extend(unresolved_places(objects, &assembly.nodes.unresolved));
     grouped.extend(places.iter().map(|place| Member::Feature(place.id.clone())));
     features.extend(places);
-    let joints = joints::project(ir, &definition, assembly, objects, properties, losses);
+    let joints = joints::project(
+        ir,
+        &definition,
+        assembly,
+        &source,
+        objects,
+        properties,
+        losses,
+    );
     grouped.extend(joints.loose);
     features.extend(joints.features);
     let mut containers = Vec::new();
@@ -166,6 +174,7 @@ pub(crate) fn project(
         body_containers.insert(body.read.id.clone(), id.clone());
         body_objects.insert(body.read.object.as_str(), id.clone());
         containers.push(Container::Ordered {
+            name: source.label(&body.read.object),
             id,
             kind: OrderedKind::Body,
             members,
@@ -183,6 +192,7 @@ pub(crate) fn project(
         ));
         roots.push(id.clone());
         containers.push(Container::Unordered {
+            name: None,
             id,
             kind: UnorderedKind::Group,
             members: grouped.clone(),
@@ -201,14 +211,6 @@ pub(crate) fn project(
     );
     if features.is_empty() && parameters.is_empty() {
         return Ok(());
-    }
-    for body in &history.bodies {
-        if !body.read.name.trim().is_empty() {
-            losses.push(FreecadLossCode::FeatureBodyNameNotStated.note(format!(
-                "Body {} is named {:?}; its design container has no name.",
-                body.read.id, body.read.name
-            )));
-        }
     }
     let scope = sketches::Scope {
         ctx,
@@ -696,6 +698,18 @@ impl<'a> Source<'a> {
     /// The property `name` that object `object` stores.
     fn property(&self, object: &str, name: &str) -> Option<&'a PropertyRecord> {
         self.properties.get(&(object, name)).copied()
+    }
+
+    /// The `Label` that object `object` stores, its user-visible name.
+    fn label(&self, object: &str) -> Option<String> {
+        self.property(object, "Label")
+            .filter(|property| property.type_name == "App::PropertyString")?
+            .values()
+            .iter()
+            .find(|value| value.tag == "String")?
+            .attributes
+            .get("value")
+            .cloned()
     }
 
     /// The `Placement` that object `object` stores, as a construction: `None`

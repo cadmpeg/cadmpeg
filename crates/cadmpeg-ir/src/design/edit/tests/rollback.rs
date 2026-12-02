@@ -90,6 +90,7 @@ fn an_unstated_nested_rollback_depends_on_its_members() {
     };
     members.push(Member::Container(id("container", 2)));
     document.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", 2),
         kind: OrderedKind::Body,
         members: vec![Member::Feature(feature(4))],
@@ -113,6 +114,7 @@ fn removing_a_container_deletes_the_current_states_at_its_unstated_rollbacks() {
     members.push(Member::Container(id("container", 2)));
     document.design.containers.extend([
         Container::Ordered {
+            name: None,
             id: id("container", 2),
             kind: OrderedKind::Body,
             members: vec![
@@ -124,6 +126,7 @@ fn removing_a_container_deletes_the_current_states_at_its_unstated_rollbacks() {
             placement: None,
         },
         Container::Ordered {
+            name: None,
             id: id("container", 3),
             kind: OrderedKind::GeometricalSet,
             members: vec![Member::Feature(feature(5))],
@@ -163,6 +166,7 @@ fn removal_retargets_to_the_feature_before_a_container_member() {
     };
     members.insert(2, Member::Container(id("container", 2)));
     document.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", 2),
         kind: OrderedKind::Body,
         members: vec![Member::Feature(feature(4))],

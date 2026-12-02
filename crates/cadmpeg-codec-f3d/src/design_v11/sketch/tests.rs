@@ -384,9 +384,9 @@ fn a_group_beside_a_timeline_and_a_group_alone_are_roots_that_hold_their_members
         into.containers
             .iter()
             .find_map(|container| match container {
-                Container::Unordered { id, kind, members } if id.as_str() == GROUP => {
-                    Some((*kind, members.clone()))
-                }
+                Container::Unordered {
+                    id, kind, members, ..
+                } if id.as_str() == GROUP => Some((*kind, members.clone())),
                 _ => None,
             })
     };
@@ -402,6 +402,7 @@ fn a_group_beside_a_timeline_and_a_group_alone_are_roots_that_hold_their_members
 
     let mut beside = super::timeline::Projected::default();
     beside.containers.push(Container::Ordered {
+        name: None,
         id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
         kind: OrderedKind::Timeline,
         members: Vec::new(),

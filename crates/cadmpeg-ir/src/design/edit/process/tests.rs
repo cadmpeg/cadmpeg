@@ -209,6 +209,7 @@ fn machined() -> CadIr {
     let mut document = CadIr::empty();
     let container: crate::design::ids::ContainerId = id("container", 1);
     document.design.containers.push(Container::Ordered {
+        name: None,
         id: container.clone(),
         kind: OrderedKind::Timeline,
         members: (1..=2).map(|key| Member::Feature(feature(key))).collect(),

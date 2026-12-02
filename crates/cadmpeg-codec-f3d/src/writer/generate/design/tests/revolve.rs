@@ -245,6 +245,7 @@ fn design(mut ir: CadIr, profile: Source, revolve: Revolve) -> CadIr {
     let revolve = feature_id("revolve");
     let timeline = ContainerId::mint("test:design:container#timeline").expect("identity grammar");
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: timeline.clone(),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(sketch), Member::Feature(revolve.clone())],

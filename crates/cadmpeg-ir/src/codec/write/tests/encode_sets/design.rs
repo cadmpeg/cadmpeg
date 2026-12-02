@@ -42,6 +42,7 @@ pub(super) fn add_scope(ir: &mut CadIr, key: &str, members: Vec<Member>) {
         unstated: None,
     });
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", key),
         kind: OrderedKind::Timeline,
         members,
@@ -91,6 +92,7 @@ fn add_features(ir: &mut CadIr, key: &str) {
     );
     let design = &mut ir.design;
     design.containers.push(Container::Unordered {
+        name: None,
         id: id("container", &sheet),
         kind: UnorderedKind::Group,
         members: [feature(&sheet)].into(),

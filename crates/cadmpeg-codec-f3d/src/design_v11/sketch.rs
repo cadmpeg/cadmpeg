@@ -216,6 +216,7 @@ pub(super) fn hold(
     let group = group_id(prefix);
     ctx.charge_entities(1, "project F3D v11 sketch group")?;
     into.containers.push(Container::Unordered {
+        name: None,
         id: group,
         kind: UnorderedKind::Group,
         members: owners

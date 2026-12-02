@@ -441,6 +441,7 @@ impl WireWalk for Container {
                 kind: _,
                 id,
                 folders: _,
+                name: _,
             } => {
                 let owner = id.as_str();
                 placement.walk_wire(owner, out);
@@ -449,6 +450,7 @@ impl WireWalk for Container {
                 members: _,
                 kind: _,
                 id: _,
+                name: _,
             }
             | Self::Unstated { members: _, id: _ } => {}
         }

@@ -432,6 +432,7 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     );
     ir.design.features = vec![base.clone(), plane.clone(), other.clone(), native.clone()];
     let container = crate::design::container::Container::Ordered {
+        name: None,
         id: crate::design::ids::ContainerId::mint("test:design:container#timeline").unwrap(),
         kind: crate::design::container::OrderedKind::Timeline,
         members: vec![

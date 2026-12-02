@@ -131,6 +131,7 @@ pub(in crate::reader) fn project(
         Vec::new()
     } else {
         ir.design.containers.push(Container::Ordered {
+            name: None,
             id: container_id.clone(),
             kind: cadmpeg_ir::design::container::OrderedKind::Timeline,
             members: features

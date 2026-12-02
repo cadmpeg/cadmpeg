@@ -2710,7 +2710,7 @@ pub(crate) fn decode_bodies_with_solves(
     stream: &cadmpeg_ir::StreamName,
     solves: Option<&ReplaySolves>,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
-    let mut site = scan_site(ctx, bodies, &mut |_| {})?;
+    let mut site = scan_site(ctx, bodies)?;
     let mut decoded = decode_graph(
         ctx,
         &mut site.carriers,
@@ -2741,23 +2741,10 @@ struct SiteState {
     typed_facts: typed::Facts,
 }
 
-/// The topology tables the site scan reads from one stream, before they
-/// merge into the site tables.
-pub(super) struct StreamTopology<'a> {
-    /// The position of the stream in the site's `bodies`.
-    pub(super) index: usize,
-    pub(super) body: &'a [u8],
-    /// Whether the tables come from the stream's node sequence.
-    pub(super) from_nodes: bool,
-    pub(super) tables: &'a topology::Tables,
-}
-
-/// Read the streams of one site into one record state. `observe` receives
-/// the topology tables of each stream in scan order.
+/// Read the streams of one site into one record state.
 fn scan_site(
     ctx: &DecodeContext<'_>,
     bodies: &[(&[u8], &StreamHeader)],
-    observe: &mut dyn FnMut(StreamTopology<'_>),
 ) -> Result<SiteState, cadmpeg_core::CodecError> {
     let mut carriers = CarrierIndex::default();
     let mut tables = topology::Tables::default();
@@ -3011,16 +2998,13 @@ fn scan_site(
             carriers.blends = Some(blends.reached_from(&referenced));
         }
     }
-    for (
-        stream_order,
-        (((((payload, header), stream_typed_facts), node_tables), attributes), index),
-    ) in ordered
-        .into_iter()
-        .zip(typed_streams)
-        .zip(node_tables)
-        .zip(node_attributes)
-        .zip(order)
-        .enumerate()
+    for (stream_order, ((((payload, header), stream_typed_facts), node_tables), attributes)) in
+        ordered
+            .into_iter()
+            .zip(typed_streams)
+            .zip(node_tables)
+            .zip(node_attributes)
+            .enumerate()
     {
         let body = header_body(payload, header)?;
         let is_deltas = is_deltas_stream(header);
@@ -3037,7 +3021,6 @@ fn scan_site(
             node_carriers.flatten(),
             exclude,
         )?);
-        let from_nodes = node_tables.is_some();
         let scanned_tables = stream_topology(
             (body, header),
             &stream_typed_facts,
@@ -3047,12 +3030,6 @@ fn scan_site(
             &tables,
             exclude,
         );
-        observe(StreamTopology {
-            index,
-            body,
-            from_nodes,
-            tables: &scanned_tables,
-        });
         let (attributes, entities) = attributes;
         let attributes = attributes.unwrap_or_else(|| attrib::Records::scan(body));
         let mut scanned_facts = entity::metadata(body, is_deltas, &attributes, entities);
@@ -3099,16 +3076,6 @@ fn empty_backward_partition(
                 })
             })
         })
-}
-
-/// Read the streams of one site as [`decode_bodies`] does, without building
-/// the B-rep. `observe` receives the topology tables of each stream.
-pub(super) fn observe_site(
-    ctx: &DecodeContext<'_>,
-    bodies: &[(&[u8], &StreamHeader)],
-    observe: &mut dyn FnMut(StreamTopology<'_>),
-) -> Result<(), cadmpeg_core::CodecError> {
-    scan_site(ctx, bodies, observe).map(|_| ())
 }
 
 /// The site-level evidence that the topology scan of each stream reads.

@@ -136,6 +136,7 @@ pub(super) fn group(ir: &CadIr) -> (&cadmpeg_ir::design::ids::ContainerId, &BTre
                 id,
                 kind: UnorderedKind::Group,
                 members,
+                ..
             } => Some((id, members)),
             _ => None,
         })

@@ -991,6 +991,7 @@ pub(crate) fn project(
     ir.design.sheet_metal_rules.extend(rule);
     ir.design.features.extend(features);
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: timeline.clone(),
         kind: OrderedKind::Timeline,
         members,
