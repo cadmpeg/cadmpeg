@@ -762,7 +762,8 @@ fn parse_bulk_stream<'a>(
 /// References of these versions count the stored records of the segment
 /// (section 4), so each record takes its stored position as its ordinal. A
 /// record of a type with a class-offset layout whose positions hold their own
-/// offsets gets its payload without those words. Any other record moves to
+/// offsets gets its payload without those words. Kernel carriers keep their
+/// stored payload for the versioned carrier reader. Any other record moves to
 /// [`RseRecordTable::unread`]: it keeps its stored bytes and its identity, and
 /// no record grammar reads it.
 fn remove_class_offsets<'a>(
@@ -777,6 +778,10 @@ fn remove_class_offsets<'a>(
     for (position, mut record) in records.into_iter().enumerate() {
         record.ordinal = u32::try_from(position)
             .map_err(|_| CodecError::malformed("PmDc stored-record position exceeds u32"))?;
+        if record.type_id == crate::kernel::KERNEL_RECORD_TYPE_ID {
+            table.records.push(record);
+            continue;
+        }
         match crate::pmdc::class_offsets::without_class_offsets(
             ctx,
             record.type_id,
@@ -1367,6 +1372,50 @@ mod tests {
     };
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::CodecError;
+
+    #[test]
+    fn class_offset_profile_carriers_reach_their_own_reader() {
+        let payload = vec![0x35; 48];
+        for major in [10, 13] {
+            let records = [
+                (crate::kernel::KERNEL_RECORD_TYPE_ID, payload.clone()),
+                ([0x39; 16], vec![0x27; 24]),
+            ];
+            let bytes =
+                crate::test_support::test_fixtures::primary_envelope_fixture_with_design_version(
+                    &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
+                    &records,
+                    major,
+                );
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                    .expect("fixture context");
+            let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound fixture");
+            let inventory = RseInventory::build(
+                &ctx,
+                &snapshot,
+                &mut crate::container::streams::Streams::default(),
+            )
+            .expect("RSe fixture");
+            let segment = inventory
+                .segments
+                .iter()
+                .find(|segment| segment.kind == SegmentKind::PmDc)
+                .expect("design segment");
+            let super::SegmentBulkState::Framed(bulk) = &segment.bulk else {
+                panic!("framed bulk")
+            };
+            let super::RecordFrameState::Framed(table) = &bulk.records else {
+                panic!("framed records")
+            };
+            assert_eq!(table.records.len(), 1);
+            assert_eq!(table.records[0].ordinal, 0);
+            assert_eq!(table.records[0].payload.window(), payload);
+            assert_eq!(table.unread.len(), 1);
+            assert_eq!(table.unread[0].ordinal, 1);
+        }
+    }
 
     #[test]
     fn database_issue_detail_reports_unframed_and_unreadable_streams() {

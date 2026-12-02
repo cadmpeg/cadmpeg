@@ -6366,3 +6366,52 @@ offset = 15
 type = "u32"
 source = "spec"
 anchor = "state u8 value u32"
+
+[[record]]
+name = "profile_carrier_header_class_offsets"
+kind = "byte"
+section = "5"
+anchor = "profile kernel carrier has a 22-byte class-offset header"
+size = 22
+
+[[record.field]]
+name = "header_state"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "`header_state:u32`"
+
+[[record.field]]
+name = "header_kind"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "`header_kind:u16`"
+
+[[record.field]]
+name = "first_class_offset"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "`first_class_offset:u32`"
+
+[[record.field]]
+name = "header_value"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "`header_value:u32`"
+
+[[record.field]]
+name = "second_class_offset"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "`second_class_offset:u32`"
+
+[[record.field]]
+name = "schema"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "`schema:u32`"

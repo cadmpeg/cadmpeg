@@ -927,3 +927,23 @@ pub(crate) mod pm_dc_blend_name_tail {
     /// Offset of `third` (`u32`, little-endian). Spec §13.11.
     pub(crate) const THIRD: usize = 9;
 }
+
+/// Byte offsets for the `profile_carrier_header_class_offsets` record.
+///
+/// Spec §5. Record length 22 B.
+pub(crate) mod profile_carrier_header_class_offsets {
+    /// Record length in bytes. Spec §5.
+    pub(crate) const LEN: usize = 22;
+    /// Offset of `header_state` (`u32`, little-endian). Spec §5.
+    pub(crate) const HEADER_STATE: usize = 0;
+    /// Offset of `header_kind` (`u16`, little-endian). Spec §5.
+    pub(crate) const HEADER_KIND: usize = 4;
+    /// Offset of `first_class_offset` (`u32`, little-endian). Spec §5.
+    pub(crate) const FIRST_CLASS_OFFSET: usize = 6;
+    /// Offset of `header_value` (`u32`, little-endian). Spec §5.
+    pub(crate) const HEADER_VALUE: usize = 10;
+    /// Offset of `second_class_offset` (`u32`, little-endian). Spec §5.
+    pub(crate) const SECOND_CLASS_OFFSET: usize = 14;
+    /// Offset of `schema` (`u32`, little-endian). Spec §5.
+    pub(crate) const SCHEMA: usize = 18;
+}

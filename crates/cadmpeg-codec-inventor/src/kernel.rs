@@ -15,6 +15,7 @@ use cadmpeg_asm::{acis_header, asm_header};
 use crate::layout::kernel_carrier_footer_schema_29 as carrier_footer_schema_29;
 use crate::layout::kernel_carrier_header as carrier_header;
 use crate::layout::kernel_carrier_header_schema_29 as carrier_header_schema_29;
+use crate::layout::profile_carrier_header_class_offsets as profile_header;
 use crate::records::RseRecordFrame;
 use crate::rse::{
     DocumentKind, RecordFrameState, SegmentBulkState, SegmentDescriptor, SegmentKind,
@@ -299,17 +300,94 @@ pub(crate) fn parse_carrier<'a>(
     record_payload_offset: u64,
     segment_version_major: u8,
 ) -> Result<ActiveCarrier<'a>, CodecError> {
+    parse_carrier_layout(
+        payload,
+        segment_token,
+        record_ordinal,
+        record_payload_offset,
+        segment_version_major,
+        false,
+    )
+}
+
+/// Read a profile carrier with its segment's stored header and footer.
+pub(crate) fn parse_profile_carrier<'a>(
+    payload: View<'a>,
+    segment_token: &cadmpeg_ir::ids::IdentityKey,
+    record_ordinal: u32,
+    record_payload_offset: u64,
+    segment_version_major: u8,
+) -> Result<ActiveCarrier<'a>, CodecError> {
+    parse_carrier_layout(
+        payload,
+        segment_token,
+        record_ordinal,
+        record_payload_offset,
+        segment_version_major,
+        matches!(segment_version_major, 10 | 13),
+    )
+}
+
+fn parse_carrier_layout<'a>(
+    payload: View<'a>,
+    segment_token: &cadmpeg_ir::ids::IdentityKey,
+    record_ordinal: u32,
+    record_payload_offset: u64,
+    segment_version_major: u8,
+    class_offsets: bool,
+) -> Result<ActiveCarrier<'a>, CodecError> {
     let bytes = payload.window();
     if bytes.len() < carrier_header::LEN {
         return Err(CodecError::Malformed(
             "truncated Inventor kernel-carrier record".into(),
         ));
     }
-    let header_state = read_u32(bytes, carrier_header::HEADER_STATE, "carrier header state")?;
-    let header_kind = read_u16(bytes, carrier_header::HEADER_KIND, "carrier header kind")?;
-    let header_value = read_u32(bytes, carrier_header::HEADER_VALUE, "carrier header value")?;
-    let schema = read_u32(bytes, carrier_header::SCHEMA, "carrier schema")?;
-    let layout = CarrierLayout::of(schema, segment_version_major);
+    let (state_offset, kind_offset, value_offset, schema_offset, layout) = if class_offsets {
+        if read_u32(
+            bytes,
+            profile_header::FIRST_CLASS_OFFSET,
+            "carrier first class offset",
+        )? != 6
+            || read_u32(
+                bytes,
+                profile_header::SECOND_CLASS_OFFSET,
+                "carrier second class offset",
+            )? != 14
+        {
+            return Err(CodecError::malformed(
+                "Inventor profile carrier class offset is invalid",
+            ));
+        }
+        (
+            profile_header::HEADER_STATE,
+            profile_header::HEADER_KIND,
+            profile_header::HEADER_VALUE,
+            profile_header::SCHEMA,
+            CarrierLayout {
+                header_len: profile_header::LEN,
+                footer_len: carrier_footer_schema_29::LEN,
+                footer_states_kernel_end: true,
+            },
+        )
+    } else {
+        let schema = read_u32(bytes, carrier_header::SCHEMA, "carrier schema")?;
+        (
+            carrier_header::HEADER_STATE,
+            carrier_header::HEADER_KIND,
+            carrier_header::HEADER_VALUE,
+            carrier_header::SCHEMA,
+            CarrierLayout::of(schema, segment_version_major),
+        )
+    };
+    let header_state = read_u32(bytes, state_offset, "carrier header state")?;
+    let header_kind = read_u16(bytes, kind_offset, "carrier header kind")?;
+    let header_value = read_u32(bytes, value_offset, "carrier header value")?;
+    let schema = read_u32(bytes, schema_offset, "carrier schema")?;
+    if class_offsets && !matches!((segment_version_major, schema), (10, 17) | (13, 30)) {
+        return Err(CodecError::malformed(
+            "Inventor profile carrier schema is unsupported",
+        ));
+    }
     if bytes.len() < layout.header_len + layout.footer_len {
         return Err(CodecError::Malformed(
             "truncated Inventor kernel-carrier record".into(),
@@ -749,6 +827,51 @@ mod tests {
         let decoded = decode_test_carrier(&ctx, &carrier).expect("ACIS carrier decodes");
         assert_eq!(decoded.brep.bodies.len(), 1);
         assert_eq!(decoded.brep.faces.len(), 1);
+    }
+
+    #[test]
+    fn class_offset_profile_carriers_keep_their_stored_kernel_end() {
+        let kernel = acis_sphere_kernel_stream(21_800);
+        for (major, schema) in [(10, 17_u32), (13, 30)] {
+            let mut bytes = schema_29_carrier_fixture(&kernel, None);
+            bytes[6..10].copy_from_slice(&6_u32.to_le_bytes());
+            bytes[10..14].copy_from_slice(&3_u32.to_le_bytes());
+            bytes[18..22].copy_from_slice(&schema.to_le_bytes());
+            with_view(&bytes, |view| {
+                let carrier = super::parse_profile_carrier(
+                    view,
+                    &cadmpeg_ir::identity_key!("token"),
+                    7,
+                    100,
+                    major,
+                )
+                .expect("profile carrier");
+                assert_eq!(carrier.schema, schema);
+                assert_eq!(carrier.bytes.window(), kernel);
+                assert_eq!(carrier.carrier_offset, 122);
+                assert_eq!(carrier.selected_key, 0x8000_000b);
+                assert_eq!(carrier.history_reference, 0x8000_000c);
+                assert!(super::parse_profile_carrier(
+                    view,
+                    &cadmpeg_ir::identity_key!("token"),
+                    7,
+                    100,
+                    16
+                )
+                .is_err());
+            });
+            bytes[14..18].copy_from_slice(&15_u32.to_le_bytes());
+            with_view(&bytes, |view| {
+                assert!(super::parse_profile_carrier(
+                    view,
+                    &cadmpeg_ir::identity_key!("token"),
+                    7,
+                    100,
+                    major
+                )
+                .is_err());
+            });
+        }
     }
 
     #[test]

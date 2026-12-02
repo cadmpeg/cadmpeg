@@ -2207,3 +2207,16 @@ Segment major version 10.
 | 10 | 4 | `reference_index` | `u32` | little | spec | reference_index u32 state u8 |
 | 14 | 1 | `state` | `u8` | little | spec | reference_index u32 state u8 |
 | 15 | 4 | `value` | `u32` | little | spec | state u8 value u32 |
+
+## `profile_carrier_header_class_offsets`
+
+Spec §5 · layout: byte offsets · size: 22 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `header_state` | `u32` | little | spec | `header_state:u32` |
+| 4 | 2 | `header_kind` | `u16` | little | spec | `header_kind:u16` |
+| 6 | 4 | `first_class_offset` | `u32` | little | spec | `first_class_offset:u32` |
+| 10 | 4 | `header_value` | `u32` | little | spec | `header_value:u32` |
+| 14 | 4 | `second_class_offset` | `u32` | little | spec | `second_class_offset:u32` |
+| 18 | 4 | `schema` | `u32` | little | spec | `schema:u32` |
