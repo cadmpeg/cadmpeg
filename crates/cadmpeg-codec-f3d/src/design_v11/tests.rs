@@ -630,6 +630,9 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
             DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
             100 + u32::try_from(index).unwrap(),
         );
+        record.product_owner = Some(crate::records::feature::owner::DesignScopeOwner::Component(
+            ProductDefinitionId::mint(owner).unwrap(),
+        ));
         if let crate::records::feature::scope::DesignScopePayloadMut::BaseFeature(slot) =
             record.payload_mut()
         {
