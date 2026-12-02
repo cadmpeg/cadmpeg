@@ -1,6 +1,5 @@
+use crate::test_support::design_facts::{operation, rows, wire};
 use crate::test_support::{lp_ascii, push_reference_u64};
-use cadmpeg_ir::features::tree::CapturedPositionTransform;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::transform::Transform;
 use std::io::{Cursor, Read, Write};
 
@@ -94,48 +93,77 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         native.design_feature_timelines[0].frame().items()[0].value,
         500
     );
-    let feature = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-        .unwrap();
-    assert_eq!(feature.ordinal, 0);
-    let FeatureDefinition::Operation(FeatureOperation::CapturedComponentPositions { positions }) =
-        feature.evaluation.definition()
-    else {
-        panic!("captured positions")
+    let wire = wire(decoded.ir());
+    let [timeline] = rows(&wire["design"]["containers"]) else {
+        panic!("one timeline");
     };
-    assert_eq!(positions.len(), 2);
+    let [feature] = rows(&wire["design"]["features"]) else {
+        panic!("one feature");
+    };
+    assert_eq!(feature["native_ref"], scope.id.as_str());
+    let [member] = rows(&timeline["value"]["members"]) else {
+        panic!("one timeline member");
+    };
+    assert_eq!(member["value"], feature["id"]);
+    assert_eq!(operation(feature, "native")["kind"], "f3d:Position");
+    let scope_rows = &rows(&wire["native"]["f3d"]["design_parameter_scopes"])
+        .iter()
+        .find(|row| row["id"] == scope.id.as_str())
+        .unwrap()["captured_positions"]["rows"];
+    let [placed, identity] = rows(scope_rows) else {
+        panic!("two captured rows: {scope_rows}");
+    };
+    assert_eq!(placed["target"]["value"], 700);
     assert_eq!(
-        positions[0].transform,
-        CapturedPositionTransform::Affine {
-            transform: Transform::affine([
-                [1.0, 0.0, 0.0, 20.0],
-                [0.0, 1.0, 0.0, -30.0],
-                [0.0, 0.0, 1.0, 40.0]
-            ])
-            .unwrap(),
-        }
+        placed["matrix"]["value"],
+        cadmpeg_core::json!(matrix.concat())
     );
+    assert_eq!(identity["target"]["value"], 703);
+    assert!(identity["matrix"].is_null());
+    let captured = scope.captured_positions.as_ref().unwrap();
+    let values = captured.rows[0].matrix.as_ref().unwrap().value;
+    let mut affine = std::array::from_fn(|r| std::array::from_fn(|c| values[r * 4 + c].get()));
+    for row in &mut affine {
+        row[3] *= 10.0;
+    }
+    assert_eq!(
+        Transform::affine(affine),
+        Transform::affine([
+            [1.0, 0.0, 0.0, 20.0],
+            [0.0, 1.0, 0.0, -30.0],
+            [0.0, 0.0, 1.0, 40.0],
+        ])
+    );
+    let paths = crate::design::components::paths::LocalOccurrencePaths::new(
+        &native.design_component_occurrences,
+        &native.xref_references,
+        &decoded.ir().model.product_definitions,
+        &decoded.ir().model.occurrences,
+        &native.design_parameter_scopes,
+    );
+    let resolved = |row: &crate::records::feature::position::DesignCapturedPosition| {
+        let path = captured.paths.get(row.path_index?)?;
+        if !path.occurrence_lists().is_empty() {
+            return None;
+        }
+        let keys = path
+            .occurrence_guids()
+            .iter()
+            .map(|guid| guid.value.as_str().to_ascii_lowercase())
+            .collect::<Vec<_>>();
+        let (id, count) = paths.resolve(crate::ids::native_stream(&scope.id)?, &keys)?;
+        (count == keys.len()).then_some(id)
+    };
+    let first = resolved(&captured.rows[0]).expect("the first position resolves");
     let occurrence = decoded
         .ir()
         .model
         .occurrences
         .iter()
-        .find(|occurrence| Some(&occurrence.id) == positions[0].occurrence.as_ref())
-        .unwrap();
+        .find(|occurrence| occurrence.id == first)
+        .expect("the first position's occurrence");
     assert_eq!(occurrence.transform, Some(Transform::identity()));
-    assert!(positions[0]
-        .selector
-        .as_str()
-        .ends_with(":design-record#700"));
-    assert!(positions[1]
-        .selector
-        .as_str()
-        .ends_with(":design-record#703"));
-    assert!(positions[1].occurrence.is_none());
+    assert!(resolved(&captured.rows[1]).is_none());
     let losses = decoded
         .report()
         .losses
