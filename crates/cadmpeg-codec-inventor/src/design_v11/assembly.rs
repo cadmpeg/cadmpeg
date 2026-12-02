@@ -30,6 +30,110 @@ pub(crate) fn project(
     Ok(())
 }
 
+/// Project an assembly history whose read nodes are all sketches. A history
+/// with other feature kinds needs assembly participants before its operations
+/// can be stated, so it remains for a later projection.
+pub(crate) fn sketch_history(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    reads: super::Reads<'_>,
+    records: super::ParameterRecords<'_>,
+    results: &[crate::feature::result::FeatureResult],
+    bodies: &std::collections::HashMap<String, BodyId>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<bool, CodecError> {
+    use crate::feature::node::{Node, NodeKind, Nodes};
+    if reads
+        .nodes
+        .nodes
+        .iter()
+        .any(|node| node.kind != NodeKind::Sketch)
+        || reads
+            .parameters
+            .iter()
+            .any(|parameter| parameter.owner.is_some())
+        || !results.is_empty()
+    {
+        return Ok(false);
+    }
+    let mut nodes = reads.nodes.nodes.to_vec();
+    let mut named = nodes
+        .iter()
+        .map(|node| node.id.clone())
+        .collect::<BTreeSet<_>>();
+    for sketch in &reads.sketches.sketches {
+        if !named.insert(sketch.owner.clone()) {
+            continue;
+        }
+        let Some(record) = &sketch.native_ref else {
+            return Ok(false);
+        };
+        nodes.push(Node {
+            id: sketch.owner.clone(),
+            record: record.clone(),
+            ordinal: 0,
+            name: sketch.name.clone(),
+            suppressed: None,
+            placed: false,
+            below_end: false,
+            flat_pattern: false,
+            kind: NodeKind::Sketch,
+        });
+    }
+    if nodes.is_empty() {
+        return Ok(false);
+    }
+    let Some(root) = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+    else {
+        return Ok(false);
+    };
+    let root_id = root.id.clone();
+    let existing = ir
+        .design
+        .scopes
+        .iter()
+        .position(|scope| scope.definition == root_id);
+    if existing.is_some_and(|index| {
+        !ir.design.scopes[index].roots.is_empty() || !ir.design.scopes[index].current.is_empty()
+    }) {
+        return Ok(false);
+    }
+    let added_nodes = nodes.len() - reads.nodes.nodes.len();
+    ctx.charge_entities(
+        cadmpeg_core::decode::u64_from_index(added_nodes),
+        "project Inventor assembly sketch features",
+    )?;
+    let scope = match existing {
+        Some(index) => ir.design.scopes.remove(index),
+        None => scope_for(ir, &BTreeSet::new(), true)?
+            .ok_or_else(|| CodecError::malformed("Inventor assembly sketch history has no root"))?,
+    };
+    let reads = super::Reads {
+        nodes: Nodes {
+            nodes: &nodes,
+            operations: reads.nodes.operations,
+        },
+        ..reads
+    };
+    super::project_history(ctx, ir, reads, false, losses)?;
+    let projected_scope = ir
+        .design
+        .scopes
+        .iter_mut()
+        .find(|scope| scope.definition == root_id)
+        .ok_or_else(|| CodecError::malformed("Inventor assembly sketch history has no scope"))?;
+    projected_scope.occurrences = scope.occurrences;
+    projected_scope.unproduced = scope.unproduced;
+    super::parameters::project(ctx, ir, reads.parameters, records)?;
+    losses.extend(super::sketches::project(ctx, ir, reads)?);
+    super::omissions::charge(ir, reads, results, bodies, losses);
+    Ok(true)
+}
+
 /// State user parameters of the root assembly when their entire dependency
 /// closure is also made of user parameters. Feature-owned parameters wait for
 /// their feature; a user parameter depending on one waits with it.
@@ -174,6 +278,198 @@ mod tests {
 
     fn decode_body(depth: DecodeDepth) -> DecodeBody {
         DecodeBody::new(DecodeTransfer::at(depth, true))
+    }
+
+    #[test]
+    fn assembly_sketch_history_keeps_curves_constraints_and_grounding() {
+        use crate::feature::node::{NodeKind, Nodes};
+        use crate::sketch::read::{
+            frame_value, ReadCurve, ReadEntity, ReadSketch, SketchAxes, SketchReads,
+        };
+        use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
+        use cadmpeg_ir::features::FeatureId;
+        use cadmpeg_ir::math::{Point2, Point3, Vector3};
+        use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+        use cadmpeg_ir::units::FinitePoint2;
+
+        let owner = FeatureId::mint("inventor:design:feature#sketch").expect("feature");
+        let sketch = SketchId::mint("inventor:design:sketch#sketch").expect("sketch");
+        let entity = SketchEntityId::mint("inventor:design:sketch-entity#line").expect("entity");
+        let axes = SketchAxes::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("axes");
+        let curve = ReadEntity {
+            id: entity.clone(),
+            sketch: sketch.clone(),
+            construction: false,
+            native_ref: None,
+            endpoint_refs: Vec::new(),
+            curve: ReadCurve::geometric(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2::new(0.0, 0.0)).expect("point"),
+                end: FinitePoint2::new(Point2::new(3.0, 0.0)).expect("point"),
+            }),
+        };
+        let mut constraint = crate::sketch::read::design_constraint(
+            &crate::sketch::read::PendingConstraint {
+                decision: crate::sketch::read::RelationDecision::Horizontal(entity.clone()),
+                orientation: None,
+                id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+                    "inventor:design:sketch-constraint#horizontal",
+                )
+                .expect("id"),
+                sketch: sketch.clone(),
+                native_ref: "inventor:pmdc:constraint#horizontal".into(),
+            },
+            std::slice::from_ref(&curve),
+            &BTreeMap::new(),
+        );
+        constraint.design.native_ref = None;
+        let reads = SketchReads {
+            sketches: vec![ReadSketch {
+                id: sketch.clone(),
+                owner: owner.clone(),
+                name: Some("profile".into()),
+                frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+                axes,
+                profiles: Vec::new(),
+                native_ref: Some("inventor:pmdc:sketch#profile".into()),
+            }],
+            entities: vec![curve],
+            constraints: vec![constraint],
+        };
+        let mut ir = crate::test_support::root_part_ir();
+        ir.model.product_definitions[0].kind =
+            Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly);
+        let root_id = ir.model.product_definitions[0].id.clone();
+        ir.model.product_definitions.insert(
+            0,
+            cadmpeg_ir::products::ProductDefinition::new(
+                ProductDefinitionId::mint("inventor:document:product#embedded").expect("embedded"),
+                Storage::Embedded,
+            ),
+        );
+        crate::test_support::hold_native_record(&mut ir, "inventor:pmdc:sketch#profile");
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let parameter = crate::design::ReadParameter {
+            id: cadmpeg_ir::features::ParameterId::mint("inventor:design:parameter#width")
+                .expect("id"),
+            owner: None,
+            source_ordinal: 0,
+            closure_ordinal: 0,
+            name: "width".into(),
+            expression: "3 mm".into(),
+            dependencies: Vec::new(),
+            dimension: crate::design::PmDcUnitDimension::Length,
+            number: cadmpeg_ir::scalar::FiniteReal::new(3.0),
+            symbol: None,
+            native_ref: String::new(),
+        };
+        let parameters = [parameter];
+        let input = super::super::Reads {
+            parameters: &parameters,
+            sketches: &reads,
+            nodes: Nodes::EMPTY,
+        };
+        let mut losses = Vec::new();
+        assert!(sketch_history(
+            &ctx,
+            &mut ir,
+            input,
+            super::super::ParameterRecords::default(),
+            &[],
+            &std::collections::HashMap::new(),
+            &mut losses
+        )
+        .expect("projection"));
+        cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");
+        assert!(
+            matches!(&ir.design.features[0].definition.operation, FeatureOperation::Sketch(id) if id == &sketch)
+        );
+        assert_eq!(ir.design.sketch_entities[0].id, entity);
+        assert!(matches!(
+            ir.design.sketch_constraints[0].relation,
+            SketchRelation::Horizontal { .. }
+        ));
+        assert_eq!(ir.design.scopes.len(), 1);
+        assert_eq!(ir.design.scopes[0].definition, root_id);
+        assert_eq!(ir.design.parameters[0].id, parameters[0].id);
+        assert_eq!(ir.design.parameters[0].scope, root_id);
+        assert_eq!(ir.design.sketches[0].owner, owner);
+        losses.clear();
+        super::super::omissions::charge_unprojected(&ir, input, &mut losses);
+        assert!(losses.is_empty(), "{losses:?}");
+        let errors = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+            .expect("validation")
+            .findings
+            .into_iter()
+            .filter(|finding| {
+                finding.check == cadmpeg_ir::report::check::Check::Design
+                    && finding.severity == cadmpeg_ir::report::Severity::Error
+            })
+            .map(|finding| finding.message)
+            .collect::<Vec<_>>();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let (mut grounded_ir, occurrence) = document();
+        project(
+            &ctx,
+            &mut grounded_ir,
+            &mut decode_body(DecodeDepth::Design),
+            &grounded(&occurrence),
+        )
+        .expect("grounding");
+        assert!(sketch_history(
+            &ctx,
+            &mut grounded_ir,
+            input,
+            super::super::ParameterRecords::default(),
+            &[],
+            &std::collections::HashMap::new(),
+            &mut Vec::new()
+        )
+        .expect("projection"));
+        assert_eq!(grounded_ir.design.scopes.len(), 1);
+        assert_eq!(
+            grounded_ir.design.scopes[0].occurrences[&occurrence].grounded,
+            Some(true)
+        );
+        let other = crate::feature::node::Node {
+            id: owner,
+            record: "inventor:pmdc:feature#other".into(),
+            ordinal: 0,
+            name: None,
+            suppressed: None,
+            placed: true,
+            below_end: false,
+            flat_pattern: false,
+            kind: NodeKind::Feature("other".into()),
+        };
+        let nodes = [other.clone()];
+        let unsupported = super::super::Reads {
+            nodes: Nodes {
+                nodes: &nodes,
+                operations: &crate::feature::operation::NO_OPERATIONS,
+            },
+            ..input
+        };
+        let mut untouched = crate::test_support::root_part_ir();
+        assert!(!sketch_history(
+            &ctx,
+            &mut untouched,
+            unsupported,
+            super::super::ParameterRecords::default(),
+            &[],
+            &std::collections::HashMap::new(),
+            &mut Vec::new()
+        )
+        .expect("refusal"));
+        assert!(untouched.design.features.is_empty());
     }
 
     #[test]

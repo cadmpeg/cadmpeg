@@ -213,7 +213,12 @@ fn project_history(
     if reads.nodes.nodes.is_empty() && reads.parameters.is_empty() && !has_rules {
         return Ok(());
     }
-    let Some(part) = ir.model.product_definitions.first() else {
+    let Some(part) = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+    else {
         return Ok(());
     };
     let definition = part.id.clone();

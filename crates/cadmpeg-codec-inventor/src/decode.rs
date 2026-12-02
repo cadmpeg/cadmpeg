@@ -1923,16 +1923,30 @@ fn decode_container<'a>(
         if ctx.depth() >= DecodeDepth::Design {
             if let Some(projected) = &projected {
                 project_layer(ctx, "inventor", &mut ir, &mut body.losses, |ir, losses| {
-                    crate::design_v11::assembly::parameters(
-                        ctx,
-                        ir,
-                        &projected.parameters,
-                        crate::design_v11::ParameterRecords {
-                            parameters: &design_inventory.parameters,
-                            tables: &design_inventory.parameter_tables,
+                    let records = crate::design_v11::ParameterRecords {
+                        parameters: &design_inventory.parameters,
+                        tables: &design_inventory.parameter_tables,
+                    };
+                    let reads = crate::design_v11::Reads {
+                        parameters: &projected.parameters,
+                        sketches: &projected.sketches.reads,
+                        nodes: Nodes {
+                            nodes,
+                            operations: &projected_operations,
                         },
-                        losses,
-                    )
+                    };
+                    if !crate::design_v11::assembly::sketch_history(
+                        ctx, ir, reads, records, &results, &joined, losses,
+                    )? {
+                        crate::design_v11::assembly::parameters(
+                            ctx,
+                            ir,
+                            &projected.parameters,
+                            records,
+                            losses,
+                        )?;
+                    }
+                    Ok(())
                 })?;
             }
         }
