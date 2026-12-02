@@ -219,9 +219,9 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
     third.occurrence_guid = keys[3].to_owned().try_into().unwrap();
     let carriers = [carrier(), second, third];
     let mut model = Model::new();
-    model.occurrences[0].native_ref = Some(carriers[0].id.clone());
-    model.occurrences[1].native_ref = Some(carriers[1].id.clone());
-    model.occurrences[2].native_ref = Some(carriers[2].id.clone());
+    model.occurrences[0].native_ref = cadmpeg_ir::native::native_record_id(carriers[0].id.clone());
+    model.occurrences[1].native_ref = cadmpeg_ir::native::native_record_id(carriers[1].id.clone());
+    model.occurrences[2].native_ref = cadmpeg_ir::native::native_record_id(carriers[2].id.clone());
     model.definitions[0].occurrences.push(occurrence("c"));
     model.definitions[1].occurrences.clear();
     let scopes = [native];

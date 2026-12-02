@@ -391,8 +391,8 @@ fn decode_transfers_a_uniquely_named_literal_typed_legacy_parameter() {
     assert_eq!(text(parameter), "12.5[mm]");
     assert!(parameter
         .native_ref
-        .as_deref()
-        .is_some_and(|id| id.starts_with("catia:legacy:entity-run#")));
+        .as_ref()
+        .is_some_and(|id| id.as_str().starts_with("catia:legacy:entity-run#")));
     assert_eq!(
         wire::coverage_count(
             decoded.report(),

@@ -42,7 +42,10 @@ pub(in crate::design_v11) struct Stated {
 
 impl Stated {
     fn holds_unread(&self, feature: &Feature) -> bool {
-        let record = feature.native_ref.as_deref();
+        let record = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str);
         record.is_some_and(|record| self.unread.contains(record))
     }
 }

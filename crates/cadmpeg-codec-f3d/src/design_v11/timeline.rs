@@ -27,6 +27,7 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::IdentityKeyTail;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::{self, Family};
@@ -332,7 +333,7 @@ fn resolved_item(stored: &Stored<'_>) -> Feature {
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(stored.scope.id.clone()),
+        native_ref: native_record_id(stored.scope.id.clone()),
     }
 }
 
@@ -365,7 +366,7 @@ fn unprojected_item(
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(timeline.id().clone()),
+        native_ref: native_record_id(timeline.id().clone()),
     }
 }
 

@@ -24,6 +24,7 @@ use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Body;
 
@@ -110,7 +111,7 @@ pub(super) fn configurations(
             overrides: Overrides::default(),
             active_arrangements: BTreeSet::new(),
             materials,
-            native_ref: Some(configuration.id.clone()),
+            native_ref: native_record_id(configuration.id.clone()),
             unstated: None,
         });
     }

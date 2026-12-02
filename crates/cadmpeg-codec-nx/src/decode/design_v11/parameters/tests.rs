@@ -169,7 +169,10 @@ fn a_literal_is_in_the_declared_unit_and_states_its_value() {
         Some(ParameterValue::Number(FiniteReal::new(63.5).unwrap()))
     );
     assert_eq!(
-        projected[0].native_ref.as_deref(),
+        projected[0]
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("nx:om-entry-0:expression#1")
     );
 }

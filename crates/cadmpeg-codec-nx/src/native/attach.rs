@@ -6,6 +6,7 @@ use crate::grouping::group_pairs;
 
 use crate::loss::NxLossCode;
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, DecodeParts, GivenUpPart, Part};
@@ -1099,7 +1100,7 @@ fn attach_material_texture_assets(
                         CodecError::Malformed("asset data must not be empty".into())
                     })?,
                 },
-                Some(texture.id.clone()),
+                native_record_id(texture.id.clone()),
             )
             .map_err(CodecError::Malformed)?,
         );

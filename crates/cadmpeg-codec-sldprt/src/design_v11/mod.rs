@@ -446,16 +446,15 @@ pub(crate) fn project(
                 at = Position::After(Member::Container(id.clone()));
             }
         }
-        let tip = joins.as_ref().and_then(states::between::Joins::native_ref);
         let stale = configurations
             .records
             .iter()
             .find(|configuration| Some(&configuration.id) == configurations.active.as_ref())
-            .and_then(|configuration| configuration.native_ref.as_deref())
-            .and_then(|id| of_record(&read.configurations, id))
+            .and_then(|configuration| configuration.native_ref.as_ref())
+            .and_then(|id| of_record(&read.configurations, id.as_str()))
             .is_some_and(|native| native.needs_update(ir.source.as_ref()));
         let current = (!bodies.is_empty())
-            .then(|| current_state(at.clone(), bodies.clone(), tip, stale))
+            .then(|| current_state(at.clone(), bodies.clone(), stale))
             .into_iter()
             .collect();
         let table = names.entries(&ir.geometry, &bodies, |_| true);
@@ -795,12 +794,7 @@ fn container_id(key: impl Into<cadmpeg_ir::ids::IdentityKey>) -> ContainerId {
     ))
 }
 
-fn current_state(
-    at: Position,
-    bodies: Vec<BodyId>,
-    native_ref: Option<String>,
-    stale: bool,
-) -> CurrentState {
+fn current_state(at: Position, bodies: Vec<BodyId>, stale: bool) -> CurrentState {
     CurrentState {
         at,
         bodies,
@@ -810,6 +804,6 @@ fn current_state(
         } else {
             EvaluationStatus::Current
         },
-        native_ref,
+        native_ref: None,
     }
 }

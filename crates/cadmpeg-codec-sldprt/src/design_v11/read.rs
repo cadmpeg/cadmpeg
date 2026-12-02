@@ -57,7 +57,7 @@ impl<'a> Read<'a> {
 
     /// The history record of `feature`.
     pub(super) fn record(&self, feature: &Feature) -> Option<&'a records::Feature> {
-        self.records.get(feature.native_ref.as_deref()?)
+        self.records.get(feature.native_ref.as_ref()?.as_str())
     }
 
     /// The history record whose id is `id`.

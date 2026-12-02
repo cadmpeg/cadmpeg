@@ -22,7 +22,11 @@ pub(super) struct Held {
 
 impl Held {
     pub(super) fn of(objects: &Objects<'_>, feature: &Feature) -> Self {
-        let record = feature.native_ref.as_deref().unwrap_or_default();
+        let record = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .unwrap_or_default();
         let spec = objects.end_specs.get(record);
         Self {
             end: spec.is_some_and(|spec| spec.termination.is_some()),

@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_ir::assets::Asset;
+use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
@@ -403,13 +403,19 @@ impl<'a> Read<'a> {
     ) -> Self {
         let planar = sketches.entities.iter().filter_map(|entity| {
             Some((
-                entity.native_ref.as_deref()?,
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
                 PickTarget::SketchEntity(entity.id.clone()),
             ))
         });
         let spatial = sketches.spatial_entities.iter().filter_map(|entity| {
             Some((
-                entity.native_ref.as_deref()?,
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
                 PickTarget::SpatialSketchEntity(entity.id.clone()),
             ))
         });
@@ -487,13 +493,8 @@ impl<'a> Read<'a> {
     pub(super) fn image(&self, record: &str, name: &str) -> Option<&'a Asset> {
         let document = crate::ids::document_prefix(native_stream(record)?);
         let mut embedded = self.index.assets.iter().filter(|asset| {
-            asset
-                .native_ref
-                .as_deref()
-                .and_then(|native| native.rsplit_once(':'))
-                .is_some_and(|(stream, key)| {
-                    key.starts_with("image#") && crate::ids::document_prefix(stream) == document
-                })
+            matches!(asset.content, AssetContent::Embedded { .. })
+                && crate::ids::document_prefix(asset.id.as_str()) == document
                 && asset
                     .name
                     .as_ref()
@@ -501,11 +502,13 @@ impl<'a> Read<'a> {
         });
         match (embedded.next(), embedded.next()) {
             (Some(image), None) => Some(image),
-            _ => self
-                .index
-                .assets
-                .iter()
-                .find(|asset| asset.native_ref.as_deref() == Some(record)),
+            _ => self.index.assets.iter().find(|asset| {
+                asset
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(record)
+            }),
         }
     }
 
