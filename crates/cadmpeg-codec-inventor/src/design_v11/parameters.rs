@@ -234,10 +234,23 @@ fn expression(
     if text_start < text.len() {
         tokens.push(ExpressionToken::Text(text[text_start..].into()));
     }
-    if let Ok(mut tree) = expr::parse(&neutral, &refs, &[]) {
-        if normalize(&mut tree, kinds).as_ref() == Some(kind) {
-            return Expression::Neutral(Neutral(tree));
+    if parameter
+        .dependencies
+        .iter()
+        .all(|id| parameters.contains_key(id))
+    {
+        if let Ok(mut tree) = expr::parse(&neutral, &refs, &[]) {
+            if normalize(&mut tree, kinds).as_ref() == Some(kind) {
+                return Expression::Neutral(Neutral(tree));
+            }
         }
+    }
+    if let [ExpressionToken::Reference(reference)] = tokens.as_slice() {
+        return Expression::Source {
+            dialect: ExpressionDialect::Inventor,
+            tokens: vec![ExpressionToken::Text(text.to_owned())],
+            unplaced: vec![reference.clone()],
+        };
     }
     Expression::Source {
         dialect: ExpressionDialect::Inventor,

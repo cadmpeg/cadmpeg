@@ -137,9 +137,9 @@ pub(crate) fn stateless_history(
     Ok(true)
 }
 
-/// State user parameters of the root assembly when their entire dependency
-/// closure is also made of user parameters. Feature-owned parameters wait for
-/// their feature; a user parameter depending on one waits with it.
+/// State the root assembly's user parameters. A reference to a feature-owned
+/// parameter without a projected feature remains in the source expression and
+/// is reported as an unresolved dependency.
 pub(crate) fn parameters(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -147,23 +147,12 @@ pub(crate) fn parameters(
     records: super::ParameterRecords<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    let mut ordered = reads
+    let mut selected = reads
         .iter()
         .filter(|parameter| parameter.owner.is_none())
+        .cloned()
         .collect::<Vec<_>>();
-    ordered.sort_by_key(|parameter| (parameter.closure_ordinal, &parameter.id));
-    let mut admitted = HashSet::new();
-    let mut selected = Vec::new();
-    for parameter in ordered {
-        if parameter
-            .dependencies
-            .iter()
-            .all(|id| admitted.contains(id))
-        {
-            admitted.insert(parameter.id.clone());
-            selected.push(parameter.clone());
-        }
-    }
+    selected.sort_by(|a, b| (a.closure_ordinal, &a.id).cmp(&(b.closure_ordinal, &b.id)));
     if selected.is_empty() {
         return Ok(());
     }
@@ -187,6 +176,24 @@ pub(crate) fn parameters(
         };
         ctx.charge_entities(1, "project Inventor assembly design scope")?;
         ir.design.scopes.push(scope);
+    }
+    let admitted = selected
+        .iter()
+        .map(|parameter| &parameter.id)
+        .collect::<HashSet<_>>();
+    for parameter in &selected {
+        let missing = parameter
+            .dependencies
+            .iter()
+            .filter(|id| !admitted.contains(id))
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            losses.push(crate::loss::InventorLossCode::ParameterGraphOpen.note(format!(
+                "Parameter {} retains its source expression, but its dependencies {} have no design parameters.",
+                parameter.id,
+                missing.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+            )));
+        }
     }
     super::parameters::project(ctx, ir, &selected, records)?;
     super::omissions::parameter_order(ir, &selected, losses);
@@ -589,7 +596,7 @@ mod tests {
     }
 
     #[test]
-    fn assembly_user_parameters_keep_their_dependency_closed_values() {
+    fn assembly_user_parameters_keep_source_values_and_report_missing_dependencies() {
         use crate::design::{PmDcUnitDimension, ReadParameter};
         use cadmpeg_ir::design::expr::Expression;
         use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -612,10 +619,14 @@ mod tests {
         let first = read("first", "2 mm", 0);
         let mut dependent = read("dependent", "first", 1);
         dependent.dependencies.push(first.id.clone());
-        let mut owned = read("owned", "3 mm", 0);
+        let mut owned = read("pi", "3 mm", 0);
         owned.owner = Some(FeatureId::mint("inventor:design:feature#owner").expect("feature"));
-        let mut blocked = read("blocked", "owned", 2);
+        let mut blocked = read("blocked", "pi", 2);
         blocked.dependencies.push(owned.id.clone());
+        let mut bridged = read("bridged", "first", 3);
+        bridged
+            .dependencies
+            .extend([first.id.clone(), owned.id.clone()]);
         let mut ir = crate::test_support::root_part_ir();
         ir.model.product_definitions[0].kind =
             Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly);
@@ -623,7 +634,13 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let mut losses = Vec::new();
-        let reads = vec![blocked, dependent.clone(), owned, first.clone()];
+        let reads = vec![
+            blocked.clone(),
+            bridged.clone(),
+            dependent.clone(),
+            owned,
+            first.clone(),
+        ];
         parameters(
             &ctx,
             &mut ir,
@@ -634,7 +651,7 @@ mod tests {
         .expect("projection");
         assert_eq!(ir.design.scopes.len(), 1);
         assert!(ir.design.scopes[0].roots.is_empty());
-        assert_eq!(ir.design.parameters.len(), 2);
+        assert_eq!(ir.design.parameters.len(), 4);
         let errors = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
             .expect("validation")
             .findings
@@ -659,9 +676,45 @@ mod tests {
         let wire = cadmpeg_ir::design::expr::print(&value.0).expect("expression");
         assert_eq!(
             wire.refs[0].target,
-            cadmpeg_ir::design::dimension::RefTarget::Parameter(first.id)
+            cadmpeg_ir::design::dimension::RefTarget::Parameter(first.id.clone())
         );
-        assert_eq!(losses.len(), 2);
+        let partial = ir
+            .design
+            .parameters
+            .iter()
+            .find(|p| p.id == blocked.id)
+            .expect("partial parameter");
+        assert!(matches!(&partial.definition,
+            ParameterDefinition::Expression(Expression::Source { tokens, .. })
+            if matches!(tokens.as_slice(), [cadmpeg_ir::design::expr::ExpressionToken::Text(text)] if text == "pi")
+        ));
+        assert_eq!(
+            partial.value,
+            Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+                FiniteReal::new(2.0).expect("value")
+            ))
+        );
+        let bridged = ir
+            .design
+            .parameters
+            .iter()
+            .find(|p| p.id == bridged.id)
+            .expect("bridged parameter");
+        assert!(matches!(&bridged.definition,
+            ParameterDefinition::Expression(Expression::Source { tokens, unplaced, .. })
+            if matches!(tokens.as_slice(), [cadmpeg_ir::design::expr::ExpressionToken::Text(text)] if text == "first")
+                && matches!(unplaced.as_slice(), [reference] if reference.target == cadmpeg_ir::design::dimension::RefTarget::Parameter(first.id.clone()))
+        ));
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code
+                    == crate::loss::InventorLossCode::ParameterGraphOpen
+                        .note("")
+                        .code)
+                .count(),
+            2
+        );
         losses.clear();
         super::super::omissions::charge_unprojected(
             &ir,
@@ -671,7 +724,7 @@ mod tests {
             },
             &mut losses,
         );
-        assert_eq!(losses.len(), 2);
+        assert_eq!(losses.len(), 1);
         assert!(losses.iter().all(|loss| loss.code
             == crate::loss::InventorLossCode::DesignRecordsNotStated
                 .note("")
@@ -698,7 +751,7 @@ mod tests {
             grounded_ir.design.scopes[0].occurrences[&occurrence].grounded,
             Some(true)
         );
-        assert_eq!(grounded_ir.design.parameters.len(), 2);
+        assert_eq!(grounded_ir.design.parameters.len(), 4);
     }
 
     #[test]
