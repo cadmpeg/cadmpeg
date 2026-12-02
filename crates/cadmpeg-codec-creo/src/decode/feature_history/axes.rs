@@ -498,13 +498,10 @@ pub(in super::super) fn geometry_generator_features(
     output
 }
 
-/// Return the feature identities that the model-transfer pass will emit.
+/// Return the feature identities that the scan can emit.
 ///
-/// Feature definitions are built while the transfer pass is still walking
-/// source order. A generated face or edge can therefore name a valid
-/// row-backed producer that has not been inserted into `ir.model.features`
-/// yet. Derive the complete emitted identity set from the scan instead of
-/// using the construction-time prefix of the IR.
+/// A generated face or edge can name a row-backed producer later in source
+/// order, so derive the complete identity set before building selections.
 pub(in super::super) fn model_feature_ids(
     scan: &ContainerScan,
 ) -> Result<BTreeSet<IrFeatureId>, CodecError> {
