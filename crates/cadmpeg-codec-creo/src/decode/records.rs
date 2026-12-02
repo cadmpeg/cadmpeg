@@ -109,6 +109,7 @@ struct CreoDefinitionProfile {
 #[derive(Serialize)]
 pub(super) struct CreoCurveExpressionRecord<'a> {
     pub(super) id: String,
+    entity_type: &'static str,
     entity_id: u32,
     backup: bool,
     local_system: Option<CreoCurveExpressionLocalSystem<'a>>,
@@ -3185,6 +3186,7 @@ pub(super) fn curve_expression_records<'a>(
         }
         records.push(CreoCurveExpressionRecord {
             id,
+            entity_type: "crv_fr_eqn",
             entity_id: record.entity_id,
             backup: record.backup,
             local_system: record.local_system.as_ref().map(|frame| {
@@ -3280,6 +3282,7 @@ mod curve_expression_projection_tests {
         let scan = scan();
         let records = curve_expression_records(&scan);
         let value = json::to_value(&records[0]).expect("record serializes");
+        assert_eq!(value["entity_type"], "crv_fr_eqn");
         assert_eq!(
             crate::test_support::native_bytes(&value["local_system"]["body"]),
             [249]

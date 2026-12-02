@@ -95,6 +95,7 @@
             "kind": "feature",
             "value": "creo:depdb:curve_expression_feature#7-125"
           },
+          "position": 0,
           "scope": "creo:model:product_definition#root",
           "source_settings": {},
           "value": {
@@ -215,6 +216,7 @@
             ],
             "backup": false,
             "entity_id": 7,
+            "entity_type": "crv_fr_eqn",
             "id": "creo:depdb:curve_expression#active-7-125",
             "lines": [
               {
@@ -741,6 +743,12 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
+        "creo:depdb:curve_expression#active-7-125": {
+          "fields": {
+            "entity_type": "derived"
+          },
+          "kind": "fields"
+        },
         "creo:depdb:curve_expression_feature#7-125": {
           "entity": "derived",
           "fields": {},

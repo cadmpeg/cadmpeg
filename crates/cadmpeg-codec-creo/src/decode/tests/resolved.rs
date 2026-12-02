@@ -130,8 +130,12 @@ fn decode_retains_repeated_sketch_snapshots_with_offset_identities() {
                  neutral construction remains unresolved",
             )
     }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+        result.report().losses.clone(),
+    )
+    .expect("validate the model and fidelity");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

@@ -977,6 +977,11 @@ pub(super) fn emit_geometry_arenas(
             "curve_expression_program",
             Exactness::ByteExact,
         )?;
+        annotations.field_exactness(
+            super::super::native::native_key(&expression.id)?,
+            "entity_type",
+            Exactness::Derived,
+        )?;
     }
     store_arena(ctx, ir, CreoArena::CurveExpressions, &curve_expressions)?;
     let feature_operation_states = feature_operation_state_records(scan)?;

@@ -51,7 +51,14 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/nist-pmi/creo/nist_ctc_01_asme1_rd_cr10030.prt.5");
     let result = decode(std::fs::read(path).expect("read NIST CTC-01 Creo part"));
-    assert_valid(&result);
+    let fidelity = cadmpeg_ir::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+        result.report().losses.clone(),
+    )
+    .expect("validate the model and fidelity");
+    assert!(fidelity.is_ok(), "{fidelity:#?}");
+    assert!(result.ir().native.namespace("creo").is_some());
     nist_ctc_01_surface_frames_and_boundary_vertex_match_source(&result);
     nist_ctc_01_rounded_hexagon_has_oblique_cylinder_intersection(&result);
     nist_ctc_01_cylinder_intersections_have_surface_curves(&result);

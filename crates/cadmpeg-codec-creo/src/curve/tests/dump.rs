@@ -71,6 +71,23 @@ fn decode_preserves_counted_curve_expression_programs() {
         4
     );
     assert_eq!(result.ir().design.features.len(), 1);
+    assert_eq!(
+        result.ir().design.features[0]
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(records[0].id())
+    );
+    assert_eq!(
+        records[0].field("entity_type"),
+        Some(cadmpeg_core::json!("crv_fr_eqn"))
+    );
+    assert_eq!(
+        result.source_fidelity().annotations.exactness()[records[0].id()]
+            .fields()
+            .get("entity_type"),
+        Some(&Exactness::Derived)
+    );
     let FeatureOperation::Curve(curve) = &result.ir().design.features[0].definition.operation
     else {
         panic!("complete curve-equation frame transfers a neutral helix");
@@ -141,6 +158,13 @@ fn decode_preserves_counted_curve_expression_programs() {
         "curve_expression_program",
         Exactness::ByteExact,
     );
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+        result.report().losses.clone(),
+    )
+    .expect("validate the model and fidelity");
+    assert!(validation.is_ok(), "{validation:#?}");
 }
 
 #[test]
@@ -183,6 +207,7 @@ fn decode_binds_unique_forward_curve_expression_dependencies() {
     };
 
     assert_eq!(design::name(r), "r");
+    assert_eq!((r.position, a.position), (Some(0), Some(1)));
     assert_eq!(design::value(r), None);
     assert_eq!(design::inputs(r), [&a.id]);
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
@@ -677,6 +702,7 @@ fn decode_retains_scoped_assignment_targets_without_emitting_local_parameters() 
     };
 
     assert_eq!(design::name(copy), "copy");
+    assert_eq!((copy.position, present.position), (Some(0), Some(1)));
     assert_eq!(design::value(copy), Some(Value::Real(6.0)));
     assert_eq!(design::name(present), "present");
     assert_eq!(design::value(present), Some(Value::Real(1.0)));
@@ -725,6 +751,7 @@ fn decode_retains_system_symbol_targets_without_emitting_user_parameters() {
     };
 
     assert_eq!(design::name(parameter), "result");
+    assert_eq!(parameter.position, Some(0));
     assert_eq!(design::value(parameter), Some(Value::Real(6.0)));
     assert_eq!(design::text(parameter), "d42+1");
     let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
