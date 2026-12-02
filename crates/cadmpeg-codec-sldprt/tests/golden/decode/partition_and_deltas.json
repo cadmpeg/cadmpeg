@@ -158,7 +158,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -215,8 +214,7 @@
         "active_parasolid_block": "Contents/Config-0-Partition",
         "outer_version": "0x00000004",
         "parasolid_description": "partition body",
-        "parasolid_schema": "SCH_SW_33103_11000",
-        "sldprt_configuration_snapshot_synthesized": "sldprt:model:configuration#partition:0"
+        "parasolid_schema": "SCH_SW_33103_11000"
       },
       "identity": {
         "dialects": {

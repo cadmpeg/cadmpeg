@@ -136,7 +136,7 @@ fn decode_resolves_feature_topology_selections() {
 }
 
 #[test]
-fn decode_reports_unresolved_feature_output_scope() {
+fn a_scope_that_names_no_body_gives_the_feature_no_output() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -152,10 +152,6 @@ fn decode_reports_unresolved_feature_output_scope() {
         .evaluation
         .outputs()
         .is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.message
-            == "1 feature(s) retain non-empty native output scopes that do not resolve to model bodies."
-    }));
 }
 
 #[test]

@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loft and circular sweep construction from typed operands and owned result faces.
 
+use crate::feature::operation::{BodyBoolean, Operation};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::features::evaluation::FeatureResultTopology;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::sketches::Sketch;
 
 use super::super::{
-    body_result, boolean_properties, feature_result, resolve_property, FeatureFamily, PmDcFeature,
-    PmDcFeatureLabel, ProjectionIndex,
+    body_result, feature_result, resolve_property, result::FeatureResult, FeatureFamily,
+    PmDcFeature, PmDcFeatureLabel, ProjectionIndex,
 };
+use crate::sketch::read::ReadSketch;
 
 pub(super) mod evidence;
 
@@ -25,17 +22,17 @@ pub(in crate::feature) fn project<'a>(
     family: FeatureFamily,
     type_at: impl Fn(u32) -> Option<&'a str>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
-    let operation = match family {
+) -> Option<Result<FeatureResult, CodecError>> {
+    match family {
         FeatureFamily::Sweep => match super::sweep::project(source, label, index) {
-            Ok(operation) => operation,
+            Ok(()) => {}
             Err(reason) => {
                 losses.push(reason.note());
                 return None;
             }
         },
-        FeatureFamily::Loft => match loft(ctx, source, label, index) {
-            Ok(operation) => operation,
+        FeatureFamily::Loft => match loft(ctx, source, label, index, losses) {
+            Ok(()) => {}
             Err(Refusal::Native(reason)) => {
                 let mut loss = reason.note();
                 if matches!(reason, NativeReason::ResultStateBounded(_)) {
@@ -47,12 +44,12 @@ pub(in crate::feature) fn project<'a>(
             Err(Refusal::Codec(error)) => return Some(Err(error)),
         },
         FeatureFamily::SurfaceLoft => match surface_loft(source, label, index, type_at) {
-            Ok(operation) => operation,
+            Ok(()) => {}
             Err(_) => return None,
         },
         _ => return None,
-    };
-    typed(ctx, source, label, index, family, operation, losses)
+    }
+    result(ctx, source, index, family, losses)
 }
 
 /// Whether an earlier feature names the result wrapper of a surface loft. The
@@ -80,22 +77,20 @@ pub(in crate::feature) fn refuse_used_wrapper(
     used
 }
 
-/// The typed feature of a loft or sweep whose operation is admitted.
-fn typed(
+/// The result of a loft or sweep whose operation is admitted.
+fn result(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
-    label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
     family: FeatureFamily,
-    operation: FeatureOperation,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<FeatureResult, CodecError>> {
     let result = if matches!(family, FeatureFamily::SurfaceLoft) {
         body_result(ctx, source, family.output_slot(source), index)
     } else {
         feature_result(ctx, source, family.output_slot(source), index)
     };
-    let (id, result) = match result {
+    let result = match result {
         Some(Ok(value)) => value,
         Some(Err(error)) => return Some(Err(error)),
         None if matches!(family, FeatureFamily::SurfaceLoft) => return None,
@@ -119,32 +114,7 @@ fn typed(
             "Surface loft retains its face-loop section selection; the selected loop has no resolved neutral profile.",
         ));
     }
-    Some(Ok((
-        Feature {
-            product_definition: None,
-            id,
-            ordinal: u64::from(label.index),
-            name: label.name().map(str::to_owned),
-            suppressed: None,
-            dependencies: DistinctMembers::default(),
-            source_properties: boolean_properties(source, &[2, 9], index),
-            source_tag: Some(
-                if matches!(family, FeatureFamily::Sweep) {
-                    "sweep"
-                } else {
-                    crate::feature::history_states::LOFT_TAG
-                }
-                .into(),
-            ),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(operation),
-            ),
-            native_ref: Some(source.id()),
-        },
-        result,
-    )))
+    Some(Ok(result))
 }
 
 /// Why a loft is not typed.
@@ -168,24 +138,19 @@ fn section_parameter<'a>(
     index: &'a ProjectionIndex<'a>,
 ) -> Option<(
     &'a crate::design::PmDcParameter,
-    &'a cadmpeg_ir::features::parameters::ParameterValue,
+    &'a crate::design::ParameterValue,
 )> {
     let parameter = index
         .parameters
         .get(&(token, reference.record_ordinal()?))?
         .as_ref()?;
-    let value = index
-        .parameter_values
-        .get(parameter.id().as_str())?
-        .as_ref()?
-        .value
-        .as_ref()?;
+    let value = index.parameter_values.get(parameter.id().as_str())?;
     Some((*parameter, value))
 }
 
 /// A positional surface loft: one sketch-wire section and one face-loop
 /// section. The sketch section selects the whole single closed profile of its
-/// consumed sketch, so that a validator recomputes it from the sketch alone.
+/// consumed sketch.
 /// The face-loop section stays a native reference to its section record. The
 /// second label participant has the face-loop participant type, and the two
 /// sections select different wires.
@@ -194,7 +159,7 @@ fn surface_loft<'a>(
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
     type_at: impl Fn(u32) -> Option<&'a str>,
-) -> Result<FeatureOperation, NativeReason> {
+) -> Result<(), NativeReason> {
     let token = source.identity.segment_token.as_str();
     let admitted = controls::surface_sections(
         source,
@@ -229,7 +194,7 @@ fn surface_loft<'a>(
         .profiles
         .whole_sketch(token, *ordinal, sketch)
         .ok_or(NativeReason::Profile)?;
-    if sketch_read.arena_planar() != regions.arena_planar() {
+    if sketch_read != regions {
         return Err(NativeReason::Profile);
     }
     index
@@ -244,11 +209,15 @@ fn surface_loft<'a>(
     } else {
         vec![native_read, sketch_read]
     };
-    let operation = super::super::operation::Operation::loft(sections, BooleanOp::NewBody, false)
-        .ok_or(NativeReason::Profile)?;
-    let arena = operation.arena().ok_or(NativeReason::Profile)?;
-    index.note_operation(&source.id(), operation);
-    Ok(arena)
+    index.note_operation(
+        &source.id(),
+        Operation::Loft {
+            sections,
+            op: BodyBoolean::NewBody,
+            solid: false,
+        },
+    );
+    Ok(())
 }
 
 fn loft(
@@ -256,7 +225,8 @@ fn loft(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Result<FeatureOperation, Refusal> {
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), Refusal> {
     let token = source.identity.segment_token.as_str();
     let (links, op) = controls::sections(
         source,
@@ -266,7 +236,6 @@ fn loft(
     let sketches = participant_sketches(source, label, index);
     let mut selected = Vec::new();
     let mut section_sources = Vec::new();
-    let mut section_reads = Vec::new();
     for entity_link in links {
         let mut profiles = sketches
             .iter()
@@ -277,15 +246,13 @@ fn loft(
                     sketch,
                     &[entity_link.record_ordinal()?],
                 )?;
-                let profile = read.arena_planar()?;
-                Some((*ordinal, *sketch, profile, read))
+                Some((*ordinal, *sketch, read))
             })
             .collect::<Vec<_>>();
         if profiles.len() != 1 {
             return Err(NativeReason::Profile.into());
         }
-        let (ordinal, sketch, profile, read) = profiles.pop().ok_or(NativeReason::Profile)?;
-        section_reads.push(read);
+        let (ordinal, sketch, profile) = profiles.pop().ok_or(NativeReason::Profile)?;
         section_sources.push(
             index
                 .sketches
@@ -308,7 +275,7 @@ fn loft(
             })
     };
     let proof = match op {
-        BooleanOp::Join => evidence::loft_join_proof(
+        BodyBoolean::Join => evidence::loft_join_proof(
             ctx,
             index.result_states,
             source.header.source_index,
@@ -333,18 +300,34 @@ fn loft(
         }
         evidence::Unproved::Codec(error) => Refusal::Codec(error),
     })?;
-    let operation = super::super::operation::Operation::loft(section_reads, op, true)
-        .ok_or(NativeReason::Profile)?;
-    let arena = operation.arena().ok_or(NativeReason::Profile)?;
-    index.note_operation(&source.id(), operation);
-    Ok(arena)
+    index.note_operation(
+        &source.id(),
+        Operation::Loft {
+            sections: selected
+                .iter()
+                .map(|(_, _, profile)| profile.clone())
+                .collect(),
+            op,
+            solid: true,
+        },
+    );
+    if let Some(model) = index.result_model {
+        losses.extend(evidence::final_model_loss(
+            model,
+            &source.id(),
+            source.header.source_index,
+            section_sources,
+            curves,
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn participant_sketches<'a>(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &'a ProjectionIndex<'a>,
-) -> Vec<(u32, &'a Sketch)> {
+) -> Vec<(u32, &'a ReadSketch)> {
     label
         .participants
         .references()

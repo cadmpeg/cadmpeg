@@ -158,7 +158,11 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
             .occurrences
             .iter()
             .find(|occurrence| {
-                occurrence.native_ref.as_deref() == Some(native.as_str())
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(native.as_str())
                     && !occurrence.id.as_str().ends_with(":container")
             })
             .unwrap_or_else(|| panic!("{:?}", ir.model.occurrences))
@@ -170,7 +174,13 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
         .model
         .product_definitions
         .iter()
-        .find(|definition| definition.native_ref.as_deref() == Some("fcstd:native:object#Assembly"))
+        .find(|definition| {
+            definition
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Assembly")
+        })
         .unwrap()
         .id
         .clone();
@@ -180,7 +190,10 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
     assert_eq!(feature.suppressed, Some(Dimension::Literal(true)));
     assert_eq!(feature.component.as_ref(), Some(&assembly));
     assert_eq!(
-        feature.native_ref.as_deref(),
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("fcstd:native:object#Hinge")
     );
     // FreeCAD turns and slides joints about the connector frame's z axis;
@@ -522,7 +535,11 @@ fn joint_values_follow_what_the_joint_type_uses() {
         .occurrences
         .iter()
         .find(|occurrence| {
-            occurrence.native_ref.as_deref() == Some("fcstd:native:object#Bracket")
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Bracket")
                 && !occurrence.id.as_str().ends_with(":container")
         })
         .unwrap()
@@ -566,7 +583,11 @@ fn joint_values_follow_what_the_joint_type_uses() {
                 .occurrences
                 .iter()
                 .find(|occurrence| {
-                    occurrence.native_ref.as_deref() == Some("fcstd:native:object#Pin")
+                    occurrence
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        == Some("fcstd:native:object#Pin")
                         && !occurrence.id.as_str().ends_with(":container")
                 })
                 .unwrap()
@@ -883,7 +904,9 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
     let twice = cell("twice");
     assert_eq!(
         parameter(&twice).kind,
-        cadmpeg_ir::design::units::ValueKind::Quantity(cadmpeg_ir::design::units::Quantity::LENGTH)
+        Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::LENGTH
+        ))
     );
     assert_eq!(
         neutral(&twice),
@@ -915,7 +938,6 @@ fn a_joint_stored_deactivated_is_a_suppressed_joint_feature() {
             "{activated}"
         );
         assert_eq!(option(&hinge.source_settings, "Activated"), None);
-        assert!(ir.model.assembly_joints.is_empty());
     }
 }
 
@@ -955,7 +977,6 @@ fn a_joint_flag_of_another_type_is_charged() {
                 )
                 .unwrap();
             let ir = decoded.ir();
-            assert!(ir.model.assembly_joints.is_empty());
             if depth >= DecodeDepth::Design {
                 let (feature, _) = joint_feature(ir, "Hinge");
                 assert_eq!(feature.suppressed, Some(Dimension::Literal(true)));
@@ -996,7 +1017,13 @@ fn a_direct_joint_reference_picks_the_primary_occurrence_of_a_listed_link() {
         .model
         .occurrences
         .iter()
-        .filter(|occurrence| occurrence.native_ref.as_deref() == Some("fcstd:native:object#Pin"))
+        .filter(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Pin")
+        })
         .map(|occurrence| occurrence.id.as_str())
         .collect::<BTreeSet<_>>();
     let primary = "fcstd:model:occurrence#Pin:instance";
@@ -1022,7 +1049,6 @@ fn geometry_depth_charges_omitted_joints() {
             },
         )
         .unwrap();
-    assert!(decoded.ir().model.assembly_joints.is_empty());
     assert!(decoded.ir().design.features.is_empty());
     assert!(decoded
         .report()

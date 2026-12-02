@@ -3228,7 +3228,28 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assets": [],
+      "assets": [
+        {
+          "content": {
+            "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOmZyZWVjYWQ9Imh0dHA6Ly93d3cuZnJlZWNhZHdlYi5vcmcvd2lraS9pbmRleC5waHA/dGl0bGU9U3ZnX05hbWVzcGFjZSIgd2lkdGg9IjIxMG1tIiBoZWlnaHQ9IjI5N21tIiB2aWV3Qm94PSIwIDAgMjEwIDI5NyI+CjxyZWN0IHg9IjEwIiB5PSIxMCIgd2lkdGg9IjE5MCIgaGVpZ2h0PSIyNzciIGZpbGw9Im5vbmUiIHN0cm9rZT0iYmxhY2siIHN0cm9rZS13aWR0aD0iMC41Ii8+CjxwYXRoIGQ9Ik0xMTAgMjY3IEgyMDAgTTExMCAyNjcgVjI4NyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIvPgo8dGV4dCBpZD0iVGl0bGVUZXh0IiB4PSIxMTUiIHk9IjI3OCIgZm9udC1zaXplPSI0IiBmcmVlY2FkOmVkaXRhYmxlPSJUaXRsZSI+PHRzcGFuIGlkPSJUaXRsZVZhbHVlIj5TeW50aGV0aWMgYm94PC90c3Bhbj48L3RleHQ+PGNpcmNsZSBjeD0iNTAiIGN5PSI1MCIgcj0iMTAiLz48cGF0aCBkPSJNMjAgMjAgQTEwIDEwIDAgMCAxIDMwIDMwIi8+PC9zdmc+",
+            "kind": "embedded"
+          },
+          "id": "fcstd:model:asset#techdraw-template.svg:file",
+          "media_type": "image/svg+xml",
+          "name": "techdraw-template.svg",
+          "native_ref": "fcstd:native:entry#techdraw-template.svg"
+        },
+        {
+          "content": {
+            "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOmZyZWVjYWQ9Imh0dHA6Ly93d3cuZnJlZWNhZHdlYi5vcmcvd2lraS9pbmRleC5waHA/dGl0bGU9U3ZnX05hbWVzcGFjZSIgd2lkdGg9IjIxMG1tIiBoZWlnaHQ9IjI5N21tIiB2aWV3Qm94PSIwIDAgMjEwIDI5NyI+CjxyZWN0IHg9IjEwIiB5PSIxMCIgd2lkdGg9IjE5MCIgaGVpZ2h0PSIyNzciIGZpbGw9Im5vbmUiIHN0cm9rZT0iYmxhY2siIHN0cm9rZS13aWR0aD0iMC41Ii8+CjxwYXRoIGQ9Ik0xMTAgMjY3IEgyMDAgTTExMCAyNjcgVjI4NyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIvPgo8dGV4dCBpZD0iVGl0bGVUZXh0IiB4PSIxMTUiIHk9IjI3OCIgZm9udC1zaXplPSI0IiBmcmVlY2FkOmVkaXRhYmxlPSJUaXRsZSI+PHRzcGFuIGlkPSJUaXRsZVZhbHVlIj5TeW50aGV0aWMgYm94PC90c3Bhbj48L3RleHQ+PC9zdmc+",
+            "kind": "embedded"
+          },
+          "id": "fcstd:model:asset#techdraw-template1.svg:file",
+          "media_type": "image/svg+xml",
+          "name": "techdraw-template1.svg",
+          "native_ref": "fcstd:native:entry#techdraw-template1.svg"
+        }
+      ],
       "attributes": [],
       "colliders": [],
       "declared_measures": [],
@@ -3576,7 +3597,6 @@
             "hidden_line": "exact",
             "iso_count": 0,
             "kind": "view",
-            "scale": 1.0,
             "shows": [
               {
                 "entity": {
@@ -3630,6 +3650,13 @@
                 "value": true
               }
             },
+            "fcstd:Scale": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            },
             "fcstd:ScaleType": {
               "kind": "integer",
               "value": {
@@ -3662,7 +3689,6 @@
               }
             ],
             "kind": "projection_group",
-            "scale": 1.0,
             "scale_from": "sheet",
             "shows": [
               {
@@ -3708,6 +3734,13 @@
                 "value": false
               }
             },
+            "fcstd:Scale": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            },
             "fcstd:spacingX": {
               "kind": "length",
               "value": {
@@ -3727,7 +3760,7 @@
         },
         {
           "assets": [
-            "fcstd:native:entry#techdraw-template1.svg"
+            "fcstd:model:asset#techdraw-template1.svg:file"
           ],
           "definition": {
             "curves": [],
@@ -3762,7 +3795,6 @@
             "hidden_line": "exact",
             "iso_count": 0,
             "kind": "view",
-            "scale": 1.0,
             "scale_from": "sheet",
             "shows": [
               {
@@ -3771,11 +3803,6 @@
                   "kind": "feature"
                 }
               }
-            ],
-            "x_direction": [
-              1.0,
-              0.0,
-              0.0
             ]
           },
           "id": "fcstd:model:drawing#Section:entity",
@@ -3855,6 +3882,14 @@
                 "kind": "literal",
                 "value": false
               }
+            },
+            "fcstd:XDirection": {
+              "kind": "vector",
+              "value": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
             }
           },
           "native_ref": "fcstd:native:object#Section",
@@ -3884,6 +3919,13 @@
                 "value": false
               }
             },
+            "fcstd:Scale": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            },
             "fcstd:ScrubCount": {
               "kind": "integer",
               "value": {
@@ -3896,7 +3938,7 @@
         },
         {
           "assets": [
-            "fcstd:native:entry#techdraw-template.svg"
+            "fcstd:model:asset#techdraw-template.svg:file"
           ],
           "definition": {
             "fields": [
@@ -4269,6 +4311,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -4444,6 +4490,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -4629,6 +4679,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -4817,6 +4871,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -4947,6 +5005,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -5095,6 +5157,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -5280,6 +5346,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -5468,6 +5538,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -5617,7 +5691,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -6026,6 +6099,18 @@
           }
         },
         "message": "TechDraw::DrawViewSection fcstd:native:object#Section: projected edges are not stored curves",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "drawing.view-axis-not-transferred",
+            "kind": "record_not_typed",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "fcstd:native:object#Section: XDirection is parallel to Direction",
         "severity": "warning"
       },
       {

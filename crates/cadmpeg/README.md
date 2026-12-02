@@ -67,9 +67,8 @@ target format's default. `cadmpeg dialects FORMAT` lists every id, and
 `cadmpeg inspect FILE` prints the id of the file in front of you — the same
 string you would pass to `--to`.
 
-The CLI inspect path calls `cadmpeg_registry::resolve_and_inspect_with`.
-`cadmpeg_registry::identify` is the candidate-reporting entry point: it retains
-equal-confidence candidates instead of resolving them to one source.
+The CLI inspect path calls `cadmpeg_registry::resolve_and_inspect_with`, which
+refuses equal-confidence candidates and names them.
 
 A dialect the writer cannot produce is refused by name, with the whole catalog
 of what it can produce, rather than silently rewritten. For IGES this covers
@@ -343,8 +342,8 @@ Output formats are:
 whether anything writes it, and which of them are write targets of this build's
 encoders.
 
-Native writers use retained source data where the format requires it, and reject
-unsupported edits. The [format support page][support] defines each reader and
+Native writers use retained source data where the format requires it, and report
+an edit they cannot write as `export:edit.dropped`. The [format support page][support] defines each reader and
 writer's current semantic coverage.
 
 File output is atomic. cadmpeg refuses to replace its input or an existing
@@ -382,6 +381,19 @@ replace an existing report or artifact unless `--force` is present. Check
 findings live under `.check_report.findings`; `cadmpeg check` prints the
 error count and exits 1 on the same `error` and `blocking` findings.
 
+### Report contract
+
+- Every report carries `ir_version`. Inside one `ir_version` a release can add a
+  member or an enumeration word. A reader ignores what it does not know. No
+  release removes or renames a member or a word, or changes its meaning.
+- A section that a run did not reach is `null` or absent. A refused run can carry
+  only `status` and `refusal` beside the header.
+- `message` and `notes` are text for people. Their content can change.
+- Loss codes can be added.
+- The `--report` file of `check` adds `input_path`, the absolute path of the
+  input, which `check --json` does not write.
+- `query` reads only reports with the `ir_version` of its own release.
+
 ## Query reports
 
 `query` projects one named view from a JSON artifact without `jq`: it reads a
@@ -409,11 +421,11 @@ cadmpeg query fidelity part.cadir.fidelity.json  # retained source records
 cadmpeg query fidelity part.cadir.fidelity.json --stream S -o s.bin  # extract
 ```
 
-`counts` on a CADIR document lists arena lengths for `model` and every
-`native.<codec>` namespace; on a check report it lists `entity_counts`.
+`counts` on a CADIR document lists arena lengths for `geometry`, `model`,
+`design`, `process`, and every `native.<codec>` namespace; on a check report it lists `entity_counts`.
 `item` uses the same dotted arena names as `query counts --json`
-(`model.<arena>` or `native.<codec>.<arena>`; a bare name means
-`model.<arena>`). It matches the JSON-string `id` field exactly or as a unique
+(`<home>.<arena>` or `native.<codec>.<arena>`; a bare name means the arena in
+its own home). It matches the JSON-string `id` field exactly or as a unique
 suffix, accepts several IDs in one call, and with no ID prints the first
 record (`--head N` for the first N). `--fields a,b.c` projects those paths as TSV
 (projection only — no `--where`). `graph` starts from the same FILE ARENA

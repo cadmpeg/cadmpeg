@@ -66,8 +66,8 @@ fn a_design_intent_failure_keeps_geometry_and_reports_one_error_loss() {
         full.ir().model.appearances
     );
     assert!(f3d_native(contained.ir()).asm_histories.is_empty());
-    assert!(contained.ir().model.features.is_empty());
-    assert!(contained.ir().model.sketches.is_empty());
+    assert!(contained.ir().design.features.is_empty());
+    assert!(contained.ir().design.sketches.is_empty());
     let undecoded = contained
         .report()
         .losses
@@ -316,58 +316,21 @@ fn a_resource_refusal_in_design_intent_still_refuses_the_document() {
 }
 
 #[test]
-fn a_consumed_history_failure_in_finalize_keeps_geometry_and_design() {
-    let full = decode(design_archive());
-    crate::history::history_bodies::inject_consumed_failure(malformed_design);
-    let contained = decode(design_archive());
-    assert_eq!(contained.ir().geometry, full.ir().geometry);
-    assert_eq!(contained.ir().model.features, full.ir().model.features);
-    assert_eq!(
-        f3d_native(contained.ir()).asm_histories,
-        f3d_native(full.ir()).asm_histories
-    );
-    let losses = contained
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == F3dLossCode::FeatureHistoryBodyUndecoded.kind())
-        .collect::<Vec<_>>();
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains("injected design-intent failure"));
-    assert_valid(&contained);
-}
-
-#[test]
-fn a_consumed_history_resource_refusal_in_finalize_refuses_the_document() {
-    crate::history::history_bodies::inject_consumed_failure(recursion_refusal);
-    let failure = F3dCodec
-        .decode(
-            &mut Cursor::new(design_archive()),
-            &DecodeOptions::default(),
-        )
-        .expect_err("a consumed history resource refusal propagates");
-    assert!(matches!(
-        failure,
-        DecodeFailure::Codec(CodecError::ResourceLimit(_))
-    ));
-}
-
-#[test]
 fn an_unread_configuration_keeps_timeline_sketches_and_geometry() {
     use std::io::Write;
     let source =
         include_bytes!("../../tests/golden/fixtures/design_sketch_constraints.f3d").to_vec();
     let full = decode(source.clone());
-    assert!(!full.ir().model.features.is_empty());
-    assert!(!full.ir().model.sketches.is_empty());
+    assert!(!full.ir().design.features.is_empty());
+    assert!(!full.ir().design.sketches.is_empty());
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     zip.start_file("FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.unread.dsgcfg", stored).unwrap();
     zip.write_all(b"[").unwrap();
     let source = zip.finish().unwrap().into_inner();
     let recovered = decode(source.clone());
-    assert_eq!(recovered.ir().model.features, full.ir().model.features);
-    assert_eq!(recovered.ir().model.sketches, full.ir().model.sketches);
+    assert_eq!(recovered.ir().design.features, full.ir().design.features);
+    assert_eq!(recovered.ir().design.sketches, full.ir().design.sketches);
     assert_eq!(recovered.ir().geometry, full.ir().geometry);
     assert!(f3d_native(recovered.ir()).design_intent_failures.is_empty());
     assert_eq!(
@@ -435,8 +398,8 @@ fn an_unread_primary_header_keeps_the_other_design_stream() {
     let source = SKETCH_CONSTRAINTS.to_vec();
     let full = decode(source);
     let recovered = decode(with_unread_primary_header());
-    assert_eq!(recovered.ir().model.features, full.ir().model.features);
-    assert_eq!(recovered.ir().model.sketches, full.ir().model.sketches);
+    assert_eq!(recovered.ir().design.features, full.ir().design.features);
+    assert_eq!(recovered.ir().design.sketches, full.ir().design.sketches);
     assert_eq!(recovered.ir().geometry, full.ir().geometry);
     assert!(f3d_native(recovered.ir()).design_intent_failures.is_empty());
     assert_eq!(

@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::products::{Occurrence, OperandContainer};
+use cadmpeg_ir::products::Occurrence;
 
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope_joint::OperandContainer;
 
 #[derive(Default)]
 pub(crate) struct LocalOccurrencePaths {
@@ -54,7 +55,8 @@ impl LocalOccurrencePaths {
             .map(|occurrence| {
                 let external = occurrence
                     .native_ref
-                    .as_deref()
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
                     .is_some_and(|id| external_ids.contains(id));
                 (occurrence.id.clone(), external)
             })
@@ -85,20 +87,24 @@ impl LocalOccurrencePaths {
             let mut current = leaf;
             let mut stream = None;
             for _ in 0..=occurrences.len() {
-                let identity = current.native_ref.as_deref().and_then(|id| {
-                    carriers
-                        .get(id)
-                        .and_then(|carrier| {
-                            crate::ids::native_stream(&carrier.id)
-                                .map(|stream| (stream, carrier.occurrence_guid.as_str()))
-                        })
-                        .or_else(|| {
-                            external
-                                .get(id)
-                                .map(|(stream, guid)| (*stream, guid.as_str()))
-                        })
-                        .or_else(|| inserts.get(id).copied())
-                });
+                let identity = current
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    .and_then(|id| {
+                        carriers
+                            .get(id)
+                            .and_then(|carrier| {
+                                crate::ids::native_stream(&carrier.id)
+                                    .map(|stream| (stream, carrier.occurrence_guid.as_str()))
+                            })
+                            .or_else(|| {
+                                external
+                                    .get(id)
+                                    .map(|(stream, guid)| (*stream, guid.as_str()))
+                            })
+                            .or_else(|| inserts.get(id).copied())
+                    });
                 if let Some((source_stream, key)) = identity {
                     if stream.is_some_and(|stream| stream != source_stream) {
                         break;
@@ -163,7 +169,7 @@ impl LocalOccurrencePaths {
 
     pub(crate) fn has_projected_joint_operand(&self, container: &OperandContainer) -> bool {
         match container {
-            OperandContainer::Root {} => true,
+            OperandContainer::Root => true,
             OperandContainer::Occurrence { occurrence, .. } => self
                 .projected_occurrence_is_external
                 .contains_key(occurrence),
@@ -213,10 +219,9 @@ impl LocalOccurrencePaths {
 pub(crate) fn bind_feature_paths(
     features: &mut [cadmpeg_ir::features::Feature],
     paths: &LocalOccurrencePaths,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+) {
     use cadmpeg_ir::features::patterns::PatternSeed;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let mut losses = Vec::new();
     for feature in features {
         let Some(stream) = feature
             .native_ref
@@ -257,14 +262,9 @@ pub(crate) fn bind_feature_paths(
                     .into(),
                 parameters: BTreeMap::new(),
             });
-            losses.push(
-                crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved
-                    .note("a component feature has no unique expanded occurrence path"),
-            );
         }
         feature.evaluation.set_definition(definition);
     }
-    losses
 }
 
 #[cfg(test)]
@@ -303,7 +303,7 @@ mod tests {
                 .unwrap(),
             Some(cadmpeg_ir::transform::Transform::identity()),
         );
-        occurrence.native_ref = Some(scope_id);
+        occurrence.native_ref = cadmpeg_ir::native::native_record_id(scope_id);
         let keys = [key.to_owned(), nested.to_owned()];
         let paths = LocalOccurrencePaths::new(
             &[],
@@ -399,7 +399,7 @@ mod tests {
                     crate::xref::document_definition_id("part.f3d"),
                     Some(cadmpeg_ir::transform::Transform::identity()),
                 );
-                occurrence.native_ref = Some(reference.id.clone());
+                occurrence.native_ref = cadmpeg_ir::native::native_record_id(reference.id.clone());
                 occurrence
             })
             .collect::<Vec<_>>();

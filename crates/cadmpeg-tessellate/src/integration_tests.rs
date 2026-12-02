@@ -766,28 +766,6 @@ fn a_patch_whose_bending_varies_meshes_its_area() {
 }
 
 #[test]
-fn a_history_body_is_invisible_to_the_tessellator() {
-    let nested = cadmpeg_ir::examples::unit_cube_with_history_body().expect("fixture");
-    let mut plain = nested.clone();
-    plain.model.history_bodies.clear();
-    let mut with = Tessellator::new(&nested, Options::default());
-    let mut without = Tessellator::new(&plain, Options::default());
-    for face in &plain.geometry.faces {
-        let found = with.face(&face.id).expect("model face");
-        let expected = without.face(&face.id).expect("model face");
-        assert_eq!(found.positions, expected.positions);
-        assert_eq!(found.triangles, expected.triangles);
-    }
-    for face in &nested.model.history_bodies[0].topology.faces {
-        assert!(
-            with.face(&face.id).is_err(),
-            "nest face {} is not a model face",
-            face.id
-        );
-    }
-}
-
-#[test]
 fn a_face_whose_sense_contradicts_its_loop_takes_the_loop_orientation() {
     use cadmpeg_ir::topology::Sense;
 

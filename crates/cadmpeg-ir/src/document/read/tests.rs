@@ -299,12 +299,12 @@ fn an_old_root_repro_member_is_ignored_and_reported() {
 #[test]
 fn an_invalid_utf8_sequence_in_a_string_is_replaced() {
     let mut ir = unit_cube().unwrap();
-    ir.model.product_definitions[0].native_ref = Some("ab".into());
+    ir.model.product_definitions[0].part_number = Some("ab".into());
     let text = json::to_string(&ir).unwrap();
-    let marker = "\"native_ref\":\"ab\"";
+    let marker = "\"part_number\":\"ab\"";
     assert_eq!(text.matches(marker).count(), 1);
     let bytes = text
-        .replace(marker, "\"native_ref\":\"a\u{1}b\"")
+        .replace(marker, "\"part_number\":\"a\u{1}b\"")
         .into_bytes()
         .into_iter()
         .map(|byte| if byte == 1 { 0xFF } else { byte })
@@ -312,7 +312,7 @@ fn an_invalid_utf8_sequence_in_a_string_is_replaced() {
     let read = read(&bytes);
     assert_eq!(
         read.document.model.product_definitions[0]
-            .native_ref
+            .part_number
             .as_deref(),
         Some("a\u{FFFD}b")
     );
@@ -813,7 +813,7 @@ fn a_record_past_the_expression_bound_is_given_up() {
         owner: None,
         position: None,
         name: None,
-        kind: crate::design::units::ValueKind::Text,
+        kind: Some(crate::design::units::ValueKind::Text),
         unit: None,
         definition: ParameterDefinition::Expression(crate::design::expr::Expression::Neutral(
             shallow.clone(),
@@ -845,9 +845,9 @@ fn a_record_past_the_expression_bound_is_given_up() {
 
     assert_eq!(codes(&read.report), ["decode/record.undecoded"]);
     let mut expected = ir.design.parameters;
-    expected[0].kind = crate::design::units::ValueKind::Native(
+    expected[0].kind = Some(crate::design::units::ValueKind::Native(
         cadmpeg_core::text::NonBlankString::new("cadir:unread").unwrap(),
-    );
+    ));
     expected[0].definition =
         ParameterDefinition::Expression(crate::design::expr::Expression::Source {
             dialect: crate::design::expr::ExpressionDialect::Native(
@@ -1050,21 +1050,25 @@ fn a_drawing_whose_native_ref_is_given_up_keeps_the_drawing() {
 #[test]
 fn a_drawing_keeps_no_asset_that_is_given_up() {
     let (_, mut value) = wire();
-    let point = points(&mut value)[0]["id"].as_str().unwrap().to_owned();
     let native = points(&mut value)[1]["id"].as_str().unwrap().to_owned();
-    value["model"]["drawings"] = json!([drawing(&native, &[&point])]);
+    let asset = "test:model:asset#border";
+    value["model"]["assets"] = json!([{
+        "id": asset,
+        "content": {"kind": "external", "uri": "border.svg"}
+    }]);
+    value["model"]["drawings"] = json!([drawing(&native, &[asset])]);
     let kept = read(value.to_string().as_bytes());
     assert_eq!(
         drawings(&kept),
         [(
             "test:model:drawing#1".to_owned(),
             Some(native.clone()),
-            vec![point.clone()]
+            vec![asset.to_owned()]
         )],
         "{:?}",
         kept.report
     );
-    points(&mut value)[0]["position"] = json!("not a point");
+    value["model"]["assets"][0]["content"] = json!("no content");
     let read = read(value.to_string().as_bytes());
     assert_eq!(
         drawings(&read),

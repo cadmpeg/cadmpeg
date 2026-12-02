@@ -10,16 +10,16 @@ use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::document::{CadIr, Design};
-use cadmpeg_ir::features::parameters::ParameterValue as Cache;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
+use crate::design::configurations::CellValue;
 use crate::design::decode::parameters::decode_parameter_frame;
 use crate::design::decode::record::is_fatal;
 use crate::design::decode::sketch::next_indexed_record_offset;
+use crate::design_v11::configurations::agree;
 use crate::design_v11::configurations::rebase::{rebased, Rebased};
-use crate::design_v11::configurations::{agree, legacy_value};
 use crate::ids::{native_scope_matches, native_stream, neutral_parameter_id};
 use crate::native::F3dNative;
 use crate::records::parameters::DesignParameter as Native;
@@ -44,7 +44,7 @@ pub(super) struct Parameters {
 /// parameter record.
 pub(in crate::writer) struct Written {
     pub(in crate::writer) expression: Option<String>,
-    pub(in crate::writer) value: Option<Cache>,
+    pub(in crate::writer) value: Option<CellValue>,
 }
 
 struct Change {
@@ -63,7 +63,7 @@ struct Replacement {
     id: ParameterId,
     frame: Range<usize>,
     expression: Option<Field<String>>,
-    cache: Option<Field<Cache>>,
+    cache: Option<Field<CellValue>>,
 }
 
 impl Parameters {
@@ -355,7 +355,7 @@ impl Change {
         };
         let value = !self.value || {
             let cache = |parameter: &DesignParameter| {
-                legacy_value(parameter.value.as_ref()?, &parameter.kind)
+                CellValue::stated(parameter.value.as_ref()?, parameter.kind.as_ref())
             };
             match (cache(read), cache(parameter)) {
                 (Some(read), Some(stated)) => agree(&stated, &read, tolerances),
@@ -392,8 +392,9 @@ fn replacement(
     } else {
         None
     };
-    let cache =
-        |parameter: &DesignParameter| legacy_value(parameter.value.as_ref()?, &parameter.kind);
+    let cache = |parameter: &DesignParameter| {
+        CellValue::stated(parameter.value.as_ref()?, parameter.kind.as_ref())
+    };
     let cache = change.value.then(|| {
         let value = cache(&change.parameter)?;
         if std::mem::discriminant(&value) != std::mem::discriminant(&cache(before?)?) {

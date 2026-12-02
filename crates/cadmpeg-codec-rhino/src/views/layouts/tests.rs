@@ -6,7 +6,8 @@ use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{
-    MeasuredAlong, MeasuredIn, Placement, PmiQuantity, PmiValue, PresentationForm,
+    HorizontalAnchor, MeasuredAlong, MeasuredIn, Placement, PmiQuantity, PmiValue,
+    PresentationForm, TextAnchor, VerticalAnchor,
 };
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
@@ -183,6 +184,37 @@ fn dimension(x_axis: [f64; 2], measured: [u8; 16], page: Option<[u8; 16]>) -> Ve
         page,
         "width",
     )
+}
+
+/// A text at (50, 40) of its page, turned by 0.25 in its plane.
+fn text(x_axis: [f64; 2]) -> Vec<u8> {
+    aligned_text(x_axis, "T", [0, 1], true)
+}
+
+fn aligned_text(x_axis: [f64; 2], shown: &str, alignment: [i32; 2], wrapped: bool) -> Vec<u8> {
+    let [x, y] = x_axis;
+    let plane = crate::dimensions::tests::plane_bytes(
+        [50.0, 40.0, 0.0],
+        [x, y, 0.0],
+        [-y, x, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    );
+    let mut content = utf16_bytes(shown);
+    content.extend(&plane);
+    content.extend(doubles(&[1.0, 0.25]));
+    content.extend(alignment.into_iter().flat_map(i32::to_le_bytes));
+    content.extend(doubles(&[2.0]));
+    content.push(u8::from(wrapped));
+    let mut body = anonymous_chunk(ARCHIVE, 0, &content);
+    body.extend([0; 16]);
+    body.extend(&plane);
+    body.extend(9_i32.to_le_bytes());
+    body.extend(anonymous_chunk(ARCHIVE, 1, &[0]));
+    body.extend(doubles(&[1.0, 0.0]));
+    body.push(1);
+    let payload = anonymous_chunk(ARCHIVE, 0, &anonymous_chunk(ARCHIVE, 4, &body));
+    let class = crate::annotations::TEXT.to_wire();
+    object(class, &payload, [0x25; 16], Some(PAGE), "")
 }
 
 fn dot() -> Vec<u8> {
@@ -508,18 +540,33 @@ fn a_skew_page_dimension_measures_along_a_model_direction() {
 }
 
 #[test]
-fn a_page_dimension_without_a_view_measures_no_stated_space() {
+fn a_page_dimension_without_a_view_measures_its_sheet() {
     let result = decode(
         &[dimension([1.0, 0.0], [0; 16], Some(PAGE))],
         StandardUnit::Millimeters,
     );
     let (_, stated) = crate::test_support::dimension(result.ir());
-    assert_eq!(stated.measured, None);
-    assert_eq!(stated.along, None);
-    assert_eq!(
-        unstated(&result),
-        ["the space it measures", "its measured value"]
+    let on_sheet = Some(MeasuredIn::Sheet(sheet(&result).0.id.clone()));
+    assert_eq!(stated.measured, on_sheet);
+    assert_eq!(stated.along, Some(MeasuredAlong::SheetX));
+    assert_eq!(unstated(&result), ["its measured value"]);
+
+    let result = decode(
+        &[dimension([0.6, 0.8], [0; 16], Some(PAGE))],
+        StandardUnit::Meters,
     );
+    let (_, stated) = crate::test_support::dimension(result.ir());
+    assert_eq!(stated.measured, on_sheet);
+    assert_eq!(stated.along, None);
+    assert_eq!(unstated(&result), ["the direction it measures along"]);
+
+    let result = decode(
+        &[dimension([1.0, 0.0], [0x98; 16], Some(PAGE))],
+        StandardUnit::Millimeters,
+    );
+    let (_, stated) = crate::test_support::dimension(result.ir());
+    assert_eq!(stated.measured, None);
+    assert!(unstated(&result).contains(&"the space it measures"));
 
     let result = decode(
         &[dimension([1.0, 0.0], [0; 16], Some([0x99; 16]))],
@@ -531,6 +578,46 @@ fn a_page_dimension_without_a_view_measures_no_stated_space() {
 }
 
 #[test]
+fn a_text_on_a_page_is_turned_by_its_plane_and_its_rotation() {
+    let result = decode(&[text([0.0, 1.0])], StandardUnit::Millimeters);
+    let (_, presentation) = crate::test_support::presentation(result.ir());
+    assert_eq!(
+        presentation.placement,
+        Some(Placement::Drawing {
+            on: sheet(&result).0.id.clone(),
+            at: FiniteVector::new([50.0, 40.0]),
+            rotation: Angle::new(std::f64::consts::FRAC_PI_2 + 0.25),
+        })
+    );
+}
+
+#[test]
+fn the_alignment_of_a_text_is_its_anchor() {
+    use HorizontalAnchor::{Center, Left, Right};
+    use VerticalAnchor::{Baseline, Bottom, Middle, Top};
+    for (shown, alignment, wrapped, anchor) in [
+        ("T", [0, 0], true, Some((Left, Top))),
+        ("T", [1, 2], true, Some((Center, Baseline))),
+        ("T", [2, 3], true, Some((Right, Middle))),
+        ("T", [0, 6], true, Some((Left, Bottom))),
+        ("T", [0, 5], false, Some((Left, Baseline))),
+        ("T", [0, 5], true, None),
+        ("T\nU", [0, 5], false, None),
+        ("T", [0, 1], false, None),
+        ("T", [0, 4], false, None),
+        ("T", [3, 0], false, None),
+    ] {
+        let text = aligned_text([1.0, 0.0], shown, alignment, wrapped);
+        let result = decode(&[text], StandardUnit::Millimeters);
+        let (_, presentation) = crate::test_support::presentation(result.ir());
+        let stated = presentation
+            .anchor
+            .map(|anchor| (anchor.horizontal, anchor.vertical));
+        assert_eq!(stated, anchor, "{shown:?} {alignment:?} {wrapped}");
+    }
+}
+
+#[test]
 fn a_dot_has_no_markup() {
     let result = decode(
         &[dot_of("[[1/2]]\r\n{\\rtf1 x}")],
@@ -538,6 +625,7 @@ fn a_dot_has_no_markup() {
     );
     let (_, presentation) = crate::test_support::presentation(result.ir());
     assert_eq!(presentation.text.as_deref(), Some("[[1/2]]\n{\\rtf1 x}"));
+    assert_eq!(presentation.anchor, Some(TextAnchor::CENTER));
 }
 
 #[test]
@@ -567,6 +655,7 @@ fn a_dot_on_a_page_is_a_note_on_its_sheet() {
     );
     assert!(shown
         .native_ref
-        .as_deref()
+        .as_ref()
+        .map(Identity::as_str)
         .is_some_and(|record| record.starts_with("rhino:document:text_dot#")));
 }

@@ -7,13 +7,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle, PositiveReal};
-use cadmpeg_ir::sketches::{
-    NativeOperandField, SketchConstraint, SketchConstraintDefinition,
-    SketchConstraintDefinitionInput, SketchConstraintId, SketchCoordinateAxis, SketchDistancePair,
-    SketchEntityId, SketchLocus, SketchNativeOperand, SketchSameCoordinate,
-};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 
-use super::Section;
 use crate::decode::sketch::axis::SectionAxis;
 
 /// A displacement no longer than this has no direction.
@@ -35,15 +30,6 @@ impl SectionLocus {
             | Self::Start(entity)
             | Self::End(entity)
             | Self::Center(entity) => entity,
-        }
-    }
-
-    fn arena(&self) -> SketchLocus {
-        match self {
-            Self::Entity(entity) => SketchLocus::Entity(entity.clone()),
-            Self::Start(entity) => SketchLocus::Start(entity.clone()),
-            Self::End(entity) => SketchLocus::End(entity.clone()),
-            Self::Center(entity) => SketchLocus::Center(entity.clone()),
         }
     }
 }
@@ -417,206 +403,6 @@ impl SectionRelationKind {
         }
         Ok(())
     }
-
-    pub(in crate::decode) fn arena(
-        &self,
-        native_ref: Option<&String>,
-    ) -> Result<SketchConstraintDefinition, CodecError> {
-        use SketchConstraintDefinitionInput as Input;
-        let axis = |axis: SectionAxis| match axis {
-            SectionAxis::U => SketchCoordinateAxis::U,
-            SectionAxis::V => SketchCoordinateAxis::V,
-        };
-        SketchConstraintDefinition::try_from(match self.clone() {
-            Self::CoincidentLoci { loci } => Input::CoincidentLoci {
-                loci: loci.iter().map(SectionLocus::arena).collect(),
-            },
-            Self::SameCoordinate { relation } => Input::SameCoordinate {
-                relation: SketchSameCoordinate::try_new(
-                    relation.first.arena(),
-                    relation.second.arena(),
-                    axis(relation.axis),
-                )
-                .map_err(CodecError::malformed)?,
-            },
-            Self::PointOnObject { point, entity } => Input::PointOnObject {
-                point: point.arena(),
-                entity,
-            },
-            Self::Midpoint { point, entity } => Input::Midpoint {
-                point: point.arena(),
-                entity,
-            },
-            Self::PointCoordinateValues { point, values } => Input::PointCoordinateValues {
-                point: point.arena(),
-                values,
-            },
-            Self::MidpointCoordinate {
-                first,
-                second,
-                axis: along,
-                value,
-            } => Input::MidpointCoordinate {
-                first: first.arena(),
-                second: second.arena(),
-                axis: axis(along),
-                value,
-            },
-            Self::ProjectedCopy { source, result } => Input::ProjectedCopy { source, result },
-            Self::Concentric { first, second } => Input::Concentric { first, second },
-            Self::Collinear { first, second } => Input::Collinear { first, second },
-            Self::Symmetric {
-                first,
-                second,
-                axis,
-            } => Input::Symmetric {
-                first: first.arena(),
-                second: second.arena(),
-                axis,
-            },
-            Self::PointSymmetric {
-                first,
-                second,
-                center,
-            } => Input::PointSymmetric {
-                first: first.arena(),
-                second: second.arena(),
-                center: center.arena(),
-            },
-            Self::Horizontal { entity } => Input::Horizontal { entity },
-            Self::Vertical { entity } => Input::Vertical { entity },
-            Self::Parallel { first, second } => Input::Parallel { first, second },
-            Self::Perpendicular { first, second } => Input::Perpendicular { first, second },
-            Self::Tangent { first, second } => Input::Tangent { first, second },
-            Self::TangentLoci { first, second } => Input::TangentLoci {
-                first: first.arena(),
-                second: second.arena(),
-            },
-            Self::Equal { first, second } => Input::Equal { first, second },
-            Self::Fixed { entity } => Input::Fixed { entity },
-            Self::ArcAngle { entity, angle } => Input::ArcAngle { entity, angle },
-            Self::Distance {
-                entities,
-                parameter,
-            } => Input::Distance {
-                entities,
-                parameter,
-            },
-            Self::DistanceLoci {
-                first,
-                second,
-                parameter,
-            } => Input::DistanceLoci {
-                first: first.arena(),
-                second: second.arena(),
-                parameter,
-            },
-            Self::DistanceLociValue {
-                first,
-                second,
-                distance,
-                parameter,
-            } => Input::DistanceLociValue {
-                first: first.arena(),
-                second: second.arena(),
-                distance,
-                parameter,
-            },
-            Self::PolarDistance {
-                first,
-                second,
-                distance,
-                angle,
-                distance_parameter,
-            } => Input::PolarDistance {
-                first: first.arena(),
-                second: second.arena(),
-                distance,
-                angle,
-                distance_parameter,
-            },
-            Self::AngleDifference {
-                first,
-                second,
-                difference,
-                value,
-            } => Input::AngleDifference {
-                first,
-                second,
-                difference,
-                value,
-            },
-            Self::ScalarEquality { first, second } => Input::ScalarEquality { first, second },
-            Self::EqualDistance { first, second } => {
-                let pair = |pair: &LocusPair| SketchDistancePair {
-                    first: pair.first.arena(),
-                    second: pair.second.arena(),
-                };
-                Input::EqualDistance {
-                    first: pair(&first),
-                    second: pair(&second),
-                }
-            }
-            Self::HorizontalDistance {
-                first,
-                second,
-                parameter,
-            } => Input::HorizontalDistance {
-                first: first.arena(),
-                second: second.arena(),
-                parameter,
-            },
-            Self::VerticalDistance {
-                first,
-                second,
-                parameter,
-            } => Input::VerticalDistance {
-                first: first.arena(),
-                second: second.arena(),
-                parameter,
-            },
-            Self::Angle {
-                first,
-                second,
-                parameter,
-            } => Input::Angle {
-                first,
-                second,
-                parameter,
-            },
-            Self::Radius { entity, parameter } => Input::Radius { entity, parameter },
-            Self::Diameter { entity, parameter } => Input::Diameter { entity, parameter },
-            Self::Native {
-                native_kind,
-                native_state,
-                native_flags,
-                native_properties,
-                entities,
-                parameter,
-                operands,
-            } => Input::Native {
-                native_kind,
-                native_state,
-                native_flags,
-                native_properties,
-                entities,
-                parameter,
-                operands: operands
-                    .into_iter()
-                    .map(|operand| SketchNativeOperand {
-                        native_kind: operand.native_kind,
-                        field: operand.field.map(|field| NativeOperandField {
-                            name: field.name,
-                            role: field.role,
-                        }),
-                        object_index: Some(operand.object_index),
-                        native_ref: native_ref.cloned(),
-                    })
-                    .collect(),
-            },
-        })
-        .map_err(CodecError::malformed)
-    }
 }
 
 /// One relation of a section.
@@ -647,28 +433,6 @@ impl SectionRelation {
             stored.kind.scale(scale)?;
         }
         Ok(stored)
-    }
-
-    /// The constraint arena's copy of the relation.
-    pub(in crate::decode) fn arena(
-        &self,
-        section: &Section,
-    ) -> Result<SketchConstraint, CodecError> {
-        Ok(SketchConstraint {
-            id: self.id.clone(),
-            sketch: section.id.clone(),
-            definition: self.kind.arena(section.native_ref.as_ref())?,
-            name: None,
-            driving: None,
-            active: self.active,
-            virtual_space: None,
-            visible: None,
-            orientation: None,
-            label_distance: None,
-            label_position: None,
-            metadata: None,
-            native_ref: section.native_ref.clone(),
-        })
     }
 }
 

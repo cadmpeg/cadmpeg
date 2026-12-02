@@ -1473,7 +1473,13 @@ fn a_dimension_states_what_it_measures_and_how_it_is_drawn() {
         .native_unknowns("rhino")
         .expect("required invariant")[0];
     for annotation in &result.ir().model.pmi {
-        assert_eq!(annotation.native_ref.as_deref(), Some(record.id.as_str()));
+        assert_eq!(
+            annotation
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some(record.id.as_str())
+        );
         assert!(record
             .links
             .iter()
@@ -1516,6 +1522,7 @@ fn a_dimension_states_what_it_measures_and_how_it_is_drawn() {
         plane.map(|plane| Placement::Plane {
             plane,
             at: FiniteVector::new(text_point),
+            rotation: None,
         })
     );
     let Some(PresentationForm::Dimension(display)) = &presentation.form else {

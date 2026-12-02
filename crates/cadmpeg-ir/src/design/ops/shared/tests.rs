@@ -327,7 +327,7 @@ pub(in crate::design::ops) fn joint_drive_samples() -> Vec<JointDrive> {
             target_velocity: Some(real(0.4)),
             stiffness: Some(nonnegative_real(0.5)),
             damping: Some(nonnegative_real(0.5)),
-            max_force: Some(positive_real(2.0)),
+            max_force: Some(nonnegative_real(2.0)),
         },
         JointDrive {
             axis: drive_axis_samples().remove(0),

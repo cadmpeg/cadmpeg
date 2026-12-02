@@ -21,7 +21,7 @@ use crate::views::layouts::{Layouts, Space};
 use crate::wire::{scaled_coordinate, uuid, Uuid};
 
 const ANONYMOUS: u32 = 0x4000_8000;
-const TEXT: Uuid = Uuid::from_canonical([
+pub(crate) const TEXT: Uuid = Uuid::from_canonical([
     0x57, 0x37, 0x63, 0x49, 0x62, 0xa9, 0x4a, 0x16, 0xb4, 0x11, 0xa4, 0x6b, 0xcd, 0x54, 0x47, 0x90,
 ]);
 const LEADER: Uuid = Uuid::from_canonical([
@@ -1155,7 +1155,8 @@ mod tests {
         let (annotation, shown) = crate::test_support::presentation(result.ir());
         assert!(annotation
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .is_some_and(|record| record.starts_with("rhino:document:annotation#")));
         assert_eq!(shown.text.as_deref(), Some("rich"));
         assert_eq!(
@@ -1176,11 +1177,28 @@ mod tests {
             .map(|plane| Placement::Plane {
                 plane,
                 at: FiniteVector::new([0.0, 0.0]),
+                rotation: None,
             })
         );
         assert!(!result.report().losses.iter().any(|loss| {
             loss.code == crate::loss::RhinoLossCode::ObjectFamilyNotTransferred.kind()
         }));
+    }
+
+    #[test]
+    fn a_text_is_turned_in_its_plane_by_its_rotation() {
+        let scan = scan_with_objects(&[object_record_with_payload(
+            ArchiveVersion::V8,
+            0x20,
+            super::TEXT.to_wire(),
+            &modern_annotation(false),
+        )]);
+        let result = crate::decode::decode_for_test(&scan);
+        let (_, shown) = crate::test_support::presentation(result.ir());
+        assert!(matches!(
+            shown.placement,
+            Some(Placement::Plane { rotation: Some(angle), .. }) if angle.get() == 0.25
+        ));
     }
 
     fn v2_annotation_payload(
@@ -1209,6 +1227,10 @@ mod tests {
     }
 
     fn legacy_text(value: &str, formula: &str) -> Vec<u8> {
+        justified_legacy_text(value, formula, 0)
+    }
+
+    fn justified_legacy_text(value: &str, formula: &str, justification: i32) -> Vec<u8> {
         let mut fields = 7_i32.to_le_bytes().to_vec();
         fields.extend(0_i32.to_le_bytes());
         fields.extend(plane());
@@ -1217,7 +1239,7 @@ mod tests {
         fields.extend(0_i32.to_le_bytes());
         fields.extend(0_i32.to_le_bytes());
         fields.extend(1.5_f64.to_le_bytes());
-        fields.extend(0_i32.to_le_bytes());
+        fields.extend(justification.to_le_bytes());
         fields.push(0);
         fields.extend(utf16_bytes(formula));
         fields.extend((-1_i32).to_le_bytes());
@@ -1558,6 +1580,34 @@ mod tests {
                     && loss.message.contains("its text")
             });
             assert_eq!(charged, unstated, "{value:?} {formula:?}");
+        }
+    }
+
+    #[test]
+    fn the_justification_of_a_v5_text_is_its_anchor() {
+        use cadmpeg_ir::pmi::HorizontalAnchor::{Center, Left, Right};
+        use cadmpeg_ir::pmi::VerticalAnchor::{Baseline, Middle, Top};
+        for (text, justification, anchor) in [
+            ("one line", 2, Some((Center, Baseline))),
+            ("one line", 1 << 16 | 4, Some((Right, Baseline))),
+            ("one line", 1 << 17, Some((Left, Middle))),
+            // No justification is top left.
+            ("one line", 0, Some((Left, Top))),
+            ("two\nlines", 1 << 18 | 1, Some((Left, Top))),
+            ("two\nlines", 1 << 16 | 1, None),
+        ] {
+            let scan = scan_with_objects(&[object_record_with_payload(
+                ArchiveVersion::V5,
+                0x20,
+                LEGACY_TEXT.to_wire(),
+                &justified_legacy_text(text, "", justification),
+            )]);
+            let result = crate::decode::decode_for_test(&scan);
+            let (_, stated) = crate::test_support::presentation(result.ir());
+            let stated = stated
+                .anchor
+                .map(|anchor| (anchor.horizontal, anchor.vertical));
+            assert_eq!(stated, anchor, "{text:?} {justification:#x}");
         }
     }
 

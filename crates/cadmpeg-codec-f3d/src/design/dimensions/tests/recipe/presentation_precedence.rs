@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
     neutral_sketch_id, ConstructionRecipeKind, DesignDimensionRecipeRecord,
-    DesignParameterCompanion, DesignSketchPlacement, Point2, SketchConstraintDefinitionInput,
-    SketchCurveIdentity, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition,
+    DesignParameterCompanion, DesignSketchPlacement, Point2, SketchConstraintDefinition,
+    SketchCurveIdentity, SketchEntity, SketchEntityId, SketchGeometry,
 };
-use crate::design::dimensions::project_dimension_constraints_with_presentations;
+use crate::design::dimensions::project_dimension_constraints;
 use crate::records::dimensions::{
     DesignDimensionPresentationFrame, DesignDimensionPresentationOperand,
 };
@@ -164,7 +164,7 @@ fn measuring_presentation_frame_precedes_recipe_candidates() {
         SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#line-{record_index}")).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         )
         .with_native_ref(Some(curve(record_index).id))
     };
@@ -176,7 +176,7 @@ fn measuring_presentation_frame_precedes_recipe_candidates() {
     ];
     let curves = [41, 42, 43, 44].map(curve);
     let project = |frames: &[DesignDimensionPresentationFrame]| {
-        project_dimension_constraints_with_presentations(
+        project_dimension_constraints(
             &crate::design::dimensions::DimensionConstraintInputs {
                 placements: std::slice::from_ref(&placement),
                 parameters: std::slice::from_ref(&parameter),
@@ -201,20 +201,20 @@ fn measuring_presentation_frame_precedes_recipe_candidates() {
         let [constraint] = constraints.as_slice() else {
             panic!("expected one recipe-backed dimension")
         };
-        constraint.definition.kind().clone()
+        constraint.definition.clone()
     };
 
     assert!(matches!(
         definition(&[]),
-        SketchConstraintDefinitionInput::RepeatedDistance { .. }
+        SketchConstraintDefinition::RepeatedDistance { .. }
     ));
     assert!(matches!(
         definition(&[frame([43, 44])]),
-        SketchConstraintDefinitionInput::Distance { entities: selected, .. }
+        SketchConstraintDefinition::Distance { entities: selected, .. }
             if selected == [entities[2].id().clone(), entities[3].id().clone()]
     ));
     assert!(matches!(
         definition(&[frame([41, 43])]),
-        SketchConstraintDefinitionInput::RepeatedDistance { .. }
+        SketchConstraintDefinition::RepeatedDistance { .. }
     ));
 }

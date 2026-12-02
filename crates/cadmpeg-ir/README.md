@@ -42,12 +42,13 @@ assert!(report.is_ok());
 assert_eq!(ir.ir_version(), cadmpeg_ir::IR_VERSION);
 ```
 
-`CadIr::to_canonical_json` emits canonical JSON. `CadIr::from_json` accepts
-exactly `ir_version: "11"`.
-The `geometry.subds` arena is required, including when empty. `diff` compares
-units, tolerances, annotations, and entity arenas by stable identity.
+`CadIr::to_canonical_json` emits canonical JSON. Read every CADIR document with
+`CadIr::read`: it accepts exactly `ir_version: "11"`, repairs what it can, and
+reports each repair and loss. `diff` compares tolerances, up axis, scope, source
+metadata, and arenas, and matches records by ID.
 
-Format crates implement the object-safe `Codec` trait. A consumer can select a
+Format crates implement `CodecBackend`. Callers use the sealed, object-safe
+`Codec` trait that every backend gets. A consumer can select a
 codec by detection confidence, inspect a container without decoding geometry,
 then decode the selected source:
 
@@ -72,6 +73,15 @@ Entity and field fidelity belongs in sidecar `Annotations`. Missing exactness
 entries mean byte-exact. Other entries distinguish deterministic derivation,
 inference, and unknown origin. Provenance entries identify source streams and
 byte offsets.
+
+## Versions
+
+The wire version (`ir_version`) and the crate version move independently. A
+crate release that adds to the wire inside one `ir_version` raises the crate's
+minor version. The wire types are exhaustive: match them with a wildcard arm and
+build them with a constructor where one exists, or expect to update on such a
+release. Items hidden from the API documentation are not covered by a version.
+Use all `cadmpeg-*` crates of one release together.
 
 ## Documentation
 

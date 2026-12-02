@@ -2,19 +2,30 @@
 //! Configuration partition identity and coherence tests.
 
 use crate::decode::append_design_losses;
-use crate::decode::assign_configuration_bodies;
-use crate::decode::mark_active_configuration;
-use cadmpeg_ir::features::parameters::{
-    ConfigurationFeatureState, DesignConfiguration, DesignParameter, ParameterValue,
-};
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-use cadmpeg_ir::features::{
-    ConfigurationId, Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
-};
+use cadmpeg_ir::features::parameters::{DesignConfiguration, DesignParameter, ParameterValue};
+use cadmpeg_ir::features::{ConfigurationId, ParameterId};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;
+
+fn assign_configuration_bodies(
+    ir: &mut CadIr,
+    partitions: Vec<(usize, Vec<BodyId>)>,
+    scan: Option<&crate::container::ContainerScan<'_>>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let mut configurations = crate::test_support::design_read::configurations(&ir.model);
+    let source = ir.source.as_ref();
+    crate::decode::assign_configuration_bodies(&mut configurations, source, partitions, scan)?;
+    crate::arenas::configurations::fill(&mut ir.model, &configurations);
+    Ok(())
+}
+
+fn mark_active_configuration(ir: &mut CadIr) {
+    let mut configurations = crate::test_support::design_read::configurations(&ir.model);
+    crate::decode::mark_active_configuration(&mut configurations, ir.source.as_ref());
+    crate::arenas::configurations::fill(&mut ir.model, &configurations);
+}
 
 #[test]
 fn missing_configuration_partition_does_not_establish_empty_membership() {
@@ -456,6 +467,7 @@ fn inferred_partition_does_not_fabricate_active_configuration_identity() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &crate::test_support::design_read::read_of(&ir),
         &mut report,
     )
     .unwrap();
@@ -579,6 +591,7 @@ fn active_configuration_name_binds_partition_without_fabricating_body_membership
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &crate::test_support::design_read::read_of(&ir),
         &mut report,
     )
     .unwrap();
@@ -612,6 +625,7 @@ fn duplicate_configuration_partition_identities_are_reported() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &crate::test_support::design_read::read_of(&ir),
         &mut report,
     )
     .unwrap();
@@ -649,6 +663,7 @@ fn incomplete_configuration_names_are_reported() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &crate::test_support::design_read::read_of(&ir),
         &mut report,
     )
     .unwrap();
@@ -690,6 +705,7 @@ fn active_configuration_partition_disagreement_is_reported() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &crate::test_support::design_read::read_of(&ir),
         &mut report,
     )
     .unwrap();
@@ -746,6 +762,7 @@ fn incoherent_configuration_bodies_are_reported() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &crate::test_support::design_read::read_of(&ir),
         &mut report,
     )
     .unwrap();
@@ -796,6 +813,7 @@ fn configuration_values_complete_parameters_without_baseline_values() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &crate::test_support::design_read::read_of(&ir),
         &mut report,
     )
     .unwrap();
@@ -804,67 +822,5 @@ fn configuration_values_complete_parameters_without_baseline_values() {
         loss.message
             .contains("complete evaluated parameter snapshot")
             || loss.message.contains("lack an evaluated scalar")
-    }));
-}
-
-#[test]
-fn configuration_suppression_and_override_references_are_coherent() {
-    let mut ir = CadIr::empty();
-    let feature = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
-    let definition = FeatureDefinition::Operation(FeatureOperation::TreeNode {
-        role: FeatureTreeNodeRole::History,
-        children: cadmpeg_ir::features::tree::TreeChildren::default(),
-    });
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: feature.clone(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition.clone(),
-        ),
-        native_ref: None,
-    });
-    ir.model.configurations.push(DesignConfiguration {
-        id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
-        ordinal: 0,
-        active: true,
-        source_index: Some(0),
-        name: Some("Default".to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::from([(
-            ParameterId::mint("synthetic:test:id#missing").expect("identity grammar"),
-            "1mm".into(),
-        )]),
-        feature_states: BTreeMap::from([(
-            feature,
-            ConfigurationFeatureState {
-                evaluation: cadmpeg_ir::features::parameters::ConfigurationEvaluation::Suppressed {},
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                definition,
-            },
-        )]),
-        native_ref: Some("native:configuration".into()),
-    });
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &mut report,
-    )
-    .unwrap();
-
-    assert!(report.losses.iter().any(|loss| {
-        loss.message == "1 configuration(s) have missing, repeated, or feature-state-inconsistent suppression members; 1 configuration(s) reference missing parameter overrides."
     }));
 }

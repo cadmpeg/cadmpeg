@@ -4,14 +4,14 @@
 #![allow(clippy::default_trait_access)]
 
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_test_support::{edit, EditableDecodeResult};
+use cadmpeg_test_support::EditableDecodeResult;
 
 const EPS_PMI_NUMERIC: f64 = 1.0e-12;
 
 use std::fmt::Write as _;
 use std::io::Cursor;
 
-use cadmpeg_core::{nonblank_literal, text::NonBlankString};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::export::write_step;
@@ -33,6 +33,7 @@ mod dimension_entities;
 mod presentations;
 mod shared_walks;
 mod source_text;
+mod words;
 
 #[test]
 pub(crate) fn decode_transfers_ap242_semantic_pmi() {
@@ -109,13 +110,15 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
         PmiDefinition::DatumSystem { references }
             if references.as_slice().len() == 1
                 && references.as_slice()[0].precedence.get() == 1
-                && references.as_slice()[0].modifiers == ["maximum_material_requirement", "distance:0.2"]
+                && references.as_slice()[0].modifiers == [cadmpeg_ir::pmi::modifiers::DatumModifier::MaximumMaterialRequirement, cadmpeg_ir::pmi::modifiers::DatumModifier::Distance {
+                        distance: cadmpeg_ir::scalar::Length::new(0.2).expect("finite")
+                    }]
     ));
     assert!(matches!(
         tolerance.definition,
         PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::Flatness,
-            magnitude,
+            magnitude: Some(magnitude),
             datum_system: None,
             ..
         } if magnitude.get().value.get() == 0.05 && magnitude.get().quantity == PmiQuantity::Length
@@ -150,10 +153,21 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
         &StepWriteOptions::default(),
     )
     .expect("write semantic PMI");
-    assert!(!report
+    let reduced = report
         .losses
         .iter()
-        .any(|loss| loss.message.contains("PMI annotation")));
+        .filter(|loss| loss.message.contains("PMI annotation"))
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(
+            reduced[..],
+            [category, named] if category.code == StepLossCode::PmiAnnotationReduced.kind()
+                && category.message.contains("the name of a size states its category")
+                && named.code == StepLossCode::PmiAnnotationReduced.kind()
+                && named.message.contains("that only its name states")
+        ),
+        "{reduced:#?}"
+    );
     let roundtrip = StepCodec::default()
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .expect("decode written semantic PMI");
@@ -163,7 +177,9 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
         PmiDefinition::DatumSystem { references }
             if references.as_slice().len() == 1
                 && references.as_slice()[0].modifiers
-                    == ["maximum_material_requirement", "distance:0.2"]
+                    == [cadmpeg_ir::pmi::modifiers::DatumModifier::MaximumMaterialRequirement, cadmpeg_ir::pmi::modifiers::DatumModifier::Distance {
+                        distance: cadmpeg_ir::scalar::Length::new(0.2).expect("finite")
+                    }]
     )));
     assert!(roundtrip.ir().model.pmi.iter().any(|annotation| matches!(
         &annotation.definition,
@@ -484,7 +500,7 @@ fn complex_geometric_tolerance_reads_its_inherited_magnitude() {
         tolerance.definition,
         PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::Flatness,
-            magnitude,
+            magnitude: Some(magnitude),
             ..
         } if magnitude.get().value.get() == 0.05 && magnitude.get().quantity == PmiQuantity::Length
     ));
@@ -501,7 +517,10 @@ fn complex_geometric_tolerance_reads_its_inherited_magnitude() {
         defined_unit,
         &Some(cadmpeg_ir::PmiValue::new(0.05, PmiQuantity::Length).expect("finite value"))
     );
-    assert_eq!(defined_area_unit.as_deref(), Some("circular"));
+    assert_eq!(
+        defined_area_unit,
+        &Some(cadmpeg_ir::pmi::modifiers::DefinedAreaUnit::Circular)
+    );
     assert!(defined_area_second_unit.is_none());
     let mut output = Vec::new();
     write_step(
@@ -518,6 +537,51 @@ fn complex_geometric_tolerance_reads_its_inherited_magnitude() {
         loss.message
             .contains("FLATNESS_TOLERANCE+GEOMETRIC_TOLERANCE")
     }));
+}
+
+#[test]
+fn a_tolerance_without_a_read_magnitude_keeps_the_rest() {
+    let cases = [
+        ("$", "GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT(#11)", false),
+        ("$", "UNEQUALLY_DISPOSED_GEOMETRIC_TOLERANCE(#11)", false),
+        (
+            "LENGTH_MEASURE(-0.05)",
+            "GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT(#11)",
+            true,
+        ),
+        ("#6", "GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT(#11)", true),
+    ];
+    for (magnitude, mixin, unread) in cases {
+        let source = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21").replace(
+            "#12=FLATNESS_TOLERANCE('surface flatness','',#11,#6,#8);",
+            &format!(
+                "#12=(FLATNESS_TOLERANCE() GEOMETRIC_TOLERANCE('surface flatness','',{magnitude},#6) {mixin});"
+            ),
+        );
+        let result = StepCodec::default()
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .expect("decode a tolerance with no magnitude");
+        let mut annotations = result.ir().model.pmi.iter();
+        let tolerance = annotations
+            .find(|annotation| annotation.name.as_deref() == Some("surface flatness"))
+            .expect("the tolerance is kept");
+        assert!(
+            matches!(
+                &tolerance.definition,
+                cadmpeg_ir::pmi::PmiDefinition::GeometricTolerance {
+                    magnitude: None,
+                    ..
+                }
+            ),
+            "{magnitude} {mixin}"
+        );
+        assert!(!tolerance.targets.is_empty(), "{magnitude} {mixin}");
+        let reported = result.report().losses.iter().any(|loss| {
+            loss.code == StepLossCode::PmiToleranceMagnitudeUnread.kind()
+                && loss.message.contains("#12")
+        });
+        assert_eq!(reported, unread, "{magnitude} {mixin}");
+    }
 }
 
 #[test]
@@ -577,7 +641,7 @@ fn geometric_tolerance_kind_uses_exact_leaf_and_retains_abstract_base_opaque() {
             .expect("complex flatness tolerance");
         let PmiDefinition::GeometricTolerance {
             tolerance: kind,
-            magnitude,
+            magnitude: Some(magnitude),
             modifiers,
             ..
         } = &tolerance.definition
@@ -587,7 +651,10 @@ fn geometric_tolerance_kind_uses_exact_leaf_and_retains_abstract_base_opaque() {
         assert_eq!(kind, &GeometricToleranceKind::Flatness);
         assert_eq!(magnitude.get().quantity, PmiQuantity::Length);
         assert_eq!(magnitude.get().value.get(), 0.05);
-        assert_eq!(modifiers, &["free_state"]);
+        assert_eq!(
+            modifiers,
+            &[cadmpeg_ir::pmi::modifiers::ToleranceModifier::FreeState]
+        );
         assert_eq!(
             result
                 .ir()
@@ -691,9 +758,17 @@ fn supported_geometric_tolerance_kinds_emit_matching_leaf_entities() {
         ),
     ];
 
+    let mut systems = base.model.pmi.iter();
+    let system = systems.find(|row| matches!(row.definition, PmiDefinition::DatumSystem { .. }));
+    let system = system.expect("datum system").id.clone();
     for (ordinal, (kind, entity)) in kinds.into_iter().enumerate() {
         let mut ir = base.clone();
-        ir.model.pmi.clear();
+        ir.model.pmi.retain(|row| {
+            matches!(
+                row.definition,
+                PmiDefinition::Datum { .. } | PmiDefinition::DatumSystem { .. }
+            )
+        });
         let mut annotation = template.clone();
         annotation.id =
             PmiId::mint(format!("test:pmi:tolerance#{ordinal}")).expect("identity grammar");
@@ -709,8 +784,21 @@ fn supported_geometric_tolerance_kinds_emit_matching_leaf_entities() {
         else {
             panic!("geometric tolerance template has the wrong definition")
         };
+        if matches!(
+            kind,
+            GeometricToleranceKind::Straightness
+                | GeometricToleranceKind::Flatness
+                | GeometricToleranceKind::Roundness
+                | GeometricToleranceKind::Cylindricity
+                | GeometricToleranceKind::LineProfile
+                | GeometricToleranceKind::SurfaceProfile
+                | GeometricToleranceKind::Position
+        ) {
+            *datum_system = None;
+        } else {
+            *datum_system = Some(system.clone());
+        }
         *tolerance = kind;
-        *datum_system = None;
         *defined_unit = None;
         *defined_area_unit = None;
         *defined_area_second_unit = None;
@@ -941,8 +1029,8 @@ fn complex_geometric_tolerance_links_its_inherited_datum_system() {
     assert_eq!(
         modifiers,
         &[
-            "maximum_material_requirement".to_string(),
-            "free_state".to_string()
+            cadmpeg_ir::pmi::modifiers::ToleranceModifier::MaximumMaterialRequirement,
+            cadmpeg_ir::pmi::modifiers::ToleranceModifier::FreeState
         ]
     );
     assert!(result
@@ -963,9 +1051,10 @@ fn complex_geometric_tolerance_links_its_inherited_datum_system() {
         &StepWriteOptions::default(),
     )
     .expect("write complex geometric tolerance with report policy");
-    assert!(!report.losses.iter().any(|loss| loss.code
-        == StepLossCode::PmiAnnotationNotWritten.kind()
-        || loss.code == StepLossCode::SemanticAnnotationOmitted.kind()));
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
     let output = String::from_utf8(output).expect("STEP output is UTF-8");
     assert!(output.contains("GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"));
     assert!(output.contains("GEOMETRIC_TOLERANCE_WITH_MODIFIERS"));
@@ -985,7 +1074,7 @@ fn complex_geometric_tolerance_links_its_inherited_datum_system() {
             datum_system: Some(_),
             modifiers,
             ..
-        } if modifiers == &["maximum_material_requirement", "free_state"]
+        } if modifiers == &[cadmpeg_ir::pmi::modifiers::ToleranceModifier::MaximumMaterialRequirement, cadmpeg_ir::pmi::modifiers::ToleranceModifier::FreeState]
     ));
 }
 
@@ -1249,11 +1338,12 @@ pub(crate) fn ap242_dimension_kinds_emit_concrete_schema_entities() {
     let mut unsupported = template;
     unsupported.id = PmiId::mint("test:pmi:tolerance#other").expect("identity grammar");
     unsupported.definition = PmiDefinition::GeometricTolerance {
-        tolerance: GeometricToleranceKind::Other(nonblank_literal!("vendor_tolerance")),
+        tolerance: GeometricToleranceKind::Native(
+            crate::pmi_words::native("vendor_tolerance").expect("a name"),
+        ),
         magnitude: cadmpeg_ir::pmi::PmiMagnitude::new(
             cadmpeg_ir::PmiValue::new(0.1, cadmpeg_ir::PmiQuantity::Length).expect("finite value"),
-        )
-        .expect("nonnegative magnitude"),
+        ),
         datum_system: None,
         defined_unit: None,
         defined_area_unit: None,
@@ -1341,24 +1431,18 @@ pub(crate) fn common_datum_compartment_round_trips_as_one_precedence() {
         unreachable!()
     };
     let modifiers = references.as_slice()[0].modifiers.clone();
-    let replacement = vec![
+    *references = vec![
         DatumReference {
             datum: datum_a.id,
             precedence: std::num::NonZeroU32::MIN,
-            common_group: Some(7),
             modifiers: modifiers.clone(),
         },
         DatumReference {
             datum: datum_b.id,
             precedence: std::num::NonZeroU32::MIN,
-            common_group: Some(7),
-            modifiers: vec!["least_material_requirement".into()],
+            modifiers: vec![cadmpeg_ir::pmi::modifiers::DatumModifier::LeastMaterialRequirement],
         },
     ];
-    edit::replace(references, |_| {
-        cadmpeg_ir::pmi::DatumReferences::try_from(replacement)
-    })
-    .expect("valid common datum compartment");
     let validation =
         cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
@@ -1383,7 +1467,6 @@ pub(crate) fn common_datum_compartment_round_trips_as_one_precedence() {
                 .as_slice()
                 .iter()
                 .all(|reference| reference.precedence.get() == 1)
-                && references.as_slice().iter().all(|reference| reference.common_group == Some(1))
                 && references.as_slice()[0].modifiers != references.as_slice()[1].modifiers
     )));
 }
@@ -1418,7 +1501,6 @@ fn invalid_datum_system_records_a_loss_and_preserves_good_annotations() {
             PmiDefinition::DatumSystem { references }
                 if references.as_slice().len() == 1
                     && references.as_slice()[0].datum.as_str() == format!("step:presentation:pmi#{datum}")
-                    && references.as_slice()[0].common_group.is_none()
         ));
     }
     for identification in ["A", "B"] {
@@ -1441,7 +1523,7 @@ fn invalid_datum_system_records_a_loss_and_preserves_good_annotations() {
         .collect::<Vec<_>>();
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.contains("DATUM_SYSTEM #8"));
-    assert!(losses[0].message.contains("common_group"));
+    assert!(losses[0].message.contains("common datum #24"));
 }
 
 #[test]
@@ -1654,10 +1736,7 @@ fn dimension_representations_merge_numeric_values_and_modifiers_in_either_order(
         assert!(result.ir().model.pmi.iter().any(|annotation| matches!(
             &annotation.definition,
             PmiDefinition::Dimension(dimension) if dimension.modifiers
-                == [cadmpeg_ir::pmi::DimensionModifier::Other(
-                    cadmpeg_core::nonblank_literal!("theoretical")
-                )]
-                .into()
+                == [cadmpeg_ir::pmi::DimensionModifier::TheoreticallyExact].into()
         )));
     }
 }
@@ -1818,7 +1897,13 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
         .model
         .pmi
         .iter()
-        .find(|annotation| annotation.name.as_deref() == Some("diameter"))
+        .find(|annotation| {
+            matches!(
+                &annotation.definition,
+                PmiDefinition::Dimension(dimension)
+                    if dimension.dimension == cadmpeg_ir::pmi::PmiDimensionKind::Diameter
+            )
+        })
         .expect("roundtripped dimension");
     assert!(roundtripped_dimension.targets.iter().any(|target| matches!(
         &target.entity,
@@ -1867,92 +1952,6 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
         .targets
         .iter()
         .any(|target| matches!(&target.entity, PmiTarget::Curve { .. })));
-}
-
-#[test]
-fn datum_target_writes_and_round_trips() {
-    use cadmpeg_ir::pmi::{DatumTargetForm, PmiDefinition};
-
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_semantic_pmi.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#30=DATUM_TARGET('datum target','circle',#5,.F.,'A');\nENDSEC;\nEND-ISO-10303-21;",
-    );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode datum target");
-    let target = result
-        .ir()
-        .model
-        .pmi
-        .iter()
-        .find(|annotation| annotation.name.as_deref() == Some("datum target"))
-        .expect("datum target annotation");
-    assert_eq!(entities(&target.targets), []);
-    assert!(matches!(
-        &target.definition,
-        PmiDefinition::DatumTarget {
-            form: Some(DatumTargetForm::Circle { diameter: None }),
-            identification,
-            ..
-        } if identification.as_ref().map(NonBlankString::as_str) == Some("A")
-    ));
-
-    let mut output = Vec::new();
-    let report = write_step(
-        result.ir(),
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write datum target");
-    assert!(!report
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
-    assert!(String::from_utf8_lossy(&output).contains("DATUM_TARGET("));
-
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written datum target");
-    assert!(roundtrip.ir().model.pmi.iter().any(|annotation| matches!(
-        &annotation.definition,
-        PmiDefinition::DatumTarget {
-            form: Some(DatumTargetForm::Circle { diameter: None }),
-            identification,
-            ..
-        } if annotation.name.as_deref() == Some("datum target")
-            && annotation.targets.is_empty()
-            && identification.as_ref()
-            .map(cadmpeg_core::text::NonBlankString::as_str)
-            == Some("A")
-    )));
-
-    let mut source_less_ir = result.ir().clone();
-    source_less_ir
-        .model
-        .pmi
-        .iter_mut()
-        .find(|annotation| annotation.name.as_deref() == Some("datum target"))
-        .expect("source datum target")
-        .targets
-        .clear();
-    let mut source_less_output = Vec::new();
-    let source_less_report = write_step(
-        &source_less_ir,
-        &mut source_less_output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write source-less datum target");
-    assert!(!source_less_report
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
-    assert!(String::from_utf8_lossy(&source_less_output).contains("DATUM_TARGET("));
 }
 
 #[test]

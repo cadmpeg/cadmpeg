@@ -6,21 +6,25 @@
 //! property that no value there can state is unstated, and the record's
 //! producer charges a loss that names it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{BlankText, NativeOption};
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::annotation::{bool_property, enumeration_entry, enumeration_property};
-use crate::native::{id_key, sole_named_property, LinkTarget, PropertyRecord, ValueRecord};
+use crate::native::{
+    id_key, model_id, native_id, sole_named_property, LinkTarget, PropertyRecord, ValueRecord,
+};
 
 /// One object's stored properties, and which of them its record stated.
 pub(crate) struct Facts<'a, 'ctx> {
@@ -153,6 +157,52 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         Ok(vector)
     }
 
+    /// The files the object includes, each an asset. An empty file shows
+    /// nothing, and a file the archive does not hold stays unread.
+    pub(crate) fn assets(
+        &mut self,
+        entries: &BTreeMap<String, View<'_>>,
+        stated: &mut BTreeMap<AssetId, Asset>,
+    ) -> Result<Vec<AssetId>, CodecError> {
+        let mut shown = Vec::new();
+        for property in self.owned {
+            if property.type_name != "App::PropertyFileIncluded" {
+                continue;
+            }
+            let inline = |value: &ValueRecord| value.attributes.contains_key("data");
+            let mut unread = property.values().iter().any(inline);
+            for name in property.side_entries() {
+                let Some(bytes) = entries.get(name).map(|entry| entry.window()) else {
+                    unread = true;
+                    continue;
+                };
+                let entry = native_id("entry", name);
+                let id = AssetId::mint(model_id("asset", &entry, "file"))
+                    .map_err(CodecError::malformed)?;
+                if !stated.contains_key(&id) {
+                    let len = u64_from_index(bytes.len());
+                    self.ctx.retain_bytes(len, "retain FreeCAD included file")?;
+                    let Some(data) = AssetData::new(bytes.to_vec()) else {
+                        continue;
+                    };
+                    let asset = Asset::try_new(
+                        id.clone(),
+                        Some(name.clone()).filter(|name| !name.trim().is_empty()),
+                        media_type(name),
+                        AssetContent::Embedded { data },
+                        native_record_id(entry),
+                    );
+                    stated.insert(id.clone(), asset.map_err(CodecError::malformed)?);
+                }
+                shown.push(id);
+            }
+            if !unread {
+                self.consumed.insert(property.name.as_str());
+            }
+        }
+        Ok(shown)
+    }
+
     /// Gives `place` every property no member states, under its own name, or
     /// names it as unstated.
     pub(crate) fn rest(&mut self, mut place: impl FnMut(&str, CodecName, NativeOption)) {
@@ -167,6 +217,19 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
             }
         }
     }
+}
+
+fn media_type(name: &str) -> Option<String> {
+    let (_, extension) = name.rsplit_once('.')?;
+    let media_type = match extension.to_ascii_lowercase().as_str() {
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "bmp" => "image/bmp",
+        "gif" => "image/gif",
+        _ => return None,
+    };
+    Some(media_type.to_owned())
 }
 
 fn is_link_type(type_name: &str) -> bool {

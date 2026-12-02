@@ -33,6 +33,7 @@ use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::IdentityNamespace;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
@@ -253,7 +254,7 @@ pub(super) fn project(
         .design
         .parameters
         .iter()
-        .map(|parameter| (parameter.id.clone(), parameter.kind.clone()))
+        .filter_map(|parameter| Some((parameter.id.clone(), parameter.kind.clone()?)))
         .collect::<BTreeMap<_, _>>();
     for section in sections {
         let Some(owner) = owners.owner(&section.id) else {
@@ -293,7 +294,7 @@ pub(super) fn project(
                 active: stated.active.map(Dimension::Literal),
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
-                native_ref: section.native_ref.clone(),
+                native_ref: section.native_ref.clone().and_then(native_record_id),
             });
         }
         ctx.charge_entities(
@@ -377,7 +378,7 @@ fn project_sketch(
         },
         native_options,
         source_settings: BTreeMap::new(),
-        native_ref: section.native_ref.clone(),
+        native_ref: section.native_ref.clone().and_then(native_record_id),
     }
 }
 
@@ -470,7 +471,7 @@ fn project_entity(
         native: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-        native_ref: record(section, curve.stored.native_ref.as_ref()),
+        native_ref: record(section, curve.stored.native_ref.as_ref()).and_then(native_record_id),
     })
 }
 
@@ -621,7 +622,7 @@ impl Points {
                 native: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
-                native_ref: self.native_ref.clone(),
+                native_ref: self.native_ref.clone().and_then(native_record_id),
             },
         );
     }

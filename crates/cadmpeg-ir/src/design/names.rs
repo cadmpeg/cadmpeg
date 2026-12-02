@@ -241,6 +241,17 @@ pub struct NativeName {
     pub value: NativeNameValue,
 }
 
+impl NativeName {
+    /// A text name of `codec`.
+    #[must_use]
+    pub fn text(codec: CodecId, name: NonBlankString) -> Self {
+        Self {
+            codec,
+            value: NativeNameValue::Text(name),
+        }
+    }
+}
+
 /// The stored form of a native name.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, cadmpeg_derive::DeserializeTagged,

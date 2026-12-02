@@ -4,8 +4,9 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{BumpMap, TextureAssetId, TextureMap2d, TextureRef};
+use cadmpeg_ir::appearance::{Appearance, BumpMap, TextureAssetId, TextureMap2d, TextureRef};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 #[derive(Clone, PartialEq)]
 /// A decoded texture awaiting its appearance-property slot.
@@ -38,6 +39,33 @@ impl TextureAsset {
             bump: self.bump.clone(),
         })
     }
+}
+
+/// Mark the texture mapping values of a Protein appearance inferred: that they
+/// follow the order and sense of [`TextureMap2d`] is not established.
+pub fn mark_mappings_inferred(
+    annotations: &mut AnnotationBuilder,
+    appearance: &Appearance,
+) -> Result<(), CodecError> {
+    for (ordinal, texture) in appearance.textures.iter().enumerate() {
+        let mapping = &texture.mapping;
+        for (field, stated) in [
+            ("u_offset", mapping.u_offset.is_some()),
+            ("v_offset", mapping.v_offset.is_some()),
+            ("u_scale", mapping.u_scale.is_some()),
+            ("v_scale", mapping.v_scale.is_some()),
+            ("rotation", mapping.rotation.is_some()),
+        ] {
+            if stated {
+                annotations.field_exactness(
+                    &appearance.id,
+                    format!("textures[{ordinal}].mapping.{field}"),
+                    Exactness::Inferred,
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Result of projecting one record as a texture asset.
@@ -120,24 +148,23 @@ pub fn texture_asset(
     let mapping = TextureMap2d {
         map_channel: integer_property(record, "MapChannel"),
         uvw_source: integer_property(record, "MapChannel_UVWSource_Advanced"),
-        u_offset: finite_float_property(record, "UOffset", FiniteReal::ZERO),
-        v_offset: finite_float_property(record, "VOffset", FiniteReal::ZERO),
-        u_scale: finite_float_property(record, "UScale", FiniteReal::ONE),
-        v_scale: finite_float_property(record, "VScale", FiniteReal::ONE),
+        u_offset: finite_float_property(record, "UOffset"),
+        v_offset: finite_float_property(record, "VOffset"),
+        u_scale: finite_float_property(record, "UScale"),
+        v_scale: finite_float_property(record, "VScale"),
         // A finite angle in degrees is finite in radians: the factor is below one.
-        rotation: Angle::new(
-            finite_float_property(record, "WAngle", FiniteReal::ZERO)
-                .get()
-                .to_radians(),
-        )
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "Protein asset {} property WAngle is non-finite in radians",
-                record.guid
-            ))
-        })?,
-        repeat_u: boolean_property(record, "URepeat").unwrap_or(true),
-        repeat_v: boolean_property(record, "VRepeat").unwrap_or(true),
+        rotation: finite_float_property(record, "WAngle")
+            .map(|degrees| {
+                Angle::new(degrees.get().to_radians()).ok_or_else(|| {
+                    CodecError::malformed(format_args!(
+                        "Protein asset {} property WAngle is non-finite in radians",
+                        record.guid
+                    ))
+                })
+            })
+            .transpose()?,
+        repeat_u: boolean_property(record, "URepeat"),
+        repeat_v: boolean_property(record, "VRepeat"),
         real_world_offset_x: distances[0],
         real_world_offset_y: distances[1],
         real_world_scale_x: distances[2],
@@ -198,16 +225,9 @@ fn integer_property(record: &crate::DecodedRecord, suffix: &str) -> Option<u32> 
     }
 }
 
-/// The float property the record states under `suffix`, admitted finite, or
-/// `default` when it states none.
-fn finite_float_property(
-    record: &crate::DecodedRecord,
-    suffix: &str,
-    default: FiniteReal,
-) -> FiniteReal {
-    property_with_suffix(record, suffix)
-        .and_then(crate::property::PropertyValue::float_value)
-        .unwrap_or(default)
+/// The float property the record states under `suffix`, admitted finite.
+fn finite_float_property(record: &crate::DecodedRecord, suffix: &str) -> Option<FiniteReal> {
+    property_with_suffix(record, suffix).and_then(crate::property::PropertyValue::float_value)
 }
 
 fn boolean_property(record: &crate::DecodedRecord, suffix: &str) -> Option<bool> {

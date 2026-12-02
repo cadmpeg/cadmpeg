@@ -265,7 +265,6 @@
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
       "tessellations": [],
       "appearances": [
         {
@@ -632,6 +631,9 @@
             "paired_byte_offset": 3267,
             "paired_class_tag": "261",
             "previous_history_state_id_offset": 3210,
+            "product_owner": {
+              "kind": "document"
+            },
             "record_index": 1400,
             "reference_count_offset": 3093,
             "reference_member_offsets": [

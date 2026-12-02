@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCurveAxis, AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding,
     AsmHistoricalPlane, AsmHistoricalPoint,
 };
 use crate::test_support::extrusion::distance;
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchGeometry, SketchId, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::sketches::SketchId;
 
 const TOLERANCE: f64 = 1.0e-6;
 
@@ -243,16 +242,15 @@ fn run_snapshot(
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:sketch#buried-join").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     };
     let mut lines = vec![
         ((0.0, 0.5), (1.0, 0.5)),
@@ -273,11 +271,7 @@ fn run_snapshot(
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:curve#{i}")).unwrap(),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(a.0, a.1),
-                    end: Point2::new(b.0, b.1),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
             )
         })
         .collect();

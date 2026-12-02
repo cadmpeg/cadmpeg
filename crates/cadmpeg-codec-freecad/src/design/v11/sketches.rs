@@ -39,6 +39,7 @@ use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId, SketchLocus};
@@ -92,8 +93,7 @@ pub(crate) struct StoredConstraint {
     pub(crate) id: SketchConstraintId,
     /// The `Type` code. Absent when the attribute is missing or not an integer.
     pub(crate) code: Option<i64>,
-    /// `Type` was present and not an integer. The arena's native kind is then
-    /// `malformed_type` rather than `missing_type`.
+    /// `Type` was present and not an integer.
     pub(crate) type_malformed: bool,
     /// `IsDriving`, as the constraint stores it.
     pub(crate) driving: Option<bool>,
@@ -111,6 +111,8 @@ pub(crate) struct StoredConstraint {
     pub(crate) orientation: Option<u32>,
     /// The stored metadata text.
     pub(crate) metadata: Option<String>,
+    /// The text that the metadata of a text constraint states.
+    pub(crate) text: Option<StoredText>,
     /// Whether the constraint is shown.
     pub(crate) visible: Option<bool>,
     /// Whether the constraint is in virtual space.
@@ -123,6 +125,17 @@ pub(crate) struct StoredConstraint {
     pub(crate) native_ref: Option<String>,
     /// An internal alignment of a helper to its parent.
     pub(crate) alignment: Option<StoredAlignment>,
+}
+
+/// The text of a text constraint.
+#[derive(Debug)]
+pub(crate) struct StoredText {
+    /// The text.
+    pub(crate) text: String,
+    /// The font, where the metadata names one.
+    pub(crate) font: Option<String>,
+    /// Whether the constraint sets the height of the text.
+    pub(crate) is_height: bool,
 }
 
 /// An internal alignment, as the role it gives its helper or as the
@@ -260,14 +273,20 @@ pub(super) fn project(
                         ..
                     }
                 );
-                Some((feature.native_ref.clone()?, (feature.id.clone(), datum)))
+                Some((
+                    feature.native_ref.clone()?.into_string(),
+                    (feature.id.clone(), datum),
+                ))
             })
             .collect(),
         origins: origins(scope),
         sketches: features
             .iter()
             .filter_map(|feature| {
-                Some((feature.native_ref.clone()?, projected(feature)?.id.clone()))
+                Some((
+                    feature.native_ref.clone()?.into_string(),
+                    projected(feature)?.id.clone(),
+                ))
             })
             .collect(),
         planes: scope
@@ -399,7 +418,7 @@ fn sketch(
             native: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
-            native_ref: entity.native_ref.clone(),
+            native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
     out.entities.extend(minted);
@@ -491,7 +510,7 @@ fn sketch(
             active: constraint.active.map(Dimension::Literal),
             native_options,
             source_settings,
-            native_ref: constraint.native_ref.clone(),
+            native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
     }
     let object = record.native_ref.as_deref();
@@ -545,7 +564,7 @@ fn sketch(
         },
         native_options: NativeOptions::new(),
         source_settings,
-        native_ref: record.native_ref.clone(),
+        native_ref: record.native_ref.clone().and_then(native_record_id),
     });
     Ok(())
 }

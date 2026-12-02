@@ -295,7 +295,6 @@ fn finish_decode(
         &mut design_feature_transfer,
         &modeling_graph_scope,
     )?;
-    design_feature_transfer.write_arenas(&mut ir)?;
     let transferred_pmi_dimension_count = pmi::transfer_dimensions(
         ctx,
         &mut ir,
@@ -359,6 +358,14 @@ fn finish_decode(
             )),
         );
     }
+    if tolerance_transfer.unresolved_magnitudes != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiMagnitudeUnresolved.note(format!(
+                "Retained {} unread magnitudes of transferred geometric tolerances",
+                tolerance_transfer.unresolved_magnitudes
+            )),
+        );
+    }
     if tolerance_transfer.unresolved_target_bindings != 0 {
         report.losses.push(
             CatiaLossCode::AttributesPmiTargetRosterUnresolved.note(format!(
@@ -407,8 +414,7 @@ fn finish_decode(
             )),
         );
     }
-    let formula_transfer =
-        formula::transfer_parameters(ctx, &mut ir, &native, &modeling_graph_scope)?;
+    let formula_transfer = formula::transfer_parameters(ctx, &native, &modeling_graph_scope)?;
     let appearance_transfer = crate::appearance::transfer(
         ctx,
         &mut ir,
@@ -3415,14 +3421,6 @@ fn finish_decode(
             design_feature_transfer.operations.len(),
         ),
         (
-            crate::coverage::TRANSFERRED_FEATURE_PARENT_COUNT,
-            design_feature_transfer
-                .operations
-                .iter()
-                .filter(|record| record.owner.is_some())
-                .count(),
-        ),
-        (
             crate::coverage::TRANSFERRED_PARAMETER_COUNT,
             formula_transfer.parameters.len(),
         ),
@@ -3735,11 +3733,7 @@ fn finish_decode(
         } else {
             let mut stated =
                 cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
-            crate::design_v11::mark_parameter_exactness(
-                &ir,
-                &formula_transfer.parameters,
-                &mut stated,
-            )?;
+            crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
             crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
             annotations = stated.build();
         }

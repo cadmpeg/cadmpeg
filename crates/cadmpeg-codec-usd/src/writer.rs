@@ -80,7 +80,7 @@ const GROUP_FAMILY: &str = "triangleGroup";
 /// Topology, geometry carriers, tessellations, and appearances are
 /// `Reported`: [`plan`] charges a loss for each record no prim carries.
 const COVERAGE: ArenaDispositions = {
-    use ArenaDisposition::{Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {
         bodies: Reported,
         regions: Reported,
@@ -109,15 +109,11 @@ const COVERAGE: ArenaDispositions = {
         spatial_sketches: Omitted,
         spatial_sketch_entities: Omitted,
         spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
         product_definitions: Written,
         occurrences: Written,
-        assembly_joints: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,

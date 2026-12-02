@@ -10,7 +10,7 @@ use crate::design::construction::FrameAxis;
 use crate::design::container::Container;
 use crate::design::feature::{Driver, Feature, FeatureOperation, OperationFamily};
 use crate::design::ops::assembly::{
-    AssemblyContext, ComponentPattern, ContextEffect, MirrorComponents, Place, PlaceSet,
+    AssemblyContext, ComponentPattern, ContextEffect, MirrorComponents, Namer, Place, PlaceSet,
     PlacementBase, RigidGroup,
 };
 use crate::design::ops::body::{Kept, ScaleFactors, SplitMode};
@@ -31,7 +31,7 @@ use crate::scalar::{Angle, Length};
 
 use super::super::constructions::input_selections;
 use super::super::dimensions::Bound;
-use super::super::records::{members, DesignRecords, MemberKey, Namer};
+use super::super::records::{members, DesignRecords, MemberKey};
 
 /// The definition whose `occurrences` lists an occurrence (§8.1).
 fn owner<'a>(index: &DesignRecords<'a>, occurrence: &str) -> Option<&'a str> {

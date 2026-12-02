@@ -12,10 +12,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
-use cadmpeg_ir::sketches::{
-    EllipseRadii, Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::uniqueness::exactly_one;
@@ -339,118 +336,12 @@ impl Section {
     pub(super) fn curve(&self, id: &SketchEntityId) -> Option<&SectionCurve> {
         exactly_one(self.curves.iter().filter(|curve| curve.stored.id == *id))
     }
-
-    /// The sketch arena's copy of the section.
-    pub(super) fn arena_sketch(&self) -> Result<Sketch, CodecError> {
-        let placement = match self.frame {
-            Some(frame) => SketchPlacement::try_resolved(
-                frame.origin.get(),
-                frame.normal.get(),
-                frame.u_axis.get(),
-            )
-            .map_err(CodecError::malformed)?,
-            None => SketchPlacement::Unresolved {},
-        };
-        let mut profiles = Vec::new();
-        for profile in &self.profiles {
-            profiles.push(
-                profile
-                    .iter()
-                    .map(|usage| SketchEntityUse {
-                        entity: usage.entity.clone(),
-                        reversed: usage.reversed,
-                    })
-                    .collect(),
-            );
-        }
-        Ok(Sketch {
-            id: self.id.clone(),
-            name: None,
-            configuration: None,
-            visible: None,
-            placement,
-            profiles: SketchProfiles::try_from(profiles).map_err(CodecError::malformed)?,
-            native_ref: self.native_ref.clone(),
-        })
-    }
-
-    /// The sketch entity arena's copies of the section's curves.
-    pub(super) fn arena_entities(&self) -> Result<Vec<SketchEntity>, CodecError> {
-        let mut entities = Vec::new();
-        for curve in &self.curves {
-            entities.push(
-                SketchEntity::new(
-                    curve.stored.id.clone(),
-                    self.id.clone(),
-                    arena_geometry(&curve.millimetres).map_err(CodecError::malformed)?,
-                )
-                .with_construction(curve.stored.construction)
-                .with_native_ref(curve.stored.native_ref.clone())
-                .with_geometry_ref(curve.stored.geometry_ref.clone())
-                .with_endpoint_refs(curve.stored.endpoint_refs.clone()),
-            );
-        }
-        Ok(entities)
-    }
-}
-
-pub(super) fn arena_geometry(geometry: &SectionGeometry) -> Result<SketchGeometry, &'static str> {
-    use SketchGeometryDefinition as Definition;
-    SketchGeometry::try_from(match geometry {
-        SectionGeometry::Point { position } => Definition::Point {
-            position: position.get(),
-        },
-        SectionGeometry::Line { start, end } => Definition::Line {
-            start: start.get(),
-            end: end.get(),
-        },
-        SectionGeometry::ReferenceLine { origin, direction } => Definition::ReferenceLine {
-            origin: origin.get(),
-            direction: **direction,
-        },
-        SectionGeometry::Circle { center, radius } => Definition::Circle {
-            center: center.get(),
-            radius: Length::from(*radius),
-        },
-        SectionGeometry::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => Definition::Arc {
-            center: center.get(),
-            radius: Length::from(*radius),
-            start_angle: *start_angle,
-            end_angle: *end_angle,
-        },
-        SectionGeometry::Ellipse {
-            center,
-            major_angle,
-            radii,
-            bounds,
-        } => Definition::Ellipse {
-            center: center.get(),
-            major_angle: *major_angle,
-            radii: EllipseRadii {
-                major_radius: Length::from(radii.major()),
-                minor_radius: Length::from(radii.minor()),
-            },
-            bounds: *bounds,
-        },
-        SectionGeometry::Nurbs { curve } => Definition::Nurbs {
-            curve: curve.clone(),
-        },
-        SectionGeometry::Native { native_kind } => Definition::Native {
-            native_kind: native_kind.clone(),
-        },
-    })
 }
 
 #[cfg(test)]
 pub(super) mod test_support {
     use super::{Section, SectionCurve, SectionEntity, SectionGeometry, SectionUse};
     use crate::decode::source_carriers::SourceUnitCarriers;
-    use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     pub(in crate::decode) fn entity(
@@ -496,9 +387,7 @@ pub(super) mod test_support {
     /// The carriers of a file that states one section.
     pub(in crate::decode) fn carriers(section: Section) -> SourceUnitCarriers {
         let mut carriers = SourceUnitCarriers::default();
-        carriers
-            .admit_section(&mut CadIr::empty(), section)
-            .expect("section admission");
+        carriers.admit_section(section);
         carriers
     }
 }

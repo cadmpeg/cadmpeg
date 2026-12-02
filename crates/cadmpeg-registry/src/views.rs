@@ -85,6 +85,7 @@ pub struct UnknownFormat {
 
 /// Failure to load the table or select a declared format.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum DialectTableError {
     #[error(transparent)]
     /// Embedded table loading failed.

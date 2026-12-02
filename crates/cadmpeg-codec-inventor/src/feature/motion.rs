@@ -3,13 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::transform::Transform;
@@ -17,6 +13,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::maps::BodyOperand;
 use super::operation::{operands::FaceRead, Operation, Turn};
+use super::result::FeatureResult;
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
@@ -332,125 +329,25 @@ pub(super) fn project(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<FeatureResult, CodecError>> {
     if !class_admits(label.class_id(), source.properties.references().len()) {
         return None;
     }
     let motion = decode(source, &index.properties, &index.transforms)?;
-    let copied = motion.operation.arena()?;
-    let members = FeatureResultMembers::new(
-        motion
-            .bodies
-            .into_iter()
-            .map(cadmpeg_core::text::NonBlankString::new)
-            .collect::<Option<Vec<_>>>()?,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    )
-    .ok()?;
-    Some((|| {
-        ctx.charge_entities(1, "project Inventor motion result topology")?;
-        let id = super::history_feature_id(&source.identity)?;
-        let result = FeatureResultTopology::new(
-            FeatureResultTopologyId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-                source.identity.key()?,
-            ),
-            id.clone(),
-            members,
-            Some(motion.selection.id()),
-        );
-        let mut feature = super::native_feature(ctx, &source.identity, Some(label), source.id())?;
-        feature.id = id;
-        feature.source_properties = super::boolean_properties(source, &[11], index);
-        feature.source_tag = Some(
-            if matches!(motion.operation, Operation::MoveFaces { .. }) {
-                "move_face"
-            } else {
-                "move_body"
-            }
-            .into(),
-        );
-        feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(copied),
-        );
-        index.note_operation(&source.id(), motion.operation);
-        Ok((feature, result))
-    })())
-}
-
-pub(crate) struct ValidationIndex<'a> {
-    properties: PropertyIndex<'a>,
-    transforms: TransformIndex<'a>,
-}
-
-impl<'a> ValidationIndex<'a> {
-    pub(crate) fn new(
-        properties: &'a [PmDcFeatureProperty],
-        transforms: &'a [PmDcTransform],
-    ) -> Self {
-        Self {
-            properties: unique_index(properties.iter().map(|record| {
-                (
-                    (
-                        record.identity.segment_token.as_str(),
-                        record.identity.record_ordinal,
-                    ),
-                    record,
-                )
-            })),
-            transforms: unique_index(transforms.iter().map(|record| {
-                (
-                    (
-                        record.identity.segment_token.as_str(),
-                        record.identity.record_ordinal,
-                    ),
-                    record,
-                )
-            })),
-        }
+    let bodies = motion
+        .bodies
+        .into_iter()
+        .map(cadmpeg_core::text::NonBlankString::new)
+        .collect::<Option<Vec<_>>>()?;
+    let result = FeatureResult::new(&source.identity, bodies, motion.selection.id()).transpose()?;
+    if let Err(error) = ctx
+        .charge_entities(1, "project Inventor motion result topology")
+        .and_then(|()| super::charge_history_feature(ctx))
+    {
+        return Some(Err(error));
     }
-
-    pub(crate) fn matches(
-        &self,
-        source: &PmDcFeature,
-        definition: &FeatureDefinition,
-        bodies: &HashMap<String, cadmpeg_ir::ids::BodyId>,
-    ) -> bool {
-        decode(source, &self.properties, &self.transforms).is_some_and(|motion| {
-            let Some(mut expected) = motion.operation.arena() else {
-                return false;
-            };
-            // A historical face selection keeps its native collection; the
-            // face join is checked by `face_selection::valid`.
-            if let (
-                FeatureOperation::MoveFace {
-                    faces: expected_faces,
-                    ..
-                },
-                FeatureDefinition::Operation(FeatureOperation::MoveFace { faces: actual, .. }),
-            ) = (&mut expected, definition)
-            {
-                if let (
-                    FaceSelection::Native(native),
-                    FaceSelection::Historical { native: stored, .. }
-                    | FaceSelection::HistoricalPartial { native: stored, .. },
-                ) = (&*expected_faces, actual)
-                {
-                    if native == stored.as_str() {
-                        *expected_faces = actual.clone();
-                    }
-                }
-            }
-            super::body_selection::matches(
-                FeatureDefinition::Operation(expected),
-                definition,
-                bodies,
-                None,
-            )
-        })
-    }
+    index.note_operation(&source.id(), motion.operation);
+    Some(result)
 }
 
 #[cfg(test)]

@@ -28,13 +28,6 @@ pub struct Representation {
         deserialize_with = "deserialize_content"
     )]
     pub content: Option<RepresentationContent>,
-    /// Format-native object supplying this representation.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// What a representation shows.
@@ -157,5 +150,4 @@ pub enum RepresentationDetail {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_content, RepresentationContent, "content");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_unlisted, MemberAction, "unlisted");

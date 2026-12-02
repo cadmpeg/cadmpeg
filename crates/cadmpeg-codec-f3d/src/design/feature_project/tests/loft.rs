@@ -2,6 +2,7 @@
 
 use super::extrude_fallbacks::{profile_group, profile_group_with_members, scope};
 use crate::design::feature_project::sweep_loft::project_fixed_loft;
+use crate::design::sketches::SketchGeometry;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignLoftConstruction;
 use crate::records::feature::scope::DesignScopePayload;
@@ -52,7 +53,6 @@ fn project(
             ..Default::default()
         },
         ctx,
-        &mut Vec::new(),
     )
 }
 
@@ -169,8 +169,8 @@ fn loft_point_sources() -> (
     crate::records::topology::construction::DesignConstructionOperandGroup,
     crate::records::topology::entity_selection::DesignEntitySelectionOperand,
     crate::records::sketch_geometry::SketchPoint,
-    cadmpeg_ir::sketches::Sketch,
-    cadmpeg_ir::sketches::SketchEntity,
+    crate::design::sketches::Sketch,
+    crate::design::sketches::SketchEntity,
 ) {
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     let mut group = profile_group(101, 1);
@@ -239,29 +239,23 @@ fn loft_point_sources() -> (
     )
     .unwrap();
     let sketch_id = cadmpeg_ir::sketches::SketchId::mint("f3d:model:sketch#265").unwrap();
-    let sketch = cadmpeg_ir::sketches::Sketch {
+    let sketch = crate::design::sketches::Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 20.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(0.0, 1.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(Vec::new()).unwrap(),
+        profiles: Vec::new(),
         native_ref: None,
     };
-    let mut entity = cadmpeg_ir::sketches::SketchEntity::new(
+    let mut entity = crate::design::sketches::SketchEntity::new(
         cadmpeg_ir::sketches::SketchEntityId::mint("f3d:model:sketch#265p110").unwrap(),
         sketch_id,
-        cadmpeg_ir::sketches::SketchGeometry::try_from(
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Point {
-                position: Point2::new(3.0, 4.0),
-            },
-        )
-        .unwrap(),
+        SketchGeometry::point(Point2::new(3.0, 4.0)).unwrap(),
     );
     entity.native_ref = Some(point.id.clone());
     (group, operand, point, sketch, entity)
@@ -482,10 +476,7 @@ fn listed_loft(
     groups: &[(u32, DesignOperandRole)],
     lists: (Vec<u32>, Vec<u32>, Option<u64>),
     entity_selection_operands: &[DesignEntitySelectionOperand],
-) -> (
-    Option<FeatureDefinition>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> Option<FeatureDefinition> {
     listed_loft_groups(
         operation,
         &loft_groups_with_roles(groups),
@@ -499,10 +490,7 @@ fn listed_loft_groups(
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
     lists: (Vec<u32>, Vec<u32>, Option<u64>),
     entity_selection_operands: &[DesignEntitySelectionOperand],
-) -> (
-    Option<FeatureDefinition>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> Option<FeatureDefinition> {
     let (section_records, rail_groups, reference_target) = lists;
     let mut scope = scope();
     scope
@@ -516,8 +504,7 @@ fn listed_loft_groups(
             }));
         })
         .unwrap();
-    let mut losses = Vec::new();
-    let definition = crate::test_support::with_decode_context(|decode_ctx| {
+    crate::test_support::with_decode_context(|decode_ctx| {
         project_fixed_loft(
             &scope,
             &crate::design::feature_project::ProjectInputs {
@@ -526,11 +513,9 @@ fn listed_loft_groups(
                 ..Default::default()
             },
             decode_ctx,
-            &mut losses,
         )
     })
-    .unwrap();
-    (definition, losses)
+    .unwrap()
 }
 
 fn loft_groups_with_roles(
@@ -556,7 +541,7 @@ fn the_body_lists_assign_sections_rails_and_the_existing_body_group() {
     use cadmpeg_ir::features::operation_settings::BooleanOp;
     use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::features::LoftGuidance;
-    let (definition, losses) = listed_loft(
+    let definition = listed_loft(
         DesignExtrudeOperation::Join,
         &[
             (200, DesignOperandRole::BODIES_A),
@@ -595,7 +580,6 @@ fn the_body_lists_assign_sections_rails_and_the_existing_body_group() {
             PathRef::Native(native_group(206))
         ]
     );
-    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
@@ -608,7 +592,7 @@ fn a_rail_list_with_one_role_0x7_group_projects_a_centerline() {
         (303, DesignOperandRole::ROLE_0X7),
         (304, DesignOperandRole::ROLE_0X7),
     ];
-    let (definition, losses) = listed_loft(
+    let definition = listed_loft(
         DesignExtrudeOperation::NewBody,
         &groups[..3],
         (vec![299, 301], vec![303], None),
@@ -621,16 +605,7 @@ fn a_rail_list_with_one_role_0x7_group_projects_a_centerline() {
             ..
         })) if *centerline == native_group(303)
     ));
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureLoftCenterlineAssumed.kind()
-    );
-    assert_eq!(
-        losses[0].message,
-        "Loft scope f3d:Design/BulkStream.dat:scope#12 projects the one role-0x7 group f3d:Design/BulkStream.dat:operand-group#303 of its rail list as a centerline (DR-332)."
-    );
-    let (definition, losses) = listed_loft(
+    let definition = listed_loft(
         DesignExtrudeOperation::NewBody,
         &groups,
         (vec![299, 301], vec![303, 304], None),
@@ -643,14 +618,13 @@ fn a_rail_list_with_one_role_0x7_group_projects_a_centerline() {
             ..
         })) if guides.len() == 2
     ));
-    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
 fn the_offset_33_reference_names_a_rail() {
     use cadmpeg_ir::features::profiles::PathRef;
     use cadmpeg_ir::features::LoftGuidance;
-    let (definition, losses) = listed_loft(
+    let definition = listed_loft(
         DesignExtrudeOperation::NewBody,
         &[
             (400, DesignOperandRole::ROLE_0X43),
@@ -667,7 +641,6 @@ fn the_offset_33_reference_names_a_rail() {
             ..
         })) if *guides == [PathRef::Native(native_group(403))]
     ));
-    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
@@ -680,7 +653,7 @@ fn a_one_member_role_0x5_end_section_is_a_profile() {
     ];
     let end = &loft_groups_with_roles(&groups)[1];
     for selections in [Vec::new(), vec![point_selection(end)]] {
-        let (definition, losses) = listed_loft(
+        let definition = listed_loft(
             DesignExtrudeOperation::NewBody,
             &groups,
             (vec![499, 501], vec![503], None),
@@ -697,7 +670,6 @@ fn a_one_member_role_0x5_end_section_is_a_profile() {
                 502
             ))))
         );
-        assert!(losses.is_empty(), "{losses:?}");
     }
 }
 
@@ -712,13 +684,12 @@ fn a_middle_or_multi_member_role_0x5_section_is_a_profile() {
     let projected =
         |groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
          section_records: Vec<u32>| {
-            let (definition, losses) = listed_loft_groups(
+            let definition = listed_loft_groups(
                 DesignExtrudeOperation::NewBody,
                 groups,
                 (section_records, Vec::new(), None),
                 &[],
             );
-            assert!(losses.is_empty(), "{losses:?}");
             let Some(FeatureDefinition::Operation(FeatureOperation::Loft { sections, .. })) =
                 definition
             else {
@@ -741,7 +712,7 @@ fn a_middle_or_multi_member_role_0x5_section_is_a_profile() {
 
 #[test]
 fn groups_that_the_lists_do_not_assign_keep_the_loft_native() {
-    let (definition, losses) = listed_loft(
+    let definition = listed_loft(
         DesignExtrudeOperation::NewBody,
         &[
             (600, DesignOperandRole::ROLE_0X43),
@@ -752,15 +723,6 @@ fn groups_that_the_lists_do_not_assign_keep_the_loft_native() {
         &[],
     );
     assert_eq!(definition, None);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureLoftGroupsUnassigned.kind()
-    );
-    assert_eq!(
-        losses[0].message,
-        "Loft scope f3d:Design/BulkStream.dat:scope#12: the groups that neither list names are not the existing-body group of the operation, and the scope stays native."
-    );
 }
 
 #[test]

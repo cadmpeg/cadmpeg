@@ -35,6 +35,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 
 use super::expression;
+use crate::design::configurations::CellValue;
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
 use crate::records::identity::{Located, RecordedValue};
@@ -106,7 +107,7 @@ impl RecordLiteral {
         else {
             return None;
         };
-        let node = crate::design_v11::parameters::literal(text.as_str(), &parameter.kind)?;
+        let node = crate::design_v11::parameters::literal(text.as_str(), parameter.kind.as_ref())?;
         let canonical = expression::evaluate(&node, &|_| None).filter(|value| value.is_finite())?;
         Some(Self {
             text: text.as_str().to_owned(),
@@ -291,8 +292,8 @@ enum Form {
 }
 
 impl Form {
-    fn of(kind: &ValueKind) -> Option<Self> {
-        match kind {
+    fn of(kind: Option<&ValueKind>) -> Option<Self> {
+        match kind? {
             ValueKind::Quantity(quantity) if *quantity == Quantity::LENGTH => Some(Self::Length),
             ValueKind::Quantity(quantity) if *quantity == Quantity::ANGLE => Some(Self::Angle),
             ValueKind::Quantity(quantity) if *quantity == Quantity::REAL => Some(Self::Real),
@@ -377,7 +378,7 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
     let mut driven_candidates = Vec::new();
     let mut candidates = Vec::new();
     for parameter in parameters {
-        match (Form::of(&parameter.kind), &parameter.definition) {
+        match (Form::of(parameter.kind.as_ref()), &parameter.definition) {
             (None, _) => omitted_kind.push(parameter.id.to_string()),
             (Some(form), ParameterDefinition::Driven) => driven_candidates.push((parameter, form)),
             (Some(form), _) => candidates.push((parameter, form)),
@@ -500,7 +501,7 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
         renamed.extend(unheld.renamed);
         unbound.extend(unheld.unbound);
         displayed.extend(unheld.displayed);
-        if matches!(parameter.kind, ValueKind::Integer) {
+        if parameter.kind == Some(ValueKind::Integer) {
             integers.push(parameter.id.to_string());
         }
         if matches!(parameter.tolerance, Some(Tolerance::Fit { .. })) {
@@ -644,11 +645,15 @@ pub(in crate::writer::generate) fn native_or_neutral(
             .design_parameters
             .iter()
             .map(|record| (record.id.as_str(), crate::ids::neutral_parameter_id(record))),
-        target
-            .design
-            .parameters
-            .iter()
-            .map(|parameter| (&parameter.id, parameter.native_ref.as_deref())),
+        target.design.parameters.iter().map(|parameter| {
+            (
+                &parameter.id,
+                parameter
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
+            )
+        }),
     )
     .into_iter()
     .filter_map(|(record, id)| Some((record, *parameters.get(&id)?)))
@@ -773,7 +778,7 @@ pub(in crate::writer::generate) fn native_or_neutral(
             );
         }
         if parameter.unit.as_ref().is_some_and(|unit| {
-            Form::of(&parameter.kind)
+            Form::of(parameter.kind.as_ref())
                 .and_then(|form| expression::fusion_unit(unit, form.quantity()))
                 .map(UnitSymbol::name)
                 != record.unit().map(|unit| unit.value.as_str())
@@ -791,7 +796,7 @@ pub(in crate::writer::generate) fn native_or_neutral(
         }
         let stored = ParameterDefinition::Expression(crate::design_v11::parameters::expression(
             record.expression(),
-            &parameter.kind,
+            parameter.kind.as_ref(),
             vocabulary,
         ));
         let text =
@@ -807,7 +812,7 @@ pub(in crate::writer::generate) fn native_or_neutral(
             unwritable.push(parameter.id.to_string());
             continue;
         }
-        let evaluated = match (Form::of(&parameter.kind), cached(parameter)) {
+        let evaluated = match (Form::of(parameter.kind.as_ref()), cached(parameter)) {
             (Some(form), Some(value))
                 if form.canonical(record.evaluated_value().get()) == value =>
             {
@@ -1382,15 +1387,12 @@ impl PlannedParameter {
 }
 
 /// A decoded numeric parameter cache in the Design record's database units.
-pub(in crate::writer) fn database_value(
-    value: &cadmpeg_ir::features::parameters::ParameterValue,
-) -> Option<f64> {
-    use cadmpeg_ir::features::parameters::ParameterValue as Legacy;
+pub(in crate::writer) fn database_value(value: &CellValue) -> Option<f64> {
     let (form, value) = match value {
-        Legacy::Length(value) => (Form::Length, value.get()),
-        Legacy::Angle(value) => (Form::Angle, value.get()),
-        Legacy::Real(value) => (Form::Real, value.get()),
-        Legacy::Integer(_) | Legacy::Boolean(_) | Legacy::String(_) => return None,
+        CellValue::Length(value) => (Form::Length, value.get()),
+        CellValue::Angle(value) => (Form::Angle, value.get()),
+        CellValue::Real(value) => (Form::Real, value.get()),
+        CellValue::Integer(_) | CellValue::Boolean(_) | CellValue::String(_) => return None,
     };
     Some(form.database(value))
 }

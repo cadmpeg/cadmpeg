@@ -60,7 +60,7 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
             .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("D1")
     );
-    assert_eq!(parameter.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     let Some(ParameterValue::Number(value)) = &parameter.value else {
         panic!("a length value: {parameter:#?}");
     };
@@ -123,7 +123,13 @@ fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
         .iter()
         .find(|parameter| parameter.id == legacy.id)
         .expect("the design restates the dimension under the decoder's id");
-    assert_eq!(parameter.native_ref, legacy.native_ref);
+    assert_eq!(
+        parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        legacy.native_ref.as_deref()
+    );
 }
 
 /// The decoder's reading of the history may hold a feature the history does

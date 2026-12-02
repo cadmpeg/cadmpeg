@@ -13,6 +13,7 @@ use cadmpeg_ir::Exactness;
 use rmp::Marker;
 
 use crate::container::ContainerScan;
+use crate::design_read::nodes::{Node, Role};
 use crate::loss::SldprtLossCode;
 use crate::records::PmiDimension;
 
@@ -32,8 +33,8 @@ fn exact_count(value: f64) -> Option<i64> {
 fn dimension_subtype(
     record: &PmiDimension,
     empty_subtype_is_count: bool,
-) -> cadmpeg_ir::features::parameters::PmiDimensionSubtype {
-    use cadmpeg_ir::features::parameters::PmiDimensionSubtype;
+) -> crate::design_read::parameters::PmiDimensionSubtype {
+    use crate::design_read::parameters::PmiDimensionSubtype;
 
     match record.subtype.as_str() {
         "Linear" => PmiDimensionSubtype::Linear,
@@ -48,24 +49,15 @@ fn dimension_subtype(
     }
 }
 
-fn neutral_parameter_is_count(
-    feature: &cadmpeg_ir::features::Feature,
+fn parameter_is_count(
+    node: &Node,
     name: &str,
-    value: Option<&cadmpeg_ir::features::parameters::ParameterValue>,
+    value: Option<&crate::design_read::parameters::ParameterValue>,
 ) -> bool {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::features::patterns::PatternTransform;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use crate::design_read::parameters::ParameterValue;
 
     matches!(value, Some(ParameterValue::Integer(_)))
-        || (matches!(name, "D1" | "D2")
-            && matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    pattern: admitted_pattern,
-                    ..
-                }) if matches!(admitted_pattern.definition(), PatternTransform::Linear { .. } | PatternTransform::LinearOffsets { .. })
-            ))
+        || (matches!(name, "D1" | "D2") && node.role == Role::LinearPattern)
 }
 
 #[cfg(test)]
@@ -142,14 +134,14 @@ pub(crate) fn enrich_history_parameters(
     histories: &mut [crate::records::FeatureHistory],
     records: &[PmiDimension],
 ) {
-    enrich_history_parameters_with_features(histories, records, &[]);
+    enrich_history_parameters_with_nodes(histories, records, &[]);
 }
 
-/// Add uniquely owner-qualified PMI dimensions with neutral owner context.
-pub(crate) fn enrich_history_parameters_with_features(
+/// Add uniquely owner-qualified PMI dimensions, with the owners' `nodes`.
+pub(crate) fn enrich_history_parameters_with_nodes(
     histories: &mut [crate::records::FeatureHistory],
     records: &[PmiDimension],
-    neutral_features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
 ) {
     let mut owners = BTreeMap::<String, Vec<(usize, usize)>>::new();
     for (history_index, history) in histories.iter().enumerate() {
@@ -175,33 +167,32 @@ pub(crate) fn enrich_history_parameters_with_features(
                 crate::history::parameters::parse_native_parameter_literal(
                     feature, name, expression
                 ),
-                Some(cadmpeg_ir::features::parameters::ParameterValue::Integer(_))
+                Some(crate::design_read::parameters::ParameterValue::Integer(_))
             )
-        }) || neutral_features.iter().any(|neutral| {
-            neutral.native_ref.as_deref() == Some(feature.id.as_str())
-                && neutral_parameter_is_count(neutral, name, None)
-        });
+        }) || nodes
+            .iter()
+            .any(|node| node.native_ref == feature.id && parameter_is_count(node, name, None));
         let expression = match dimension_subtype(record, empty_subtype_is_count) {
-            cadmpeg_ir::features::parameters::PmiDimensionSubtype::Linear
-            | cadmpeg_ir::features::parameters::PmiDimensionSubtype::Ordinate => {
+            crate::design_read::parameters::PmiDimensionSubtype::Linear
+            | crate::design_read::parameters::PmiDimensionSubtype::Ordinate => {
                 format!("{millimetres}mm")
             }
-            cadmpeg_ir::features::parameters::PmiDimensionSubtype::Angle => {
+            crate::design_read::parameters::PmiDimensionSubtype::Angle => {
                 record.value.get().to_string()
             }
-            cadmpeg_ir::features::parameters::PmiDimensionSubtype::Diameter => {
+            crate::design_read::parameters::PmiDimensionSubtype::Diameter => {
                 format!("<MOD-DIAM>{millimetres}mm")
             }
-            cadmpeg_ir::features::parameters::PmiDimensionSubtype::Radial => {
+            crate::design_read::parameters::PmiDimensionSubtype::Radial => {
                 format!("R{millimetres}mm")
             }
-            cadmpeg_ir::features::parameters::PmiDimensionSubtype::Count => {
+            crate::design_read::parameters::PmiDimensionSubtype::Count => {
                 match exact_count(record.value.get()) {
                     Some(count) => count.to_string(),
                     None => continue,
                 }
             }
-            cadmpeg_ir::features::parameters::PmiDimensionSubtype::Native(_) => continue,
+            crate::design_read::parameters::PmiDimensionSubtype::Native(_) => continue,
         };
         let parameters = &mut histories[*history_index].features[*feature_index].parameters;
         if parameters.contains_key(name) {
@@ -220,25 +211,25 @@ pub(crate) fn enrich_history_parameters_with_features(
 /// value or display text because the record cannot state the edit.
 pub(crate) fn patch_payload(
     ir: &cadmpeg_ir::CadIr,
+    parameters: &[crate::design_read::parameters::Parameter],
     block_id: &str,
     payload: &mut [u8],
     edited: &dyn Fn(&cadmpeg_ir::features::ParameterId) -> bool,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
-    use cadmpeg_ir::features::parameters::{ParameterValue, PmiDimensionSubtype};
+    use crate::design_read::parameters::{ParameterValue, PmiDimensionSubtype};
 
     let mut kept = Vec::new();
-    let mut keep = |parameter: &cadmpeg_ir::features::parameters::DesignParameter,
-                    record: &str,
-                    reason: &str| {
-        kept.push(cadmpeg_ir::codec::write::edit_dropped_note(
-            cadmpeg_ir::schema::EntityKind::Parameter,
-            format!(
-                "PMI dimension record {record} of parameter {} keeps its stored {reason}.",
-                parameter.id.as_str()
-            ),
-        ));
-    };
+    let mut keep =
+        |parameter: &crate::design_read::parameters::Parameter, record: &str, reason: &str| {
+            kept.push(cadmpeg_ir::codec::write::edit_dropped_note(
+                cadmpeg_ir::schema::EntityKind::Parameter,
+                format!(
+                    "PMI dimension record {record} of parameter {} keeps its stored {reason}.",
+                    parameter.id.as_str()
+                ),
+            ));
+        };
     let Some(namespace) = ir.native.namespace("sldprt") else {
         return Ok(kept);
     };
@@ -257,7 +248,7 @@ pub(crate) fn patch_payload(
         if record.item_count.get() != 1 {
             continue;
         }
-        let mut parameters = ir.model.parameters.iter().filter_map(|parameter| {
+        let mut bound = parameters.iter().filter_map(|parameter| {
             let semantic = parameter.pmi.as_ref()?;
             (semantic.native_ref == record.id
                 || records_by_id
@@ -265,10 +256,10 @@ pub(crate) fn patch_payload(
                     .is_some_and(|bound| equivalent_dimensions(record, bound)))
             .then_some((parameter, semantic))
         });
-        let Some((parameter, semantic)) = parameters.next() else {
+        let Some((parameter, semantic)) = bound.next() else {
             continue;
         };
-        if parameters.next().is_some() {
+        if bound.next().is_some() {
             return Err(cadmpeg_core::CodecError::malformed(format_args!(
                 "multiple parameters reference PMI record {}",
                 record.id
@@ -393,23 +384,23 @@ pub(crate) struct RefinedLength {
 /// that parameter's other values. `length_unit` and `length_places` are the
 /// document's.
 pub(crate) fn apply_to_parameters(
-    parameters: &mut Vec<cadmpeg_ir::features::parameters::DesignParameter>,
-    features: &[cadmpeg_ir::features::Feature],
+    parameters: &mut Vec<crate::design_read::parameters::Parameter>,
+    nodes: &[Node],
     records: &[PmiDimension],
     length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
     length_places: Option<u32>,
 ) -> Result<Vec<RefinedLength>, cadmpeg_core::CodecError> {
-    use cadmpeg_ir::features::parameters::{
-        DesignParameter, DimensionDisplay, ParameterPmi, ParameterValue, PmiDimensionSubtype,
+    use crate::design_read::parameters::{
+        DimensionDisplay, Parameter, ParameterValue, Pmi, PmiDimensionSubtype,
     };
     use cadmpeg_ir::features::ParameterId;
     use cadmpeg_ir::scalar::Length;
 
     let mut refined = Vec::new();
-    let mut feature_names = BTreeMap::<&str, Vec<&cadmpeg_ir::features::Feature>>::new();
-    for feature in features {
-        if let Some(name) = feature.name.as_deref() {
-            feature_names.entry(name).or_default().push(feature);
+    let mut feature_names = BTreeMap::<&str, Vec<&Node>>::new();
+    for node in nodes {
+        if let Some(name) = node.name.as_deref() {
+            feature_names.entry(name).or_default().push(node);
         }
     }
     for record in agreed_dimension_records(records) {
@@ -422,7 +413,7 @@ pub(crate) fn apply_to_parameters(
         let existing_parameter = parameters.iter().position(|parameter| {
             parameter.owner.as_ref() == Some(&owner.id) && parameter.name == name
         });
-        let empty_subtype_is_count = neutral_parameter_is_count(
+        let empty_subtype_is_count = parameter_is_count(
             owner,
             name,
             existing_parameter.and_then(|index| parameters[index].value.as_ref()),
@@ -493,7 +484,7 @@ pub(crate) fn apply_to_parameters(
             }
             PmiDimensionSubtype::Native(_) => (record.value.get().to_string(), None, None),
         };
-        let semantic = ParameterPmi {
+        let semantic = Pmi {
             subtype,
             precision: record.precision,
             display_text: record.display_text().map(str::to_owned),
@@ -545,8 +536,7 @@ pub(crate) fn apply_to_parameters(
             })?,
             None => 0,
         };
-        parameters.push(DesignParameter {
-            product_definition: None,
+        parameters.push(Parameter {
             id: ParameterId::compose(
                 &cadmpeg_ir::identity_namespace!("sldprt", "model", "parameter"),
                 cadmpeg_ir::identity_key!("pmi:").then(
@@ -568,7 +558,7 @@ pub(crate) fn apply_to_parameters(
             expression,
             display,
             value,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: Vec::new(),
             properties: BTreeMap::new(),
             pmi: Some(semantic),
             native_ref: None,

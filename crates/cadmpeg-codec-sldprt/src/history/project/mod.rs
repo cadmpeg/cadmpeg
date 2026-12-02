@@ -6,7 +6,6 @@ use crate::records::{Feature, FeatureContent, FeatureHistory};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::features::direct_edit::SplitFaceTool;
-use cadmpeg_ir::features::parameters::DesignConfiguration;
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::{
     ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent,
@@ -37,7 +36,7 @@ pub(crate) mod modify;
 pub(crate) mod pattern;
 #[cfg(test)]
 mod regeneration_tests;
-pub(super) mod sketch;
+pub(crate) mod sketch;
 pub(crate) mod solid;
 mod spin;
 #[cfg(test)]
@@ -100,51 +99,17 @@ pub(crate) fn source_lookup_key(source: FeatureSource) -> String {
 }
 
 impl FeatureProjection {
-    /// Install every projected feature and every regeneration edge the source
-    /// states. An edge the model refuses is reported as a loss naming both
-    /// features, both ordinals and the model's refusal; nothing is dropped
-    /// silently, and the projection recomputes no condition the model owns.
-    pub(crate) fn install(
-        self,
-        model: &mut cadmpeg_ir::document::Model,
-        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    ) -> Result<(), CodecError> {
+    /// Installs every projected feature, and every regeneration edge the
+    /// source states that the model takes.
+    pub(crate) fn install(self, model: &mut cadmpeg_ir::document::Model) -> Result<(), CodecError> {
         model.features = self.features;
         for (child, parent) in self.regeneration_parents {
-            let error = match model.set_feature_regeneration_parent(&child, &parent) {
-                Ok(()) => continue,
-                Err(CodecError::Malformed(error)) => error,
+            match model.set_feature_regeneration_parent(&child, &parent) {
+                Ok(()) | Err(CodecError::Malformed(_)) => {}
                 Err(error) => return Err(error),
-            };
-            let ordinal = |id: &FeatureId| {
-                model
-                    .features
-                    .iter()
-                    .find(|feature| feature.id == *id)
-                    .map(|feature| feature.ordinal)
-            };
-            let child_ordinal = ordinal(&child);
-            let parent_ordinal = ordinal(&parent);
-            let message = format!(
-                "regeneration edge from child `{child}` (ordinal {}) to parent \
-             `{parent}` (ordinal {}) was not installed: {error}",
-                FeatureOrdinal(child_ordinal),
-                FeatureOrdinal(parent_ordinal),
-            );
-            losses.push(crate::loss::SldprtLossCode::FeatureIncoherentEdges.note(message));
+            }
         }
         Ok(())
-    }
-}
-
-struct FeatureOrdinal(Option<u64>);
-
-impl fmt::Display for FeatureOrdinal {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            Some(value) => value.fmt(formatter),
-            None => formatter.write_str("missing"),
-        }
     }
 }
 
@@ -342,7 +307,7 @@ pub(crate) fn project_notes(
             let mut note =
                 PmiAnnotation::new(id, Vec::new(), PmiDefinition::Presentation(presentation));
             note.name = Some(feature.name.clone()).filter(|name| !name.is_empty());
-            note.native_ref = Some(feature.id.clone());
+            note.native_ref = cadmpeg_ir::native::native_record_id(feature.id.clone());
             Ok(note)
         })
         .collect()
@@ -517,7 +482,7 @@ pub(crate) fn custom_property_attributes(
 
 pub(crate) struct SourceBinding<'a> {
     pub(crate) native: &'a str,
-    neutral: FeatureId,
+    pub(crate) neutral: FeatureId,
 }
 
 pub(crate) fn unique_source_bindings(
@@ -721,37 +686,6 @@ pub(crate) fn neutral_configuration_id(native_id: &str) -> Result<ConfigurationI
     .map_err(|_| CodecError::malformed("invalid SLDPRT configuration ID"))
 }
 
-/// Project decoded native configurations into neutral design configurations.
-pub(crate) fn project_configurations(
-    histories: &[FeatureHistory],
-) -> Result<Vec<DesignConfiguration>, CodecError> {
-    let mut projected = Vec::new();
-    for history in histories {
-        for configuration in &history.configurations {
-            let id = neutral_configuration_id(&configuration.id)?;
-            let properties = configuration.properties.clone();
-            let material = configuration.material.clone();
-            let native_ref = configuration.id.clone();
-            let name = configuration.name.clone();
-            projected.push(DesignConfiguration {
-                id,
-                ordinal: configuration.ordinal,
-                active: false,
-                source_index: configuration.partition_index(),
-                name: Some(name),
-                material,
-                properties,
-                bodies: None,
-                parameter_values: BTreeMap::new(),
-                feature_states: BTreeMap::new(),
-                parameter_overrides: BTreeMap::new(),
-                native_ref: Some(native_ref),
-            });
-        }
-    }
-    Ok(projected)
-}
-
 /// Project every native feature dimension into the neutral parameter arena.
 fn project_definition(
     feature: &Feature,
@@ -773,7 +707,7 @@ fn project_definition(
     }
     if let Some(role) = feature_tree_node_role(feature, history_features) {
         return Ok(FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role,
+            role: crate::arenas::nodes::tree_node_role(role),
             children: cadmpeg_ir::features::tree::TreeChildren::default(),
         }));
     }

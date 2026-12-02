@@ -695,9 +695,9 @@ Where the file does not determine the result's kind, as for a reference to anoth
 property with no stated quantity, or to a cell of a reference cycle, the product of a string and
 a `float` or a quantity, `Label` of a link that stores a sub-name, an ordering of a string and a
 number, of two different quantities, or of a quantity and a function result, and a comparison with
-a refused operand, the cell's kind is a real number, it emits `parameter.quantity-assumed`, and an expression that references it takes it as a
-real number. A display unit whose quantity is the cell's and whose words each have a symbol is
-the parameter's `unit`. Another display unit of a quantity cell is the native option
+a refused operand, the cell parameter has no `kind` and no `value`, it emits `parameter.kind-unread`,
+and its expression and an expression that references it are source text. A display unit whose
+quantity is the cell's and whose words each have a symbol is the parameter's `unit`. Another display unit of a quantity cell is the native option
 `fcstd:displayUnit` (Text, Rule N case (a)). Alignment, style, foreground and background colors, and the display unit of a
 text cell are source settings of the cell parameter (Rule N case (b)): `fcstd:alignment`,
 `fcstd:style`, `fcstd:foregroundColor`, `fcstd:backgroundColor`, and `fcstd:displayUnit`, each as
@@ -1724,18 +1724,27 @@ stated, a template link to another object, an anchor the group does not list. A 
 that states its placement is stated by it.
 
 `Source`, `XSource`, and `Sources` are what a view or a group shows, in that order. A link to another
-document is an external object. A local one is the one occurrence that is that object, since a view
-draws an object where it stands, else the one product definition, else the one feature, and an
-unresolved name otherwise; a sub-element selection stays the name `Object.Element`. `Anchor` is the group's anchor, and each other item of the group is projected
+document is an external object. A local one is the one occurrence that is that object, with the path
+of container occurrences that leads to it from the document, since a view draws an object where it
+stands; where no occurrence is that object it is the one feature, which stands in the document. A
+view draws an `App::Link` by the placement of the link alone, so in a container that the document
+moves the link has no path and stands in its container's coordinates. An object that stands in other
+coordinates than the rest of the view, and one whose path the records do not give, stay an
+unresolved name and are named in `drawing.fact-unstated`. Every other local object is an unresolved
+name, and a sub-element selection stays the name `Object.Element`. What an annotation names is its
+one occurrence, product definition, or feature, in that order. `Anchor` is the group's anchor, and each other item of the group is projected
 from it. `BaseView` is the view a section or a detail is derived from. A section's mark is
 `SectionSymbol`, and its plane `SectionOrigin` and `SectionNormal`; a complex section cuts along a
 profile and states no plane. A detail's mark is `Reference`, its radius `Radius`, and its centre
 `AnchorPoint` in the base view's frame, where that point has Z equal to zero. `ScaleType`
 `Page`, `Automatic`, and `Custom` are the scale of the sheet, a fit, and the record's own; a group
-item's `ScaleType` is not read and is a source setting. `ProjectionType` is the projection angle;
-`Default` on a group is the page's. `Perspective` true makes `Focus` over `Scale` the view's
+item's `ScaleType` is not read and is a source setting. A view or a group states its `Scale` where
+that scale is in force. A `Page` scale is the page's, and a group item's the group's: the `Scale`
+such a record stores is then a source setting. `XDirection` parallel to `Direction` states no axis,
+stays an option, and reports `drawing.view-axis-not-transferred`. `ProjectionType` is the projection angle;
+`Default` on a group is the page's. `Perspective` true makes `Focus` over the scale in force the view's
 perspective distance, since the application projects the scaled shape from an eye at `Focus`;
-without a stored scale both properties stay under their own names. The application centres a view on
+without such a scale both properties stay under their own names. The application centres a view on
 a point it computes and does not store, so a view states no model point at its origin. `CoarseView` selects the
 hidden-line method. `SmoothVisible`, `SeamVisible`, `IsoVisible`, `HardHidden`, `SmoothHidden`,
 `SeamHidden`, and `IsoHidden` state the edge classes the view draws, and `IsoCount` the
@@ -1774,7 +1783,11 @@ where its line starts. An annotation whose parents lead to no drawing record sta
 `X` and `Y` are sheet millimetres from the origin of what the annotation lies on, with these
 exceptions. A balloon's `X` and `Y`, and a leader's, are multiplied by the view's scale, and a
 leader's are also turned by the view's rotation. A weld symbol's are from its leader's attach
-point. A balloon's `OriginX` and `OriginY` are its `tip` in the view frame, which FreeCAD before 1.0
+point from FreeCAD 1.0 on, and are unused before. They are the position of the centre of a note, a
+symbol, a picture, a balloon, or a dimension's text, which is the presentation's `anchor`. What lies
+on another annotation is offset along the sheet's axes, whatever that one's `Rotation`; FreeCAD
+before 1.0 turns a symbol or a picture with all that lies on it about the centre of the whole, so on
+a turned one it states no position. A balloon's `OriginX` and `OriginY` are its `tip` in the view frame, which FreeCAD before 1.0
 draws unturned, so in a turned view they state a tip only where `ProgramVersion` is 1.0 or later. A rich annotation whose
 `OriginCentered` is false states no position. An annotation on a dimension or a balloon states no
 position, since it is not drawn from that label's stored position. `Rotation` turns a note, a
@@ -1800,9 +1813,13 @@ integer, where 0 is the sheet's x axis and 1 its y axis.
 A note's text is its lines joined by line breaks: `LabelText`, `Text`, or `AnnoText`. A line of
 `Text` that contains `\x` is Python `unicode_escape` text. `AnnoText` is HTML, and the text is the
 characters it shows; where that differs from the stored text, the stored text is a source setting. A
-balloon's text is `Text`, and a weld symbol's `TailText`. `TextSize` and `Font` are the text style.
+balloon's text is `Text`, and a weld symbol's `TailText`. `Font` is the family of the text style and
+`TextSize` its height, the height of a capital letter. FreeCAD before 0.21 draws the text with
+`TextSize` as the em, so a file that such a release wrote states no height.
 A file that an annotation includes (a picture, the files of a symbol) is an asset, which the
-presentation names; a symbol's `Symbol` text is named in `drawing.fact-unstated`.
+presentation names. A file that a drawing record includes (a template's file, the pattern of a
+hatch) is an asset, which the drawing names. A file that the archive does not hold, or that is
+inline, is not an asset and stays with its property. A symbol's `Symbol` text is named in `drawing.fact-unstated`.
 
 Neither a persisted TechDraw dimension nor its presentation has a scalar measurement property; the
 measurement is computed from the references, so decode does not select `Value`, `Measurement`,
@@ -1890,6 +1907,8 @@ subelement identity separately from the map mode. The persisted resolved `Placem
 `AttachmentOffset` remain distinct matrices. The native `effective_frame` summary contains
 `Placement × AttachmentOffset` when both are present, and the sole present matrix otherwise.
 The frame of a primitive is the resolved `Placement`.
+FreeCAD rejects a pitch outside [-90, 90] degrees, so an expression that gives
+`AttachmentOffset.Rotation.Pitch` such a value leaves the stored rotation unchanged.
 Validation checks support identity, finite matrices, and the native effective-frame rule. Each named attachment
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
@@ -2015,12 +2034,10 @@ property carrier names it. Forward links have the same meaning as backward links
 inputs. A native dependency, parent, or expression graph can contain cycles.
 The dependency envelope has no neutral cycle ordinal or edge-discard field.
 CADIR decision: when acyclic admission cannot progress, the remaining cycle-affected objects receive
-ordinals in persisted object order for stable identity, but the feature arena gives them no
-dependency, parent, or expression-derived parameter dependency and a native definition. A feature
-whose parameters depend on each other is kept the same way. The design operation of each is typed,
+ordinals in persisted object order for stable identity. The design operation of each is typed,
 and an operand of an object in a dependency cycle names its source with no resolved entity. The
 exact ObjectDeps, parent-membership, property-link, and expression records remain
-in the native graph, and each cycle-affected feature reports blocking loss
+in the native graph, and each feature of an object in a dependency cycle reports blocking loss
 `feature.cyclic-history`. The decoder does not choose a source-order cycle break or assign a
 producer recompute order.
 
@@ -2437,8 +2454,8 @@ is then the rest of the turn, and shows the negative of another dimension's valu
 the line directions.
 
 `TheoreticalExact` true is a basic dimension. `OverTolerance` and `UnderTolerance` are
-`App::PropertyQuantityConstraint` properties with direct `Float` values, or `App::PropertyFloat` in
-FreeCAD 0.18, in millimetres, or degrees for an angle. They are the tolerance's deviations where `ArbitraryTolerances` and `TheoreticalExact`
+`App::PropertyQuantityConstraint` properties with direct `Float` values, or
+`App::PropertyQuantity` or `App::PropertyFloat` in older releases, in millimetres, or degrees for an angle. They are the tolerance's deviations where `ArbitraryTolerances` and `TheoreticalExact`
 are not true and the upper exceeds the lower; a deviation that is not stored is zero. `EqualTolerance`
 true makes the lower deviation the negative of `OverTolerance`. Nonzero values that the tolerance
 does not state stay in `native_options`, with `FormatSpecOverTolerance` and
@@ -2498,8 +2515,8 @@ supplies `View.x_direction`, a finite nonzero model-space vector.
 
 `DrawProjGroup` X/Y is a page origin. A `DrawProjGroupItem` X/Y pair is an offset
 from that origin in page millimetres. Add the group position once to obtain the
-child page origin. Its stored Scale is the resolved child scale; it has no second
-factor from the group Scale. The group's ordered `Views` relationship identifies
+child page origin. The group's scale is the item's, and the item's stored Scale
+repeats it. The group's ordered `Views` relationship identifies
 its children. A clip member has coordinates relative to the clip, whose window is
 centred on the clip's origin. The group and the clip state these positions.
 Section and Detail X/Y pairs placed directly on a page
@@ -2544,9 +2561,10 @@ dimension-line endpoints.
 ### Physical annotation text
 
 A TechDraw annotation's `TextSize` has physical millimetre units with the
-`App::PropertyLength` carrier. A positive value gives `text_style.height`.
+`App::PropertyLength` carrier. A positive value gives `text_style.height`, the
+height of a capital letter, where `ProgramVersion` is not before 0.21.
 Its `App::PropertyFont` `Font` string gives `text_style.font_family` with that
-height. GUI point and pixel sizes are distinct from physical em height.
+height. GUI point and pixel sizes are distinct from the physical height.
 
 ## 13. Codec digests
 

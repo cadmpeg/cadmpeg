@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A Body, the copy of a base feature, and an imported shape as their
 //! properties store them.
-//!
-//! `arena` is the feature-arena copy. The design statement matches the record.
 
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::operation_settings::GeometryImportFormat;
-use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
-use cadmpeg_ir::features::{FeatureId, FeatureOperation};
+use cadmpeg_ir::features::FeatureId;
 
 use super::PropertyRecord;
 use crate::native::LinkTarget;
@@ -22,16 +18,6 @@ use crate::product::ParentMap;
 pub(crate) struct ReadBody {
     pub(super) children: Vec<FeatureId>,
     pub(super) tip: Option<FeatureId>,
-}
-
-impl ReadBody {
-    /// The feature-arena copy. `None` where a feature is listed twice.
-    pub(super) fn arena(&self) -> Option<FeatureOperation> {
-        Some(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::SolidBodies,
-            children: TreeChildren::new(self.children.clone(), self.tip.clone()).ok()?,
-        })
-    }
 }
 
 pub(super) fn read(
@@ -120,20 +106,6 @@ pub(super) enum ReadImportFormat {
 pub(crate) struct ReadImport {
     pub(super) path: String,
     pub(super) format: ReadImportFormat,
-}
-
-impl ReadImport {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> Option<FeatureOperation> {
-        Some(FeatureOperation::ImportedGeometry {
-            path: self.path.clone().try_into().ok()?,
-            format: match self.format {
-                ReadImportFormat::Step => GeometryImportFormat::Step,
-                ReadImportFormat::Iges => GeometryImportFormat::Iges,
-                ReadImportFormat::Brep => GeometryImportFormat::Brep,
-            },
-        })
-    }
 }
 
 pub(super) fn read_import(

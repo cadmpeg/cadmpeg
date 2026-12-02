@@ -4,15 +4,22 @@
 use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
+use crate::design::feature_project::DESIGN_LENGTH_TO_MILLIMETRE;
+use crate::design::parameters::Parameter;
 use crate::records::configuration::table::{
     ColumnTarget, ConfigurationRow, ConfigurationTable, ConfiguredValue,
 };
 use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::features::{ConfigurationId, Feature as ArenaFeature, FeatureId, ParameterId};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use std::collections::{BTreeMap, BTreeSet};
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod json;
 
@@ -126,6 +133,9 @@ pub(crate) struct ConfigurationTargets<'a> {
     pub(crate) parameters: &'a [crate::records::parameters::DesignParameter],
     pub(crate) owners: &'a [crate::records::parameters::DesignParameterOwner],
     pub(crate) scopes: &'a [crate::records::feature::scope::DesignParameterScope],
+    /// The prefix of the one document whose records the columns name, or
+    /// `None` where the records are of one document.
+    pub(crate) document: Option<&'a str>,
 }
 
 /// The first of `values`, where all of them have one `key`.
@@ -139,6 +149,11 @@ fn unique<T, K: PartialEq>(
 }
 
 impl<'a> ConfigurationTargets<'a> {
+    fn holds(&self, id: &str) -> bool {
+        self.document
+            .is_none_or(|document| crate::ids::document_prefix(id) == document)
+    }
+
     /// The parameter record `record_index`, limited to `stream` when it is
     /// stated.
     fn parameter_in(
@@ -149,6 +164,7 @@ impl<'a> ConfigurationTargets<'a> {
         unique(
             self.parameters.iter().filter(|parameter| {
                 parameter.record_index == record_index
+                    && self.holds(&parameter.id)
                     && stream.is_none_or(|stream| {
                         crate::ids::native_stream(&parameter.id) == Some(stream)
                     })
@@ -168,7 +184,7 @@ impl<'a> ConfigurationTargets<'a> {
                 let owner = unique(
                     self.owners
                         .iter()
-                        .filter(|owner| owner.record_index() == *record),
+                        .filter(|owner| owner.record_index() == *record && self.holds(owner.id())),
                     |owner| {
                         (
                             crate::ids::native_stream(owner.id()).map(str::to_owned),
@@ -193,30 +209,61 @@ impl<'a> ConfigurationTargets<'a> {
         unique(
             self.scopes
                 .iter()
-                .filter(|scope| scope.record_index == record_index),
+                .filter(|scope| scope.record_index == record_index && self.holds(&scope.id)),
             |scope| crate::ids::neutral_feature_id(scope),
         )
     }
 }
 
-/// The neutral records that the columns of a configuration table name, each
-/// column by its id and target.
+/// What the columns of a configuration table name, each column by its id and
+/// target.
 pub(crate) trait ColumnRecords {
+    /// A parameter and the quantity of its number, where it has one.
     fn parameter(
         &self,
         column: &str,
         target: &ColumnTarget,
-    ) -> Option<&cadmpeg_ir::features::parameters::DesignParameter>;
+    ) -> Option<(ParameterId, Option<Quantity>)>;
 
-    fn feature(&self, column: &str, scope: u32) -> Option<&cadmpeg_ir::features::Feature>;
+    fn feature(&self, column: &str, scope: u32) -> Option<FeatureId>;
 }
 
-/// The neutral records that the decoder projects from the stored records of
+/// What the columns name of the features and the parameters that the records
+/// state.
+pub(crate) struct StatedTargets<'a> {
+    pub(crate) targets: ConfigurationTargets<'a>,
+    pub(crate) parameters: &'a HashMap<&'a ParameterId, &'a Parameter>,
+    pub(crate) features: &'a HashSet<&'a FeatureId>,
+}
+
+impl ColumnRecords for StatedTargets<'_> {
+    fn parameter(
+        &self,
+        _column: &str,
+        target: &ColumnTarget,
+    ) -> Option<(ParameterId, Option<Quantity>)> {
+        let id = crate::ids::neutral_parameter_id(self.targets.parameter(target)?);
+        let parameter = self.parameters.get(&id)?;
+        Some((id, parameter.quantity().map(|(quantity, _)| quantity)))
+    }
+
+    fn feature(&self, _column: &str, scope: u32) -> Option<FeatureId> {
+        let id = crate::ids::neutral_feature_id(self.targets.scope(scope)?);
+        self.features.contains(&id).then_some(id)
+    }
+}
+
+/// The records of the arenas that a row copies.
+pub(crate) trait ArenaRecords: ColumnRecords {
+    fn held(&self, id: &FeatureId) -> Option<&ArenaFeature>;
+}
+
+/// The arena records that the decoder projects from the stored records of
 /// `targets`.
 pub(crate) struct NeutralTargets<'a> {
     pub(crate) targets: ConfigurationTargets<'a>,
     pub(crate) parameters: &'a [cadmpeg_ir::features::parameters::DesignParameter],
-    pub(crate) features: &'a [cadmpeg_ir::features::Feature],
+    pub(crate) features: &'a [ArenaFeature],
 }
 
 impl ColumnRecords for NeutralTargets<'_> {
@@ -224,49 +271,240 @@ impl ColumnRecords for NeutralTargets<'_> {
         &self,
         _column: &str,
         target: &ColumnTarget,
-    ) -> Option<&cadmpeg_ir::features::parameters::DesignParameter> {
+    ) -> Option<(ParameterId, Option<Quantity>)> {
         let id = crate::ids::neutral_parameter_id(self.targets.parameter(target)?);
-        self.parameters.iter().find(|parameter| parameter.id == id)
+        let parameter = self
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id == id)?;
+        Some((id, parameter.value.as_ref().and_then(value_quantity)))
     }
 
-    fn feature(&self, _column: &str, scope: u32) -> Option<&cadmpeg_ir::features::Feature> {
+    fn feature(&self, _column: &str, scope: u32) -> Option<FeatureId> {
         let id = crate::ids::neutral_feature_id(self.targets.scope(scope)?);
-        self.features.iter().find(|feature| feature.id == id)
+        self.held(&id)?;
+        Some(id)
     }
 }
 
-/// The value of a parameter whose evaluation in database units is
-/// `evaluated`, typed as its own value `own`.
-pub(crate) fn typed_value(
-    own: &cadmpeg_ir::features::parameters::ParameterValue,
-    evaluated: FiniteReal,
-) -> Option<cadmpeg_ir::features::parameters::ParameterValue> {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::{Angle, Length};
+impl ArenaRecords for NeutralTargets<'_> {
+    fn held(&self, id: &FeatureId) -> Option<&ArenaFeature> {
+        self.features.iter().find(|feature| feature.id == *id)
+    }
+}
 
-    match own {
-        ParameterValue::Length(_) => {
-            Length::new(evaluated.get() * super::feature_project::DESIGN_LENGTH_TO_MILLIMETRE)
-                .map(ParameterValue::Length)
-        }
-        ParameterValue::Angle(_) => Angle::new(evaluated.get()).map(ParameterValue::Angle),
-        ParameterValue::Real(_) => Some(ParameterValue::Real(evaluated)),
+/// The quantity of `value`, where it is a number.
+fn value_quantity(value: &cadmpeg_ir::features::parameters::ParameterValue) -> Option<Quantity> {
+    use cadmpeg_ir::features::parameters::ParameterValue;
+    match value {
+        ParameterValue::Length(_) => Some(Quantity::LENGTH),
+        ParameterValue::Angle(_) => Some(Quantity::ANGLE),
+        ParameterValue::Real(_) => Some(Quantity::REAL),
         ParameterValue::Integer(_) | ParameterValue::Boolean(_) | ParameterValue::String(_) => None,
     }
 }
 
-/// The one table whose rows the neutral configurations project, the only
+/// A row of a configuration table.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Configuration {
+    pub(crate) id: ConfigurationId,
+    /// The id of the document that holds the table.
+    pub(crate) document: String,
+    pub(crate) ordinal: u32,
+    pub(crate) active: bool,
+    pub(crate) name: Option<String>,
+    pub(crate) properties: BTreeMap<NonBlankString, String>,
+    pub(crate) parameters: BTreeMap<ParameterId, ParameterCell>,
+    /// Whether the row computes each feature that it toggles.
+    pub(crate) features: BTreeMap<FeatureId, bool>,
+}
+
+/// The expression and the value that a row gives a parameter.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ParameterCell {
+    pub(crate) expression: String,
+    pub(crate) value: Option<CellValue>,
+}
+
+/// The value of a parameter: a length in mm, an angle in rad, a number
+/// without a unit, or a value that is no number.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub(crate) enum CellValue {
+    Length(Length),
+    Angle(Angle),
+    Real(FiniteReal),
+    Integer(i64),
+    Boolean(bool),
+    String(String),
+}
+
+impl CellValue {
+    /// The number `value` of `quantity`, in mm, in rad, or without a unit.
+    fn of(quantity: Quantity, value: FiniteReal) -> Option<Self> {
+        match quantity {
+            Quantity::LENGTH => Length::new(value.get()).map(Self::Length),
+            Quantity::ANGLE => Angle::new(value.get()).map(Self::Angle),
+            _ => Some(Self::Real(value)),
+        }
+    }
+
+    /// `value` of a design parameter of `kind`. A value of no stated kind has
+    /// none.
+    pub(crate) fn stated(value: &ParameterValue, kind: Option<&ValueKind>) -> Option<Self> {
+        let kind = kind?;
+        match value {
+            ParameterValue::Number(number) => [Quantity::LENGTH, Quantity::ANGLE, Quantity::REAL]
+                .into_iter()
+                .find(|quantity| *kind == ValueKind::Quantity(*quantity))
+                .and_then(|quantity| Self::of(quantity, *number)),
+            ParameterValue::Integer(integer) if *kind == ValueKind::Integer => {
+                Some(Self::Integer(*integer))
+            }
+            ParameterValue::Boolean(flag) if *kind == ValueKind::Boolean => {
+                Some(Self::Boolean(*flag))
+            }
+            ParameterValue::Text(text) if *kind == ValueKind::Text => {
+                Some(Self::String(text.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The value as a design parameter states it.
+    pub(crate) fn design(&self) -> Option<ParameterValue> {
+        match self {
+            Self::Length(length) => FiniteReal::new(length.get()).map(ParameterValue::Number),
+            Self::Angle(angle) => FiniteReal::new(angle.get()).map(ParameterValue::Number),
+            Self::Real(real) => Some(ParameterValue::Number(*real)),
+            Self::Integer(integer) => Some(ParameterValue::Integer(*integer)),
+            Self::Boolean(flag) => Some(ParameterValue::Boolean(*flag)),
+            Self::String(text) => Some(ParameterValue::Text(text.clone())),
+        }
+    }
+
+    /// The quantity of the value, where it is a number.
+    pub(crate) fn quantity(&self) -> Option<Quantity> {
+        match self {
+            Self::Length(_) => Some(Quantity::LENGTH),
+            Self::Angle(_) => Some(Quantity::ANGLE),
+            Self::Real(_) => Some(Quantity::REAL),
+            Self::Integer(_) | Self::Boolean(_) | Self::String(_) => None,
+        }
+    }
+
+    /// The value of the same quantity whose number in database units is
+    /// `evaluated`.
+    pub(crate) fn evaluated(&self, evaluated: FiniteReal) -> Option<Self> {
+        Self::of(
+            self.quantity()?,
+            match self {
+                Self::Length(_) => FiniteReal::new(evaluated.get() * DESIGN_LENGTH_TO_MILLIMETRE)?,
+                _ => evaluated,
+            },
+        )
+    }
+}
+
+/// A parameter in a row that has no cell for it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OwnParameter {
+    pub(crate) name: String,
+    pub(crate) cell: ParameterCell,
+}
+
+/// A feature in a row that has no cell for it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OwnFeature {
+    pub(crate) name: Option<String>,
+    pub(crate) suppressed: Option<bool>,
+}
+
+impl OwnFeature {
+    pub(crate) fn computed(&self) -> bool {
+        self.suppressed != Some(true)
+    }
+}
+
+impl Configuration {
+    /// The arena copy, which holds the features of `targets` that the row
+    /// toggles.
+    fn arena(
+        &self,
+        targets: &impl ArenaRecords,
+    ) -> cadmpeg_ir::features::parameters::DesignConfiguration {
+        use cadmpeg_ir::features::parameters::{
+            ConfigurationEvaluation, ConfigurationFeatureState, ParameterValue,
+        };
+
+        let value = |value: &CellValue| match value {
+            CellValue::Length(length) => ParameterValue::Length(*length),
+            CellValue::Angle(angle) => ParameterValue::Angle(*angle),
+            CellValue::Real(real) => ParameterValue::Real(*real),
+            CellValue::Integer(integer) => ParameterValue::Integer(*integer),
+            CellValue::Boolean(flag) => ParameterValue::Boolean(*flag),
+            CellValue::String(text) => ParameterValue::String(text.clone()),
+        };
+        cadmpeg_ir::features::parameters::DesignConfiguration {
+            id: self.id.clone(),
+            ordinal: self.ordinal,
+            active: self.active,
+            source_index: None,
+            name: self.name.clone(),
+            material: None,
+            properties: self.properties.clone(),
+            parameter_overrides: self
+                .parameters
+                .iter()
+                .map(|(id, cell)| (id.clone(), cell.expression.clone()))
+                .collect(),
+            parameter_values: self
+                .parameters
+                .iter()
+                .filter_map(|(id, cell)| Some((id.clone(), value(cell.value.as_ref()?))))
+                .collect(),
+            feature_states: self
+                .features
+                .iter()
+                .filter_map(|(id, computed)| {
+                    let feature = targets.held(id)?;
+                    let state = ConfigurationFeatureState {
+                        evaluation: if *computed {
+                            ConfigurationEvaluation::Active {
+                                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(
+                                ),
+                            }
+                        } else {
+                            ConfigurationEvaluation::Suppressed {}
+                        },
+                        dependencies: feature.dependencies.clone(),
+                        definition: feature.evaluation.definition().clone(),
+                    };
+                    Some((id.clone(), state))
+                })
+                .collect(),
+            bodies: None,
+            native_ref: Some(self.document.clone()),
+        }
+    }
+}
+
+/// The one table whose rows the configurations state, the only
 /// table of `native` that holds rows, with the position of its document.
-fn projected_table(
-    native: &[DesignConfiguration],
-) -> Result<Option<(usize, &ConfigurationTable)>, CodecError> {
-    let mut populated = native.iter().enumerate().flat_map(|(index, document)| {
-        document
-            .tables()
-            .iter()
-            .filter(|table| !table.rows.is_empty())
-            .map(move |table| (index, table))
-    });
+fn projected_table<'a>(
+    native: &[&'a DesignConfiguration],
+) -> Result<Option<(usize, &'a ConfigurationTable)>, CodecError> {
+    let mut populated = native
+        .iter()
+        .copied()
+        .enumerate()
+        .flat_map(|(index, document)| {
+            document
+                .tables()
+                .iter()
+                .filter(|table| !table.rows.is_empty())
+                .map(move |table| (index, table))
+        });
     let first = populated.next();
     if populated.next().is_some() {
         return Err(CodecError::NotImplemented(
@@ -276,13 +514,9 @@ fn projected_table(
     Ok(first)
 }
 
-/// The neutral configurations of configuration documents, and the table
-/// whose rows they project.
-#[derive(Debug, Default, Clone)]
+/// The arena configurations of configuration documents.
+#[derive(Debug)]
 pub(crate) struct Projection {
-    /// The position of the table's document, and of the table in the
-    /// document's `tables` array.
-    pub(crate) table: Option<(usize, usize)>,
     pub(crate) configurations: Vec<cadmpeg_ir::features::parameters::DesignConfiguration>,
 }
 
@@ -302,17 +536,41 @@ pub(crate) fn table_at(
     Some((document, table))
 }
 
-/// Project the rows of the one populated table into the neutral configuration
-/// arena, and name the table. Rule documents remain native because a rule is
-/// a selector, not a model variant.
+/// Project the rows of the one populated table into the configuration arena.
 pub(crate) fn project(
     native: &[DesignConfiguration],
-    targets: &impl ColumnRecords,
+    targets: &impl ArenaRecords,
 ) -> Result<Projection, CodecError> {
-    let mut projected = Vec::new();
+    let rows = read(&native.iter().collect::<Vec<_>>(), targets)?;
+    Ok(Projection {
+        configurations: rows
+            .configurations
+            .iter()
+            .map(|row| row.arena(targets))
+            .collect(),
+    })
+}
+
+/// The configurations of configuration documents, and the table whose rows
+/// state them.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct TableRows {
+    /// The position of the table's document, and of the table in the
+    /// document's `tables` array.
+    pub(crate) table: Option<(usize, usize)>,
+    pub(crate) configurations: Vec<Configuration>,
+}
+
+/// Read the rows of the one populated table. Rule documents remain native
+/// because a rule is a selector, not a model variant.
+pub(crate) fn read(
+    native: &[&DesignConfiguration],
+    targets: &impl ColumnRecords,
+) -> Result<TableRows, CodecError> {
+    let mut configurations = Vec::new();
     let table = projected_table(native)?;
     if let Some((index, table)) = table {
-        let document = &native[index];
+        let document = native[index];
         let active_row = document
             .active_row()
             .filter(|row| row.table_id == table.id)
@@ -322,7 +580,7 @@ pub(crate) fn project(
                 CodecError::Malformed("F3D configuration ordinal exceeds u32".into())
             })?;
             let active = active_row == Some(row.id.as_str());
-            projected.push(project_row(document, row, ordinal, active, targets)?);
+            configurations.push(read_row(document, row, ordinal, active, targets)?);
         }
     }
     for (rule, payload) in native.iter().filter_map(|rule| Some((rule, rule.rule()?))) {
@@ -332,7 +590,7 @@ pub(crate) fn project(
         let Some(target) = payload.get("activate").and_then(serde_json::Value::as_str) else {
             continue;
         };
-        let mut matches = projected
+        let mut matches = configurations
             .iter_mut()
             .filter(|configuration| configuration.name.as_deref() == Some(target));
         let Some(configuration) = matches.next() else {
@@ -344,35 +602,34 @@ pub(crate) fn project(
         let key = configuration_property_key("activation_rule:", rule.entry_name())?;
         configuration.properties.insert(key, condition.to_owned());
     }
-    projected.sort_by(|left, right| left.id.cmp(&right.id));
-    Ok(Projection {
+    configurations.sort_by(|left, right| left.id.cmp(&right.id));
+    Ok(TableRows {
         table: table.map(|(index, table)| (index, table.position)),
-        configurations: projected,
+        configurations,
     })
 }
 
-fn project_row(
+fn read_row(
     document: &DesignConfiguration,
     row: &ConfigurationRow,
     ordinal: u32,
     active: bool,
     targets: &impl ColumnRecords,
-) -> Result<cadmpeg_ir::features::parameters::DesignConfiguration, CodecError> {
-    use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, ConfigurationFeatureState};
-
-    let mut configuration = cadmpeg_ir::features::parameters::DesignConfiguration {
-        id: crate::ids::neutral_configuration_id(document.entry_name(), &row.id),
+) -> Result<Configuration, CodecError> {
+    let record = document.id();
+    let (namespace, _) = crate::ids::derived(
+        &record,
+        cadmpeg_ir::identity_namespace!("f3d", "configuration", "variant"),
+    );
+    let mut configuration = Configuration {
+        id: crate::ids::configuration_id(&namespace, document.entry_name(), &row.id),
+        document: record,
         ordinal,
         active,
-        source_index: None,
         name: Some(row.name.clone()),
-        material: None,
         properties: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        parameter_values: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        bodies: None,
-        native_ref: Some(document.id()),
+        parameters: BTreeMap::new(),
+        features: BTreeMap::new(),
     };
     for cell in &row.cells {
         let (target, expression, evaluated) = match &cell.value {
@@ -387,22 +644,7 @@ fn project_row(
             } => {
                 match targets.feature(&cell.column_id, *record_index) {
                     Some(feature) => {
-                        let evaluation = if *computed {
-                            ConfigurationEvaluation::Active {
-                                outputs: cadmpeg_ir::features::selections::DistinctMembers::default(
-                                ),
-                            }
-                        } else {
-                            ConfigurationEvaluation::Suppressed {}
-                        };
-                        configuration.feature_states.insert(
-                            feature.id.clone(),
-                            ConfigurationFeatureState {
-                                evaluation,
-                                dependencies: feature.dependencies.clone(),
-                                definition: feature.evaluation.definition().clone(),
-                            },
-                        );
+                        configuration.features.insert(feature, *computed);
                     }
                     None => {
                         let key = configuration_property_key("suppressed:", &cell.column_id)?;
@@ -429,19 +671,21 @@ fn project_row(
             ),
         };
         match targets.parameter(&cell.column_id, &target) {
-            Some(parameter) => {
-                let value = parameter
-                    .value
-                    .as_ref()
-                    .and_then(|own| typed_value(own, evaluated));
-                if let Some(value) = value {
-                    configuration
-                        .parameter_values
-                        .insert(parameter.id.clone(), value);
-                }
-                configuration
-                    .parameter_overrides
-                    .insert(parameter.id.clone(), expression.clone());
+            Some((parameter, quantity)) => {
+                let value = match quantity {
+                    Some(Quantity::LENGTH) => {
+                        FiniteReal::new(evaluated.get() * DESIGN_LENGTH_TO_MILLIMETRE)
+                    }
+                    Some(_) => Some(evaluated),
+                    None => None,
+                };
+                let cell = ParameterCell {
+                    expression: expression.clone(),
+                    value: quantity
+                        .zip(value)
+                        .and_then(|(quantity, value)| CellValue::of(quantity, value)),
+                };
+                configuration.parameters.insert(parameter, cell);
             }
             None => {
                 let key = configuration_property_key("parameter:", &cell.column_id)?;
@@ -452,26 +696,15 @@ fn project_row(
     Ok(configuration)
 }
 
-/// The features to which the body history binds an output body.
-pub(crate) fn body_producers(
-    features: &[cadmpeg_ir::features::Feature],
-) -> BTreeSet<cadmpeg_ir::features::FeatureId> {
-    features
-        .iter()
-        .filter(|feature| !feature.evaluation.outputs().is_empty())
-        .map(|feature| feature.id.clone())
-        .collect()
-}
-
 /// Project the configuration tables of `native` into `model` and reconcile
 /// the active configuration with the features. A row copies the definition
 /// and dependencies of each feature it states, so this runs after every
-/// decode pass that rewrites a feature. `producers` is [`body_producers`]
-/// taken before the owner pass, which can drop output links.
+/// decode pass that rewrites a feature. `producers` is
+/// [`body_producers`](super::stored_results::body_producers) taken before the owner pass, which can drop output links.
 pub(crate) fn attach(
-    native: &crate::native::F3dNative,
+    native: &mut crate::native::F3dNative,
     model: &mut cadmpeg_ir::document::Model,
-    producers: &BTreeSet<cadmpeg_ir::features::FeatureId>,
+    producers: &HashSet<cadmpeg_ir::features::FeatureId>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let mut configurations = crate::design::decode::record::recover_partial(
@@ -482,6 +715,7 @@ pub(crate) fn attach(
                     parameters: &native.design_parameters,
                     owners: &native.design_parameter_owners,
                     scopes: &native.design_parameter_scopes,
+                    document: None,
                 },
                 parameters: &model.parameters,
                 features: &model.features,
@@ -493,46 +727,70 @@ pub(crate) fn attach(
         "Configuration projection",
     )?
     .unwrap_or_default();
-    let undecided =
-        undecided_suppression(&model.features, &native.design_parameter_scopes, producers);
-    reconcile_active_configurations(&mut model.features, &mut configurations, &undecided)?;
+    let configured = configure(native, producers);
+    reconcile_active_configurations(&mut model.features, &mut configurations, &configured)?;
     model.configurations = configurations;
     Ok(())
 }
 
-pub(crate) fn undecided_suppression(
-    features: &[cadmpeg_ir::features::Feature],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-    producers: &BTreeSet<cadmpeg_ir::features::FeatureId>,
-) -> BTreeSet<cadmpeg_ir::features::FeatureId> {
-    let unstored = scopes
+/// State on each scope the suppression that the active row supplies: the row
+/// supplies the state of a feature whose records do not decide it and which is
+/// not of `producers` (f3d.md §1.2). Returns these states by feature.
+fn configure(
+    native: &mut crate::native::F3dNative,
+    producers: &HashSet<cadmpeg_ir::features::FeatureId>,
+) -> BTreeMap<cadmpeg_ir::features::FeatureId, bool> {
+    let mut configured = BTreeMap::new();
+    let documents = native.design_configurations.iter().collect::<Vec<_>>();
+    let Ok(Some((document, table))) = projected_table(&documents) else {
+        return configured;
+    };
+    let active = documents[document]
+        .active_row()
+        .filter(|row| row.table_id == table.id);
+    let cells = table
+        .rows
         .iter()
-        .filter(|scope| scope.stored_suppression().is_none())
-        .map(crate::ids::neutral_feature_id)
-        .collect::<BTreeSet<_>>();
-    features
-        .iter()
-        .filter(|feature| {
-            !producers.contains(&feature.id)
-                && (feature.suppressed.is_none() || unstored.contains(&feature.id))
-        })
-        .map(|feature| feature.id.clone())
-        .collect()
+        .filter(|row| active.is_some_and(|active| active.row_id == row.id))
+        .flat_map(|row| &row.cells);
+    for cell in cells {
+        let ConfiguredValue::Feature {
+            record_index,
+            computed,
+        } = cell.value
+        else {
+            continue;
+        };
+        let Some(scope) = unique(
+            native
+                .design_parameter_scopes
+                .iter_mut()
+                .filter(|scope| scope.record_index == record_index),
+            |scope| crate::ids::neutral_feature_id(scope),
+        ) else {
+            continue;
+        };
+        let feature = crate::ids::neutral_feature_id(scope);
+        if scope.stored_suppression().is_none() && !producers.contains(&feature) {
+            scope.configured_suppression = Some(!computed);
+            configured.insert(feature, !computed);
+        }
+    }
+    configured
 }
 
 /// Make the active configurations and the current feature states agree where
 /// the source leaves one of them silent. A table lists only the features it
 /// toggles, so a suppressed feature with no row keeps that state in the active
-/// row. The active row supplies the state of each feature of `undecided`,
-/// whose records do not decide it (f3d.md §1.2). Every other feature keeps
-/// its state, so a row that contradicts it reaches the disagreement finding.
+/// row. The active row supplies the states of `configured`. Every other
+/// feature keeps its state, so a row that contradicts it reaches the disagreement finding.
 /// A row with a suppression column that names no feature could name the
 /// feature that gained a row, so that row records the assumption in a
 /// property.
 pub(crate) fn reconcile_active_configurations(
     features: &mut [cadmpeg_ir::features::Feature],
     configurations: &mut [cadmpeg_ir::features::parameters::DesignConfiguration],
-    undecided: &BTreeSet<cadmpeg_ir::features::FeatureId>,
+    configured: &BTreeMap<cadmpeg_ir::features::FeatureId, bool>,
 ) -> Result<(), CodecError> {
     for configuration in configurations.iter_mut().filter(|row| row.active) {
         let unresolved_column = configuration
@@ -541,9 +799,9 @@ pub(crate) fn reconcile_active_configurations(
             .any(|key| key.as_str().starts_with("suppressed:"));
         for feature in features.iter_mut() {
             match configuration.feature_states.get(&feature.id) {
-                Some(state) => {
-                    if undecided.contains(&feature.id) {
-                        feature.suppressed = Some(state.evaluation.is_suppressed());
+                Some(_) => {
+                    if let Some(suppressed) = configured.get(&feature.id) {
+                        feature.suppressed = Some(*suppressed);
                     }
                 }
                 None => {

@@ -25,6 +25,7 @@ use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKin
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::native::NativeConvertError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
@@ -145,7 +146,7 @@ pub(super) fn state(
             owner,
             position: places.get(&native_ref).copied(),
             name: Some(name),
-            kind: declared.kind,
+            kind: Some(declared.kind),
             unit: declared.unit,
             definition: ParameterDefinition::Expression(definition_expression),
             value,
@@ -155,7 +156,7 @@ pub(super) fn state(
             comment: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
-            native_ref: Some(native_ref),
+            native_ref: native_record_id(native_ref),
         });
     }
     Ok(Parameters {

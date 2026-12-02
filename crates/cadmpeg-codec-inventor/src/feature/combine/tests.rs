@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::feature::tests::copies::combine as project;
 use crate::feature::tests::{
     reference, test_feature, test_label, test_projection_index, test_property,
 };
 use crate::test_support::test_fixtures::parse;
 use cadmpeg_ir::features::operation_settings::BooleanKind;
 use cadmpeg_ir::features::selections::{BodySelection, NativeSelections};
-use cadmpeg_ir::features::FeatureOperation;
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 fn packed_reference_list(values: &[u32]) -> crate::pmdc::PmDcReferenceList {
     crate::pmdc::PmDcReferenceList::new(
@@ -145,18 +146,15 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
     for (targets, tools, operation) in [
         (vec![], vec![7], 3),
         (vec![6, 8], vec![7], 3),
-        (vec![6], vec![], 3),
         (vec![6], vec![6], 3),
         (vec![6], vec![7, 6], 3),
-        (vec![6], vec![7, 7], 3),
-        (vec![6], vec![7, 0x8000_0007], 3),
         (vec![6], vec![0x8000_0006], 3),
         (vec![6], vec![99], 3),
         (vec![0], vec![7], 3),
         (vec![6], vec![7], 1),
     ] {
         let properties = properties(&targets, &tools, operation, false);
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
@@ -169,7 +167,7 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
             u32::try_from(corrupt + 1).expect("synthetic property ordinal"),
             PmDcFeaturePropertyKind::TerminationFlag { value: 1 },
         );
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
@@ -179,12 +177,53 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
     let properties = properties(&[6], &[7], 3, false);
     for count in [3, 5] {
         let source = test_feature(0, count, &[(0, 1), (1, 2), (2, 3)]);
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
         });
         assert!(projected.is_none());
+    }
+}
+
+#[test]
+fn an_empty_tool_collection_is_no_tool() {
+    let source = test_feature(0, 4, &[(0, 1), (1, 2), (2, 3), (3, 4)]);
+    let (targets, tools, operation) = (vec![6], vec![], 3);
+    let properties = properties(&targets, &tools, operation, false);
+    let mut operation = stated(&source, |index| {
+        properties
+            .iter()
+            .find(|p| p.identity.record_ordinal + 1 == index)
+    })
+    .expect("record");
+    operation.resolve(
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
+        Some(&properties[1].id()),
+        false,
+    );
+    let super::super::operation::Operation::Combine { tools, .. } = operation else {
+        panic!("combine");
+    };
+    assert!(matches!(
+        tools.decision,
+        super::super::maps::BodyDecision::Set { names } if names.is_empty()
+    ));
+}
+
+#[test]
+fn a_combine_of_a_repeated_tool_has_no_arena_copy() {
+    let source = test_feature(0, 4, &[(0, 1), (1, 2), (2, 3), (3, 4)]);
+    for tools in [&[7, 7], &[7, 0x8000_0007]] {
+        let properties = properties(&[6], tools, 3, false);
+        let operation = stated(&source, |index| {
+            properties
+                .iter()
+                .find(|p| p.identity.record_ordinal + 1 == index)
+        })
+        .expect("record");
+        assert!(operation.definition().is_none());
     }
 }
 

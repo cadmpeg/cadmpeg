@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId as IrFeatureId, FeatureSourceContent, ParameterId};
+use cadmpeg_ir::features::{FeatureId as IrFeatureId, ParameterId};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
@@ -15,7 +15,8 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
-use crate::decode::feature_record::{ArenaCopy, FeatureRecord};
+use crate::decode::arenas::ArenaCopy;
+use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{CoordinateFrame, Helix, HelixAxis, Operation};
 use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
 
@@ -472,11 +473,10 @@ pub(super) fn transfer_curve_expression_features(
     dimension_parameters: &BTreeMap<String, ParameterId>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let ordinal_base = ir
-        .model
-        .features
+    let ordinal_base = source_carriers
+        .features()
         .iter()
-        .map(|feature| feature.ordinal)
+        .map(|feature| feature.copy.ordinal)
         .max()
         .map_or(0, |value| value + 1);
     let mut transferred_parameter_count = 0;
@@ -503,7 +503,7 @@ pub(super) fn transfer_curve_expression_features(
         };
         let parameter_names = curve_expression_parameter_names(&record.assignments)?;
         let emitted_ordinals = curve_expression_emitted_ordinals(record, &parameter_ordinals)?;
-        let mut source_content = Vec::new();
+        let mut source_parameters = Vec::new();
         for (assignment_ordinal, assignment) in record.assignments.iter().enumerate() {
             let Some((_assignment_name, _declared_unit)) = assignment.parameter_target() else {
                 continue;
@@ -570,29 +570,24 @@ pub(super) fn transfer_curve_expression_features(
                 dimension_parameters,
                 &cyclic_edges,
             );
-            source_carriers.admit_parameter(
-                ir,
-                Parameter {
-                    id: crate::identity::copy_checked_id(parameter_id.as_str())?,
-                    owner: crate::identity::copy_checked_id(feature_id.as_str())?,
-                    ordinal,
-                    name: parameter_name.to_owned(),
-                    reading,
-                    source: ParameterSource::Assignment {
-                        ordinal: assignment_ordinal,
-                        assignment: assignment.clone(),
-                        external,
-                        ambiguous,
-                        cyclic,
-                    },
-                    dependencies,
-                    native_ref: curve_expression_record_id(record),
+            source_carriers.admit_parameter(Parameter {
+                id: crate::identity::copy_checked_id(parameter_id.as_str())?,
+                owner: crate::identity::copy_checked_id(feature_id.as_str())?,
+                ordinal,
+                name: parameter_name.to_owned(),
+                reading,
+                source: ParameterSource::Assignment {
+                    ordinal: assignment_ordinal,
+                    assignment: assignment.clone(),
+                    external,
+                    ambiguous,
+                    cyclic,
                 },
-            )?;
+                dependencies,
+                native_ref: curve_expression_record_id(record),
+            })?;
             transferred_parameter_count += 1;
-            source_content.push(FeatureSourceContent::Parameter(
-                crate::identity::copy_checked_id(parameter_id.as_str())?,
-            ));
+            source_parameters.push(crate::identity::copy_checked_id(parameter_id.as_str())?);
         }
         let helix = crate::curve::expression_helix(ctx, record)?;
         let frame = curve_expression_frame(record);
@@ -693,14 +688,12 @@ pub(super) fn transfer_curve_expression_features(
                 ordinal,
                 source_tag: Some(source_tag),
                 source_text: Some(curve_expression_source_text(&record.lines)),
-                source_content: cadmpeg_ir::features::FeatureContent::try_from(source_content)
-                    .map_err(cadmpeg_core::CodecError::from)?,
+                source_parameters,
                 ..ArenaCopy::default()
             },
             ..FeatureRecord::new(feature_id, operation)
         })?;
     }
-    source_carriers.fill_feature_arena(ir)?;
     Ok(transferred_parameter_count)
 }
 

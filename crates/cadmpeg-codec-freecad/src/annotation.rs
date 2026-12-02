@@ -8,9 +8,11 @@ mod text;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::pmi::display::NumberFormat;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::semantic_annotations::NumberFormat;
 
 use crate::native::{
     sole_named_property, AnnotationRuntimeType, ObjectRecord, PropertyRecord,
@@ -240,8 +242,7 @@ pub(crate) fn enumeration_entry<'a>(
     label.as_deref().or_else(|| built_in.get(*index).copied())
 }
 
-/// The property `name`, where it has one of the expected types. `FreeCAD`
-/// restores no value from a property of another type.
+/// The property `name`, where it has one of the expected types.
 fn typed_property<'a>(
     properties: &[&'a PropertyRecord],
     name: &str,
@@ -479,7 +480,7 @@ pub(crate) enum DimensionType {
     Angle3Pt,
     Area,
     /// Another selection, by its label or its index.
-    Other(String),
+    Other(NativeNameValue),
 }
 
 /// The selection of a dimension's `Type`. A dimension that stores none has
@@ -512,8 +513,11 @@ pub(crate) fn dimension_type(
         Some("Angle") => DimensionType::Angle,
         Some("Angle3Pt") => DimensionType::Angle3Pt,
         Some("Area") => DimensionType::Area,
-        Some(label) if !label.trim().is_empty() => DimensionType::Other(label.to_owned()),
-        _ => DimensionType::Other(index.to_string()),
+        label => DimensionType::Other(match label.and_then(NonBlankString::new) {
+            Some(label) => NativeNameValue::Text(label),
+            None => NativeNameValue::Integers(vec![i64::try_from(*index)
+                .map_err(|_| CodecError::malformed("dimension type index exceeds i64"))?]),
+        }),
     })
 }
 

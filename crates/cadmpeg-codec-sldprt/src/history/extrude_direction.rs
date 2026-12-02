@@ -188,10 +188,9 @@ impl<'a> Evidence<'a> {
             .as_ref()
     }
 
-    /// Whether the solid contradicts the travel of `swept`.
-    pub(crate) fn contradicts(&self, swept: &Swept) -> bool {
-        self.witness(swept)
-            .is_some_and(|witness| verdict(swept, witness, &self.work) == Some(false))
+    /// Whether the solid holds the travel of `swept`, or contradicts it.
+    pub(crate) fn verdict(&self, swept: &Swept) -> Option<bool> {
+        verdict(swept, self.witness(swept)?, &self.work)
     }
 
     /// Whether the end caps confirm the reversal of `swept`.
@@ -222,59 +221,26 @@ fn witness<'a>(
 fn matching(
     swept: &[(FeatureId, Swept)],
     work: &WorkBudget,
-    mut test: impl FnMut(&FeatureId, &Swept) -> bool,
+    test: impl Fn(&Swept) -> bool,
 ) -> HashSet<FeatureId> {
     let mut matched = HashSet::new();
     for (feature, swept) in swept {
         if !work.charge() {
             break;
         }
-        if test(feature, swept) {
+        if test(swept) {
             matched.insert(feature.clone());
         }
     }
     matched
 }
 
-/// What [`retain_contradicted_directions`] changed.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Retained {
-    /// The decoded reversals that the solid contradicts, each named by its
-    /// feature name and id.
-    pub(crate) reversals: Vec<String>,
-    /// The decoded reversals that rest on the reversal flag alone, as the
-    /// solid neither holds nor contradicts them, each named by its feature
-    /// name and id.
-    pub(crate) assumed: Vec<String>,
-    /// The configuration states that travel along the profile normal against
-    /// their own reversal flag, as the active solid contradicts that flag for
-    /// the same extrusion, by configuration.
-    pub(crate) configuration_reversals: Vec<ConfigurationStates>,
-    /// The configuration states whose reversal rests on the reversal flag of
-    /// their own lane alone, by configuration.
-    pub(crate) configuration_assumed: Vec<ConfigurationStates>,
-}
-
-/// Extrusion states of one configuration.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ConfigurationStates {
-    /// The configuration, named by name and id.
-    pub(crate) configuration: String,
-    /// Whether the configuration is the active one, whose solid the decoded
-    /// B-rep is.
-    pub(crate) active: bool,
-    /// The extrusions, each named by name and id.
-    pub(crate) extrusions: Vec<String>,
-}
-
 /// Settles each extrusion's travel against the B-rep: a contradicted
 /// reversal travels along the profile normal, other contradicted travel
 /// stays in the native lane, and a two-direction extrusion whose end caps
-/// confirm its reversal flag travels against the normal. Each reversal that
-/// the B-rep does not hold rests on the flag alone.
-pub(crate) fn retain_contradicted_directions(ir: &mut CadIr) -> Retained {
+/// confirm its reversal flag travels against the normal.
+pub(crate) fn retain_contradicted_directions(ir: &mut CadIr) {
     let work = WorkBudget::new(MAX_WITNESS_WORK);
-    let mut retained = Retained::default();
     let mut settlement = Settlement::default();
     let probes = active_reversals(ir);
     let extrusions = ir.model.features.iter().filter_map(|feature| {
@@ -283,42 +249,21 @@ pub(crate) fn retain_contradicted_directions(ir: &mut CadIr) -> Retained {
     });
     let extrusions = extrusions.collect::<Vec<_>>();
     if let Some(witness) = witness(ir, extrusions.iter().map(|(_, swept)| swept), &work) {
-        let held = &mut settlement.held;
-        let contradicted = matching(&extrusions, &work, |feature, swept| {
-            match verdict(swept, &witness, &work) {
-                Some(true) => {
-                    held.insert(feature.clone());
-                    false
-                }
-                verdict => verdict == Some(false),
-            }
+        let contradicted = matching(&extrusions, &work, |swept| {
+            verdict(swept, &witness, &work) == Some(false)
         });
-        let confirmed = matching(&extrusions, &work, |_, swept| {
+        let confirmed = matching(&extrusions, &work, |swept| {
             confirms(swept, &witness.caps, &work)
         });
-        settlement.held.extend(confirmed.iter().cloned());
-        settle_travel(
-            ir,
-            &contradicted,
-            &confirmed,
-            &mut settlement,
-            &mut retained,
-        );
+        settle_travel(ir, &contradicted, &confirmed, &mut settlement);
     }
-    settlement.active_verdicts = active_verdicts(ir, &probes, &work);
-    settle_configuration_states(ir, &settlement, &mut retained);
-    retained.assumed = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| {
-            reversal_flag(&feature.source_properties)
-                && !settlement.held.contains(&feature.id)
-                && reversed(feature.evaluation.definition())
-        })
-        .map(label)
-        .collect();
-    retained
+    if let Some(witness) = witness(ir, probes.iter().map(|(_, swept)| swept), &work) {
+        let contradicted = matching(&probes, &work, |swept| {
+            verdict(swept, &witness, &work) == Some(false)
+        });
+        settlement.fallen.extend(contradicted);
+    }
+    settle_configuration_states(ir, &settlement);
 }
 
 /// A step that settles an extrusion's travel: [`retain`] or [`reverse`].
@@ -331,53 +276,23 @@ struct Settlement {
     /// Each extrusion whose model travel settled, with its definition before
     /// the settlement and the step that settled it.
     travel: Vec<(FeatureId, FeatureDefinition, Step)>,
-    /// The extrusions whose decoded travel the active solid holds.
-    held: HashSet<FeatureId>,
-    /// The decoded model reversals that the active solid contradicts.
+    /// The decoded reversals of the model and of the active configuration
+    /// that the active solid contradicts.
     fallen: HashSet<FeatureId>,
-    /// The active solid's verdict on each reversed state of the active
-    /// configuration whose model feature does not travel against the normal.
-    active_verdicts: HashMap<FeatureId, bool>,
 }
 
-/// The active solid's verdict on each of `probes`, while `work` lasts.
-fn active_verdicts(
-    ir: &CadIr,
-    probes: &[(FeatureId, Swept)],
-    work: &WorkBudget,
-) -> HashMap<FeatureId, bool> {
-    let mut verdicts = HashMap::new();
-    let Some(witness) = witness(ir, probes.iter().map(|(_, swept)| swept), work) else {
-        return verdicts;
-    };
-    for (feature, probe) in probes {
-        if !work.charge() {
-            break;
-        }
-        if let Some(holds) = verdict(probe, &witness, work) {
-            verdicts.insert(feature.clone(), holds);
-        }
-    }
-    verdicts
-}
-
-/// The feature's name and id, or its id where it has no name.
-pub(crate) fn label(feature: &Feature) -> String {
-    feature.name.as_ref().map_or_else(
-        || feature.id.as_str().to_owned(),
-        |name| format!("\"{name}\" ({})", feature.id.as_str()),
-    )
+/// The name and the id of a record, or its id where it has no name.
+pub(crate) fn label(name: Option<&str>, id: &str) -> String {
+    name.map_or_else(|| id.to_owned(), |name| format!("\"{name}\" ({id})"))
 }
 
 /// Settles the travel of each contradicted or confirmed model extrusion, and
-/// records each in `settlement`, with the decoded reversals that fell back
-/// to the profile normal.
+/// records each in `settlement`.
 fn settle_travel(
     ir: &mut CadIr,
     contradicted: &HashSet<FeatureId>,
     confirmed: &HashSet<FeatureId>,
     settlement: &mut Settlement,
-    retained: &mut Retained,
 ) {
     for feature in &mut ir.model.features {
         let settle: Step = if contradicted.contains(&feature.id) {
@@ -390,7 +305,6 @@ fn settle_travel(
         let original = feature.evaluation.definition().clone();
         feature.evaluation.edit(|definition, _| settle(definition));
         if reversed(&original) {
-            retained.reversals.push(label(feature));
             settlement.fallen.insert(feature.id.clone());
             set_unread(feature, true);
         } else if confirmed.contains(&feature.id) {
@@ -404,9 +318,11 @@ fn settle_travel(
 
 /// Settles the configuration states by `settlement`: each active state equal
 /// to a settled model extrusion's definition before the settlement takes the
-/// same step, and then each reversed state as
-/// [`settle_configuration_reversals`] says.
-fn settle_configuration_states(ir: &mut CadIr, settlement: &Settlement, retained: &mut Retained) {
+/// same step. Where the active solid contradicts the reversal of an
+/// extrusion, the reversal travels along the normal in every configuration,
+/// as the decoder takes the extrusion's sketch normal as the same in every
+/// configuration.
+fn settle_configuration_states(ir: &mut CadIr, settlement: &Settlement) {
     for (id, original, settle) in &settlement.travel {
         for configuration in ir
             .model
@@ -421,13 +337,13 @@ fn settle_configuration_states(ir: &mut CadIr, settlement: &Settlement, retained
             }
         }
     }
-    settle_configuration_reversals(
-        ir,
-        &settlement.held,
-        &settlement.fallen,
-        &settlement.active_verdicts,
-        retained,
-    );
+    for configuration in &mut ir.model.configurations {
+        for (id, state) in &mut configuration.feature_states {
+            if settlement.fallen.contains(id) && reversed(&state.definition) {
+                retain(&mut state.definition);
+            }
+        }
+    }
 }
 
 /// Each model feature that does not travel against the profile normal, as
@@ -452,87 +368,6 @@ fn active_reversals(ir: &CadIr) -> Vec<(FeatureId, Swept)> {
         .collect()
 }
 
-/// Settles each configuration state that travels against the profile normal
-/// on the reversal flag of its own lane. The active solid is the solid of
-/// the active configuration: the model's reading stands for that
-/// configuration's state wherever the model feature travels against the
-/// normal, and `active_verdicts` holds the active solid's verdict on each
-/// other reversed state of that configuration. An inactive state shares the
-/// extrusion's geometry where its definition equals the model feature's or
-/// the active configuration's state, and the active solid holds it where it
-/// holds the model's reversal or that active state. Where the active solid
-/// contradicts the reversal of an extrusion, the reversal travels along the
-/// normal in every configuration, as the decoder takes the extrusion's
-/// sketch normal as the same in every configuration. Each other reversal
-/// rests on its flag alone.
-fn settle_configuration_reversals(
-    ir: &mut CadIr,
-    held: &HashSet<FeatureId>,
-    fallen: &HashSet<FeatureId>,
-    active_verdicts: &HashMap<FeatureId, bool>,
-    retained: &mut Retained,
-) {
-    let features: HashMap<&FeatureId, &Feature> = ir
-        .model
-        .features
-        .iter()
-        .map(|feature| (&feature.id, feature))
-        .collect();
-    let active: HashMap<FeatureId, FeatureDefinition> = ir
-        .model
-        .configurations
-        .iter()
-        .filter(|configuration| configuration.active)
-        .flat_map(|configuration| &configuration.feature_states)
-        .filter(|(_, state)| reversed(&state.definition))
-        .map(|(id, state)| (id.clone(), state.definition.clone()))
-        .collect();
-    for configuration in &mut ir.model.configurations {
-        let name = configuration_label(configuration);
-        let is_active = configuration.active;
-        let states = |extrusions| ConfigurationStates {
-            configuration: name.clone(),
-            active: is_active,
-            extrusions,
-        };
-        let mut contradicted = Vec::new();
-        let mut assumed = Vec::new();
-        for (id, state) in &mut configuration.feature_states {
-            if !reversed(&state.definition) {
-                continue;
-            }
-            let feature = features.get(id).copied();
-            let extrusion = feature.map_or_else(|| id.as_str().to_owned(), label);
-            let verdict = active_verdicts.get(id).copied();
-            if fallen.contains(id) || verdict == Some(false) {
-                retain(&mut state.definition);
-                if !(is_active && fallen.contains(id)) {
-                    contradicted.push(extrusion);
-                }
-                continue;
-            }
-            let covered = if is_active {
-                verdict == Some(true)
-                    || feature.is_some_and(|feature| reversed(feature.evaluation.definition()))
-            } else {
-                (held.contains(id) || verdict == Some(true))
-                    && (feature.is_some_and(|feature| {
-                        *feature.evaluation.definition() == state.definition
-                    }) || active.get(id) == Some(&state.definition))
-            };
-            if !covered {
-                assumed.push(extrusion);
-            }
-        }
-        if !contradicted.is_empty() {
-            retained.configuration_reversals.push(states(contradicted));
-        }
-        if !assumed.is_empty() {
-            retained.configuration_assumed.push(states(assumed));
-        }
-    }
-}
-
 /// Whether the definition is an extrusion that travels against the profile
 /// normal.
 fn reversed(definition: &FeatureDefinition) -> bool {
@@ -542,16 +377,6 @@ fn reversed(definition: &FeatureDefinition) -> bool {
             direction: ExtrudeDirection::ReversedProfileNormal {},
             ..
         }
-    )
-}
-
-/// The configuration's name and id, or its id where it has no name.
-pub(crate) fn configuration_label(
-    configuration: &cadmpeg_ir::features::parameters::DesignConfiguration,
-) -> String {
-    configuration.name.as_ref().map_or_else(
-        || configuration.id.as_str().to_owned(),
-        |name| format!("\"{name}\" ({})", configuration.id.as_str()),
     )
 }
 
