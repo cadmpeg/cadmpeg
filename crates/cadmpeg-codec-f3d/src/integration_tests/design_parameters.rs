@@ -228,13 +228,38 @@ fn base_feature_without_result_body_binding_keeps_a_neutral_snapshot() {
             &[], &bulk, &metadata,
         );
         let decoded = decode(archive);
-        let feature = decoded
-            .ir()
-            .model
-            .features
+        let native = f3d_native(decoded.ir());
+        let scope = native
+            .design_parameter_scopes
             .iter()
-            .find(|feature| feature.source_tag.as_deref() == Some(source_kind))
+            .find(|scope| scope.source_kind_name() == source_kind)
             .unwrap();
+        let scopes = std::slice::from_ref(scope);
+        let mut projected = crate::test_support::with_decode_context(|ctx| {
+            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
+            crate::design::feature_project::project_parameter_design_with_edge_identities(
+                ctx,
+                &crate::design::feature_project::ProjectInputs {
+                    scopes,
+                    timelines: &timelines,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        });
+        crate::history::feature_outputs::bind_feature_outputs(
+            &mut projected.features,
+            &[],
+            scopes,
+            &mut [],
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+        )
+        .unwrap();
+        let [feature] = projected.features.as_slice() else {
+            panic!("one base feature")
+        };
         assert!(matches!(feature.evaluation.definition(),
             FeatureDefinition::Operation(FeatureOperation::BaseFeature {
                 bodies: BodySelection::Native(native),
