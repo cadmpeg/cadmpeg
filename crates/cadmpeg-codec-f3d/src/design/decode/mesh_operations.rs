@@ -2,12 +2,24 @@
 
 use super::meta::{dynamic_type, record_header_class_tag};
 use crate::bytes::take_reference;
+use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::paramesh_operation_member_prefix as member;
+use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+
+pub(crate) fn scope_bytes<'a>(
+    scan: &ContainerScan<'a>,
+    scope: &DesignParameterScope,
+) -> Option<(String, View<'a>)> {
+    let stream = crate::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
+    let entry = crate::ids::decode_identity_key_component(stream)?;
+    let bytes = scan.entry_view(&entry)?;
+    Some((entry, bytes))
+}
 
 pub(crate) const MESH_GROUP_GUID: &str = "22975A91-16AD-4CC9-A5E4-B4F8B4C27881";
 

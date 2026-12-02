@@ -1,8 +1,9 @@
-use super::{scope_bytes, Notes};
+use super::Notes;
 use crate::container::ContainerScan;
 use crate::design::decode::mesh_operations::combine::{
     CombineReference, MeshCombineScope, SOURCE_KIND,
 };
+use crate::design::decode::mesh_operations::scope_bytes;
 use crate::design::decode::mesh_operations::{MeshOperationRecords, MESH_GROUP_GUID};
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::DecodeContext;

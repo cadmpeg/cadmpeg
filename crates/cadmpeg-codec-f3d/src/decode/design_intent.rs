@@ -1423,15 +1423,20 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.features,
         &design.design_parameter_scopes,
     )?;
-    let tessellations = super::mesh_operations::tessellate::bind_features(
+    let tessellations = crate::design::decode::mesh_operations::tessellate::read(
         ctx,
         scan,
+        &design.design_parameter_scopes,
+        &timeline_scopes,
+    )?;
+    super::mesh_operations::tessellate::bind_features(
         &mut model.features,
         &super::mesh_operations::tessellate::TessellateInputs {
             scopes: &design.design_parameter_scopes,
             owners: &prereqs.design_parameter_owners,
             parameters: &prereqs.design_parameters,
         },
+        &tessellations,
     )?;
     super::mesh_operations::plane_cut::bind_features(
         ctx,

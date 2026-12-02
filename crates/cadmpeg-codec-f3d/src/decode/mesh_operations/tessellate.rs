@@ -1,17 +1,11 @@
-use super::{scope_bytes, Notes};
-use crate::container::ContainerScan;
+use super::Notes;
 use crate::design::decode::mesh_operations::tessellate::OWNER_ROLES;
-use crate::design::decode::mesh_operations::MeshOperationRecords;
-use crate::records::feature::mesh_tessellation::{
-    DesignMeshTessellation, DesignMeshTessellationOperand,
-};
+use crate::records::feature::mesh_tessellation::DesignMeshTessellation;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::Feature;
-use std::collections::HashMap;
 
 pub(in crate::decode) struct TessellateInputs<'a> {
     pub(in crate::decode) scopes: &'a [DesignParameterScope],
@@ -41,112 +35,56 @@ fn parameter_name<'a>(
 }
 
 pub(in crate::decode) fn bind_features(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan<'_>,
     features: &mut [Feature],
     inputs: &TessellateInputs<'_>,
-) -> Result<Vec<(String, DesignMeshTessellation)>, CodecError> {
-    let mut records = HashMap::<String, Option<MeshOperationRecords<'_>>>::new();
-    let mut captured = Vec::new();
+    captured: &[(String, DesignMeshTessellation)],
+) -> Result<(), CodecError> {
     for feature in features {
         if feature.source_tag.as_deref() != Some("MeshTessellate") {
             continue;
         }
-        let mut candidates = inputs
-            .scopes
-            .iter()
-            .filter(|scope| feature.native_ref.as_deref() == Some(scope.id.as_str()));
-        let scope = candidates.next().filter(|_| candidates.next().is_none());
-        let source = scope.map_or_else(|| feature.id.to_string(), |scope| scope.id.clone());
+        let Some(scope) = feature
+            .native_ref
+            .as_deref()
+            .and_then(|id| inputs.scopes.iter().find(|scope| scope.id == id))
+        else {
+            continue;
+        };
+        let Some((_, parsed)) = captured.iter().find(|(id, _)| id == &scope.id) else {
+            continue;
+        };
         let mut notes = Notes {
-            source: &source,
+            source: &scope.id,
             properties: Vec::new(),
         };
-        let parsed = if let Some((scope, (entry, bytes))) =
-            scope.and_then(|scope| Some((scope, scope_bytes(scan, scope)?)))
-        {
-            let indexed = match records.entry(entry) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    let meta = match crate::design::decode::meta::metadata_for_bulk_stream(
-                        scan,
-                        entry.key(),
-                    ) {
-                        Ok(meta) => meta,
-                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                        Err(_) => None,
-                    };
-                    entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta)))
-                }
-            };
-            match indexed.as_ref() {
-                Some(records) => Some((
-                    scope,
-                    records,
-                    records.tessellate_scope(ctx, scope.record_index)?,
-                )),
-                None => None,
+        for (role, owner) in OWNER_ROLES.iter().zip(parsed.owners) {
+            let Some(owner) = owner else { continue };
+            notes.property(format!("mesh-tessellate-owner:{role}"), owner);
+            if let Some(name) = parameter_name(inputs, scope, owner) {
+                notes.property(format!("mesh-tessellate-parameter:{role}"), name);
             }
-        } else {
-            None
-        };
-        if let Some((scope, records, Ok(parsed))) = parsed {
-            for (role, owner) in OWNER_ROLES.iter().zip(parsed.owners) {
-                let Some(owner) = owner else {
-                    continue;
-                };
-                notes.property(format!("mesh-tessellate-owner:{role}"), owner);
-                if let Some(name) = parameter_name(inputs, scope, owner) {
-                    notes.property(format!("mesh-tessellate-parameter:{role}"), name);
-                }
+        }
+        if let Some(count) = parsed.operand_count {
+            notes.property("mesh-tessellate-operand-count", count);
+        }
+        if let Some(refinement) = parsed.refinement {
+            notes.property("mesh-tessellate-refinement", refinement);
+        }
+        for (ordinal, operand) in parsed.operands.iter().enumerate() {
+            let Some(operand) = operand else { continue };
+            notes.property(
+                format!("mesh-tessellate-operand:{ordinal}"),
+                operand.record_index,
+            );
+            if let Some(group) = operand.group {
+                notes.property(format!("mesh-tessellate-group:{ordinal}"), group);
             }
-            if let Some(count) = parsed.operand_count {
-                notes.property("mesh-tessellate-operand-count", count);
+            if let Some(body) = operand.body {
+                notes.property(format!("mesh-tessellate-body:{ordinal}"), body);
             }
-            if let Some(refinement) = parsed.refinement {
-                notes.property("mesh-tessellate-refinement", refinement);
-            }
-            let mut deviations = parsed.deviations;
-            let mut operands = ctx.alloc_filled(
-                parsed.operands.len(),
-                None,
-                "retain F3D tessellation operands",
-            )?;
-            for (ordinal, operand) in parsed.operands.into_iter().enumerate() {
-                let Some(operand) = operand else {
-                    continue;
-                };
-                notes.property(format!("mesh-tessellate-operand:{ordinal}"), operand);
-                let mut held = DesignMeshTessellationOperand {
-                    record_index: operand,
-                    group: None,
-                    body: None,
-                };
-                if let Ok(read) = records.tessellate_operand(operand) {
-                    notes.property(format!("mesh-tessellate-group:{ordinal}"), read.group);
-                    notes.property(format!("mesh-tessellate-body:{ordinal}"), read.body);
-                    held.group = Some(read.group);
-                    held.body = Some(read.body);
-                    deviations.extend(read.deviations);
-                }
-                operands[ordinal] = Some(held);
-            }
-            for (field, value) in &deviations {
-                notes.property(format!("mesh-field:{field}"), value);
-            }
-            captured.push((
-                scope.id.clone(),
-                DesignMeshTessellation {
-                    owners: parsed.owners,
-                    operand_count: parsed.operand_count,
-                    operands,
-                    refinement: parsed.refinement,
-                    deviations: deviations
-                        .into_iter()
-                        .map(|(field, value)| (field.to_owned(), value))
-                        .collect(),
-                },
-            ));
+        }
+        for (field, value) in &parsed.deviations {
+            notes.property(format!("mesh-field:{field}"), value);
         }
         for (key, value) in notes.properties {
             let key = NonBlankString::new(key)
@@ -154,7 +92,7 @@ pub(in crate::decode) fn bind_features(
             feature.source_properties.insert(key, value);
         }
     }
-    Ok(captured)
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
-use super::{scope_bytes, Notes, MILLIMETRES_PER_DESIGN_LENGTH};
+use super::{Notes, MILLIMETRES_PER_DESIGN_LENGTH};
 use crate::container::ContainerScan;
 use crate::design::decode::mesh_operations::plane_cut::{MeshPlaneCutScope, PlaneCutReference};
+use crate::design::decode::mesh_operations::scope_bytes;
 use crate::design::decode::mesh_operations::{MeshOperationRecords, MESH_GROUP_GUID};
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};

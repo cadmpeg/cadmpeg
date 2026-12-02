@@ -155,15 +155,20 @@ fn project(stream: &[u8], metadata: Option<&[u8]>) -> Feature {
     let (owners, parameters) = parameter_inputs();
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
-            bind_features(
+            let captured = crate::design::decode::mesh_operations::tessellate::read(
                 ctx,
                 scan,
+                std::slice::from_ref(&scope),
+                &std::collections::HashSet::from([scope.id.clone()]),
+            )?;
+            bind_features(
                 std::slice::from_mut(&mut feature),
                 &TessellateInputs {
                     scopes: std::slice::from_ref(&scope),
                     owners: &owners,
                     parameters: &parameters,
                 },
+                &captured,
             )
         })
         .unwrap();

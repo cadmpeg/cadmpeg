@@ -1,5 +1,5 @@
-use super::scope_bytes;
 use crate::container::ContainerScan;
+use crate::design::decode::mesh_operations::scope_bytes;
 use crate::design::decode::mesh_operations::separate::{
     Run, SeparateScope, Slot, SlotValue, SourceDetails,
 };

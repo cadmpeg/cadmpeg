@@ -2,14 +2,14 @@
 
 use crate::container::ContainerScan;
 use crate::design::decode::mesh_operations::{
-    read_scope, MeshOperationFields, MeshOperationFraming, MeshOperationKind, MeshOperationRecords,
-    MeshOperationScope,
+    read_scope, scope_bytes, MeshOperationFields, MeshOperationFraming, MeshOperationKind,
+    MeshOperationRecords, MeshOperationScope,
 };
 use crate::design::sketches::Sketch;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::records::sketch_placement::DesignSketchPlacement;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame;
@@ -340,16 +340,6 @@ fn section_binding(
         )
     });
     (plane, feature.map(|feature| feature.id.clone()))
-}
-
-fn scope_bytes<'a>(
-    scan: &ContainerScan<'a>,
-    scope: &DesignParameterScope,
-) -> Option<(String, View<'a>)> {
-    let stream = crate::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
-    let entry = crate::ids::decode_identity_key_component(stream)?;
-    let bytes = scan.entry_view(&entry)?;
-    Some((entry, bytes))
 }
 
 pub(super) fn bind_features(
