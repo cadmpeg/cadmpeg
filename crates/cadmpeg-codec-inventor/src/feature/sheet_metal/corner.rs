@@ -3,14 +3,13 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_core::{decode::unique_index, text::NonBlankString, CodecError};
+use cadmpeg_core::{decode::unique_index, CodecError};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 
 use super::{operands, projection, SheetMetalProperty};
 use crate::{
     feature::{
-        extra::Extras,
         length_reference,
         node::Node,
         operation::{operands::EdgeRead, Operation, Operations},
@@ -130,43 +129,6 @@ pub(crate) fn read<'a>(
     })
 }
 
-fn insert(
-    map: &mut BTreeMap<NonBlankString, String>,
-    key: &str,
-    value: String,
-) -> Result<(), CodecError> {
-    map.insert(
-        NonBlankString::new(key.to_owned())
-            .ok_or_else(|| CodecError::malformed("Inventor corner operand key is blank"))?,
-        value,
-    );
-    Ok(())
-}
-
-impl Operands {
-    fn parameters(&self) -> Result<BTreeMap<NonBlankString, String>, CodecError> {
-        let mut values = BTreeMap::new();
-        for (name, value) in [
-            ("gap_mm", self.gap.get()),
-            ("size_mm", self.size.get()),
-            ("jacobi_radius_mm", self.jacobi_radius.get()),
-        ] {
-            insert(&mut values, name, value.to_string())?;
-        }
-        for (name, (kind, value)) in [
-            ("relief_form", self.relief_form),
-            ("secondary_form", self.secondary_form),
-            ("corner_form", self.corner_form),
-        ] {
-            insert(&mut values, name, format!("{kind}:{value}"))?;
-        }
-        insert(&mut values, "control", self.control.to_string())?;
-        insert(&mut values, "option", self.option.to_string())?;
-        insert(&mut values, "raw_value", self.raw_value.to_string())?;
-        Ok(values)
-    }
-}
-
 fn unchanged(
     values: &Operands,
     source: u32,
@@ -216,7 +178,6 @@ pub(in crate::feature) fn project(
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
     losses: &mut Vec<LossNote>,
-    extras: &mut Extras,
 ) -> Result<usize, CodecError> {
     let mut added = 0;
     let sketches: HashSet<_> = index.sketches.keys().copied().collect();
@@ -232,7 +193,7 @@ pub(in crate::feature) fn project(
         .into_iter()
         .collect();
     for ((token, corner), owner) in owners {
-        let Some((flange, members)) = owner else {
+        let Some((_flange, members)) = owner else {
             continue;
         };
         let source = |record| {
@@ -252,13 +213,6 @@ pub(in crate::feature) fn project(
         ) else {
             continue;
         };
-        let dependencies = [members.plate, members.bend]
-            .into_iter()
-            .filter_map(|record| {
-                let item = projected.iter().find(|item| item.record == record)?;
-                Some((item.node.id.clone(), item.node.ordinal))
-            })
-            .collect::<Vec<_>>();
         let plate_id = crate::feature::history_feature_id(&plate.identity)?;
         let result_shared = result_shared(source, plate);
         let plate_active = projected
@@ -283,77 +237,14 @@ pub(in crate::feature) fn project(
         else {
             continue;
         };
-        let extra = extras.of(&item.node.record);
-        extra.parameters = values.parameters()?;
-        for (dependency, ordinal) in dependencies {
-            if ordinal < item.node.ordinal {
-                extra.depend(dependency);
-            }
-        }
-        for (name, value) in [
-            ("owning_flange", flange.id()),
-            ("plate", plate.id()),
-            ("bend", source_id(inventory, token, members.bend)?),
-            (
-                "attachment_edge_sources",
-                values
-                    .selection_sources
-                    .iter()
-                    .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(","),
-            ),
-        ] {
-            insert(&mut extra.properties, name, value)?;
-        }
-        for (name, slot) in [
-            ("corner_control", 0),
-            ("result_body", 1),
-            ("feature_dimensions", 2),
-            ("attachment_selections", 3),
-            ("profile_selection", 4),
-        ] {
-            if let Some(property) =
-                resolve_property(token, source.properties.references()[slot].index(), index)
-            {
-                insert(&mut extra.properties, name, property.id())?;
-            }
-        }
-        if let Some(reference) = source.properties.references().get(6) {
-            if let Some(property) = resolve_property(token, reference.index(), index) {
-                insert(&mut extra.properties, "result_collection", property.id())?;
-            }
-        }
-        if let Some(sources) = &inventory.edge_inputs.generated_sources {
-            insert(
-                &mut extra.properties,
-                "generated_names_complete",
-                inventory.edge_inputs.generated_sources_complete.to_string(),
-            )?;
-            let names = sources.get(&source.header.source_index);
-            insert(
-                &mut extra.properties,
-                "generated_face_name_records",
-                names.map_or(0, |names| names.face_revisions).to_string(),
-            )?;
-            insert(
-                &mut extra.properties,
-                "generated_edge_name_records",
-                names.map_or(0, |names| names.edge_revisions).to_string(),
-            )?;
-        }
         if let Some((bend, _)) =
             bend.filter(|(_, ordinal)| *ordinal < item.node.ordinal && active_main(&item.node))
         {
             if result_shared
                 && unchanged(&values, source.header.source_index, &inventory.edge_inputs)
             {
-                for (name, value) in values.parameters()? {
-                    extra.properties.insert(name, value);
-                }
                 let operation = Operation::Corner { bend: bend.clone() };
                 operations.insert(source.id(), operation);
-                extra.depend(bend);
                 item.neutral = true;
                 added += 1;
             }
@@ -376,22 +267,6 @@ fn single_edge(attachment: &EdgeRead) -> bool {
         EdgeRead::Historical { edges, .. } => edges.len() == 1,
         EdgeRead::Native(_) => false,
     }
-}
-
-fn source_id(
-    inventory: &FeatureInventory,
-    token: &str,
-    ordinal: u32,
-) -> Result<String, CodecError> {
-    inventory
-        .features
-        .iter()
-        .find(|source| {
-            source.identity.segment_token.as_str() == token
-                && source.identity.record_ordinal == ordinal
-        })
-        .map(PmDcFeature::id)
-        .ok_or_else(|| CodecError::malformed("Inventor corner bend has no source record"))
 }
 
 #[cfg(test)]

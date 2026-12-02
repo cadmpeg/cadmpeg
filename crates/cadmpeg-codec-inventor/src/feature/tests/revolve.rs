@@ -1,15 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Revolves and the work axes they turn about.
 
-use super::copies::project_revolve;
 use super::*;
+use crate::feature::maps::ProfileRead;
+use crate::feature::operation::{BodyBoolean, Operation};
+use crate::feature::result::FeatureResult;
 use crate::feature::{parse_work_axis, FeatureFamily, REVOLVE_CLASS_ID, REVOLVE_EXTENT_FULL};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
+
+fn revolve_signature(
+    operation: &Operation,
+) -> (
+    &ProfileRead,
+    cadmpeg_ir::features::geometry::FinitePoint3,
+    cadmpeg_ir::features::geometry::FeatureDirection3,
+    cadmpeg_ir::scalar::PositiveAngle,
+    BodyBoolean,
+) {
+    let Operation::Revolve {
+        profile,
+        origin,
+        direction,
+        angle,
+        op,
+        ..
+    } = operation
+    else {
+        panic!("revolve")
+    };
+    (profile, *origin, *direction, *angle, *op)
+}
 
 /// A revolve of one profile selection about a work axis through
 /// (0.5, 0, 0) cm along the sketch v axis, with extent value `extent`.
-fn generated_revolve(extent: u16) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+fn generated_revolve(extent: u16) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     generated_revolve_with(extent, |_, _, _, _| {})
 }
 
@@ -21,7 +45,7 @@ fn generated_revolve_with(
         &mut Vec<DesignParameter>,
         &mut Vec<crate::feature::revolve::Dimension>,
     ),
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     generated_revolve_with_losses(extent, configure, &mut Vec::new())
 }
 
@@ -34,7 +58,7 @@ fn generated_revolve_with_losses(
         &mut Vec<crate::feature::revolve::Dimension>,
     ),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     let raw_sketch = Located::new(
         crate::sketch::PmDcSketchPayload {
             save_version_major: 16,
@@ -302,7 +326,18 @@ fn generated_revolve_with_losses(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    project_revolve(&ctx, &feature, &label, &index, losses)
+    let result = crate::feature::project_revolve(&ctx, &feature, &label, &index, losses)?;
+    Some(result.map(|result| {
+        (
+            index
+                .operations
+                .borrow()
+                .get(&feature.id())
+                .expect("operation")
+                .clone(),
+            result,
+        )
+    }))
 }
 
 #[test]
@@ -314,24 +349,18 @@ fn projects_a_full_revolve_about_its_work_axis() {
     let (projected, _) = generated_revolve(REVOLVE_EXTENT_FULL)
         .expect("revolve candidate")
         .expect("revolve projection");
-    let FeatureDefinition::Operation(FeatureOperation::Revolve {
-        construction:
-            cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-                axis,
-                extent:
-                    cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                        termination:
-                            cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-                    },
-                ..
-            },
-        op: BooleanOp::Cut,
-    }) = projected.evaluation.definition()
+    let Operation::Revolve {
+        origin,
+        direction,
+        angle,
+        op: BodyBoolean::Cut,
+        ..
+    } = projected
     else {
-        panic!("full revolve");
+        panic!("full revolve")
     };
-    assert_eq!(axis.origin.get(), Point3::new(5.0, 0.0, 0.0));
-    assert_eq!(axis.direction.get(), Vector3::new(0.0, 1.0, 0.0));
+    assert_eq!(origin.get(), Point3::new(5.0, 0.0, 0.0));
+    assert_eq!(direction.get(), Vector3::new(0.0, 1.0, 0.0));
     assert_eq!(angle.get(), std::f64::consts::TAU);
 }
 
@@ -482,10 +511,7 @@ fn an_absent_profile_repeat_keeps_the_selected_profile_and_result() {
     })
     .expect("candidate")
     .expect("revolve");
-    assert_eq!(
-        actual.evaluation.definition(),
-        expected.evaluation.definition()
-    );
+    assert_eq!(revolve_signature(&actual), revolve_signature(&expected));
     assert_eq!(actual_result, expected_result);
 }
 
@@ -523,14 +549,9 @@ fn a_multi_member_profile_requires_the_same_repeated_patch() {
     })
     .expect("candidate")
     .expect("revolve");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction: cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-                profile: PlanarProfileRef::SketchSelection { selections, .. }, ..
-            }, ..
-        }) if selections.len() == 2
-    ));
+    assert!(
+        matches!(feature, Operation::Revolve { profile: ProfileRead::Selection { names, .. }, .. } if names.len() == 2)
+    );
     assert!(
         generated_revolve_with(REVOLVE_EXTENT_FULL, |source, properties, _, _| {
             configure(source, properties, true);
@@ -580,15 +601,7 @@ fn native_dimension_annotation_data_does_not_change_the_angular_travel() {
     })
     .expect("candidate")
     .expect("revolve");
-    assert!(
-        matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Revolve {
-        construction: cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-            extent: cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                termination: cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-            }, ..
-        }, ..
-    }) if angle.get() == 1.25)
-    );
+    assert!(matches!(feature, Operation::Revolve { angle, .. } if angle.get() == 1.25));
 }
 
 #[test]
@@ -637,24 +650,13 @@ fn projects_the_positive_one_sided_angular_travel() {
         })
         .expect("candidate")
         .expect("partial revolve");
-        let FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction:
-                cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-                    axis,
-                    extent:
-                        cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                            termination:
-                                cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-                        },
-                    solid: Some(true),
-                    ..
-                },
-            ..
-        }) = feature.evaluation.definition()
+        let Operation::Revolve {
+            direction, angle, ..
+        } = feature
         else {
-            panic!("partial revolve");
+            panic!("partial revolve")
         };
-        assert_eq!(axis.direction.get(), Vector3::new(0.0, 1.0, 0.0));
+        assert_eq!(direction.get(), Vector3::new(0.0, 1.0, 0.0));
         assert_eq!(angle.get(), value);
     }
 }
@@ -678,17 +680,26 @@ fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
         })
         .expect("candidate")
         .expect("partial revolve");
-        let FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction:
-                cadmpeg_ir::features::revolve::RevolveConstruction::Resolved { axis, extent, .. },
+        let Operation::Revolve {
+            origin,
+            direction,
+            angle,
             ..
-        }) = feature.evaluation.definition()
+        } = feature
         else {
-            panic!("partial revolve");
+            panic!("partial revolve")
+        };
+        let axis = cadmpeg_ir::features::revolve::RevolutionAxis {
+            origin,
+            direction,
+            reference: None,
+        };
+        let extent = cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
+            termination: cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
         };
         // A profile on the +X side of the axis, which passes through x = 5 mm.
         let profile = [Point3::new(15.0, 0.0, 0.0), Point3::new(25.0, 3.0, 0.0)];
-        let (low, high) = swept_box(&profile, axis, extent);
+        let (low, high) = swept_box(&profile, &axis, &extent);
         assert!((low[2] - low_z).abs() <= EPS_SWEEP_MM, "{low:?}");
         assert!((high[2] - high_z).abs() <= EPS_SWEEP_MM, "{high:?}");
         assert!((low[0] - 5.0).abs() <= EPS_SWEEP_MM, "{low:?}");
@@ -745,14 +756,8 @@ fn a_fixed_angle_of_one_full_turn_needs_no_direction() {
             .expect("candidate")
             .expect("full turn");
         assert!(
-            matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Revolve {
-                construction: cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-                    axis,
-                    extent: cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                        termination: cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-                    }, ..
-                }, ..
-            }) if angle.get() == std::f64::consts::TAU && axis.direction.get() == Vector3::new(0.0, 1.0, 0.0)),
+            matches!(feature, Operation::Revolve { angle, direction, .. }
+            if angle.get() == std::f64::consts::TAU && direction.get() == Vector3::new(0.0, 1.0, 0.0)),
             "control {control}"
         );
     }
@@ -773,13 +778,7 @@ fn a_full_turn_does_not_consume_the_stored_angle_value() {
         .expect("candidate")
         .expect("full turn");
         assert!(
-            matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction: cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-                extent: cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                    termination: cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-                }, ..
-            }, ..
-        }) if angle.get() == std::f64::consts::TAU)
+            matches!(feature, Operation::Revolve { angle, .. } if angle.get() == std::f64::consts::TAU)
         );
     }
 }
@@ -824,14 +823,10 @@ fn a_full_turn_accepts_both_stored_control_values() {
     })
     .expect("candidate")
     .expect("full turn");
-    let FeatureDefinition::Operation(FeatureOperation::Revolve {
-        construction: cadmpeg_ir::features::revolve::RevolveConstruction::Resolved { axis, .. },
-        ..
-    }) = feature.evaluation.definition()
-    else {
-        panic!("revolve");
+    let Operation::Revolve { direction, .. } = feature else {
+        panic!("revolve")
     };
-    assert_eq!(axis.direction.get(), Vector3::new(0.0, 1.0, 0.0));
+    assert_eq!(direction.get(), Vector3::new(0.0, 1.0, 0.0));
 }
 
 #[test]
@@ -925,10 +920,7 @@ fn slot16_projects_both_values_and_reports_only_the_true_control() {
             .expect("candidate")
             .expect("revolve");
             if extent == REVOLVE_EXTENT_FULL {
-                assert_eq!(
-                    projected.evaluation.definition(),
-                    expected.evaluation.definition()
-                );
+                assert_eq!(revolve_signature(&projected), revolve_signature(&expected));
                 assert_eq!(result, expected_result);
             }
             assert_eq!(losses.len(), usize::from(value));

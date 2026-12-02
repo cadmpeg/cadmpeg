@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::maps::ProfileRead;
 use crate::feature::node::Nodes;
-use crate::test_support::records::records;
+use crate::feature::operation::operands::{GeneratedEdge, InputEdge};
+use crate::feature::result::FeatureResult;
 use crate::test_support::sheet_metal::Fixture;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::IdentityKey;
-use cadmpeg_ir::sketches::SketchId;
 
-fn attached(fixture: &Fixture) -> Feature {
+#[derive(Clone)]
+struct TestFeature {
+    node: Node,
+    operation: Option<Operation>,
+}
+
+fn attached(fixture: &Fixture) -> TestFeature {
     let values = operands::plate(
         &fixture.plate,
         Some(&fixture.style),
@@ -24,67 +26,54 @@ fn attached(fixture: &Fixture) -> Feature {
         cadmpeg_ir::units::UnitVector3::X_AXIS,
     )
     .expect("operands");
-    let attachment = EdgeSelection::generated(
-        vec![GeneratedEdgeRef {
+    let mut node =
+        Node::feature(&fixture.plate.identity, fixture.plate.id(), 0, None).expect("node");
+    node.ordinal = 1;
+    let attachment = EdgeRead::Generated {
+        edges: vec![GeneratedEdge {
             feature: FeatureId::compose(
                 &cadmpeg_ir::identity_namespace!("test", "design", "feature"),
                 IdentityKey::try_new("base").expect("key"),
             ),
-            local_id: cadmpeg_ir::features::selections::SelectionReference::new(
-                "boundary".to_owned(),
-            )
-            .expect("name"),
+            local_id: cadmpeg_core::text::NonBlankString::new("boundary").expect("name"),
         }],
-        "inventor:pmdc:feature-property#fixture-10".to_owned(),
-    )
-    .expect("attachment");
-    Feature {
-        product_definition: None,
-        id: crate::feature::history_feature_id(&fixture.plate.identity).expect("identity"),
-        ordinal: 1,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        native_ref: Some(fixture.plate.id()),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::SheetMetalAttachedPlate {
-                profile: PlanarProfileRef::Sketch(SketchId::compose(
-                    &cadmpeg_ir::identity_namespace!("test", "design", "sketch"),
-                    IdentityKey::try_new("profile").expect("key"),
-                )),
-                thickness: values.thickness,
-                side: values.side.arena(),
-                attachment,
-            },
-        )),
+        native: "inventor:pmdc:feature-property#fixture-10".to_owned(),
+    };
+    TestFeature {
+        node,
+        operation: Some(Operation::AttachedPlate {
+            profile: ProfileRead::Native("profile".to_owned()),
+            thickness: values.thickness,
+            side: values.side,
+            attachment,
+        }),
     }
 }
 
-/// The bend of the fixture's plate.
-fn bend_of(fixture: &Fixture, plate: &Feature) -> Option<Operation> {
-    let operations = records(std::slice::from_ref(plate));
+fn records(features: &[TestFeature]) -> Operations {
+    features
+        .iter()
+        .filter_map(|f| Some((f.node.record.clone(), f.operation.clone()?)))
+        .collect()
+}
+
+fn bend_of(fixture: &Fixture, plate: &TestFeature) -> Option<Operation> {
     bend_record(
-        &plate.id,
-        operations.get(&fixture.plate.id())?,
+        &plate.node.id,
+        plate.operation.as_ref()?,
         (&fixture.plate, &fixture.bend),
         fixture.values(),
         |reference| fixture.property(reference),
     )
 }
 
-/// The node that the arena feature copies.
-fn node(feature: &Feature) -> Node {
-    crate::test_support::records::nodes(std::slice::from_ref(feature)).remove(0)
+fn node(feature: &TestFeature) -> Node {
+    feature.node.clone()
 }
 
-fn item(feature: &Feature, record: u32, neutral: bool) -> HistoryItem<'static> {
+fn item(feature: &TestFeature, record: u32, neutral: bool) -> HistoryItem<'static> {
     HistoryItem {
         record,
-        kind: crate::feature::history::HistoryNodeKind::Feature,
         node: node(feature),
         label: None,
         result: None,
@@ -112,7 +101,7 @@ fn bend_owns_the_dimensions_and_names_the_separate_flat_plate() {
     let Some(Operation::Bend(read)) = bend_of(&fixture, &plate) else {
         panic!("bend");
     };
-    assert_eq!(read.plate, plate.id);
+    assert_eq!(read.plate, plate.node.id);
     assert_eq!(read.inside_radius.get(), 11.0);
     assert_eq!(read.relief.width.get(), 13.0);
     assert_eq!(read.transition.get(), 23.0);
@@ -128,23 +117,12 @@ fn bend_owns_the_dimensions_and_names_the_separate_flat_plate() {
 fn bend_rejects_a_plate_without_a_record_or_with_unread_attachment_edges() {
     let fixture = Fixture::new();
     let mut plate = attached(&fixture);
-    plate.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other("plate".into()),
-            parameters: BTreeMap::default(),
-        },
-    ));
+    plate.operation = None;
     assert!(bend_of(&fixture, &plate).is_none());
     let mut plate = attached(&fixture);
-    plate.evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate {
-            attachment,
-            ..
-        }) = definition
-        {
-            *attachment = EdgeSelection::Native("unread".into());
-        }
-    });
+    if let Some(Operation::AttachedPlate { attachment, .. }) = &mut plate.operation {
+        *attachment = EdgeRead::Native("unread".into());
+    }
     assert!(bend_of(&fixture, &plate).is_none());
 }
 
@@ -165,15 +143,15 @@ fn projected_features_each_report_their_retained_controls() {
     let fixture = Fixture::new();
     let plate = attached(&fixture);
     let mut bend = plate.clone();
-    bend.native_ref = Some(fixture.bend.id());
-    bend.evaluation = FeatureEvaluation::from_definition(
-        bend_of(&fixture, &plate)
-            .expect("bend")
-            .definition()
-            .expect("definition"),
-    );
-    let losses =
-        super::super::retained_control_losses(crate::test_support::records::read(&[plate, bend]));
+    bend.node.record = fixture.bend.id();
+    bend.operation = bend_of(&fixture, &plate);
+    let features = [plate, bend];
+    let nodes = features.iter().map(node).collect::<Vec<_>>();
+    let operations = records(&features);
+    let losses = super::super::retained_control_losses(Nodes {
+        nodes: &nodes,
+        operations: &operations,
+    });
     assert_eq!(losses.len(), 3);
     let text = json::to_string(&losses).expect("losses");
     assert!(text.contains("feature.sheet-metal-attachment-controls-retained"));
@@ -287,23 +265,18 @@ fn a_generated_attachment_requires_a_preceding_projected_result() {
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     let fixture = Fixture::new();
     let plate = attached(&fixture);
-    let FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate {
-        attachment: EdgeSelection::Generated { edges, .. },
+    let Some(Operation::AttachedPlate {
+        attachment: EdgeRead::Generated { edges, .. },
         ..
-    }) = plate.evaluation.definition()
+    }) = &plate.operation
     else {
-        panic!("attachment");
+        panic!("attachment")
     };
     let mut producer = plate.clone();
-    producer.id = edges[0].feature.clone();
-    producer.ordinal = 0;
-    producer.native_ref = Some("inventor:pmdc:feature#fixture-90".to_owned());
-    producer.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other("base".into()),
-            parameters: BTreeMap::default(),
-        },
-    ));
+    producer.node.id = edges[0].feature.clone();
+    producer.node.ordinal = 0;
+    producer.node.record = "inventor:pmdc:feature#fixture-90".to_owned();
+    producer.operation = None;
     let features = [producer.clone(), plate.clone()];
     let mut items = vec![item(&producer, 90, false), item(&plate, 100, true)];
     let inventory = FeatureInventory {
@@ -337,16 +310,10 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
     let fixture = Fixture::new();
     let plate = attached(&fixture);
     let mut bend = plate.clone();
-    bend.id = crate::feature::history_feature_id(&fixture.bend.identity).expect("bend");
-    bend.native_ref = Some(fixture.bend.id());
-    bend.ordinal = 2;
-    bend.dependencies.insert(plate.id.clone());
-    bend.evaluation = FeatureEvaluation::from_definition(
-        bend_of(&fixture, &plate)
-            .expect("bend")
-            .definition()
-            .expect("definition"),
-    );
+    bend.node.id = crate::feature::history_feature_id(&fixture.bend.identity).expect("bend");
+    bend.node.record = fixture.bend.id();
+    bend.node.ordinal = 2;
+    bend.operation = bend_of(&fixture, &plate);
     let inventory = FeatureInventory {
         features: vec![fixture.plate, fixture.bend],
         labels: vec![
@@ -425,13 +392,8 @@ fn the_first_refusal_of_a_plate_is_kept_and_other_operations_have_none() {
     refusals.record(projected, &node(&plate), PlateRefusal::InputProducer);
     refusals.record(projected, &node(&plate), PlateRefusal::BendPair);
     let mut other = plate.clone();
-    other.native_ref = Some("other".to_owned());
-    other.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other("base".into()),
-            parameters: BTreeMap::default(),
-        },
-    ));
+    other.node.record = "other".to_owned();
+    other.operation = None;
     refusals.record(operations.get("other"), &node(&other), PlateRefusal::Style);
     let inventory = FeatureInventory {
         features: vec![fixture.plate.clone()],
@@ -455,21 +417,15 @@ fn the_first_refusal_of_a_plate_is_kept_and_other_operations_have_none() {
 
 #[test]
 fn a_native_plate_reports_the_first_direction_refusal() {
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     let fixture = Fixture::new();
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let feature = crate::feature::tests::copies::native_feature(
-        &ctx,
-        &fixture.plate.identity,
-        None,
-        fixture.plate.id(),
-    )
-    .expect("native plate");
+    let node =
+        Node::feature(&fixture.plate.identity, fixture.plate.id(), 0, None).expect("native plate");
     let mut refusals = Refusals::default();
     refusals.insert(fixture.plate.id(), PlateRefusal::FirstDirection);
-    let notes = refusals.losses(crate::test_support::records::read(&[feature]));
+    let notes = refusals.losses(Nodes {
+        nodes: &[node],
+        operations: &Operations::new(),
+    });
     assert_eq!(notes.len(), 1);
     let wire = json::to_string(&notes).expect("notes");
     assert!(wire.contains("feature.sheet-metal-plate-refused"));
@@ -898,44 +854,29 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         fixture.plate.header.source_index
     );
     let mut plate = attached(&fixture);
-    plate.evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate {
-            attachment,
-            ..
-        }) = definition
-        {
-            *attachment = EdgeSelection::historical(
-                historical::state_id(&fixture.plate).expect("state"),
-                vec![historical::edge_id("fixture", 61).expect("edge")],
-                "inventor:pmdc:feature-property#fixture-10".to_owned(),
-            )
-            .expect("historical");
-        }
-    });
+    if let Some(Operation::AttachedPlate { attachment, .. }) = &mut plate.operation {
+        *attachment = EdgeRead::Historical {
+            state: historical::state_id(&fixture.plate).expect("state"),
+            edges: vec![InputEdge {
+                id: historical::edge_id("fixture", 61).expect("edge"),
+                selector: 61,
+                sample: crate::test_support::records::sample(),
+            }],
+            native: "inventor:pmdc:feature-property#fixture-10".to_owned(),
+        };
+    }
     let mut producer = plate.clone();
-    producer.id = crate::feature::history_feature_id(&generator.identity).expect("producer");
-    producer.native_ref = Some(generator.id());
-    producer.ordinal = 0;
-    producer.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other("base".into()),
-            parameters: BTreeMap::default(),
-        },
-    ));
-    let result = crate::feature::tests::copies::results(&[FeatureResultTopology::new(
-        cadmpeg_ir::ids::FeatureResultTopologyId::mint("test:model:feature-result#producer")
-            .expect("result"),
-        producer.id.clone(),
-        cadmpeg_ir::features::evaluation::FeatureResultMembers::new(
-            vec![cadmpeg_core::text::NonBlankString::new("body").expect("body")],
-            vec![],
-            vec![],
-            vec![],
-        )
-        .expect("members"),
-        None,
-    )])
-    .remove(0);
+    producer.node.id = crate::feature::history_feature_id(&generator.identity).expect("producer");
+    producer.node.record = generator.id();
+    producer.node.ordinal = 0;
+    producer.operation = None;
+    let result = FeatureResult::new(
+        &generator.identity,
+        vec![cadmpeg_core::text::NonBlankString::new("body").expect("body")],
+        generator.id(),
+    )
+    .expect("result")
+    .expect("body");
     let items = |neutral: bool| {
         vec![
             HistoryItem {

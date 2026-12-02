@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::Construction;
-use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -226,7 +226,7 @@ fn project_history(
         let history = ordered
             .iter()
             .copied()
-            .filter(|node| node.flat_pattern == flat)
+            .filter(|node| node.flat_pattern == flat && !unplaced_sketch(node))
             .collect::<Vec<_>>();
         if flat && history.is_empty() {
             continue;
@@ -264,6 +264,23 @@ fn project_history(
             folders: Vec::new(),
             rollback: Some(rollback),
             placement: None,
+        });
+    }
+    let unplaced = ordered
+        .iter()
+        .copied()
+        .filter(|node| unplaced_sketch(node))
+        .map(|node| Member::Feature(node.id.clone()))
+        .collect::<BTreeSet<_>>();
+    if !unplaced.is_empty() {
+        ctx.charge_entities(1, "project Inventor v11 unplaced sketch group")?;
+        let id = ContainerId::mint("inventor:document:group#unplaced-sketches")
+            .map_err(CodecError::malformed)?;
+        roots.push(id.clone());
+        ir.design.containers.push(Container::Unordered {
+            id,
+            kind: UnorderedKind::Group,
+            members: unplaced,
         });
     }
     for node in ordered {
@@ -307,6 +324,11 @@ fn project_history(
         unstated: None,
     });
     Ok(())
+}
+
+/// A sketch without a stored history position belongs to an unordered group.
+fn unplaced_sketch(node: &Node) -> bool {
+    matches!(node.kind, NodeKind::Sketch) && !node.placed
 }
 
 /// Moves each part scope's bodies from `unproduced` to its root current

@@ -146,12 +146,6 @@ fn corner_retains_exact_lengths_control_domains_and_selector_order() {
     assert!(values.option);
     assert_eq!(values.raw_value, 321);
     assert_eq!(values.selection_sources, [31, 32]);
-    let parameters = values.parameters().expect("synthetic corner operands");
-    assert_eq!(parameters.get("gap_mm").map(String::as_str), Some("2.5"));
-    assert_eq!(
-        parameters.get("secondary_form").map(String::as_str),
-        Some("304:11")
-    );
 }
 
 #[test]
@@ -322,7 +316,7 @@ fn an_unchanged_corner_bend_selects_one_generated_or_stored_edge() {
 /// adds and charges. Each corner has its own flange over one plate and bend.
 fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossNote>) {
     use super::projection::tests::{flange_of, label};
-    use crate::feature::{history, node::Node, PLATE_CLASS_ID};
+    use crate::feature::{node::Node, PLATE_CLASS_ID};
     use cadmpeg_ir::features::parameters::ParameterValue;
 
     let (corner, plate, properties) = fixture();
@@ -394,7 +388,6 @@ fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossN
         .iter()
         .map(|corner| HistoryItem {
             record: corner.identity.record_ordinal,
-            kind: history::HistoryNodeKind::Feature,
             node: Node::feature(&corner.identity, corner.id(), 0, None).expect("node"),
             label: None,
             result: None,
@@ -403,15 +396,8 @@ fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossN
         .collect();
     let mut losses = Vec::new();
     let mut operations = Operations::new();
-    let added = project(
-        &mut items,
-        &mut operations,
-        &index,
-        &inventory,
-        &mut losses,
-        &mut crate::feature::extra::Extras::default(),
-    )
-    .expect("projection");
+    let added =
+        project(&mut items, &mut operations, &index, &inventory, &mut losses).expect("projection");
     let ids = items
         .iter()
         .map(|item| item.node.id.as_str().to_owned())

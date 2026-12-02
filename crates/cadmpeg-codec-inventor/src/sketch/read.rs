@@ -23,7 +23,6 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -34,14 +33,12 @@ use crate::loss::InventorLossCode;
 ///
 /// `planar` is the typed curve. A record that stays native has `native_kind`
 /// and no planar curve. `ends` are the start and end of a bounded curve, in
-/// sketch millimetres. `ellipse_angle` is the stored major-axis angle; the
-/// planar curve carries the axis direction.
+/// sketch millimetres.
 #[derive(Clone)]
 pub(crate) struct ReadCurve {
     pub(crate) planar: Option<PlanarCurve>,
     pub(crate) native_kind: Option<cadmpeg_core::text::NonBlankString>,
     pub(crate) ends: Option<[[f64; 2]; 2]>,
-    pub(crate) ellipse_angle: Option<Angle>,
 }
 
 impl ReadCurve {
@@ -51,17 +48,6 @@ impl ReadCurve {
             planar: Some(planar),
             native_kind: None,
             ends,
-            ellipse_angle: None,
-        }
-    }
-
-    pub(crate) fn ellipse(planar: PlanarCurve, angle: Angle) -> Self {
-        let ends = planar_ends(&planar);
-        Self {
-            planar: Some(planar),
-            native_kind: None,
-            ends,
-            ellipse_angle: Some(angle),
         }
     }
 
@@ -70,7 +56,6 @@ impl ReadCurve {
             planar: None,
             native_kind: Some(kind),
             ends: None,
-            ellipse_angle: None,
         }
     }
 }

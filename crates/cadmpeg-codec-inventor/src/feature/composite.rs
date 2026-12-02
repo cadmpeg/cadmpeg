@@ -18,7 +18,6 @@ use super::{
     ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcKernelEntityLink,
 };
-use crate::feature::extra::Extras;
 use crate::loss::InventorLossCode;
 use crate::native::ActiveCarrierRecord;
 use crate::pmdc::{type_id_string, PmDcReference};
@@ -47,7 +46,6 @@ pub(crate) struct MemberLink {
 pub(crate) struct Operands<'a> {
     pub(crate) source: &'a PmDcFeatureProperty,
     pub(crate) result: &'a PmDcFeatureProperty,
-    pub(crate) control: &'a PmDcFeatureProperty,
 }
 
 fn local(reference: PmDcReference) -> bool {
@@ -152,7 +150,6 @@ pub(crate) fn operands<'a>(
     Ok(Operands {
         source: source_set,
         result: result_set,
-        control,
     })
 }
 
@@ -435,7 +432,6 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inputs: &Inputs<'_>,
     operations: &mut super::operation::Operations,
-    extras: &mut Extras,
 ) -> Result<Projection, CodecError> {
     let Inputs {
         inventory,
@@ -578,23 +574,6 @@ pub(crate) fn project(
                 bodies: Vec::new(),
             },
         );
-        let properties = &mut extras.of(&record).properties;
-        for (key, value) in [
-            (
-                cadmpeg_core::nonblank_literal!("source_body_set"),
-                operands.source.id(),
-            ),
-            (
-                cadmpeg_core::nonblank_literal!("result_body_set"),
-                operands.result.id(),
-            ),
-            (
-                cadmpeg_core::nonblank_literal!("control"),
-                operands.control.id(),
-            ),
-        ] {
-            properties.insert(key, value);
-        }
         projection.results.push(result);
         projection.bodies.extend(bodies);
     }

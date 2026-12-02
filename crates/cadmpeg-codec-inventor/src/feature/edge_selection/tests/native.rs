@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::feature::tests::copies::native_feature;
+use crate::feature::node::{Node, Nodes};
+use crate::feature::operation::{
+    operands::{EdgeRead, FilletSet, InputEdge},
+    Operation,
+};
 use crate::feature::tests::{reference, reference_list, test_feature, test_label, test_property};
 use crate::feature::{
     ClassId, FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
@@ -8,20 +12,38 @@ use crate::feature::{
 };
 use crate::pmdc::PmDcU32List;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+
+struct FeatureRead {
+    node: Node,
+    operation: Option<Operation>,
+}
 
 fn native_losses(
     inventory: &FeatureInventory,
-    features: &[Feature],
+    features: &[FeatureRead],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    super::super::native_losses(inventory, crate::test_support::records::read(features))
+    let nodes = features
+        .iter()
+        .map(|feature| feature.node.clone())
+        .collect::<Vec<_>>();
+    let operations = features
+        .iter()
+        .filter_map(|feature| Some((feature.node.record.clone(), feature.operation.clone()?)))
+        .collect();
+    super::super::native_losses(
+        inventory,
+        Nodes {
+            nodes: &nodes,
+            operations: &operations,
+        },
+    )
 }
 
 fn fixture(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     class: ClassId,
     lists: &[&[u32]],
-) -> (FeatureInventory, Feature) {
+) -> (FeatureInventory, FeatureRead) {
     let mut properties = vec![
         test_property(
             0,
@@ -73,8 +95,10 @@ fn fixture(
         &[(0, if class == CHAMFER_CLASS_ID { 2 } else { 0 })],
     );
     let label = test_label(100, 1, class, &[]);
-    let feature = native_feature(ctx, &source.identity, Some(&label), source.id())
-        .expect("native edge treatment");
+    let feature = FeatureRead {
+        node: Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("node"),
+        operation: None,
+    };
     (
         FeatureInventory {
             features: vec![source],
@@ -94,10 +118,10 @@ fn empty_and_mixed_edge_items_pin_the_native_loss_for_each_edge_treatment() {
     for class in [FILLET_CLASS_ID, CHAMFER_CLASS_ID] {
         for lists in [&[&[][..]][..], &[&[7][..], &[][..]][..]] {
             let (inventory, feature) = fixture(&ctx, class, lists);
-            assert!(matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
-            ));
+            assert!(feature
+                .node
+                .native(&crate::feature::operation::NO_OPERATIONS)
+                .is_some());
             let losses = native_losses(&inventory, &[feature]);
             assert_eq!(losses.len(), 1);
             assert_eq!(
@@ -167,8 +191,10 @@ fn only_retained_native_edge_treatments_receive_the_empty_item_loss() {
     assert!(native_losses(&inventory, &[]).is_empty());
     let label = test_label(100, 1, crate::feature::EXTRUSION_CLASS_ID, &[]);
     let source = &inventory.features[0];
-    let other = native_feature(&ctx, &source.identity, Some(&label), source.id())
-        .expect("other native family");
+    let other = FeatureRead {
+        node: Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("node"),
+        operation: None,
+    };
     assert!(native_losses(&inventory, &[other]).is_empty());
     let losses = native_losses(&inventory, &[feature]);
     assert_eq!(losses.len(), 1);
@@ -180,11 +206,7 @@ fn projected_two_set_fillet(
     ctx: &DecodeContext<'_>,
     first: &[&[u32]],
     second: &[&[u32]],
-) -> (FeatureInventory, Feature) {
-    use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::{EdgeSelection, NonEmptyMembers};
-
+) -> (FeatureInventory, FeatureRead) {
     let (mut inventory, mut feature) = fixture(ctx, FILLET_CLASS_ID, first);
     inventory.properties[0] = test_property(
         0,
@@ -223,21 +245,16 @@ fn projected_two_set_fillet(
             },
         ));
     }
-    feature.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Fillet {
-            groups: NonEmptyMembers::one(FilletGroup {
-                edges: EdgeSelection::Native("test-collection".into()),
-                radius: RadiusSpec::Constant {
-                    radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive radius"),
-                },
-                tangency_weight: None,
-            }),
-        },
-    ));
+    feature.operation = Some(Operation::Fillet {
+        sets: vec![FilletSet {
+            edges: EdgeRead::Native("test-collection".into()),
+            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
+        }],
+    });
     (inventory, feature)
 }
 
-fn omission_notes(inventory: &FeatureInventory, feature: Feature) -> usize {
+fn omission_notes(inventory: &FeatureInventory, feature: FeatureRead) -> usize {
     native_losses(inventory, &[feature])
         .iter()
         .filter(|note| note.code.local_code() == "feature.fillet-empty-edge-sets-omitted")
@@ -263,20 +280,20 @@ fn a_projected_fillet_with_only_listed_edge_sets_reports_no_omission_note() {
 }
 
 /// Replaces the selection of the first fillet group with a resolved one.
-fn resolve_first_group(inventory: &FeatureInventory, feature: &mut Feature) {
-    use cadmpeg_ir::features::selections::EdgeSelection;
-    let selection = EdgeSelection::historical(
-        crate::feature::edge_selection::historical::state_id(&inventory.features[0])
+fn resolve_first_group(inventory: &FeatureInventory, feature: &mut FeatureRead) {
+    let Some(Operation::Fillet { sets }) = &mut feature.operation else {
+        panic!("fillet")
+    };
+    sets[0].edges = EdgeRead::Historical {
+        state: crate::feature::edge_selection::historical::state_id(&inventory.features[0])
             .expect("state"),
-        vec![crate::feature::edge_selection::historical::edge_id("test", 7).expect("edge")],
-        "test-collection".to_owned(),
-    )
-    .expect("selection");
-    feature.evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition {
-            groups.iter_mut().next().expect("group").edges = selection;
-        }
-    });
+        edges: vec![InputEdge {
+            id: crate::feature::edge_selection::historical::edge_id("test", 7).expect("edge"),
+            selector: 7,
+            sample: crate::test_support::records::sample(),
+        }],
+        native: "test-collection".into(),
+    };
 }
 
 fn note_count(notes: &[cadmpeg_ir::report::loss::LossNote], code: &str) -> usize {

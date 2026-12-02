@@ -35,7 +35,6 @@ fn project_parameters(parameters: &[ReadParameter]) -> CadIr {
         super::super::ParameterRecords::default(),
     )
     .expect("projection");
-    assert!(ir.model.parameters.is_empty());
     ir
 }
 

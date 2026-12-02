@@ -765,6 +765,33 @@ fn decode_container<'a>(
     } else {
         None
     };
+    if let (DocumentKind::Part, Some(projected)) = (&document_kind, projected.as_mut()) {
+        let mut named = projected
+            .nodes
+            .iter()
+            .map(|node| node.id.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        for sketch in &projected.sketches.reads.sketches {
+            if !named.insert(sketch.owner.clone()) {
+                continue;
+            }
+            let Some(record) = &sketch.native_ref else {
+                continue;
+            };
+            ctx.charge_entities(1, "project Inventor history feature")?;
+            projected.nodes.push(crate::feature::node::Node {
+                id: sketch.owner.clone(),
+                record: record.clone(),
+                ordinal: 0,
+                name: sketch.name.clone(),
+                suppressed: None,
+                placed: false,
+                below_end: false,
+                flat_pattern: false,
+                kind: crate::feature::node::NodeKind::Sketch,
+            });
+        }
+    }
     let mut unresolved = projected
         .as_mut()
         .map(|projected| std::mem::take(&mut projected.unresolved))
@@ -776,10 +803,6 @@ fn decode_container<'a>(
     let mut results = projected
         .as_mut()
         .map(|projected| std::mem::take(&mut projected.results))
-        .unwrap_or_default();
-    let mut extras = projected
-        .as_mut()
-        .map(|projected| std::mem::take(&mut projected.extras))
         .unwrap_or_default();
     let mut malformed_annotations = Vec::new();
     let mut needs_parameter = Vec::new();
@@ -816,7 +839,6 @@ fn decode_container<'a>(
                 states: result_states,
             },
             &mut projected_operations,
-            &mut extras,
         )?;
         unresolved.features = unresolved
             .features
@@ -856,7 +878,6 @@ fn decode_container<'a>(
             nodes,
         },
         &mut projected_operations,
-        &mut extras,
     )?;
     unresolved.features = unresolved
         .features
@@ -871,7 +892,6 @@ fn decode_container<'a>(
             .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
             .set_arena(ctx, "composite_member_links", &composite_links)?;
     }
-    let mut joined = HashMap::new();
     if delivered >= DecodeDepth::Geometry {
         let links = crate::feature::body_selection::links(
             ctx,
@@ -879,7 +899,7 @@ fn decode_container<'a>(
             &feature_inventory,
             &design_inventory,
         )?;
-        joined = crate::feature::body_selection::body_map(
+        let mut joined = crate::feature::body_selection::body_map(
             &feature_inventory.properties,
             &feature_inventory.kernel_entity_links,
             &links,
@@ -1813,24 +1833,6 @@ fn decode_container<'a>(
             };
         }
     }
-    if let Some(projected) = &projected {
-        crate::arenas::fill(
-            &mut ir,
-            &crate::arenas::Records {
-                parameters: &projected.parameters,
-                sketches: &projected.sketches,
-                added_profiles: &projected.added_profiles,
-                inventory: &feature_inventory,
-                nodes: Nodes {
-                    nodes,
-                    operations: &projected_operations,
-                },
-                results: &results,
-                extras: &extras,
-                bodies: &joined,
-            },
-        );
-    }
     if document_kind == DocumentKind::Part && ctx.depth() >= DecodeDepth::Design {
         let reads = match projected.as_ref() {
             Some(projected) => crate::design_v11::Reads {
@@ -1857,15 +1859,6 @@ fn decode_container<'a>(
                 reads,
                 losses,
             )?;
-            crate::arenas::restate(
-                ir,
-                reads.nodes,
-                &feature_inventory
-                    .properties
-                    .iter()
-                    .map(crate::record_identity::Located::id)
-                    .collect(),
-            );
             crate::design_v11::evaluations::project(
                 ctx,
                 ir,
@@ -1966,10 +1959,7 @@ struct ProjectedDesign {
     sketches: crate::sketch::SketchProjection,
     operations: crate::feature::operation::Operations,
     nodes: Vec<crate::feature::node::Node>,
-    /// Loops that resolved profiles append to the sketches, by sketch id.
-    added_profiles: HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>>,
     results: Vec<crate::feature::result::FeatureResult>,
-    extras: crate::feature::extra::Extras,
 }
 
 /// Reads the design inventories of a document.
@@ -2051,9 +2041,7 @@ fn project_design(
         sketches,
         operations: features.operations,
         nodes,
-        added_profiles: features.added_profiles,
         results: features.results,
-        extras: features.extras,
     })
 }
 

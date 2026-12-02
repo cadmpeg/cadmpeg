@@ -20,9 +20,6 @@ use cadmpeg_ir::CadIr;
 
 use crate::feature::node::NodeKind;
 
-#[cfg(test)]
-use cadmpeg_ir::sketches::SketchGeometryDefinition as Geometry;
-
 /// Curve ends by sketch, endpoint record and placement.
 type EndpointRoles<'a> =
     BTreeMap<&'a SketchId, BTreeMap<(&'a str, usize), Vec<(EntityRole<Planar>, FinitePoint2)>>>;

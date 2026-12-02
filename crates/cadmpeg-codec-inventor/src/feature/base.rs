@@ -14,7 +14,6 @@ use super::{
     PmDcKernelEntityLink,
 };
 use crate::design::DesignInventory;
-use crate::feature::extra::Extras;
 use crate::kernel::ActiveCarrier;
 use crate::layout::meta_external_revision as revision;
 use crate::loss::InventorLossCode;
@@ -418,7 +417,6 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inputs: &Inputs<'_>,
     operations: &mut super::operation::Operations,
-    extras: &mut Extras,
 ) -> Result<Projection, CodecError> {
     let Inputs {
         document,
@@ -696,21 +694,6 @@ pub(crate) fn project(
         };
         ctx.charge_entities(1, "project Inventor Base result identity")?;
         projection.results.push(result);
-        let properties = &mut extras.of(&node.record).properties;
-        properties.insert(
-            cadmpeg_core::nonblank_literal!("result_body_link"),
-            link.id(),
-        );
-        if let Some(derived) = derived {
-            properties.insert(
-                cadmpeg_core::nonblank_literal!("derived_source"),
-                derived.source.id(),
-            );
-            properties.insert(
-                cadmpeg_core::nonblank_literal!("derived_transform"),
-                derived.transform.id(),
-            );
-        }
         operations.insert(
             source.id(),
             super::operation::Operation::Stored {

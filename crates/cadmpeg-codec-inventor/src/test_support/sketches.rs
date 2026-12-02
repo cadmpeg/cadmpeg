@@ -5,52 +5,22 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::{Sketch, SketchConstraint, SketchEntity, SketchEntityUse};
+use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchEntityUse};
 
-use crate::arenas::sketch::{arena_constraint, arena_entity, arena_sketch};
 use crate::design::ReadParameter;
 use crate::sketch::read::{
     self, frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes,
 };
 use crate::sketch::{SketchInventory, SketchProjection};
 
-pub(crate) struct Projected {
-    pub(crate) read: SketchProjection,
-    pub(crate) sketches: Vec<Sketch>,
-    pub(crate) entities: Vec<SketchEntity>,
-    pub(crate) constraints: Vec<SketchConstraint>,
-}
-
-impl std::ops::Deref for Projected {
-    type Target = SketchProjection;
-
-    fn deref(&self) -> &SketchProjection {
-        &self.read
-    }
-}
+pub(crate) type Projected = SketchProjection;
 
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inventory: &SketchInventory,
     parameters: &[ReadParameter],
 ) -> Result<Projected, CodecError> {
-    let read = crate::sketch::project(ctx, inventory, parameters)?;
-    Ok(Projected {
-        sketches: read
-            .reads
-            .sketches
-            .iter()
-            .map(|sketch| arena_sketch(sketch, &[]))
-            .collect::<Result<_, _>>()?,
-        entities: read
-            .reads
-            .entities
-            .iter()
-            .filter_map(arena_entity)
-            .collect(),
-        constraints: read.relations.iter().filter_map(arena_constraint).collect(),
-        read,
-    })
+    crate::sketch::project(ctx, inventory, parameters)
 }
 
 /// The reads that the arena entities copy.

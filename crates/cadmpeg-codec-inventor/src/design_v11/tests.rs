@@ -1,65 +1,75 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::test_support::{records, root_part_ir};
+use crate::feature::node::{Node, NodeKind, Nodes};
+use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::container::UnorderedKind;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureContent, FeatureId, FeatureOperation as LegacyOperation,
-    SketchFeatureBinding, UnresolvedFamily,
-};
+use cadmpeg_ir::features::FeatureId;
 
 use super::*;
 
-fn feature(key: &str, ordinal: u64) -> LegacyFeature {
-    LegacyFeature {
-        product_definition: None,
+fn feature(key: &str, ordinal: u64) -> Node {
+    Node {
         id: FeatureId::mint(format!("inventor:design:feature#{key}")).expect("id"),
+        record: format!("inventor:pmdc:sketch#{key}"),
         ordinal,
         name: Some(key.to_owned()),
         suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(
-            cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::Sketch {
-                sketch: SketchFeatureBinding::Unresolved,
-            }),
-        ),
-        native_ref: Some(format!("inventor:pmdc:sketch#{key}")),
+        placed: true,
+        below_end: false,
+        flat_pattern: false,
+        kind: NodeKind::Sketch,
     }
 }
 
-fn property(feature: &mut LegacyFeature, key: &str, value: &str) {
-    feature.source_properties.insert(
-        NonBlankString::new(key.to_owned()).expect("key"),
-        value.to_owned(),
-    );
+fn property(feature: &mut Node, key: &str, value: &str) {
+    match (key, value) {
+        ("end_of_part", "below") => {
+            feature.below_end = true;
+            feature.suppressed = Some(false);
+        }
+        ("suppressed", "true") => feature.suppressed = Some(true),
+        ("history", "flat_pattern") => feature.flat_pattern = true,
+        _ => panic!("unexpected node property"),
+    }
 }
 
-fn part(features: Vec<LegacyFeature>) -> CadIr {
-    let mut ir = root_part_ir();
-    ir.model.features = features;
-    ir
+struct Fixture {
+    ir: CadIr,
+    nodes: Vec<Node>,
+}
+impl std::ops::Deref for Fixture {
+    type Target = CadIr;
+    fn deref(&self) -> &CadIr {
+        &self.ir
+    }
+}
+impl std::ops::DerefMut for Fixture {
+    fn deref_mut(&mut self) -> &mut CadIr {
+        &mut self.ir
+    }
 }
 
-fn project_part(ir: &mut CadIr) {
+fn part(nodes: Vec<Node>) -> Fixture {
+    Fixture {
+        ir: root_part_ir(),
+        nodes,
+    }
+}
+
+fn project_part(ir: &mut Fixture) {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let reads = Reads {
-        nodes: records::read_with(
-            &ir.model.features,
-            &crate::feature::operation::NO_OPERATIONS,
-        ),
+        nodes: Nodes {
+            nodes: &ir.nodes,
+            operations: &crate::feature::operation::NO_OPERATIONS,
+        },
         ..Reads::EMPTY
     };
-    project_history(&ctx, ir, reads, false, &mut Vec::new()).expect("projection");
-    place_current_bodies(ir).expect("placement");
+    project_history(&ctx, &mut ir.ir, reads, false, &mut Vec::new()).expect("projection");
+    place_current_bodies(&mut ir.ir).expect("placement");
 }
 
 fn timeline(ir: &CadIr) -> (&Vec<Member>, Option<&Rollback>) {
@@ -94,7 +104,10 @@ fn browser_order_and_identity_survive_arena_sorting() {
     );
     assert_eq!(ir.design.features[0].id, a.id);
     assert_eq!(ir.design.features[0].name, a.name);
-    assert_eq!(ir.design.features[0].native_ref, a.native_ref);
+    assert_eq!(
+        ir.design.features[0].native_ref.as_deref(),
+        Some(a.record.as_str())
+    );
     assert_eq!(ir.model, original);
     let mut repeated = part(vec![z, a]);
     project_part(&mut repeated);
@@ -137,6 +150,7 @@ fn source_suppression_keeps_rollback_at_end() {
     property(&mut suppressed, "suppressed", "true");
     let mut unknown = feature("unknown", 1);
     unknown.suppressed = None;
+    unknown.placed = false;
     let mut ir = part(vec![suppressed, unknown]);
     project_part(&mut ir);
     assert_eq!(timeline(&ir).1, Some(&Rollback::End));
@@ -175,7 +189,8 @@ fn flat_pattern_has_a_second_root_timeline() {
     let mut flat = feature("flat", 2);
     property(&mut flat, "history", "flat_pattern");
     let mut model = feature("flat-model", 3);
-    model.source_tag = Some("flat_pattern".to_owned());
+    model.kind = NodeKind::FlatPattern;
+    model.flat_pattern = true;
     let mut ir = part(vec![feature("folded", 1), flat.clone(), model.clone()]);
     project_part(&mut ir);
     assert_eq!(ir.design.scopes[0].roots.len(), 2);
@@ -204,22 +219,10 @@ fn flat_pattern_has_a_second_root_timeline() {
 #[test]
 fn unread_nodes_state_their_family() {
     let mut class = feature("class", 0);
-    class.evaluation = FeatureEvaluation::from_definition(
-        cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other("CustomClass".to_owned()),
-            parameters: BTreeMap::default(),
-        }),
-    );
+    class.kind = NodeKind::Feature("CustomClass".to_owned());
     let mut plane = class.clone();
     plane.id = FeatureId::mint("inventor:design:feature#plane").expect("id");
-    plane.evaluation = FeatureEvaluation::from_definition(
-        cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other(
-                crate::feature::work_plane::NATIVE_KIND.to_owned(),
-            ),
-            parameters: BTreeMap::default(),
-        }),
-    );
+    plane.kind = NodeKind::WorkPlane(None);
     let mut ir = part(vec![class, plane, feature("sketch", 2)]);
     project_part(&mut ir);
     let stated = ir
@@ -238,17 +241,13 @@ fn unread_nodes_state_their_family() {
     );
 }
 
-fn extrude(key: &str, ordinal: u64) -> LegacyFeature {
+fn extrude(key: &str, ordinal: u64) -> Node {
     let mut extrude = feature(key, ordinal);
-    extrude.evaluation = FeatureEvaluation::from_definition(
-        cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::Unresolved {
-            family: UnresolvedFamily::Extrude,
-        }),
-    );
+    extrude.kind = NodeKind::Feature("InventorFeature".to_owned());
     extrude
 }
 
-fn with_bodies(mut ir: CadIr) -> CadIr {
+fn with_bodies(mut ir: Fixture) -> Fixture {
     for key in ["b", "a", "other"] {
         ir.geometry.bodies.push(
             json::from_value(
@@ -330,14 +329,7 @@ fn current_body_membership_survives_geometry_arena_sorting() {
         ir.model.product_definitions[0].bodies.push(body.id.clone());
         ir.geometry.bodies.push(body);
     }
-    ir.model.features[0].evaluation = FeatureEvaluation::new(
-        cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::StoredGeometry {}),
-        ir.geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect(),
-    );
+    ir.nodes[0].kind = NodeKind::Feature("Base".to_owned());
     project_part(&mut ir);
     let original = ir.design.clone();
     assert_eq!(
@@ -389,11 +381,12 @@ fn state_validation_rejects_an_unresolved_evaluation() {
     let mut ir = with_bodies(part(vec![feature("sketch", 0), extrude("extrude", 1)]));
     project_part(&mut ir);
     let id = cadmpeg_ir::design::ids::EvaluationId::mint("inventor:test:evaluation#a").expect("id");
+    let scope = ir.design.scopes[0].definition.clone();
     ir.design
         .evaluations
         .push(cadmpeg_ir::design::evaluation::Evaluation {
             id: id.clone(),
-            scope: ir.design.scopes[0].definition.clone(),
+            scope,
             configuration: None,
             of: cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
                 FeatureId::mint("inventor:design:feature#extrude").expect("id"),

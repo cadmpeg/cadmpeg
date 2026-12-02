@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::ParameterValue;
+use crate::feature::operation::Operation;
 use crate::test_support::test_fixtures::{content_at, parse};
-use cadmpeg_ir::features::direct_edit::FaceMotion;
-use cadmpeg_ir::features::FeatureOperation;
 
 #[test]
 fn selection_properties_end_after_the_two_versioned_references() {
@@ -153,7 +153,7 @@ struct Operands {
     source: PmDcFeature,
     properties: Vec<PmDcFeatureProperty>,
     parameters: Vec<crate::design::PmDcParameter>,
-    values: Vec<cadmpeg_ir::features::parameters::DesignParameter>,
+    values: Vec<(String, ParameterValue)>,
     dimensions: Vec<super::super::revolve::Dimension>,
 }
 
@@ -177,12 +177,37 @@ impl Operands {
             dimensions: native
                 .arena_as("pm_dc_feature_dimensions")
                 .expect("dimensions"),
-            values: ir.model.parameters,
+            values: ir
+                .design
+                .parameters
+                .iter()
+                .filter_map(|parameter| {
+                    let cadmpeg_ir::design::parameter::ParameterValue::Number(number) =
+                        parameter.value.as_ref()?
+                    else {
+                        return None;
+                    };
+                    let value = match parameter.kind.as_ref()? {
+                        cadmpeg_ir::design::units::ValueKind::Quantity(quantity)
+                            if *quantity == cadmpeg_ir::design::units::Quantity::LENGTH =>
+                        {
+                            ParameterValue::Length(Length::new(number.get())?)
+                        }
+                        cadmpeg_ir::design::units::ValueKind::Quantity(quantity)
+                            if *quantity == cadmpeg_ir::design::units::Quantity::REAL =>
+                        {
+                            ParameterValue::Real(*number)
+                        }
+                        _ => return None,
+                    };
+                    Some((parameter.native_ref.clone()?, value))
+                })
+                .collect(),
         }
     }
 
-    /// The v10 copy of the operation record.
-    fn operation(&self) -> Result<FeatureOperation, NativeReason> {
+    /// The distance of the offset read from the record.
+    fn operation(&self) -> Result<f64, NativeReason> {
         operation(
             &self.source,
             |reference| {
@@ -195,12 +220,12 @@ impl Operands {
                     .parameters
                     .iter()
                     .find(|p| Some(p.identity.record_ordinal) == reference.record_ordinal())?;
-                let value = self
+                let value = &self
                     .values
                     .iter()
-                    .find(|p| p.native_ref.as_deref() == Some(raw.id().as_str()))
-                    .and_then(crate::test_support::records::value)?;
-                Some((raw, &*Box::leak(Box::new(value))))
+                    .find(|(native, _)| *native == raw.id())?
+                    .1;
+                Some((raw, value))
             },
             |reference| {
                 self.dimensions
@@ -214,7 +239,10 @@ impl Operands {
                     .map(|p| p.identity.type_id.as_str())
             },
         )
-        .map(|operation| operation.arena().expect("arena"))
+        .map(|operation| match operation {
+            Operation::OffsetFaces { distance, .. } => distance.get(),
+            _ => panic!("offset operation"),
+        })
     }
 
     fn change_slot(&mut self, slot: usize, change: impl FnOnce(&mut PmDcFeaturePropertyKind)) {
@@ -313,11 +341,7 @@ fn offset_checks_control_words_and_every_boolean_polarity() {
 #[test]
 fn offset_uses_the_matching_positive_dimension_parameter() {
     let fixture = Operands::new();
-    assert!(
-        matches!(fixture.operation(), Ok(FeatureOperation::MoveFace {
-        motion: FaceMotion::Offset { distance }, ..
-    }) if distance.get() == 4.0)
-    );
+    assert_eq!(fixture.operation(), Ok(4.0));
     for value in [-0.4, 0.0] {
         let mut fixture = Operands::new();
         let parameter = fixture.dimensions[0].parameter;
@@ -331,11 +355,9 @@ fn offset_uses_the_matching_positive_dimension_parameter() {
         fixture
             .values
             .iter_mut()
-            .find(|p| p.native_ref.as_deref() == Some(id.as_str()))
-            .expect("neutral dimension")
-            .value = Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            Length::new(value * 10.0).expect("length"),
-        ));
+            .find(|(native, _)| *native == id)
+            .expect("dimension")
+            .1 = ParameterValue::Length(Length::new(value * 10.0).expect("length"));
         assert_eq!(fixture.operation(), Err(NativeReason::Slot(9)));
     }
     let mut fixture = Operands::new();

@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
@@ -621,8 +620,6 @@ pub(crate) fn children<'a>(
 /// One projected contour flange.
 pub(in crate::feature) struct Projected<'a> {
     pub(in crate::feature) result: FeatureResult,
-    /// The property copies of the arena feature.
-    pub(in crate::feature) properties: BTreeMap<NonBlankString, String>,
     /// The parent label: its name and participants describe the operation.
     pub(in crate::feature) label: &'a PmDcFeatureLabel,
     pub(in crate::feature) members: Members,
@@ -820,21 +817,8 @@ fn project<'a>(
         .refuse(ContourRefusal::Result)??;
     ctx.charge_entities(1, "project Inventor contour flange")?;
     index.note_operation(&children.plate.id(), operation);
-    let mut properties = BTreeMap::new();
-    for (name, value) in [
-        ("owning_flange", flange.id()),
-        ("bend", children.bend.id()),
-        ("corner", children.corner.id()),
-    ] {
-        properties.insert(
-            NonBlankString::new(name.to_owned())
-                .ok_or_else(|| CodecError::malformed("Inventor contour property key is blank"))?,
-            value,
-        );
-    }
     Ok(Projected {
         result,
-        properties,
         label,
         members,
     })

@@ -89,8 +89,6 @@ fn whole_sketch_requires_one_complete_closed_profile_and_resolved_plane() {
             regions: vec![RegionRead::Loops {
                 outer: entities.iter().map(|entity| entity.id().clone()).collect(),
                 holes: Vec::new(),
-                table_outer: 0,
-                table_holes: Vec::new(),
             }],
         })
     );

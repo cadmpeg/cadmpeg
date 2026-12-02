@@ -102,9 +102,9 @@ fn a_circle_parameter_of_a_circle_of_the_sketch_keeps_the_sketch_closed() {
     let admitted = circle_parameter::admitted_keys(&inventory);
     assert_eq!(admitted.len(), 1);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
+    assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.unresolved_sketches, 0);
-    assert!(projected.constraints.is_empty());
+    assert!(projected.reads.constraints.is_empty());
     assert_eq!(projected.unresolved_constraints, 1);
 }
 
@@ -123,7 +123,7 @@ fn a_circle_parameter_of_a_line_keeps_the_sketch_open() {
     let constraint = parameter(&parameter_bytes(0x8000_0020, 8));
     let inventory = inventory_with(SKETCH_REFERENCE, constraint);
     assert!(circle_parameter::admitted_keys(&inventory).is_empty());
-    assert!(projection(&inventory).sketches.is_empty());
+    assert!(projection(&inventory).reads.sketches.is_empty());
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn a_circle_parameter_of_a_circle_of_another_sketch_keeps_the_sketch_open() {
     let constraint = parameter(&parameter_bytes(0x8000_0020, CIRCLE_ORDINAL + 1));
     let inventory = inventory_with(SKETCH_REFERENCE + 1, constraint);
     assert!(circle_parameter::admitted_keys(&inventory).is_empty());
-    assert!(projection(&inventory).sketches.is_empty());
+    assert!(projection(&inventory).reads.sketches.is_empty());
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn a_circle_parameter_without_a_parameter_keeps_the_sketch_open() {
     let constraint = parameter(&parameter_bytes(0, CIRCLE_ORDINAL + 1));
     let inventory = inventory_with(SKETCH_REFERENCE, constraint);
     assert!(circle_parameter::admitted_keys(&inventory).is_empty());
-    assert!(projection(&inventory).sketches.is_empty());
+    assert!(projection(&inventory).reads.sketches.is_empty());
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn a_circle_parameter_of_a_missing_record_keeps_the_sketch_open() {
     let constraint = parameter(&parameter_bytes(0x8000_0020, 90));
     let inventory = inventory_with(SKETCH_REFERENCE, constraint);
     assert!(circle_parameter::admitted_keys(&inventory).is_empty());
-    assert!(projection(&inventory).sketches.is_empty());
+    assert!(projection(&inventory).reads.sketches.is_empty());
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn a_circle_parameter_listed_twice_keeps_the_sketch_open() {
     let mut inventory = inventory_with(SKETCH_REFERENCE, constraint);
     list_members(&mut inventory, &[PARAMETER_ORDINAL + 1]);
     assert!(circle_parameter::admitted_keys(&inventory).is_empty());
-    assert!(projection(&inventory).sketches.is_empty());
+    assert!(projection(&inventory).reads.sketches.is_empty());
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn a_circle_parameter_with_a_constraint_map_keeps_the_sketch_open() {
     assert!(!constraint.header.scalar_map.entries().is_empty());
     let inventory = inventory_with(SKETCH_REFERENCE, constraint);
     assert!(circle_parameter::admitted_keys(&inventory).is_empty());
-    assert!(projection(&inventory).sketches.is_empty());
+    assert!(projection(&inventory).reads.sketches.is_empty());
 }
 
 #[test]

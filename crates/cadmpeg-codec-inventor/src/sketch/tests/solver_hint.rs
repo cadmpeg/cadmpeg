@@ -72,14 +72,14 @@ fn a_perpendicular_relation_with_a_solver_hint_projects() {
     let projected = project_square_with_hinted_perpendicular(2);
     assert_eq!(projected.unresolved_sketches, 0);
     assert_eq!(projected.unresolved_constraints, 0);
-    assert_eq!(projected.constraints.len(), 1);
+    assert_eq!(projected.reads.constraints.len(), 1);
 }
 
 #[test]
 fn a_perpendicular_relation_with_an_unknown_hint_code_stays_native() {
     let projected = project_square_with_hinted_perpendicular(3);
     assert_eq!(projected.unresolved_sketches, 1);
-    assert!(projected.constraints.is_empty());
+    assert!(projected.reads.constraints.is_empty());
 }
 
 /// The same record read as a perpendicular relation with the same operands.

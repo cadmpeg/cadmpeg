@@ -170,8 +170,6 @@ mod axis_side {
             regions: vec![RegionRead::Loops {
                 outer: entities.iter().map(|entity| entity.id.clone()).collect(),
                 holes: Vec::new(),
-                table_outer: 1,
-                table_holes: Vec::new(),
             }],
         }
     }

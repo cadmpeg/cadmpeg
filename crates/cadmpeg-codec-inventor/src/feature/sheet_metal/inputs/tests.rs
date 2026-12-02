@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::maps::ProfileRead;
+use crate::feature::node::Node;
+use crate::feature::operation::{
+    operands::{Bend, EdgeRead, GeneratedEdge},
+    Operation,
+};
 use crate::feature::{PmDcFeaturePropertyKind as Kind, PmDcFeatureReferenceFamily as Family};
-use crate::test_support::records::records;
 use crate::test_support::sheet_metal::{list, property, reference, Fixture};
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 
 #[test]
 fn paired_inputs_select_their_own_complete_independent_rows() {
@@ -59,57 +59,37 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
         cadmpeg_ir::units::UnitVector3::X_AXIS,
     )
     .expect("operands");
-    let selection = EdgeSelection::generated(
-        vec![GeneratedEdgeRef {
+    let selection = EdgeRead::Generated {
+        edges: vec![GeneratedEdge {
             feature: cadmpeg_ir::features::FeatureId::mint("test:design:feature#base")
                 .expect("producer"),
-            local_id: cadmpeg_ir::features::selections::SelectionReference::new("cap".to_owned())
-                .expect("name"),
+            local_id: cadmpeg_core::text::NonBlankString::new("cap").expect("name"),
         }],
-        fixture.property(reference(11)).expect("selection").id(),
-    )
-    .expect("generated");
-    let plate_id = crate::feature::history_feature_id(&fixture.plate.identity).expect("plate");
-    let bend_id = crate::feature::history_feature_id(&fixture.bend.identity).expect("bend");
-    let make_feature = |id, ordinal, native_ref, operation| Feature {
-        product_definition: None,
-        id,
-        ordinal,
-        native_ref: Some(native_ref),
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation)),
+        native: fixture.property(reference(11)).expect("selection").id(),
     };
-    let plate = make_feature(
-        plate_id.clone(),
-        0,
-        fixture.plate.id(),
-        FeatureOperation::SheetMetalAttachedPlate {
-            profile: PlanarProfileRef::Sketch(
-                cadmpeg_ir::sketches::SketchId::mint("test:design:sketch#wall").expect("sketch"),
-            ),
-            thickness: values.thickness,
-            side: values.side.arena(),
-            attachment: selection.clone(),
-        },
-    );
-    let bend = make_feature(
-        bend_id.clone(),
-        1,
-        fixture.bend.id(),
-        FeatureOperation::SheetMetalBend {
-            plate: plate_id.clone(),
-            attachment: selection,
-            inside_radius: values.inside_radius,
-            relief: values.relief.arena(),
-            transition: crate::arenas::operation::transition_arena(values.transition),
-        },
-    );
+    let plate = Node::feature(&fixture.plate.identity, fixture.plate.id(), 0, None).expect("plate");
+    let bend = Node::feature(&fixture.bend.identity, fixture.bend.id(), 0, None).expect("bend");
+    let mut operations = crate::feature::operation::Operations::from([
+        (
+            plate.record.clone(),
+            Operation::AttachedPlate {
+                profile: ProfileRead::Native("wall".into()),
+                thickness: values.thickness,
+                side: values.side,
+                attachment: selection.clone(),
+            },
+        ),
+        (
+            bend.record.clone(),
+            Operation::Bend(Box::new(Bend {
+                plate: plate.id.clone(),
+                attachment: selection,
+                inside_radius: values.inside_radius,
+                relief: values.relief,
+                transition: values.transition,
+            })),
+        ),
+    ]);
     let sample = crate::feature::edge_selection::geometry::EdgeGeometry {
         start: cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             0.0, 0.0, 0.0,
@@ -147,31 +127,30 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
             .expect("context");
-    let mut features = vec![plate, bend];
-    let mut operations = records(&features);
-    let inputs = crate::feature::tests::copies::join_inputs(
-        &mut features,
-        &mut operations,
-        |nodes, operations| project(&ctx, nodes, operations, &inventory),
-    )
-    .expect("inputs");
-    assert_eq!(inputs.len(), 2);
-    assert_eq!(inputs[0].input_of, plate_id);
-    assert_eq!(inputs[1].input_of, bend_id);
-    assert_eq!(inputs[0].edge_geometry, inputs[1].edge_geometry);
-    assert_eq!(inputs[0].edge_geometry[0].interior, sample.interior);
-    let attachment = |feature: &Feature| match feature.evaluation.definition() {
-        FeatureDefinition::Operation(
-            FeatureOperation::SheetMetalAttachedPlate { attachment, .. }
-            | FeatureOperation::SheetMetalBend { attachment, .. },
-        ) => attachment.clone(),
+    let nodes = vec![plate, bend];
+    project(&ctx, &nodes, &mut operations, &inventory).expect("inputs");
+    let attachment = |node: &Node| match operations.get(&node.record).expect("operation") {
+        Operation::AttachedPlate { attachment, .. } => attachment,
+        Operation::Bend(bend) => &bend.attachment,
         _ => panic!("feature"),
     };
-    assert_ne!(attachment(&features[0]), attachment(&features[1]));
-    assert!(
-        matches!(attachment(&features[0]),EdgeSelection::Historical { state,.. } if state==inputs[0].id)
-    );
-    assert!(
-        matches!(attachment(&features[1]), EdgeSelection::Historical { state, .. } if state == inputs[1].id)
-    );
+    let EdgeRead::Historical {
+        state: plate_state,
+        edges: plate_edges,
+        ..
+    } = attachment(&nodes[0])
+    else {
+        panic!("plate attachment")
+    };
+    let EdgeRead::Historical {
+        state: bend_state,
+        edges: bend_edges,
+        ..
+    } = attachment(&nodes[1])
+    else {
+        panic!("bend attachment")
+    };
+    assert_ne!(plate_state, bend_state);
+    assert_eq!(plate_edges[0].sample, bend_edges[0].sample);
+    assert_eq!(plate_edges[0].sample.interior, sample.interior);
 }
