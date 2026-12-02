@@ -511,16 +511,18 @@ fn repeated_body_identity_builds_output_lineage() {
                         .map(cadmpeg_ir::ids::Identity::as_str)
             })
             .unwrap();
-        let entries = label.field("body_writes").unwrap();
-        let [entry] = entries.as_array().unwrap().as_slice() else {
-            panic!("one body write: {entries}");
-        };
         let expected = writes
             .iter()
             .find(|write| write.operation_label.as_deref() == Some(label.id()))
             .unwrap();
-        assert_eq!(entry["id"], expected.id);
-        assert_eq!(entry["body_identity"], expected.frame.body_identity());
+        let entry = namespace.arenas()["feature_operation_body_writes"]
+            .iter()
+            .find(|entry| entry.id() == expected.id)
+            .unwrap();
+        assert_eq!(
+            entry.field("body_identity").unwrap().as_u64(),
+            Some(u64::from(expected.frame.body_identity()))
+        );
     }
     let (ir, report, fidelity) = result.into_parts();
     let validation =

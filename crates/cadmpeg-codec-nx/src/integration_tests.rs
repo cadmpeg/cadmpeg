@@ -566,19 +566,6 @@ fn object_model_pipeline_projects_composed_feature_history_and_inputs() {
             !records.is_empty(),
             "{arena} has no records for {operation_label}"
         );
-        let label = labels
-            .iter()
-            .find(|label| label.id() == operation_label)
-            .unwrap();
-        let links = label.field("records").unwrap();
-        let links = links[arena].as_array().unwrap();
-        for record in records {
-            assert!(
-                links.iter().any(|link| link.as_str() == Some(record.id())),
-                "{arena}: {}",
-                record.id()
-            );
-        }
     };
     let csys = find_feature("DATUM_CSYS");
     assert_eq!(csys.name.as_deref(), Some("DATUM_CSYS"));
@@ -620,13 +607,7 @@ fn object_model_pipeline_projects_composed_feature_history_and_inputs() {
         for record in &namespace.arenas()[arena] {
             let owner = record.field(owner_field).unwrap();
             let owner = owner.as_str().unwrap();
-            let label = labels.iter().find(|label| label.id() == owner).unwrap();
-            let links = label.field("records").unwrap();
-            assert!(links[arena]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|id| id.as_str() == Some(record.id())));
+            assert!(labels.iter().any(|label| label.id() == owner));
             matched += 1;
         }
         assert!(matched > 0, "{arena} has no synthetic records");

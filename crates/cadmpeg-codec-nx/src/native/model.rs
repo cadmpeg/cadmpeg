@@ -514,9 +514,6 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_block_dimensions: Vec<FeatureBlockDimensions>,
 }
 
-/// Native records linked from an operation label, grouped by arena.
-pub(super) type OperationRecordLinks<'a> = BTreeMap<&'a str, BTreeMap<&'static str, Vec<&'a str>>>;
-
 impl FeatureRecords {
     pub(super) fn visit_operation_records<'a>(
         &'a self,
@@ -611,19 +608,6 @@ impl FeatureRecords {
         feature_parameter_bindings
         feature_parameter_uses
         );
-    }
-
-    pub(super) fn operation_record_links(&self) -> OperationRecordLinks<'_> {
-        let mut links = OperationRecordLinks::new();
-        self.visit_operation_records(|label, arena, id| {
-            links
-                .entry(label)
-                .or_default()
-                .entry(arena)
-                .or_default()
-                .push(id);
-        });
-        links
     }
 }
 

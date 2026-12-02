@@ -319,9 +319,6 @@
                 null,
                 null
               ],
-              "operation": {
-                "record": "nx:feature-history:operation-record#0000000000-0000000000"
-              },
               "ordinal": 0,
               "raw_object_indices": [
                 "ff",
@@ -329,11 +326,6 @@
                 "ff",
                 "ff"
               ],
-              "records": {
-                "feature_fset_index_lanes": [
-                  "nx:feature-history:fset-index-lane#0000000000-0000000000"
-                ]
-              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 308,
               "value": "FSET"
@@ -346,10 +338,6 @@
                 null,
                 null
               ],
-              "operation": {
-                "record": "nx:feature-history:operation-record#0000000000-0000000001",
-                "terminal_frame": "nx:feature-history:operation-terminal-frame#0000000000-0000000001"
-              },
               "ordinal": 1,
               "raw_object_indices": [
                 "ff",
@@ -357,11 +345,6 @@
                 "ff",
                 "ff"
               ],
-              "records": {
-                "feature_fset_index_lanes": [
-                  "nx:feature-history:fset-index-lane#0000000000-0000000001"
-                ]
-              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 369,
               "value": "FSET"
@@ -374,9 +357,6 @@
                 null,
                 null
               ],
-              "operation": {
-                "record": "nx:feature-history:operation-record#0000000000-0000000002"
-              },
               "ordinal": 2,
               "raw_object_indices": [
                 "ff",
@@ -384,11 +364,6 @@
                 "ff",
                 "ff"
               ],
-              "records": {
-                "feature_fset_index_lanes": [
-                  "nx:feature-history:fset-index-lane#0000000000-0000000002"
-                ]
-              },
               "section_link": "nx:segment-om-links:link#0",
               "source_offset": 420,
               "value": "FSET"
@@ -649,27 +624,6 @@
             "entity": "derived",
             "fields": {},
             "kind": "entity"
-          },
-          "nx:feature-history:operation-label#0000000000-0000000000": {
-            "fields": {
-              "operation": "derived",
-              "records": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:feature-history:operation-label#0000000000-0000000001": {
-            "fields": {
-              "operation": "derived",
-              "records": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:feature-history:operation-label#0000000000-0000000002": {
-            "fields": {
-              "operation": "derived",
-              "records": "derived"
-            },
-            "kind": "fields"
           }
         },
         "provenance": {

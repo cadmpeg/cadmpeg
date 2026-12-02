@@ -128,6 +128,75 @@ fn body(key: &str) -> Body {
     }
 }
 
+#[test]
+fn segment_backed_input_without_operations_uses_expression_scope() {
+    let mut ir = CadIr::empty();
+    ir.geometry.bodies = vec![body("1")];
+    crate::test_support::with_decode_context(|ctx| {
+        ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
+            "id": "nx:segment-body-bindings:binding#1", "stream_link": "nx:segment-stream-links:link#1", "stream_ordinal": 0,
+            "stream_kind": "partition", "body_object_index": 1, "body_alias_object_index": 2,
+            "stream_role": 19, "source_offset": 0
+        })]).unwrap();
+    });
+    install_expressions(&mut ir, &[("1", "p1", "2", None)]);
+    project_history(&mut ir, &History::default());
+    assert_eq!(ir.design.scopes.len(), 1);
+    assert_eq!(
+        ir.design.scopes[0].unproduced,
+        BTreeSet::from([body("1").id])
+    );
+    assert!(ir.design.scopes[0].current.is_empty());
+    assert!(design_findings(&ir).is_empty());
+}
+
+#[test]
+fn a_body_named_by_an_operation_is_not_unproduced() {
+    let mut ir = CadIr::empty();
+    ir.geometry.bodies = vec![body("1"), body("2")];
+    crate::test_support::with_decode_context(|ctx| {
+        ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
+            "id": "nx:segment-body-bindings:binding#1", "stream_link": "nx:segment-stream-links:link#1", "stream_ordinal": 0,
+            "stream_kind": "partition", "body_object_index": 1, "body_alias_object_index": 2,
+            "stream_role": 19, "source_offset": 0
+        })]).unwrap();
+    });
+    let mut operation = native("one", "BODY");
+    operation.outputs.push(body("1").id);
+    project_history(&mut ir, &history(vec![operation]));
+    assert_eq!(
+        ir.design.scopes[0].unproduced,
+        BTreeSet::from([body("2").id])
+    );
+    assert_eq!(ir.design.scopes[0].current[0].bodies, vec![body("1").id]);
+    assert!(design_findings(&ir).is_empty());
+}
+
+#[test]
+fn a_segment_named_by_a_body_write_use_is_not_unproduced() {
+    for (arena, use_record) in [
+        (
+            "feature_operation_body_image_segment_uses",
+            json!({"id":"nx:test:image-use#1", "operation_body_write":"nx:test:write#1", "body_image_data_block":"nx:test:block#1", "segment_body_binding":"nx:segment-body-bindings:binding#1"}),
+        ),
+        (
+            "feature_operation_body_identity_segment_uses",
+            json!({"id":"nx:test:identity-use#1", "operation_body_write":"nx:test:write#1", "body_identity":1, "segment_body_binding":"nx:segment-body-bindings:binding#1"}),
+        ),
+    ] {
+        let mut ir = CadIr::empty();
+        ir.geometry.bodies = vec![body("1")];
+        crate::test_support::with_decode_context(|ctx| {
+            let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
+            namespace.set_arena(ctx, "segment_body_bindings", &[json!({"id":"nx:segment-body-bindings:binding#1", "stream_link":"nx:segment-stream-links:link#1", "stream_ordinal":0, "stream_kind":"partition", "body_object_index":1, "body_alias_object_index":2, "stream_role":19, "source_offset":0})]).unwrap();
+            namespace.set_arena(ctx, arena, &[use_record]).unwrap();
+        });
+        project_history(&mut ir, &history(vec![native("one", "EXTRUDE")]));
+        assert!(ir.design.scopes[0].unproduced.is_empty(), "{arena}");
+        assert_eq!(ir.design.scopes[0].current[0].bodies, vec![body("1").id]);
+    }
+}
+
 pub(super) fn install_expressions(ir: &mut CadIr, rows: &[(&str, &str, &str, Option<&str>)]) {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();

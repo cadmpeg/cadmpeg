@@ -1955,9 +1955,9 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         exactness: Exactness::ByteExact,
         phase: Phase::GroupA {
             tag: Some("FEATURE_OPERATION_LABEL"),
-            note: evidence::note_labels,
+            note: |m, r, tag, a| note_container(&m.features.feature_operation_labels, r, tag, a),
         },
-        emit: evidence::emit_labels,
+        emit: |ctx, m, r, ns| emit_arena(ctx, &m.features.feature_operation_labels, r, ns),
         len: |m| m.features.feature_operation_labels.len(),
         counts_toward_emptiness: true,
     },
@@ -2018,9 +2018,9 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         exactness: Exactness::ByteExact,
         phase: Phase::GroupA {
             tag: Some("FEATURE_OPERATION_RECORD"),
-            note: |m, r, tag, a| note_container(&m.features.feature_operation_records, r, tag, a),
+            note: evidence::note_operations,
         },
-        emit: |ctx, m, r, ns| emit_arena(ctx, &m.features.feature_operation_records, r, ns),
+        emit: evidence::emit_operations,
         len: |m| m.features.feature_operation_records.len(),
         counts_toward_emptiness: true,
     },
@@ -2069,11 +2069,9 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         exactness: Exactness::ByteExact,
         phase: Phase::GroupA {
             tag: Some("FEATURE_OPERATION_BODY_WRITE"),
-            note: |m, r, tag, a| {
-                note_container(&m.features.feature_operation_body_writes, r, tag, a)
-            },
+            note: evidence::note_writes,
         },
-        emit: |ctx, m, r, ns| emit_arena(ctx, &m.features.feature_operation_body_writes, r, ns),
+        emit: evidence::emit_writes,
         len: |m| m.features.feature_operation_body_writes.len(),
         counts_toward_emptiness: true,
     },
