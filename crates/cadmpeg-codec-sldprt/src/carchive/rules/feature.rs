@@ -3034,11 +3034,70 @@ fn dimhandle_prefix(r: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
+/// The class of the dimension handle that a spatial sketch writes for its dimensions.
+pub(crate) const SPATIAL_DIM_HANDLE: &str = "moSkDimHandleValG2_c";
+
+/// The u16 that precedes each operand object of a spatial dimension handle.
+const SPATIAL_OPERAND_MARK: u16 = 13;
+
+/// The operand objects of a spatial dimension handle.
+const SPATIAL_OPERANDS: usize = 2;
+
+/// The zero bytes that follow the identifier of a spatial dimension handle.
+const SPATIAL_HEAD_ZEROS: usize = 16;
+
+/// The lengths of the block between the last operand of a spatial dimension handle and its first `CString`.
+const SPATIAL_BLOCK_LENS: [usize; 2] = [16, 18];
+
+/// Whether the bytes after a dimension handle's prefix have the spatial form: a u16 identifier, [`SPATIAL_HEAD_ZEROS`]
+/// zero bytes, an optional u32 `1` and [`SPATIAL_OPERAND_MARK`]. A planar handle writes a `CString` 12 bytes after the
+/// prefix.
+fn spatial_form(r: &Reader<'_>) -> bool {
+    if r.eq(r.p + 12, &FFFEFF) || !r.zeros(r.p + 2, SPATIAL_HEAD_ZEROS) {
+        return false;
+    }
+    let at = r.p + 2 + SPATIAL_HEAD_ZEROS;
+    matches!(r.pu16(at), Ok(SPATIAL_OPERAND_MARK))
+        || (matches!(r.pu32(at), Ok(1)) && matches!(r.pu16(at + 4), Ok(SPATIAL_OPERAND_MARK)))
+}
+
+/// The part of a spatial dimension handle between its prefix and its first `CString`: the identifier, zero bytes, an
+/// optional u32 `1`, and the two operands, each a u16 `13` and an object pointer to a `moCompSketchEntHandle_c`, then a
+/// block of 16 or 18 bytes.
+fn spatial_operands(r: &mut Reader<'_>) -> Res<()> {
+    r.u16()?;
+    r.expect_zeros(SPATIAL_HEAD_ZEROS, "spatial dim handle zero")?;
+    if r.pu16(r.p)? != SPATIAL_OPERAND_MARK {
+        r.expect_bytes(&1_u32.to_le_bytes(), "spatial dim handle 1")?;
+    }
+    for _ in 0..SPATIAL_OPERANDS {
+        r.expect_bytes(
+            &SPATIAL_OPERAND_MARK.to_le_bytes(),
+            "spatial dim handle mark",
+        )?;
+        r.ptr(Some(&["moCompSketchEntHandle_c"]))?;
+    }
+    let lens: Vec<usize> = SPATIAL_BLOCK_LENS
+        .into_iter()
+        .filter(|len| r.eq(r.p + *len, &FFFEFF))
+        .collect();
+    if let [len] = lens.as_slice() {
+        r.skip(*len);
+        Ok(())
+    } else {
+        Err(bad("spatial dim handle block"))
+    }
+}
+
 /// The sketch dimension handles (`skdimhandle`).
 pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
     let c = r.last_class();
     dimhandle_prefix(r)?;
-    r.skip(12);
+    if c.as_deref() == Some(SPATIAL_DIM_HANDLE) && spatial_form(r) {
+        spatial_operands(r)?;
+    } else {
+        r.skip(12);
+    }
     let mut strs = Vec::new();
     for _ in 0..4 {
         strs.push(V::from(r.cstring()?));

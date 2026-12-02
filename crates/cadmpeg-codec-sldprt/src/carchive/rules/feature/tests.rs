@@ -1898,4 +1898,5 @@ mod plane_geometry;
 mod radius_dimension;
 mod reference_dimension;
 mod sheet_metal;
+mod spatial_dimension_handle;
 mod spatial_profile;

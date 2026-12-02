@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::feature::{
     before_named_string, is_handle_block_version, isclass, isver, objat, refblock, ver_or, M12345,
-    UCS,
+    SPATIAL_DIM_HANDLE, UCS,
 };
 use crate::layout::block_definition_identity as block_identity;
 use crate::layout::sketch_relation_head_before_10000 as relation_head;
@@ -1718,7 +1718,20 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     r.u32()?;
     r.ptr(None)?;
+    if in_spatial_dim_handle(r) {
+        // An operand of a spatial dimension handle ends after one u32.
+        return Ok(V::from(r.u32()?));
+    }
     cseh_tail(r, false)
+}
+
+/// Whether the object being read is directly inside a spatial dimension handle.
+fn in_spatial_dim_handle(r: &Reader<'_>) -> bool {
+    r.open
+        .iter()
+        .rev()
+        .nth(1)
+        .is_some_and(|(class, _)| &**class == SPATIAL_DIM_HANDLE)
 }
 
 /// `moPointBackedUpData_c` (`pointbackup`).
