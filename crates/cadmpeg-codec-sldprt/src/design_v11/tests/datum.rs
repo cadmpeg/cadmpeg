@@ -10,7 +10,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::datum::DatumElement;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, NativeOwner, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::ConfigurationId;
@@ -51,6 +51,24 @@ struct Part {
 }
 
 impl Part {
+    fn stated(&self) -> crate::design_read::DesignRead {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        crate::design_read::DesignRead {
+            nodes: crate::design_read::nodes::read(
+                &self.native.feature_histories,
+                &self.datums,
+                &[],
+            )
+            .unwrap(),
+            parameters: crate::history::parameters::project_parameters(
+                &ctx,
+                &self.native.feature_histories,
+            )
+            .unwrap(),
+            ..Default::default()
+        }
+    }
+
     fn record(&self, name: &str) -> String {
         self.native.feature_histories[0]
             .features
@@ -106,7 +124,7 @@ impl Part {
         .unwrap();
         let typed = super::super::typed::project(
             &ir.model.tessellations,
-            &super::read_of(ir),
+            &self.stated(),
             &self.read(datums),
             &mut timeline,
             &entries,
@@ -117,6 +135,7 @@ impl Part {
                 geometry: &ir.geometry,
                 linear: ir.tolerances.linear.get(),
                 configured: &configured,
+                active: configured.first().map(|(id, _)| id),
             },
             no_ids(),
         )
@@ -135,7 +154,16 @@ fn stated_otherwise(
     part: &Part,
     other: &Datums,
 ) -> (Vec<Feature>, Option<cadmpeg_ir::report::loss::LossNote>) {
-    let (mut timeline, _, typed) = part.typed_with(&[("Active", &part.datums), ("Other", other)]);
+    stated_in(part, &part.datums, other)
+}
+
+/// [`stated_otherwise`], where the active lane states the datums `active`.
+fn stated_in(
+    part: &Part,
+    active: &Datums,
+    other: &Datums,
+) -> (Vec<Feature>, Option<cadmpeg_ir::report::loss::LossNote>) {
+    let (mut timeline, _, typed) = part.typed_with(&[("Active", active), ("Other", other)]);
     let record = |key: &str| DesignConfiguration {
         id: configuration_id(key),
         scope: part.ir.design.scopes[0].definition.clone(),
@@ -149,15 +177,18 @@ fn stated_otherwise(
         native_ref: None,
         unstated: None,
     };
-    let configurations = Configurations {
+    let mut configurations = Configurations {
         records: vec![record("Active"), record("Other")],
         active: Some(configuration_id("Active")),
     };
     let note = super::super::configurations::definitions::project(
-        &configurations,
+        &mut configurations,
         &mut timeline.features,
         &typed.configured,
-        &super::read_of(&part.ir),
+        &typed.active,
+        &super::objects(&[], &[]),
+        &part.stated(),
+        &[],
     );
     (timeline.features, note)
 }
@@ -359,7 +390,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
         &definition,
         &super::super::parameters::Readings {
             decoded: super::super::parameters::Decoded::new(
-                &super::read_of(&ir).parameters,
+                &part.stated().parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -556,6 +587,34 @@ fn a_datum_states_its_geometry_in_a_configuration() {
     assert_eq!(resolved("Plane5"), (Some(5.0), Some(5.0)));
 }
 
+/// The value of a plane with no reference is its definition (§5.9): no
+/// configuration has a value of its own, and one that differs is named.
+#[test]
+fn a_fixed_plane_has_one_value_in_every_configuration() {
+    let fixed = |z| Plane {
+        fixed: true,
+        ..plane_at(z)
+    };
+    let mut part = part();
+    part.store("Plane1", fixed(5.0));
+    for (z, differs) in [(5.0, false), (10.0, true)] {
+        let (features, note) = stated_otherwise(&part, &configuration("Plane1", fixed(z)));
+        let feature = features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Plane1"))
+            .unwrap();
+        let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+            panic!("Plane1 is a datum");
+        };
+        let DatumElement::Plane(plane) = &datum.element else {
+            panic!("Plane1 is a plane");
+        };
+        assert!(plane.inputs.is_empty() && plane.resolved_in.is_empty());
+        let named = note.is_some_and(|note| note.message.contains(feature.id.as_str()));
+        assert_eq!(named, differs);
+    }
+}
+
 #[test]
 fn a_datum_with_no_geometry_in_a_configuration_is_named() {
     let part = part();
@@ -574,6 +633,23 @@ fn a_datum_with_no_geometry_in_a_configuration_is_named() {
     };
     assert!(note.message.contains(&id("Plane1")), "{note:#?}");
     assert!(!note.message.contains(&id("Plane5")), "{note:#?}");
+}
+
+/// A datum whose active lane states another value than the design is named.
+#[test]
+fn a_datum_that_the_active_lane_states_otherwise_is_named() {
+    let part = part();
+    let moved = configuration("Plane1", plane_at(10.0));
+    let (features, note) = stated_in(&part, &moved, &part.datums);
+    let mut features = features.iter();
+    let plane = features.find(|feature| feature.name.as_deref() == Some("Plane1"));
+    let named = format!(
+        "{} in {}",
+        plane.unwrap().id.as_str(),
+        configuration_id("Active").as_str()
+    );
+    let note = note.unwrap();
+    assert!(note.message.contains(&named), "{note:#?}");
 }
 
 /// A configuration's lane can store no reference of an offset plane, or the
@@ -597,8 +673,8 @@ fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_sam
 
     let support = frame([0.0, 0.0, 8.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     let datums = configuration("Plane3", offset(Some(support)));
-    let (_, note) = stated_otherwise(&part, &datums);
-    let mut features = part.ir.model.features.iter();
+    let (features, note) = stated_otherwise(&part, &datums);
+    let mut features = features.iter();
     let plane = features.find(|feature| feature.name.as_deref() == Some("Plane3"));
     let note = note.unwrap();
     assert!(
@@ -731,6 +807,36 @@ fn an_offset_plane_from_a_legacy_face_alias_picks_the_alias_by_its_stored_identi
         "{:?}",
         typed.operations
     );
+    let feature = timeline_feature(&timeline, "Plane2");
+    assert_eq!(super::dressup::named_natively(feature, &typed), 1);
+}
+
+#[test]
+fn an_offset_plane_names_the_owner_of_its_legacy_face_alias() {
+    let mut part = part();
+    let owner = part.record("Plane1");
+    part.store(
+        "Plane2",
+        Plane {
+            face_owner: Some(owner),
+            ..face_offset(ALIAS)
+        },
+    );
+    let (timeline, _, typed) = part.typed();
+    let owner = &timeline_feature(&timeline, "Plane1").id;
+    let plane = timeline_feature(&timeline, "Plane2");
+    let selected = pick(input(&timeline, "Plane2"));
+    assert_eq!(
+        selected.target,
+        PickTarget::Native {
+            within: Some(NativeOwner::Feature(owner.clone()))
+        }
+    );
+    assert_eq!(
+        selected.native.as_ref().unwrap().value,
+        cadmpeg_ir::design::names::NativeNameValue::Integers(vec![0x4c41_ac95, 31])
+    );
+    assert!(typed.named.contains(&(owner.clone(), plane.id.clone())));
 }
 
 #[test]
@@ -776,6 +882,9 @@ fn an_offset_plane_from_a_surface_component_face_is_offset_from_an_unread_pick()
         "{:?}",
         typed.operations
     );
+    let feature = timeline_feature(&timeline, "Plane2");
+    let operand = super::dressup::unread(feature, &typed);
+    assert!(operand.contains("the reference of an offset plane"));
 }
 
 #[test]

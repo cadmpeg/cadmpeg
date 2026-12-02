@@ -1,6 +1,7 @@
 //! Marker-transform selection tests.
 
 use super::marker;
+use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::{
@@ -24,7 +25,7 @@ use crate::resolved_features::transforms::MarkerTransform;
 use crate::resolved_features::transforms::Sign;
 use crate::resolved_features::transforms::{marker_entities, MarkerEntityFilter};
 use crate::resolved_features::SKETCH_MARKER;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -60,24 +61,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     )
     .unwrap();
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let mut entities = [(0.0, 0.0), (1.0, 2.0), (4.0, 7.0)]
         .into_iter()
         .enumerate()
@@ -390,7 +374,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     project_relation_point_geometry(
         &mut entities,
         &[],
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -398,7 +382,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     project_relation_point_geometry(
         &mut entities,
         &[],
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -453,7 +437,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     }));
     let loci = profile_loci_by_marker(
         &ctx,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &[],
         &entities,
         std::slice::from_ref(&lane),
@@ -494,24 +478,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
     )
     .unwrap();
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let mut entities = [(0.0, 0.0), (1.0, 2.0), (4.0, 7.0)]
         .into_iter()
         .enumerate()
@@ -595,7 +562,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
     project_relation_point_geometry(
         &mut entities,
         &[],
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -615,7 +582,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
     }));
     let loci = profile_loci_by_marker(
         &ctx,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &[],
         &entities,
         std::slice::from_ref(&lane),
@@ -673,24 +640,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
 #[test]
 fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let sketch_record = Sketch {
         id: sketch.clone(),
         name: None,
@@ -760,7 +710,7 @@ fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous(
     project_relation_point_geometry(
         &mut entities,
         std::slice::from_ref(&sketch_record),
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -787,24 +737,7 @@ fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous(
 #[test]
 fn relation_points_stay_drawn_from_a_listed_curve_with_a_relation_code() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let sketch_record = Sketch {
         id: sketch.clone(),
         name: None,
@@ -861,7 +794,7 @@ fn relation_points_stay_drawn_from_a_listed_curve_with_a_relation_code() {
         project_relation_point_geometry(
             &mut entities,
             std::slice::from_ref(&sketch_record),
-            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+            std::slice::from_ref(&feature),
             std::slice::from_ref(&lane),
             &crate::resolved_features::stream_readings::SolidEdges::default(),
         );
@@ -1029,23 +962,15 @@ fn cylinder_centers_resolve_dimensioned_circle_frame() {
 fn circular_profile_binds_by_unique_diameter_signature() {
     let sketch_id = SketchId::mint("synthetic:test:id#circle-profile").unwrap();
     let entity_id = SketchEntityId::mint("synthetic:test:id#circle").unwrap();
-    let feature = |id: &str, name: &str, sketch| Feature {
-        product_definition: None,
+    let feature = |id: &str, name: &str, sketch| Node {
         id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
         name: Some(name.into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(sketch),
-            }),
-        ),
-        native_ref: Some(format!("native-{id}")),
+        suppressed: false,
+        native_ref: format!("native-{id}"),
+        role: Role::Sketch(sketch),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
     let mut features = vec![
         feature("synthetic:test:id#first", "Sketch1", None),
@@ -1109,28 +1034,16 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         .unwrap(),
     )];
 
-    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
-        bind_circular_profile_by_dimension(
-            read_nodes,
-            &mut sketches,
-            &entities,
-            &parameters,
-            |_| true,
-        );
-    });
+    bind_circular_profile_by_dimension(
+        &mut features,
+        &mut sketches,
+        &entities,
+        &parameters,
+        |_| true,
+    );
 
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch { sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(id)), .. }) if id == &sketch_id
-    ));
-    assert!(matches!(
-        features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            ..
-        })
-    ));
+    assert!(matches!(&features[0].role, Role::Sketch(Some(id)) if id == &sketch_id));
+    assert!(matches!(&features[1].role, Role::Sketch(None)));
     assert_eq!(sketches[0].name.as_deref(), Some("Sketch1"));
 }
 

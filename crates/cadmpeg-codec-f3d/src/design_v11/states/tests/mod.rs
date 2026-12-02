@@ -42,8 +42,8 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 use super::{
     attach_bound, bind, held, history_owners, inherited_bodies, mark_current, marked, omitted,
     placed, plan, poses_assumed, project, resolve, role, step, stopped, tails_assumed, unresolved,
-    unstated, wants, Chain, Consumed, Entry, History, Kind, Marks, Plan, Planned, Reader, Role,
-    Rule, Scope, Tail, Tails,
+    unstated, unstated_starts, wants, Chain, Consumed, Entry, History, Kind, Marks, Plan, Planned,
+    Reader, Role, Rule, Scope, Tail, Tails,
 };
 
 mod gaps_and_stops;
@@ -227,6 +227,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let history_owners = std::collections::HashMap::new();
     let sources = super::super::Sources {
         records: &super::super::records::Records::default(),
+        sketches: &crate::design::sketches::Sketches::default(),
         scan: &scan,
         scope_histories: &scope_histories,
         history_owners: &history_owners,
@@ -581,6 +582,7 @@ fn run_under(
         tails: &tails,
         pairs: &pairs,
         bindings: &[],
+        body_states: &BTreeSet::new(),
         losses: &mut losses,
     };
     stops.extend(
@@ -661,8 +663,14 @@ fn a_later_feature_that_changes_an_earlier_body_gives_each_earlier_state_its_own
     };
     assert_eq!(b.of, after("b"));
     assert_eq!(a.of, after("a"));
-    assert_eq!(b.native_ref.as_deref(), Some("f3d:asm:state#2"));
-    assert_eq!(a.native_ref.as_deref(), Some("f3d:asm:state#1"));
+    assert_eq!(
+        b.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#2")
+    );
+    assert_eq!(
+        a.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#1")
+    );
     let (base, delta) = content(b);
     assert_eq!(*base, StateBase::Current(design.scope.at.clone()));
     assert!(delta.records.bodies.is_empty());
@@ -842,6 +850,42 @@ fn each_item_steps_the_history_that_stores_its_state() {
     assert_eq!(content(b).1.records.points, [point("x", 1.0)]);
     assert!(content(a).1.records.points.is_empty());
     assert_eq!(content(a).1.removed, [RecordRef::Point(point("y", 0.0).id)]);
+}
+
+#[test]
+fn a_body_before_the_first_item_of_a_history_is_charged() {
+    let design = design(&["a", "b"], "b", vec![body("1", None)]);
+    let stored = [Stored {
+        name: "BREP.x.smbh",
+        states: &[12, 13, 14],
+    }];
+    let (entries, _) = walk(
+        &design,
+        vec![bound(0, 13, Some(12)), bound(0, 14, Some(13))],
+        &stored,
+    );
+    let losses = |held: &[i64]| {
+        let held = held
+            .iter()
+            .map(|state| format!("f3d:asm:state#{state}"))
+            .collect();
+        unstated_starts(
+            &design.scope.definition,
+            &entries,
+            &histories(&stored),
+            &held,
+        )
+    };
+    assert!(losses(&[13, 14]).is_empty());
+    let [loss] = losses(&[12, 13, 14]).try_into().expect("one loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    for named in [
+        design.scope.definition.as_str(),
+        feature_id("a").as_str(),
+        "state 12 of BREP.x.smbh",
+    ] {
+        assert!(loss.message.contains(named), "{}", loss.message);
+    }
 }
 
 #[test]
@@ -1042,7 +1086,13 @@ fn the_one_item_with_no_scope_tail_between_two_items_whose_states_do_not_meet_ta
         panic!("two evaluations: {:#?}", outcome.evaluations);
     };
     assert_eq!([&holes.of, &a.of], [&after("holes"), &after("a")]);
-    assert_eq!(holes.native_ref.as_deref(), Some("f3d:asm:state#2"));
+    assert_eq!(
+        holes
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#2")
+    );
     assert_eq!(content(holes).1.records.points, [point("p", 2.0)]);
     assert_eq!(content(a).1.records.points, [point("p", 1.0)]);
     let [loss] = outcome.losses.as_slice() else {
@@ -1151,13 +1201,13 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
 }
 
 #[test]
-fn a_joint_origin_a_grounding_and_a_rigid_group_change_no_state() {
+fn a_grounding_and_a_rigid_group_change_no_state() {
     let native = |kind| FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };
-    for kind in ["JointOrigin", "Ground", "MotionLink", "Canvas", "Decal"] {
+    for kind in ["Ground", "MotionLink", "Canvas"] {
         assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
     }
     assert_eq!(role(&operation("group")), Role::Inert);
@@ -1419,7 +1469,10 @@ fn the_walk_of_a_history_starts_at_the_state_after_its_last_item() {
         [&d.of, &c.of, &b.of, &a.of],
         [&after("d"), &after("c"), &after("b"), &after("a")]
     );
-    assert_eq!(d.native_ref.as_deref(), Some("f3d:asm:state#6"));
+    assert_eq!(
+        d.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#6")
+    );
     let (base, delta) = content(d);
     assert_eq!(*base, StateBase::Current(design.scope.at.clone()));
     assert_eq!(delta.records.points, [point("p", 6.0)]);

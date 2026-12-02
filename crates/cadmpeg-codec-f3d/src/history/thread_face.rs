@@ -11,7 +11,6 @@ use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::FaceId;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Face;
 
 pub(crate) struct Inputs<'a> {
@@ -253,8 +252,7 @@ fn live_faces(
     Ok(resolved)
 }
 
-pub(crate) fn bind(features: &mut [Feature], input: &Inputs<'_>) -> Vec<LossNote> {
-    let mut losses = Vec::new();
+pub(crate) fn bind(features: &mut [Feature], input: &Inputs<'_>) {
     for feature in features {
         let FeatureDefinition::Operation(FeatureOperation::CosmeticThread { face, .. }) =
             feature.evaluation.definition()
@@ -264,28 +262,18 @@ pub(crate) fn bind(features: &mut [Feature], input: &Inputs<'_>) -> Vec<LossNote
         let FaceSelection::Historical { native, .. } = face else {
             continue;
         };
-        match live_faces(feature, face, input) {
-            Ok(faces) => {
-                let native = native.as_str().to_owned();
-                feature.evaluation.edit(|definition, _| {
-                    if let FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
-                        face,
-                        ..
-                    }) = definition
-                    {
-                        *face = FaceSelection::Resolved { faces, native };
-                    }
-                });
-            }
-            Err(reason) => losses.push(crate::loss::F3dLossCode::ThreadLiveFaceUnproven.note(
-                format!(
-                    "{} keeps its historical Thread face selection because {reason}.",
-                    feature.id
-                ),
-            )),
+        if let Ok(faces) = live_faces(feature, face, input) {
+            let native = native.as_str().to_owned();
+            feature.evaluation.edit(|definition, _| {
+                if let FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
+                    face, ..
+                }) = definition
+                {
+                    *face = FaceSelection::Resolved { faces, native };
+                }
+            });
         }
     }
-    losses
 }
 
 #[cfg(test)]

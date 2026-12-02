@@ -11,7 +11,7 @@ use super::super::sketch_ids::{
     typed_sketch_section_curve_id,
 };
 use super::super::sweep::nurbs::saved_spline_sketch_geometry;
-use super::super::sweep::surfaces::{placed_section_geometry_curve, placed_sketch_curve_ref};
+use super::super::sweep::surfaces::placed_section_geometry_curve;
 use crate::container::ContainerScan;
 use crate::decode::section::{SectionEntity, SectionGeometry, SectionUse};
 use crate::decode::sketch_transfer::identity::{
@@ -26,7 +26,6 @@ use crate::decode::sketch_transfer::profiles::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::Curve;
-use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet};
@@ -213,7 +212,6 @@ pub(super) fn transfer_section_entities(
             (_, crate::feature::definitions::FeatureSegmentKind::Point(_)) => &point_ids[..1],
         };
         let endpoint_refs = admitted_endpoint_refs(sketch_id, endpoints.iter().copied());
-        let geometry_ref = placed_sketch_curve_ref(transform, sketch_id, &suffix, &geometry);
         let native_ref = sketch_native_ref(sketch_id);
         push_section_entity(
             ctx,
@@ -223,7 +221,6 @@ pub(super) fn transfer_section_entities(
                 geometry,
                 construction,
                 endpoint_refs,
-                geometry_ref,
                 native_ref: Some(native_ref),
             },
         )?;
@@ -269,7 +266,6 @@ pub(super) fn transfer_section_entities(
                 geometry,
                 construction: true,
                 endpoint_refs,
-                geometry_ref: None,
                 native_ref: Some(native_ref),
             },
         )?;
@@ -313,7 +309,6 @@ pub(super) fn transfer_section_entities(
             },
         )?;
         let construction = !unique_external_id || !profile_entities.contains(&id);
-        let geometry_ref = placed_sketch_curve_ref(transform, sketch_id, &suffix, &geometry);
         let native_ref = sketch_native_ref(sketch_id);
         push_section_entity(
             ctx,
@@ -323,7 +318,6 @@ pub(super) fn transfer_section_entities(
                 geometry,
                 construction,
                 endpoint_refs: Vec::new(),
-                geometry_ref,
                 native_ref: Some(native_ref),
             },
         )?;
@@ -377,7 +371,6 @@ pub(super) fn transfer_section_entities(
                 geometry,
                 construction,
                 endpoint_refs,
-                geometry_ref: None,
                 native_ref: Some(native_ref),
             },
         )?;
@@ -420,7 +413,6 @@ pub(super) fn transfer_section_entities(
                 Exactness::ByteExact
             },
         )?;
-        let geometry_ref = placed_sketch_curve_ref(transform, sketch_id, &suffix, &geometry);
         let endpoint_refs = admitted_endpoint_refs(sketch_id, [0, 1]);
         let native_ref = sketch_native_ref(sketch_id);
         push_section_entity(
@@ -431,7 +423,6 @@ pub(super) fn transfer_section_entities(
                 geometry,
                 construction: true,
                 endpoint_refs,
-                geometry_ref,
                 native_ref: Some(native_ref),
             },
         )?;
@@ -475,7 +466,6 @@ pub(super) fn transfer_section_entities(
                 Exactness::ByteExact
             },
         )?;
-        let geometry_ref = placed_sketch_curve_ref(transform, sketch_id, &suffix, &geometry);
         let endpoint_refs =
             admitted_endpoint_refs(sketch_id, segment.point_ids.into_iter().flatten());
         let native_ref = sketch_native_ref(sketch_id);
@@ -487,7 +477,6 @@ pub(super) fn transfer_section_entities(
                 geometry,
                 construction: true,
                 endpoint_refs,
-                geometry_ref,
                 native_ref: Some(native_ref),
             },
         )?;
@@ -532,7 +521,6 @@ pub(super) fn transfer_section_entities(
                 geometry,
                 construction,
                 endpoint_refs,
-                geometry_ref: None,
                 native_ref: Some(native_ref),
             },
         )?;
@@ -575,7 +563,6 @@ pub(super) fn transfer_section_entities(
                 geometry,
                 construction: true,
                 endpoint_refs: Vec::new(),
-                geometry_ref: None,
                 native_ref: Some(native_ref),
             },
         )?;
@@ -631,7 +618,6 @@ pub(super) fn transfer_section_entities(
             "opaque_section_segment",
             Exactness::ByteExact,
         )?;
-        let geometry_ref = placed_sketch_curve_ref(transform, sketch_id, &suffix, &geometry);
         let native_ref = sketch_native_ref(sketch_id);
         push_section_entity(
             ctx,
@@ -641,7 +627,6 @@ pub(super) fn transfer_section_entities(
                 geometry,
                 construction,
                 endpoint_refs: Vec::new(),
-                geometry_ref,
                 native_ref: Some(native_ref),
             },
         )?;
@@ -716,7 +701,6 @@ pub(super) fn transfer_section_entities(
             geometry: geometry.clone(),
             construction: !generated,
             endpoint_refs: Vec::new(),
-            geometry_ref: placed_sketch_curve_ref(transform, sketch_id, &suffix, &geometry),
             native_ref: Some(native_ref),
         };
         push_section_entity(ctx, &mut entities, entity)?;
@@ -785,17 +769,6 @@ pub(super) fn transfer_section_entities(
         let Some(entity_id) = entity_id else {
             continue;
         };
-        let namespace = &crate::identity::FEATDEFS_SAVED_SPLINE_CURVE;
-        let curve_text = format!(
-            "{}:{}:{}#{}:{suffix}",
-            namespace.format(),
-            namespace.scope(),
-            namespace.kind(),
-            sketch_identity_scope(sketch_id)
-        );
-        let curve_id = CurveId::try_from(curve_text).map_err(|_| {
-            cadmpeg_core::CodecError::malformed("saved spline curve identity is invalid")
-        })?;
         if entities.iter().any(|entity| entity.id == entity_id) {
             continue;
         }
@@ -808,13 +781,11 @@ pub(super) fn transfer_section_entities(
             Exactness::Derived,
         )?;
         let native_ref = format!("{}:saved_spline#{suffix}", sketch_native_ref(sketch_id));
-        let geometry_ref = transform.map(|_| curve_id.as_str().to_owned());
         let entity = SectionEntity {
             id: entity_id,
             geometry: geometry.clone(),
             construction: !generated,
             endpoint_refs: Vec::new(),
-            geometry_ref,
             native_ref: Some(native_ref),
         };
         push_section_entity(ctx, &mut entities, entity)?;
@@ -1091,7 +1062,6 @@ mod tests {
                     geometry,
                     construction: false,
                     endpoint_refs: Vec::new(),
-                    geometry_ref: None,
                     native_ref: None,
                 },
             )

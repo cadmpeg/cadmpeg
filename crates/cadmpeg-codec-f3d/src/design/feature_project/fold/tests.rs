@@ -18,14 +18,10 @@ fn scope(kind: DesignFeatureKind, index: u32) -> DesignParameterScope {
 #[test]
 fn unfold_projects_partial_inputs_and_preserves_flag_and_rule_scalar() {
     let mut source = scope(DesignFeatureKind::Unfold, 80);
-    let mut losses = Vec::new();
-    let partial = unfold(&source, &ProjectInputs::default(), &mut losses).unwrap();
+    let partial = unfold(&source, &ProjectInputs::default()).unwrap();
     assert!(
         matches!(partial, FeatureDefinition::Operation(FeatureOperation::SheetMetalUnfold { construction }) if construction == SheetMetalUnfoldConstruction::default())
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::UnfoldEnvelopeUnresolved.kind()));
     crate::design::test_support::name_scope_references(&mut source, [20, 30, 40]);
     source
         .try_edit(|draft| crate::design::test_support::lengthen_scope_frame(draft, 512))
@@ -63,11 +59,7 @@ fn unfold_projects_partial_inputs_and_preserves_flag_and_rule_scalar() {
             });
         }
         assert!(source.unfold_operation().unwrap().valid_for_scope(&source));
-        let mut losses = Vec::new();
-        let definition = unfold(&source, &ProjectInputs::default(), &mut losses).unwrap();
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::UnfoldSettingsRuleReferenceAssumed.kind()));
+        let definition = unfold(&source, &ProjectInputs::default()).unwrap();
         let FeatureDefinition::Operation(FeatureOperation::SheetMetalUnfold { construction }) =
             definition
         else {
@@ -75,9 +67,6 @@ fn unfold_projects_partial_inputs_and_preserves_flag_and_rule_scalar() {
         };
         assert_eq!(construction.all_bends, expected);
         assert_eq!(construction.neutral_factor.unwrap().get(), 1.0);
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::UnfoldMaterialScalarFactorAssumed.kind()));
         assert_eq!(
             construction.stationary,
             Some(FaceSelection::Native(source.id.clone()))
@@ -119,7 +108,7 @@ fn refold_requires_one_emitted_earlier_unfold_in_the_same_stream() {
             scopes: &scopes,
             ..Default::default()
         };
-        let definition = refold(&target, &inputs, &ids, &ordinals, &mut Vec::new());
+        let definition = refold(&target, &inputs, &ids, &ordinals);
         let FeatureDefinition::Operation(FeatureOperation::SheetMetalRefold { construction }) =
             definition
         else {
@@ -161,7 +150,7 @@ fn refold_requires_one_emitted_earlier_unfold_in_the_same_stream() {
             ..Default::default()
         };
         assert!(
-            matches!(refold(&target, &inputs, &emitted, &order, &mut Vec::new()), FeatureDefinition::Operation(FeatureOperation::SheetMetalRefold { construction }) if construction.unfold.is_none())
+            matches!(refold(&target, &inputs, &emitted, &order), FeatureDefinition::Operation(FeatureOperation::SheetMetalRefold { construction }) if construction.unfold.is_none())
         );
     }
 }

@@ -628,7 +628,7 @@ fn a_record_that_projects_a_given_up_native_record_keeps_its_values() {
         .set_arena_records("faces", vec![record])
         .unwrap();
     let mut projecting = unresolved("kept");
-    projecting.native_ref = Some(native.to_owned());
+    projecting.native_ref = Some(Identity::new(native).unwrap());
     let feature = projecting.clone();
     ir.design.features.push(projecting);
     let (outcome, _) = run(
@@ -1693,7 +1693,6 @@ fn cube_with_model_records() -> CadIr {
             "normals": [],
             "colors": [],
             "channels": [],
-            "native_ref": "test:native:point#1",
         }))
         .unwrap(),
     );
@@ -1762,7 +1761,6 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
     assert_eq!(Walk::of("model", "colliders"), Walk::Typed);
     assert_eq!(Walk::of("model", "pmi"), Walk::Json);
     assert_eq!(Walk::of("model", "features"), Walk::Typed);
-    assert_eq!(Walk::of("model", "history_bodies"), Walk::Typed);
 
     let mut pointless = crate::examples::unit_cube().unwrap();
     let point = pointless.geometry.points.remove(0).id;
@@ -1776,8 +1774,8 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
             Some(point.as_str().to_owned()),
         ),
         (
-            "cube with a history body",
-            crate::examples::unit_cube_with_history_body().unwrap(),
+            "cube with a feature",
+            crate::examples::unit_cube_with_feature().unwrap(),
             None,
         ),
         (
@@ -1855,14 +1853,6 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
     assert!(
         names("drawings", "test:model:drawing#page").contains("test:model:drawing#view"),
         "{model:?}"
-    );
-
-    let history = crate::examples::unit_cube_with_history_body().unwrap();
-    let nest = history.model.history_bodies[0].id.as_str().to_owned();
-    let names = names_by_holder(&history, References::new(NativeLinks::Unread));
-    assert_eq!(
-        names[&(Arena::home("model", "history_bodies").unwrap(), nest)],
-        BTreeSet::from(["synthetic:model:feature#base".to_owned()])
     );
 
     let body = cube.geometry.bodies[0].id.as_str();

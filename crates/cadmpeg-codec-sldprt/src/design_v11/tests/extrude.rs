@@ -3,8 +3,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 
+use crate::design_read::sketches::{
+    SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry, SketchPlacement,
+};
+use crate::design_read::DesignRead;
 use cadmpeg_core::decode::test_support::service_decode_context;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
@@ -14,14 +17,15 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::features::{ConfigurationId, ParameterId};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchPlacement;
+use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::topology::Unstated;
 
 use super::{
-    no_ids, noted, objects, read_of, sketch_and_extrude_from, timeline_feature, typed_timeline_with,
+    no_ids, noted, objects, part_with_history, timeline_feature, typed_timeline_with_read,
 };
 use crate::design_v11::parameters::Entries;
 use crate::design_v11::read::objects::Objects;
@@ -75,30 +79,56 @@ struct Solid {
 }
 
 impl Solid {
-    fn place(&self, ir: &mut CadIr) {
+    fn place(&self, ir: &mut CadIr, read: &mut DesignRead) {
         ir.geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
-        ir.model.sketches[0].placement = SketchPlacement::try_resolved(
+        read.sketches[0].placement = SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, self.start),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap();
-        let sketch = ir.model.sketches[0].id.clone();
+        let sketch = read.sketches[0].id.clone();
         let corners = [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)];
         let ends = corners.iter().zip(corners.iter().cycle().skip(1));
-        ir.model.sketch_constraints.clear();
-        ir.model.sketch_entities = ends
+        read.sketch_constraints.clear();
+        read.sketch_entities = ends
             .enumerate()
             .map(|(index, (start, end))| {
-                json::from_value(cadmpeg_core::json!({
-                    "id": format!("sldprt:model:sketch-entity#test:side{index}"),
-                    "sketch": sketch, "construction": false, "endpoint_refs": [],
-                    "geometry": {"kind": "line", "start": {"u": start.0, "v": start.1},
-                        "end": {"u": end.0, "v": end.1}}}))
-                .unwrap()
+                SketchEntity::new(
+                    SketchEntityId::mint(format!("sldprt:model:sketch-entity#test:side{index}"))
+                        .unwrap(),
+                    sketch.clone(),
+                    SketchGeometry::try_from(Geometry::Line {
+                        start: Point2::new(start.0, start.1),
+                        end: Point2::new(end.0, end.1),
+                    })
+                    .unwrap(),
+                )
             })
             .collect();
     }
+}
+
+fn fixture(keywords: &[u8]) -> (CadIr, crate::native::SldprtNative, DesignRead) {
+    let ir = part_with_history(
+        keywords,
+        &[
+            ("moRefPlane_c", "Front", 2),
+            ("moRefPlane_c", "Top", 3),
+            ("moRefPlane_c", "Right", 4),
+            ("moOriginProfileFeature_c", "Origin", 106),
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moExtrusion_c", "Boss", 7),
+        ],
+    );
+    let (ir, read) = super::state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    (ir, native, read)
 }
 
 /// `Boss`, whose record holds `dimensions`, which is a part of `solid`, and
@@ -108,11 +138,21 @@ fn boss(
     solid: Option<Solid>,
     change: impl FnOnce(&mut Objects<'_>, &str),
 ) -> Boss {
+    boss_with_read(dimensions, solid, |objects, record, _| {
+        change(objects, record);
+    })
+}
+
+fn boss_with_read(
+    dimensions: &[(&'static str, &str)],
+    solid: Option<Solid>,
+    change: impl FnOnce(&mut Objects<'_>, &str, &mut DesignRead),
+) -> Boss {
     let mut listed = String::new();
     for (name, value) in dimensions {
         write!(listed, r#"<Dimension Name="{name}">{value}</Dimension>"#).unwrap();
     }
-    let (mut ir, native) = sketch_and_extrude_from(
+    let (mut ir, native, mut stated) = fixture(
         format!(
             r#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7">{listed}</Extrusion></Keywords>"#
         )
@@ -125,12 +165,12 @@ fn boss(
         .find(|record| record.name == "Boss")
         .unwrap();
     match solid {
-        Some(solid) => solid.place(&mut ir),
+        Some(solid) => solid.place(&mut ir, &mut stated),
         None => ir.geometry = Topology::default(),
     }
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    change(&mut objects, &record.id);
-    let (timeline, entries, typed) = typed_timeline_with(&ir, &native, None, objects);
+    change(&mut objects, &record.id, &mut stated);
+    let (timeline, entries, typed) = typed_timeline_with_read(&ir, &native, None, objects, &stated);
     let feature = timeline_feature(&timeline, "Boss");
     let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
         panic!("expected typed extrude");
@@ -181,12 +221,28 @@ fn an_extrude_picks_the_sketch_beside_it() {
 
 #[test]
 fn an_extrude_without_a_profile_states_an_unread_profile() {
-    let boss = boss(&[("D1", "10")], None, |objects, record| {
+    let boss = boss_with_read(&[("D1", "10")], None, |objects, record, stated| {
         objects.profiles.remove(record);
+        let node = stated
+            .nodes
+            .iter_mut()
+            .find(|node| node.name.as_deref() == Some("Boss"))
+            .unwrap();
+        node.role =
+            crate::design_read::nodes::Role::Extrude(crate::design_read::nodes::Profile::Unread);
     });
     assert_eq!(boss.extrude.profile.picks, Picks::Unread);
     assert!(boss.unread("the profile of an extrude"));
     assert!(boss.holds(ends(&boss).1, "D1"));
+}
+
+#[test]
+fn an_extrude_whose_record_states_no_operation_leaves_it_unread() {
+    let boss = boss(&[("D1", "10")], None, |objects, record| {
+        objects.operations.remove(record);
+    });
+    assert_eq!(boss.extrude.output.boolean, None);
+    assert!(boss.unread("how the result combines with the bodies"));
 }
 
 #[test]
@@ -249,6 +305,8 @@ fn each_termination_states_its_limit() {
         ends(&boss),
         (Limit::AtOrigin, Limit::ToPoint(point)) if point.inputs.len() == 1
     ));
+    assert!(boss.noted(SldprtLossCode::DesignOperandNative));
+    assert_eq!(boss.unstated, None);
 }
 
 #[test]
@@ -423,6 +481,14 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
         (BooleanOp::Join, true, &one, &blind, Some(0.0), normal(None)),
         (
             BooleanOp::Join,
+            true,
+            &one,
+            &blind,
+            Some(10.0),
+            normal(Some(Dimension::Literal(true))),
+        ),
+        (
+            BooleanOp::Join,
             false,
             &one,
             &blind,
@@ -432,6 +498,7 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
         (BooleanOp::Join, false, &one, &blind, Some(10.0), None),
     ] {
         let solid = start.map(|start| Solid { start });
+        let joins = op == BooleanOp::Join;
         let boss = boss(dimensions, solid, |objects, record| {
             objects.operations.insert(record.to_owned(), op);
             objects.end_specs.insert(
@@ -448,6 +515,15 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             expected.is_none()
         );
         assert_eq!(boss.extrude.direction, expected, "{start:?}");
+        let flagged = joins && reversal && matches!(termination, Termination::Blind { .. });
+        assert_eq!(
+            boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed),
+            flagged && start.is_none()
+        );
+        assert_eq!(
+            boss.noted(SldprtLossCode::FeatureExtrudeReversalContradicted),
+            flagged && start == Some(0.0)
+        );
     }
 }
 
@@ -455,10 +531,10 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
 /// another is the one that its lane states.
 #[test]
 fn the_solid_settles_no_direction_of_a_configuration() {
-    let (mut ir, native) = sketch_and_extrude_from(
+    let (mut ir, native, mut stated) = fixture(
         br#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#,
     );
-    Solid { start: 0.0 }.place(&mut ir);
+    Solid { start: 0.0 }.place(&mut ir, &mut stated);
     let history = native.feature_histories.iter();
     let mut records = history.flat_map(|history| &history.features);
     let record = records.find(|record| record.name == "Boss").unwrap();
@@ -498,7 +574,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
     .unwrap();
     let typed = typed::project(
         &ir.model.tessellations,
-        &read_of(&ir),
+        &stated,
         &read(false),
         &mut timeline,
         &entries,
@@ -509,12 +585,13 @@ fn the_solid_settles_no_direction_of_a_configuration() {
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
             configured: &configured,
+            active: None,
         },
         no_ids(),
     )
     .unwrap();
-    let directions = typed.configured.iter().map(|(_, features)| {
-        let mut features = features.iter();
+    let directions = typed.configured.iter().map(|stated| {
+        let mut features = stated.features.iter();
         let boss = features.find(|feature| feature.name.as_deref() == Some("Boss"));
         let FeatureOperation::Extrude(extrude) = &boss.unwrap().definition.operation else {
             panic!("expected typed extrude");

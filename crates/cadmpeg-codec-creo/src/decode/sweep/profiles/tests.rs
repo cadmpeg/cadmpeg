@@ -275,9 +275,7 @@ fn profile_joins_reject_duplicate_sketch_ids() {
         )
     };
     let mut carriers = carriers(row());
-    carriers
-        .admit_section(&mut cadmpeg_ir::document::CadIr::empty(), row())
-        .expect("section admission");
+    carriers.admit_section(row());
 
     assert!(
         crate::decode::with_service_context(|ctx| super::connected_sketch_profile_vertices(

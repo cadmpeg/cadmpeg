@@ -810,6 +810,9 @@
               ]
             },
             "previous_history_state_id_offset": 0,
+            "product_owner": {
+              "kind": "document"
+            },
             "record_index": 1400,
             "reference_count_offset": 4058,
             "reference_member_offsets": [
@@ -1779,6 +1782,18 @@
         },
         "severity": "warning",
         "message": "2 decoded sketch relation(s) have no neutral constraint."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
+            "code": "feature.scope-unprojected",
+            "kind": "feature_history_retained"
+          }
+        },
+        "severity": "warning",
+        "message": "1 decoded feature scope(s) have no neutral construction-history feature."
       }
     ],
     "notes": [

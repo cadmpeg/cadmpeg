@@ -2680,7 +2680,6 @@
             "hidden_line": "exact",
             "iso_count": 0,
             "kind": "view",
-            "scale": 1.0,
             "shows": [
               {
                 "entity": {
@@ -2734,6 +2733,13 @@
                 "value": true
               }
             },
+            "fcstd:Scale": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            },
             "fcstd:ScaleType": {
               "kind": "integer",
               "value": {
@@ -2766,7 +2772,6 @@
               }
             ],
             "kind": "projection_group",
-            "scale": 1.0,
             "scale_from": "sheet",
             "shows": [
               {
@@ -2810,6 +2815,13 @@
               "value": {
                 "kind": "literal",
                 "value": false
+              }
+            },
+            "fcstd:Scale": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
               }
             },
             "fcstd:spacingX": {
@@ -2866,7 +2878,6 @@
             "hidden_line": "exact",
             "iso_count": 0,
             "kind": "view",
-            "scale": 1.0,
             "scale_from": "sheet",
             "shows": [
               {
@@ -2875,11 +2886,6 @@
                   "kind": "feature"
                 }
               }
-            ],
-            "x_direction": [
-              1.0,
-              0.0,
-              0.0
             ]
           },
           "id": "fcstd:model:drawing#Section:entity",
@@ -2959,6 +2965,14 @@
                 "kind": "literal",
                 "value": false
               }
+            },
+            "fcstd:XDirection": {
+              "kind": "vector",
+              "value": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
             }
           },
           "native_ref": "fcstd:native:object#Section",
@@ -2986,6 +3000,13 @@
               "value": {
                 "kind": "literal",
                 "value": false
+              }
+            },
+            "fcstd:Scale": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
               }
             },
             "fcstd:ScrubCount": {
@@ -3355,6 +3376,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -3543,6 +3568,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -3673,6 +3702,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -3824,6 +3857,10 @@
         },
         {
           "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
             "assets": [],
             "curves": [],
             "form": {
@@ -4296,6 +4333,18 @@
           }
         },
         "message": "TechDraw::DrawViewSection fcstd:native:object#Section: projected edges are not stored curves",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "drawing.view-axis-not-transferred",
+            "kind": "record_not_typed",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "fcstd:native:object#Section: XDirection is parallel to Direction",
         "severity": "warning"
       },
       {

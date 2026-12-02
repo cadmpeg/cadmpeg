@@ -86,16 +86,16 @@ fn every_datum_target_form_reads_back() {
     ]);
     let forms = [
         cadmpeg_core::json!({"kind": "point"}),
-        cadmpeg_core::json!({"kind": "line", "value": {"length": 4.0}}),
-        cadmpeg_core::json!({"kind": "line", "value": {"length": 5.0}}),
-        cadmpeg_core::json!({"kind": "rectangle", "value": {"length": 4.0, "width": 2.0}}),
-        cadmpeg_core::json!({"kind": "rectangle", "value": {"length": 5.0, "width": 2.0}}),
-        cadmpeg_core::json!({"kind": "circle", "value": {"diameter": 4.0}}),
-        cadmpeg_core::json!({"kind": "circle", "value": {"diameter": 5.0}}),
-        cadmpeg_core::json!({"kind": "circular_curve", "value": {"diameter": 4.0}}),
+        cadmpeg_core::json!({"kind": "line", "length": 4.0}),
+        cadmpeg_core::json!({"kind": "line", "length": 5.0}),
+        cadmpeg_core::json!({"kind": "rectangle", "length": 4.0, "width": 2.0}),
+        cadmpeg_core::json!({"kind": "rectangle", "length": 5.0, "width": 2.0}),
+        cadmpeg_core::json!({"kind": "circle", "diameter": 4.0}),
+        cadmpeg_core::json!({"kind": "circle", "diameter": 5.0}),
+        cadmpeg_core::json!({"kind": "circular_curve", "diameter": 4.0}),
         cadmpeg_core::json!({"kind": "area"}),
         cadmpeg_core::json!({"kind": "curve"}),
-        cadmpeg_core::json!({"kind": "other", "value": "free form"}),
+        cadmpeg_core::json!({"kind": "native", "codec": "step", "value": {"kind": "text", "value": "free form"}}),
     ];
     let mut annotations = vec![datum("A", &["bottom"]), datum("B", &[])];
     for (index, form) in forms.iter().enumerate() {
@@ -127,15 +127,19 @@ fn every_datum_target_form_reads_back() {
 
 #[test]
 fn a_datum_system_reads_back_its_compartments_and_modifiers() {
-    let reference = |key: &str, precedence: u32, modifiers: &[&str]| cadmpeg_core::json!({"datum": id(key), "precedence": precedence, "modifiers": modifiers});
-    let common = |key: &str, modifiers: &[&str]| cadmpeg_core::json!({"datum": id(key), "precedence": 2, "modifiers": modifiers});
+    let reference = |key: &str, precedence: u32, modifiers: Value| cadmpeg_core::json!({"datum": id(key), "precedence": precedence, "modifiers": modifiers});
+    let common = |key: &str, modifiers: Value| cadmpeg_core::json!({"datum": id(key), "precedence": 2, "modifiers": modifiers});
     let system = |references: &Value| cadmpeg_core::json!({"kind": "datum_system", "references": references});
     let none = Value::Array(Vec::new());
     let references = cadmpeg_core::json!([
-        reference("A", 1, &["maximum_material_requirement", "distance:0.2"]),
-        common("B", &["translation"]),
-        common("C", &[]),
-        reference("D", 3, &[]),
+        reference(
+            "A",
+            1,
+            cadmpeg_core::json!([{"kind": "maximum_material_requirement"}, {"kind": "distance", "distance": 0.2}])
+        ),
+        common("B", cadmpeg_core::json!([{"kind": "translation"}])),
+        common("C", none.clone()),
+        reference("D", 3, none.clone()),
     ]);
     round_trips(&cube(vec![
         datum("A", &["bottom", "top"]),
@@ -244,7 +248,7 @@ fn every_dimension_reads_back() {
         {"kind": "controlled_radius"},
         {"kind": "envelope"},
         {"kind": "independency"},
-        {"kind": "other", "value": "square"},
+        {"kind": "native", "codec": "step", "value": {"kind": "text", "value": "square"}},
     ]);
     for (key, modifiers) in [
         ("envelope", cadmpeg_core::json!([modifiers[3]])),
@@ -266,6 +270,32 @@ fn every_dimension_reads_back() {
     }))
     .expect("settings");
     annotations.push(shown);
+    annotations.push(dimension(
+        "basic without a nominal",
+        &["top"],
+        "size",
+        &cadmpeg_core::json!({"tolerance": {"kind": "basic"}}),
+    ));
+    annotations.push(dimension(
+        "exact with deviations",
+        &["top"],
+        "size",
+        &cadmpeg_core::json!({
+            "nominal": nominal(10.0),
+            "tolerance": {"kind": "deviations", "value": {"lower": -0.5, "upper": 0.25}},
+            "modifiers": [{"kind": "theoretically_exact"}],
+        }),
+    ));
+    annotations.push(dimension(
+        "exact with one limit",
+        &["top"],
+        "size",
+        &cadmpeg_core::json!({
+            "nominal": nominal(10.0),
+            "tolerance": {"kind": "single_limit", "value": "maximum"},
+            "modifiers": [{"kind": "theoretically_exact"}],
+        }),
+    ));
     round_trips(&cube(annotations));
 }
 
@@ -273,7 +303,7 @@ fn every_dimension_reads_back() {
 fn a_length_along_a_path_reads_back() {
     let path = |edges: &[&str]| {
         let path = edges.iter().map(|edge| target("edge", edge));
-        cadmpeg_core::json!({"kind": "curve_length", "value": {"path": path.collect::<Vec<_>>()}})
+        cadmpeg_core::json!({"kind": "curve_length", "path": path.collect::<Vec<_>>()})
     };
     let along = |key: &str, names: &[&str], edges: &[&str], members: &Value| {
         let mut members = members.clone();
@@ -338,7 +368,7 @@ fn every_geometric_tolerance_reads_back() {
     let zones = cadmpeg_core::json!([
         {"form": {"kind": "cylindrical_or_circular"}, "projections": [projection, plain]},
         {"form": {"kind": "spherical"}, "projections": []},
-        {"form": {"kind": "other", "value": "square"}, "projections": []},
+        {"form": {"kind": "native", "codec": "step", "value": {"kind": "text", "value": "square"}}, "projections": []},
     ]);
     let on = |key: &str, of: &str| {
         let mut row = tolerance(key, &[], "straightness", &none());
@@ -359,13 +389,13 @@ fn every_geometric_tolerance_reads_back() {
             "modifiers",
             &["bottom", "top"],
             "position",
-            &cadmpeg_core::json!({"modifiers": ["maximum_material_requirement", "free_state"]}),
+            &cadmpeg_core::json!({"modifiers": [{"kind": "maximum_material_requirement"}, {"kind": "free_state"}]}),
         ),
         tolerance(
             "around",
             &["left", "right"],
             "surface_profile",
-            &cadmpeg_core::json!({"modifiers": ["all_around"]}),
+            &cadmpeg_core::json!({"modifiers": [{"kind": "all_around"}]}),
         ),
         tolerance(
             "unit",
@@ -373,7 +403,7 @@ fn every_geometric_tolerance_reads_back() {
             "flatness",
             &cadmpeg_core::json!({
                 "defined_unit": length(25.0),
-                "defined_area_unit": "rectangular",
+                "defined_area_unit": {"kind": "rectangular"},
                 "defined_area_second_unit": length(50.0),
             }),
         ),
@@ -381,7 +411,7 @@ fn every_geometric_tolerance_reads_back() {
             "unequal",
             &["top"],
             "surface_profile",
-            &cadmpeg_core::json!({"displacement": 0.02, "maximum_upper": 0.3, "modifiers": ["maximum_material_requirement"]}),
+            &cadmpeg_core::json!({"displacement": 0.02, "maximum_upper": 0.3, "modifiers": [{"kind": "maximum_material_requirement"}]}),
         ),
         tolerance("upper", &["left"], "position", &none()),
         tolerance(

@@ -162,7 +162,6 @@ pub(crate) fn project<'a>(
         let [first, second] = joined.distances;
         *operation = Operation::Chamfer {
             edges: EdgeRead::Historical {
-                state: historical::state_id(source)?,
                 edges: vec![joined.edge],
                 native: joined.native,
             },
@@ -173,7 +172,6 @@ pub(crate) fn project<'a>(
             },
             flip: true,
         };
-        operation.definition()?;
         ctx.charge_entities(3, "project Inventor oriented chamfer")?;
     }
     Ok(())

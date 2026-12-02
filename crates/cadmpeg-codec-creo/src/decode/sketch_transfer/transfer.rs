@@ -28,8 +28,6 @@ use super::super::uniqueness::unique_feature_section_transform;
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
 use crate::container::ContainerScan;
 use crate::coverage::SketchSegmentFamily;
-use crate::decode::feature_record::{ArenaCopy, FeatureRecord};
-use crate::decode::operation::Operation;
 use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
 use crate::decode::section::{Section, SectionCurve, SectionEntity, SectionFrame, SectionGeometry};
 use crate::decode::sketch_transfer::constraints::{
@@ -537,7 +535,6 @@ pub(in super::super) fn transfer_sketches(
                 },
                 construction: true,
                 endpoint_refs: Vec::new(),
-                geometry_ref: None,
                 native_ref: Some(sketch_native_ref(&sketch_id)),
             });
         }
@@ -551,7 +548,7 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            if let Some(definition) = section_segment_verhor_definition(segment, entity)? {
+            if let Some(definition) = section_segment_verhor_definition(segment, entity) {
                 emit_verhor_constraint(
                     ctx,
                     (annotations, &mut constraints),
@@ -576,8 +573,7 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition =
-                native_section_segment_verhor_definition(entity, segment.external_id, 0)?;
+            let definition = native_section_segment_verhor_definition(entity);
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -593,9 +589,9 @@ pub(in super::super) fn transfer_sketches(
             .iter()
             .flat_map(|table| table.rows.bounded_curves())
         {
-            let Some(verhor) = segment.vertical_horizontal else {
+            if segment.vertical_horizontal.is_none() {
                 continue;
-            };
+            }
             let suffix = if unique_segment_ids.contains(&segment.external_id) {
                 format!("{}", segment.external_id)
             } else {
@@ -604,8 +600,7 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition =
-                native_section_segment_verhor_definition(entity, segment.external_id, verhor)?;
+            let definition = native_section_segment_verhor_definition(entity);
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -621,9 +616,9 @@ pub(in super::super) fn transfer_sketches(
             .iter()
             .flat_map(|table| table.rows.reference_lines())
         {
-            let Some(verhor) = segment.vertical_horizontal else {
+            if segment.vertical_horizontal.is_none() {
                 continue;
-            };
+            }
             let suffix = if unique_segment_ids.contains(&segment.external_id) {
                 format!("{}", segment.external_id)
             } else {
@@ -632,8 +627,7 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition =
-                native_section_segment_verhor_definition(entity, segment.external_id, verhor)?;
+            let definition = native_section_segment_verhor_definition(entity);
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -649,15 +643,14 @@ pub(in super::super) fn transfer_sketches(
             .iter()
             .flat_map(|table| table.rows.opaque())
         {
-            let Some(verhor) = segment.vertical_horizontal else {
+            if segment.vertical_horizontal.is_none() {
                 continue;
-            };
+            }
             let suffix = opaque_section_segment_identity_suffix(&unique_segment_ids, segment);
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition =
-                native_section_segment_verhor_definition(entity, segment.external_id, verhor)?;
+            let definition = native_section_segment_verhor_definition(entity);
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -847,23 +840,20 @@ pub(in super::super) fn transfer_sketches(
         )?;
         ctx.charge_entities(1, "admit Creo model sketches")?;
         let length_scale_mm = source_carriers.length_scale_mm();
-        source_carriers.admit_section(
-            ir,
-            Section {
-                id: sketch_id.clone(),
-                frame,
-                curves: entities
-                    .into_iter()
-                    .map(|entity| SectionCurve::read(entity, length_scale_mm))
-                    .collect::<Result<_, _>>()?,
-                profiles,
-                relations: constraints
-                    .into_iter()
-                    .map(|constraint| SectionRelation::read(constraint, length_scale_mm))
-                    .collect::<Result<_, _>>()?,
-                native_ref: Some(sketch_native_ref(&sketch_id)),
-            },
-        )?;
+        source_carriers.admit_section(Section {
+            id: sketch_id.clone(),
+            frame,
+            curves: entities
+                .into_iter()
+                .map(|entity| SectionCurve::read(entity, length_scale_mm))
+                .collect::<Result<_, _>>()?,
+            profiles,
+            relations: constraints
+                .into_iter()
+                .map(|constraint| SectionRelation::read(constraint, length_scale_mm))
+                .collect::<Result<_, _>>()?,
+            native_ref: Some(sketch_native_ref(&sketch_id)),
+        });
         if listed_section_feature_id(scan, definition.identity.id()).is_none() {
             let Some(feature_id) = sketch_feature_id(&sketch_id) else {
                 continue;
@@ -876,15 +866,6 @@ pub(in super::super) fn transfer_sketches(
                 "section_sketch_feature",
                 Exactness::Derived,
             )?;
-            ctx.charge_entities(1, "admit Creo model features")?;
-            source_carriers.admit_feature(FeatureRecord {
-                native_ref: Some(sketch_native_ref(&sketch_id)),
-                copy: ArenaCopy {
-                    source_tag: Some("section".to_owned()),
-                    ..ArenaCopy::default()
-                },
-                ..FeatureRecord::new(feature_id, Operation::Section(sketch_id.clone()))
-            })?;
         }
     }
     Ok(coverage)

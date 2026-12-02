@@ -1023,7 +1023,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         .unwrap();
     let split_groups = [split_target_group.clone(), split_tool_group.clone()];
     assert!(matches!(
-        project_split(&split_body_scope, &[], &split_groups, &[], std::slice::from_ref(&split_tool), &[], &mut Vec::new(),).unwrap(),
+        project_split(&split_body_scope, &[], &split_groups, &[], std::slice::from_ref(&split_tool), &[],).unwrap(),
         Some(FeatureDefinition::Operation(FeatureOperation::SplitBody {
             targets: cadmpeg_ir::features::selections::BodySelection::Native(ref targets),
             tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(cadmpeg_ir::features::selections::FaceSelection::Native(ref tool)),
@@ -1058,7 +1058,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         operand_offset: None,
     }];
     assert!(matches!(
-        project_split(&historical_split_scope, &[], &split_groups, &[], std::slice::from_ref(&historical_split_tool), &[], &mut Vec::new(),).unwrap(),
+        project_split(&historical_split_scope, &[], &split_groups, &[], std::slice::from_ref(&historical_split_tool), &[],).unwrap(),
         Some(FeatureDefinition::Operation(FeatureOperation::SplitBody {
             tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(FaceSelection::Historical { faces, native, .. }),
             ..
@@ -1097,7 +1097,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             &[],
             std::slice::from_ref(&split_tool),
             &[],
-            &mut Vec::new(),
         )
         .unwrap(),
         Some(FeatureDefinition::Operation(
@@ -1135,7 +1134,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         .unwrap();
     split_target_group.scope_reference_ordinal = 3;
     assert!(matches!(
-        project_split(&construction_tool_scope, &[], &[split_target_group.clone(), construction_tool], &[], &[], &[], &mut Vec::new(),).unwrap(),
+        project_split(&construction_tool_scope, &[], &[split_target_group.clone(), construction_tool], &[], &[], &[],).unwrap(),
         Some(FeatureDefinition::Operation(FeatureOperation::SplitBody {
             tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(cadmpeg_ir::features::selections::FaceSelection::Native(ref tool)),
             ..
@@ -1211,7 +1210,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         &[],
         std::slice::from_ref(&split_tool),
         &[],
-        &mut Vec::new(),
     )
     .unwrap()
     .is_none()));
@@ -1224,7 +1222,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         &[],
         std::slice::from_ref(&nonterminal_tool),
         &[],
-        &mut Vec::new(),
     )
     .unwrap()
     .is_none());
@@ -1358,24 +1355,21 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign {
-        features,
-        projection_losses,
-        ..
-    } = crate::test_support::with_decode_context(|ctx| {
-        let scopes = std::slice::from_ref(&delete_scope);
-        let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-        crate::design::feature_project::project_parameter_design_with_edge_identities(
-            ctx,
-            &crate::design::feature_project::ProjectInputs {
-                scopes,
-                construction_groups: std::slice::from_ref(&delete_group),
-                timelines: &timelines,
-                ..Default::default()
-            },
-        )
-        .expect("test projection has a synthetic exact timeline")
-    });
+    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
+        crate::test_support::with_decode_context(|ctx| {
+            let scopes = std::slice::from_ref(&delete_scope);
+            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
+            crate::design::feature_project::project_parameter_design_with_edge_identities(
+                ctx,
+                &crate::design::feature_project::ProjectInputs {
+                    scopes,
+                    construction_groups: std::slice::from_ref(&delete_group),
+                    timelines: &timelines,
+                    ..Default::default()
+                },
+            )
+            .expect("test projection has a synthetic exact timeline")
+        });
     assert_eq!(
         *features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::DeleteFace {
@@ -1383,9 +1377,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             heal: true,
         })
     );
-    assert!(projection_losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::DeleteFaceFrameControlsAssumed.kind()));
 
     let mut surface_scope = delete_scope.clone();
     let reference_bytes = 11 * u64_from_index(surface_scope.reference_members().len());
@@ -1492,24 +1483,21 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign {
-        features,
-        projection_losses,
-        ..
-    } = crate::test_support::with_decode_context(|ctx| {
-        let scopes = std::slice::from_ref(&surface_scope);
-        let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-        crate::design::feature_project::project_parameter_design_with_edge_identities(
-            ctx,
-            &crate::design::feature_project::ProjectInputs {
-                scopes,
-                construction_groups: std::slice::from_ref(&delete_group),
-                timelines: &timelines,
-                ..Default::default()
-            },
-        )
-        .expect("test projection has a synthetic exact timeline")
-    });
+    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
+        crate::test_support::with_decode_context(|ctx| {
+            let scopes = std::slice::from_ref(&surface_scope);
+            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
+            crate::design::feature_project::project_parameter_design_with_edge_identities(
+                ctx,
+                &crate::design::feature_project::ProjectInputs {
+                    scopes,
+                    construction_groups: std::slice::from_ref(&delete_group),
+                    timelines: &timelines,
+                    ..Default::default()
+                },
+            )
+            .expect("test projection has a synthetic exact timeline")
+        });
     assert_eq!(
         *features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::DeleteFace {
@@ -1517,9 +1505,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             heal: false,
         })
     );
-    assert!(projection_losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::DeleteFaceFrameControlsAssumed.kind()));
 
     for (class_tag, paired_class_tag, base_frame, base_kind) in [
         ("287", "270", 246_u64, 135_u64),

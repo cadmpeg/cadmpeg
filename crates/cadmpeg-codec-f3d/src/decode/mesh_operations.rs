@@ -5,7 +5,7 @@ use crate::design::decode::mesh_operations::{
     read_scope, MeshOperationFields, MeshOperationFraming, MeshOperationKind, MeshOperationRecords,
     MeshOperationScope,
 };
-use crate::loss::F3dLossCode;
+use crate::design::sketches::Sketch;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::records::sketch_placement::DesignSketchPlacement;
@@ -23,9 +23,8 @@ use cadmpeg_ir::features::selections::{
 };
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Fraction, Length, NonNegativeLength, PositiveLength, PositiveReal};
-use cadmpeg_ir::sketches::Sketch;
+
 use std::collections::HashMap;
 
 const MILLIMETRES_PER_DESIGN_LENGTH: f64 = 10.0;
@@ -46,7 +45,6 @@ struct OwnerValue {
 struct Notes<'a> {
     source: &'a str,
     properties: Vec<(String, String)>,
-    losses: Vec<LossNote>,
 }
 
 impl Notes<'_> {
@@ -56,27 +54,7 @@ impl Notes<'_> {
 
     fn selector<T>(&mut self, name: &str, value: u32, ruled: Option<T>) -> Option<T> {
         self.property(format!("mesh-selector:{name}"), value);
-        if ruled.is_none() {
-            self.losses.push(
-                F3dLossCode::FeatureMeshOperationSelectorUnruled.note(format!(
-                    "Mesh operation {} retains {name} selector {value} in its source properties.",
-                    self.source
-                )),
-            );
-        }
         ruled
-    }
-
-    fn bound<T>(&mut self, name: &str, owner: u32, value: Option<T>) -> Option<T> {
-        if value.is_none() {
-            self.losses.push(
-                F3dLossCode::FeatureMeshOperationParameterUnbound.note(format!(
-                    "Mesh operation {} has no usable {name} value from parameter owner {owner}.",
-                    self.source
-                )),
-            );
-        }
-        value
     }
 }
 
@@ -123,32 +101,24 @@ fn modification(
             face_count_owner,
         } => {
             let active = match target {
-                0 => Some((
-                    "tolerance",
-                    tolerance_owner,
+                0 => Some(
                     length(value(tolerance_owner))
                         .and_then(NonNegativeLength::new)
                         .map(|value| MeshReduceTarget::MaximumDeviation { value }),
-                )),
-                1 => Some((
-                    "proportion",
-                    proportion_owner,
+                ),
+                1 => Some(
                     number(value(proportion_owner))
                         .and_then(|percent| Fraction::new(percent / PERCENT))
                         .map(|value| MeshReduceTarget::FaceProportion { value }),
-                )),
-                2 => Some((
-                    "face count",
-                    face_count_owner,
+                ),
+                2 => Some(
                     number(value(face_count_owner))
                         .and_then(face_count)
                         .map(|value| MeshReduceTarget::FaceCount { value }),
-                )),
+                ),
                 _ => None,
             };
-            let target = notes
-                .selector("target", target, active)
-                .and_then(|(name, owner, value)| notes.bound(name, owner, value));
+            let target = notes.selector("target", target, active).flatten();
             MeshModification::Reduce {
                 distribution: notes.selector(
                     "distribution",
@@ -190,16 +160,8 @@ fn modification(
                         _ => None,
                     },
                 );
-                *density = notes.bound(
-                    "density",
-                    density_owner,
-                    number(value(density_owner)).and_then(PositiveReal::new),
-                );
-                *offset = notes.bound(
-                    "offset",
-                    offset_owner,
-                    length(value(offset_owner)).and_then(Length::new),
-                );
+                *density = number(value(density_owner)).and_then(PositiveReal::new);
+                *offset = length(value(offset_owner)).and_then(Length::new);
             } else {
                 notes.property("mesh-selector:rebuild", rebuild_mode);
             }
@@ -215,25 +177,12 @@ fn modification(
                 distribution_selector,
                 distribution(distribution_selector),
             ),
-            edge_length: notes.bound(
-                "edge length",
-                edge_length_owner,
-                length(value(edge_length_owner)).and_then(PositiveLength::new),
-            ),
-            shape_preservation: shape_preservation_owner.and_then(|owner| {
-                notes.bound(
-                    "shape preservation",
-                    owner,
-                    number(value(owner)).and_then(Fraction::new),
-                )
-            }),
+            edge_length: length(value(edge_length_owner)).and_then(PositiveLength::new),
+            shape_preservation: shape_preservation_owner
+                .and_then(|owner| number(value(owner)).and_then(Fraction::new)),
         },
         MeshOperationFields::Smooth { smoothness_owner } => MeshModification::Smooth {
-            smoothness: notes.bound(
-                "smoothness",
-                smoothness_owner,
-                number(value(smoothness_owner)).and_then(Fraction::new),
-            ),
+            smoothness: number(value(smoothness_owner)).and_then(Fraction::new),
         },
     })
 }
@@ -271,15 +220,7 @@ fn body_selection(selection: MeshSelection) -> BodySelection {
     }
 }
 
-fn shell(
-    source: MeshSelection,
-    thickness: Option<PositiveLength>,
-    notes: &mut Notes<'_>,
-) -> FeatureOperation {
-    notes.losses.push(F3dLossCode::FeatureMeshShellControlsUnresolved.note(format!(
-        "Mesh shell {} retains unknown outward, construction mode, corner join, intersection resolution and self-intersection controls as unresolved.",
-        notes.source
-    )));
+fn shell(source: MeshSelection, thickness: Option<PositiveLength>) -> FeatureOperation {
     FeatureOperation::Shell {
         bodies: Some(body_selection(source)),
         removed_faces: FaceSelection::Faces(Vec::new()),
@@ -312,47 +253,9 @@ fn source_selection(
                 notes.property(format!("mesh-body-reference:{ordinal}"), body);
             }
             let selectors = bodies.iter().map(u32::to_string).collect::<Vec<_>>();
-            match NativeSelections::try_from(selectors) {
-                Ok(members) => {
-                    notes.losses.push(F3dLossCode::FeatureMeshBodySelectionAssumed.note(format!(
-                        "Mesh operation {} interprets source member body references as body selections; member-tail selection controls remain unresolved.", notes.source
-                    )));
-                    let message = if matches!(scope.fields, MeshOperationFields::Remove) {
-                        format!(
-                            "Mesh removal {} retains source body records {bodies:?}; their historical tessellation remains unresolved.",
-                            notes.source
-                        )
-                    } else {
-                        format!(
-                            "Mesh operation {} retains source body records {bodies:?} and input geometry record {}; their tessellation remains unresolved.",
-                            notes.source, scope.input_geometry
-                        )
-                    };
-                    notes
-                        .losses
-                        .push(F3dLossCode::FeatureMeshOperationSourceUnresolved.note(message));
-                    Some(members)
-                }
-                Err(error) => {
-                    notes.losses.push(
-                        F3dLossCode::FeatureMeshOperationScopeUnparsed.note(format!(
-                            "Mesh operation {} keeps its scope as the mesh source because source group {} gives an invalid body selection: {error}.",
-                            notes.source, scope.source_group
-                        )),
-                    );
-                    None
-                }
-            }
+            NativeSelections::try_from(selectors).ok()
         }
-        Err(error) => {
-            notes.losses.push(
-                F3dLossCode::FeatureMeshOperationScopeUnparsed.note(format!(
-                    "Mesh operation {} keeps its scope as the mesh source because source group {} is unresolved at its {error}.",
-                    notes.source, scope.source_group
-                )),
-            );
-            None
-        }
+        Err(_) => None,
     };
     Ok(MeshSelection::Native {
         native: SelectionReference::try_from(notes.source.to_owned())
@@ -413,7 +316,11 @@ fn section_binding(
         let id = sketch.id()?;
         let mut sketches = inputs.sketches.iter().filter(|sketch| &sketch.id == id);
         let sketch = sketches.next().filter(|_| sketches.next().is_none())?;
-        let (origin, normal, u_axis) = sketch.placement.resolved()?;
+        let crate::design::sketches::SketchFrame {
+            origin,
+            normal,
+            u_axis,
+        } = sketch.frame;
         FeatureSupportPlaneFrame::new(origin.get(), normal.get(), u_axis.get())
     });
     let plane = model_plane.or_else(|| {
@@ -450,7 +357,6 @@ pub(super) fn bind_features(
     scan: &ContainerScan<'_>,
     features: &mut [Feature],
     inputs: MeshOperationInputs<'_>,
-    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let MeshOperationInputs {
         scopes,
@@ -476,7 +382,6 @@ pub(super) fn bind_features(
         let mut notes = Notes {
             source: &source,
             properties: Vec::new(),
-            losses: Vec::new(),
         };
         if let FeatureDefinition::Operation(FeatureOperation::Native { parameters, .. }) =
             feature.evaluation.definition()
@@ -513,29 +418,11 @@ pub(super) fn bind_features(
         };
         let operation = match parsed {
             Some((scope, records, Ok(operation))) => {
-                if let Some(error) = operation.tail_error {
-                    notes.losses.push(F3dLossCode::FeatureMeshOperationTailPartial.note(format!(
-                        "Mesh operation {source} retains decoded controls and references before its unresolved {error}."
-                    )));
-                }
                 if let Some(word) = operation.prefix_word {
                     notes.property("mesh-scope-prefix-word", word);
-                    notes
-                        .losses
-                        .push(F3dLossCode::MeshScopePrefixUninterpreted.note(format!(
-                            "Mesh operation {source} retains prefix word {word} in its source properties."
-                        )));
                 }
                 for (field, value) in &operation.deviations {
                     notes.property(format!("mesh-field:{field}"), value);
-                }
-                if !operation.deviations.is_empty() {
-                    notes.losses.push(
-                        F3dLossCode::FeatureMeshOperationFieldsUninterpreted.note(format!(
-                            "Mesh operation {source} retains uninterpreted field values {:?} in its source properties.",
-                            operation.deviations
-                        )),
-                    );
                 }
                 let stream = crate::ids::native_stream(&scope.id);
                 let value = |owner: u32| {
@@ -574,19 +461,7 @@ pub(super) fn bind_features(
                     } => {
                         notes.property("mesh-section-group", section_group);
                         notes.property("mesh-section-sketch-scope", sketch_scope);
-                        let (plane, sketch) =
-                            section_binding(&inputs, features, stream, sketch_scope);
-                        notes.losses.push(
-                            F3dLossCode::FeatureMeshSectionCurvesUnresolved.note(match &sketch {
-                                Some(sketch) => format!(
-                                    "Mesh section {source} names sketch feature {sketch}; its section curves remain in the native sketch records."
-                                ),
-                                None => format!(
-                                    "Mesh section {source} retains sketch scope record {sketch_scope} in its source properties; no neutral sketch feature projects that scope."
-                                ),
-                            }),
-                        );
-                        (plane, sketch)
+                        section_binding(&inputs, features, stream, sketch_scope)
                     }
                     _ => (None, None),
                 };
@@ -625,12 +500,9 @@ pub(super) fn bind_features(
                         sketch,
                     },
                     MeshOperationFields::Shell { thickness_owner } => {
-                        let thickness = notes.bound(
-                            "thickness",
-                            thickness_owner,
-                            length(value(thickness_owner)).and_then(PositiveLength::new),
-                        );
-                        shell(source, thickness, &mut notes)
+                        let thickness =
+                            length(value(thickness_owner)).and_then(PositiveLength::new);
+                        shell(source, thickness)
                     }
                     MeshOperationFields::ReverseNormals => FeatureOperation::ReverseShape {
                         source: body_selection(source),
@@ -648,16 +520,7 @@ pub(super) fn bind_features(
                     },
                 }
             }
-            other => {
-                let reason = match other {
-                    Some((.., Err(error))) => format!("its {error} is unresolved"),
-                    _ => "its scope frame is unavailable".to_owned(),
-                };
-                notes
-                    .losses
-                    .push(F3dLossCode::FeatureMeshOperationScopeUnparsed.note(format!(
-                        "Mesh operation {source} retains its originating feature identity because {reason}."
-                    )));
+            _ => {
                 let source = MeshSelection::Unresolved {
                     feature: feature.id.clone(),
                 };
@@ -667,7 +530,7 @@ pub(super) fn bind_features(
                         plane: None,
                         sketch: None,
                     },
-                    MeshOperationKind::Shell => shell(source, None, &mut notes),
+                    MeshOperationKind::Shell => shell(source, None),
                     MeshOperationKind::ReverseNormals => FeatureOperation::ReverseShape {
                         source: body_selection(source),
                     },
@@ -684,12 +547,6 @@ pub(super) fn bind_features(
                 }
             }
         };
-        if matches!(operation, FeatureOperation::MeshSection { plane: None, .. }) {
-            notes.losses.push(F3dLossCode::FeatureMeshSectionPlaneUnresolved.note(format!(
-                "Mesh section {source} retains its sketch reference while its model-space plane remains unresolved."
-            )));
-        }
-        losses.append(&mut notes.losses);
         plans.push(Plan {
             feature: index,
             definition: FeatureDefinition::Operation(operation),
