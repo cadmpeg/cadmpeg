@@ -161,6 +161,7 @@ pub(crate) struct DesignViewVisibilityOff<'a> {
 
 #[derive(Debug)]
 pub(crate) struct OccurrenceGrounding<'a> {
+    pub(crate) placement_key: Option<u32>,
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
     pub(crate) header_value: u32,
@@ -469,12 +470,19 @@ pub(crate) fn project_component_instances(
     instances: &[ComponentInstanceRecord],
     references: &[DatabaseReferenceRecord],
     assembly_placements: &[AssemblyPlacementRecord],
+    groundings: &[AssemblyGroundingRecord],
 ) -> Result<AssemblyProjection, CodecError> {
     let references = unique_index(references.iter().map(|record| (record.index, record)));
     let placements = unique_index(
         assembly_placements
             .iter()
             .map(|record| (record.occurrence_id, record)),
+    );
+    let mut grounded = BTreeSet::new();
+    let grounding_keys = unique_index(
+        groundings
+            .iter()
+            .filter_map(|state| state.placement_key.map(|key| (key, state))),
     );
     let mut emitted_ids = HashSet::new();
     let mut definitions = BTreeMap::<u32, ProductDefinition>::new();
@@ -541,6 +549,23 @@ pub(crate) fn project_component_instances(
                 entry.insert(definition).id.clone()
             }
         };
+        if let Some(Some(placement)) = placements.get(&source.occurrence_id) {
+            if grounding_keys.iter().any(|(key, state)| {
+                state.as_ref().is_some_and(|state| {
+                    state.flags & GROUNDED_FLAGS_BIT != 0
+                        && placement.matches_component_key(*key)
+                        && placements
+                            .values()
+                            .filter_map(Option::as_ref)
+                            .filter(|candidate| candidate.matches_component_key(*key))
+                            .count()
+                            == 1
+                })
+            }) {
+                ctx.charge_entities(1, "project Inventor component grounding")?;
+                grounded.insert(id.clone());
+            }
+        }
         let mut occurrence = Occurrence::new(id, prototype, Some(transform));
         occurrence.native_ref = Some(source.id.clone());
         occurrences.push(occurrence);
@@ -564,7 +589,7 @@ pub(crate) fn project_component_instances(
     Ok(AssemblyProjection {
         definitions: definitions.into_values().collect(),
         occurrences,
-        grounded: BTreeSet::new(),
+        grounded,
         nested_hidden: 0,
         unresolved_placements,
         unbuilt_placements,
@@ -1183,7 +1208,15 @@ fn parse_grounding(payload: View<'_>, version: u8) -> Result<OccurrenceGrounding
     let flags = cursor.u32("occurrence grounding flags")?;
     cursor.version_word(words, "occurrence grounding flags version word")?;
     let suffix = cursor.remaining("occurrence grounding suffix")?;
+    let placement_key = if version == 10 && suffix.remaining() >= 2 * std::mem::size_of::<u32>() {
+        let mut fields = Cursor::new(suffix);
+        fields.u32("component state value")?;
+        Some(fields.u32("component placement key")?)
+    } else {
+        None
+    };
     Ok(OccurrenceGrounding {
+        placement_key,
         segment_token: String::new(),
         record_ordinal: 0,
         header_value,
@@ -2350,6 +2383,7 @@ mod tests {
             header_id: 0x24,
             next_reference: 0x8000_001c,
             flags,
+            placement_key: None,
             suffix_len: 0,
             suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
         }
@@ -3072,6 +3106,89 @@ mod tests {
     }
 
     #[test]
+    fn component_grounding_key_is_gated_on_major_ten() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 0);
+        push_u16(&mut bytes, 9);
+        for word in [6, 0x8000_0002, 0x0200_0200, 18, 0x8000_0004, 93] {
+            push_u32(&mut bytes, word);
+        }
+        let arena = DecodeArena::new();
+        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("component state bytes");
+        assert_eq!(
+            parse_grounding(root, 10)
+                .expect("major ten state")
+                .placement_key,
+            Some(93)
+        );
+        assert_eq!(
+            parse_grounding(root, 13)
+                .expect("major thirteen state")
+                .placement_key,
+            None
+        );
+        let short = root
+            .child(root.start(), root.end() - 1)
+            .expect("short state");
+        let state = parse_grounding(short, 10).expect("retain short state suffix");
+        assert_eq!(state.placement_key, None);
+        assert_eq!(state.flags, 0x0200_0200);
+    }
+
+    #[test]
+    fn component_grounding_joins_the_placement_suffix() {
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let mut value = cadmpeg_core::serde_erase::json::to_value(assembly_placement(7))
+            .expect("placement JSON");
+        value["suffix_len"] = cadmpeg_core::json!(4);
+        value["suffix_sha256"] =
+            cadmpeg_core::json!(cadmpeg_ir::hash::sha256_hex(&93_u32.to_le_bytes()));
+        let placement =
+            cadmpeg_core::serde_erase::json::from_value(value).expect("component placement");
+        for (key, flags, expected) in [(93, 0x0200_0200, 1), (94, 0x0200_0200, 0), (93, 0x200, 0)] {
+            let mut state = grounding_record(12, flags);
+            state.placement_key = Some(key);
+            let projected = super::project_component_instances(
+                &ctx,
+                &[component_instance(7, Some(1))],
+                &[database_reference(1, "synthetic.ipt")],
+                std::slice::from_ref(&placement),
+                &[state],
+            )
+            .expect("component grounding");
+            assert_eq!(projected.grounded.len(), expected);
+        }
+        let mut state = grounding_record(12, 0x0200_0200);
+        state.placement_key = Some(93);
+        let duplicate_states = super::project_component_instances(
+            &ctx,
+            &[component_instance(7, Some(1))],
+            &[database_reference(1, "synthetic.ipt")],
+            std::slice::from_ref(&placement),
+            &[state.clone(), state.clone()],
+        )
+        .expect("duplicate state keys");
+        assert!(duplicate_states.grounded.is_empty());
+        let mut other = placement.clone();
+        other.occurrence_id = 8;
+        let duplicate_placements = super::project_component_instances(
+            &ctx,
+            &[
+                component_instance(7, Some(1)),
+                component_instance(8, Some(1)),
+            ],
+            &[database_reference(1, "synthetic.ipt")],
+            &[placement, other],
+            &[state],
+        )
+        .expect("duplicate placement keys");
+        assert!(duplicate_placements.grounded.is_empty());
+    }
+
+    #[test]
     fn component_instances_place_their_database_reference() {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
@@ -3102,6 +3219,7 @@ mod tests {
                 assembly_placement(4),
                 assembly_placement(5),
             ],
+            &[],
         )
         .expect("projection fits service policy");
         assert_eq!(projection.occurrences.len(), 3);

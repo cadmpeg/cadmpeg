@@ -2207,3 +2207,23 @@ Segment major version 10.
 | 10 | 4 | `reference_index` | `u32` | little | spec | reference_index u32 state u8 |
 | 14 | 1 | `state` | `u8` | little | spec | reference_index u32 state u8 |
 | 15 | 4 | `value` | `u32` | little | spec | state u8 value u32 |
+
+## `assembly_component_state_prefix`
+
+Spec §9 · layout: byte offsets · size: 30 B
+
+Segment major 10. The remaining suffix bytes follow the placement key.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `header_value` | `u32` | little | spec | header_value u32 |
+| 4 | 2 | `header_id` | `u16` | little | spec | header_id u16 |
+| 6 | 4 | `header_version` | `u32` | little | spec | u32 version word 6 |
+| 10 | 4 | `next_reference` | `u32` | little | spec | next_reference u32 |
+| 14 | 4 | `flags` | `u32` | little | spec | flags u32 |
+| 18 | 4 | `flags_version` | `u32` | little | spec | u32 version word 18 |
+| 22 | 4 | `state_value` | `u32` | little | spec | state_value u32 |
+| 26 | 4 | `placement_key` | `u32` | little | spec | placement_key u32 |

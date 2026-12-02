@@ -2542,6 +2542,7 @@ fn validate_assembly(
                 &data.component_instances,
                 &data.database_references,
                 &data.assembly_placements,
+                &data.assembly_groundings,
             )?
         } else {
             crate::assembly::project_occurrences(

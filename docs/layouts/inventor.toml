@@ -6366,3 +6366,68 @@ offset = 15
 type = "u32"
 source = "spec"
 anchor = "state u8 value u32"
+
+[[record]]
+name = "assembly_component_state_prefix"
+kind = "byte"
+section = "9"
+anchor = "In segment major version 10, the state-record suffix"
+size = 30
+note = "Segment major 10. The remaining suffix bytes follow the placement key."
+parsed_by = "crates/cadmpeg-codec-inventor/src/assembly.rs"
+
+[[record.field]]
+name = "header_value"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "header_value u32"
+
+[[record.field]]
+name = "header_id"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "header_id u16"
+
+[[record.field]]
+name = "header_version"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "u32 version word 6"
+
+[[record.field]]
+name = "next_reference"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "next_reference u32"
+
+[[record.field]]
+name = "flags"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "flags u32"
+
+[[record.field]]
+name = "flags_version"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "u32 version word 18"
+
+[[record.field]]
+name = "state_value"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "state_value u32"
+
+[[record.field]]
+name = "placement_key"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "placement_key u32"

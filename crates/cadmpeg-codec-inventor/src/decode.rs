@@ -508,6 +508,7 @@ fn decode_container<'a>(
             &component_instances,
             &database_references,
             &assembly_placements,
+            &assembly_groundings,
         )?
     } else {
         crate::assembly::project_occurrences(
