@@ -1110,6 +1110,11 @@ a circular cutout, `220` for a U cutout, `221` for a V cutout, `222` for a
 square cutout and `232` for a miter. The slots at offsets 300, 336, 364 and
 392 hold `2`, `1`, `0` and pi / 4 in every close corner.
 
+The parameter slots and their values are independent of the bend angles of
+the adjacent flanges. Equal acute bends and equal obtuse bends use the same
+close-corner parameter layout as right-angle bends. The selected topology
+states the corner geometry.
+
 Lengths are metres.
 
 ## 11. Kernel stream map

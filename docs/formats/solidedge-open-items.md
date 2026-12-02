@@ -101,13 +101,3 @@
 **Known.** The slots from offset 292 on hold relief and corner codes, among them 57, 44, 76, 5, 79 and 80, and are the same in every stored base contour flange.
 
 **Need.** A base contour flange with a different corner relief. The interface that creates a base contour flange has no relief argument.
-
-### DR-1058. Close corners between flanges at other angles
-
-**Question.** Which slots of §10.7 change for a corner between flanges at an angle other than a right angle?
-
-**Known.** Offset 272 stores the overlap ratio. Closure `103` stores zero and closure `104` stores the ratio.
-
-**Need.** A close corner between flanges at an angle other than a right angle.
-
-**Note.** The automation interface rejected the attempted close corners between flanges at other angles.

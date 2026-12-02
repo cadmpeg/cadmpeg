@@ -129,3 +129,47 @@ fn overlap_ratios_remain_dimensionless() {
         assert!((value.get() - expected).abs() <= EPS_VALUE);
     }
 }
+
+#[test]
+fn corner_parameters_are_independent_of_selection_direction() {
+    use crate::test_support::EdgeSpec;
+
+    let slots = [
+        (124, Slot::Double(104.0)),
+        (152, Slot::Double(107.0)),
+        (180, Slot::Double(0.007)),
+        (244, Slot::Dim(0.0008)),
+        (272, Slot::Double(0.35)),
+    ];
+    let reference = decode(&slots);
+    let FeatureOperation::Native {
+        native_options: expected,
+        ..
+    } = &reference.ir().design.features[0].definition.operation
+    else {
+        panic!("expected a native operation");
+    };
+    assert_eq!(expected.len(), 5);
+    for direction in [[0.6, 0.0, 0.8], [0.0, 0.8, -0.6]] {
+        let result = SolidEdgeCodec
+            .decode(
+                &mut Cursor::new(kind_document(
+                    "JMCloseCornerAssocFunction",
+                    &Operand::Edge(EdgeSpec {
+                        direction,
+                        ..EdgeSpec::default()
+                    }),
+                    &slots,
+                    &[],
+                )),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let FeatureOperation::Native { native_options, .. } =
+            &result.ir().design.features[0].definition.operation
+        else {
+            panic!("expected a native operation");
+        };
+        assert_eq!(native_options, expected);
+    }
+}
