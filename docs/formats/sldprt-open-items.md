@@ -1329,6 +1329,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a part of `swVersion` 10000 with a sketch on a face and a sketch on a plane, each followed by an extrusion, and compare the trailer bytes.
 
+### EV-49. The block of a vertex projected into a sketch below 11000
+
+**Question.** Which field of the 54-byte handle block of a projected vertex in a part of `swVersion` 10000 holds the four bytes that a 58-byte block writes?
+
+**Known.** The block has two i32 `-12345`, u32 `0`, the version and 18 zero bytes, and the name follows. The 58-byte block of later files writes 22 zero bytes after the version. The reader takes 18 zero bytes only when the name follows.
+
+**Need.** Save a sketch with one projected vertex in a part of `swVersion` 10000 and again in 11000, then compare the bytes after the version.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?

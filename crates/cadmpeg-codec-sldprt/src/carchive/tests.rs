@@ -942,3 +942,22 @@ fn a_chooser_list_ends_after_two_zero_bytes_or_before_an_object() {
     assert_eq!(end(&object).expect("object"), 0);
     assert!(end(&other).is_err());
 }
+#[test]
+fn a_vertex_block_ends_after_22_zero_bytes_or_18_before_a_name() {
+    let mut long = vec![0; 22];
+    long.extend_from_slice(&[0xff, 0xfe, 0xff]);
+    let mut short = vec![0; 18];
+    short.extend_from_slice(&[0xff, 0xfe, 0xff]);
+    assert_eq!(
+        with_reader(&long, |r| super::rules::sketch::vertex_block_tail(r, 0)),
+        Some(22)
+    );
+    assert_eq!(
+        with_reader(&short, |r| super::rules::sketch::vertex_block_tail(r, 0)),
+        Some(18)
+    );
+    assert_eq!(
+        with_reader(&[0; 18], |r| super::rules::sketch::vertex_block_tail(r, 0)),
+        None
+    );
+}

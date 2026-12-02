@@ -1303,6 +1303,24 @@ fn iscomp(r: &Reader<'_>, q: usize) -> Res<bool> {
             .is_some_and(|c| &**c == "moContextChainComponent_c" || &**c == "moUnitComponent_c"))
 }
 
+/// Zero bytes after the version of a vertex projected into a sketch: 22, or 18
+/// in a part of `swVersion` 10000 when the name follows (EV-49).
+const VERTEX_BLOCK_TAIL: usize = 22;
+const VERTEX_BLOCK_TAIL_SHORT: usize = 18;
+
+/// The count of zero bytes that end the block at `at`.
+pub(crate) fn vertex_block_tail(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    if reader.zeros(at, VERTEX_BLOCK_TAIL) {
+        Some(VERTEX_BLOCK_TAIL)
+    } else if reader.zeros(at, VERTEX_BLOCK_TAIL_SHORT)
+        && reader.eq(at + VERTEX_BLOCK_TAIL_SHORT, &[0xff, 0xfe, 0xff])
+    {
+        Some(VERTEX_BLOCK_TAIL_SHORT)
+    } else {
+        None
+    }
+}
+
 /// `moSketchExtRef_w`, `moSingleFaceRef_w`, ... (`sketchextref`).
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader
@@ -1438,14 +1456,18 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     }
     // `blk = r.b[q+6:q+64]`: its offsets below are `blk + i`.
     let blk = at + 6;
-    if eclass == Some("moCompVertex_c")
+    let vertex_tail = if eclass == Some("moCompVertex_c")
         && reader.zeros(at, 6)
         && reader.eq(blk + 20, &M12345[..8])
         && reader.zeros(blk + 28, 4)
         && isver(reader, blk + 32)
-        && reader.zeros(blk + 36, 22)
     {
-        reader.skip(64);
+        vertex_block_tail(reader, blk + 36)
+    } else {
+        None
+    };
+    if let Some(tail) = vertex_tail {
+        reader.skip(6 + 36 + tail);
         let nm = if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
             V::Str(reader.cstring()?)
         } else {
