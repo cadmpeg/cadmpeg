@@ -14,6 +14,7 @@ fn placement_table() -> crate::xref::XrefTable {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            hidden_contained: Vec::new(),
             id: "f3d:xref:reference#4-occurrence-0".into(),
             ordinal: 4,
             occurrence_ordinal: 0,

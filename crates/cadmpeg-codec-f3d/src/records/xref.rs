@@ -328,6 +328,10 @@ pub(crate) struct XrefReference {
     /// occurrence below its local owners.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) owned_poses: Vec<XrefOwnedPose>,
+    /// Placement records of the referenced design whose occurrences a
+    /// hidden-occurrence record hides inside this external occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) hidden_contained: Vec<u64>,
 }
 
 #[cfg(test)]

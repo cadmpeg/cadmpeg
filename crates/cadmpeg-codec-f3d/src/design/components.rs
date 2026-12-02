@@ -2663,10 +2663,6 @@ mod tests {
         matrix[0][3] = 2.0;
         crate::xref::XrefTable {
             references: vec![crate::records::xref::XrefReference {
-                current_pose: None,
-                operation_pose: None,
-                contained_poses: Vec::new(),
-                owned_poses: Vec::new(),
                 id: "f3d:xref:reference#0".to_owned(),
                 ordinal: 0,
                 occurrence_ordinal: 0,
@@ -2685,6 +2681,7 @@ mod tests {
                 neutron_role: "external-role".to_owned().try_into().unwrap(),
                 neutron_data: String::new(),
                 transform: Some(matrix.try_into().unwrap()),
+                ..resolved_role_reference()
             }],
             ..Default::default()
         }
@@ -4215,6 +4212,7 @@ mod tests {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            hidden_contained: Vec::new(),
             id: "f3d:xref:reference#0-occurrence-0".into(),
             ordinal: 0,
             occurrence_ordinal: 0,

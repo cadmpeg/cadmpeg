@@ -331,3 +331,13 @@ timeline.
 - `join_absorbs_new_body_mirror.f3d`: `join_absorbs_new_body.f3d` and a feature
   Mirror of Extrude2 and Extrude3 across the plane x = 25 mm. 1 body,
   4322 mm³, 24 faces. Mirror1.bodies is the plate.
+
+# Fusion save: a part hidden inside a linked design
+
+`hidden_part_in_linked_design.f3z` (CC0). A linked sub-assembly of three
+20 mm cube components a, b and c is inserted into the root twice: at the
+origin, where b is hidden from the root's browser inside that insertion, and at
+x 100 mm with nothing hidden. A linked single-part design is inserted twice, at
+y −60 mm and at (50, −60) mm; the second insertion is hidden whole. Fusion
+shows the first sub-assembly with a and c only, the second with a, b and c, and
+the first single part.
