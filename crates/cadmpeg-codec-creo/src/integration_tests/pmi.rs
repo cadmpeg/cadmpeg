@@ -84,7 +84,7 @@ pub(super) fn nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(
         let magnitude_mm = magnitude.get().value.get();
         if let PmiDefinition::GeometricTolerance { modifiers, .. } = &pmi.definition {
             assert_eq!(
-                modifiers.iter().any(|modifier| modifier == "all_around"),
+                modifiers.contains(&cadmpeg_ir::pmi::modifiers::ToleranceModifier::AllAround),
                 *tolerance == GeometricToleranceKind::SurfaceProfile
                     && (magnitude_mm - 0.5).abs() < MAGNITUDE_TOLERANCE,
             );

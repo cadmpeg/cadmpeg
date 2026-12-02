@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bodies_topology, native_base_feature, state};
-use crate::history::feature_outputs::bind_feature_outputs;
 use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
+use crate::test_support::producers::bind_feature_outputs;
 use std::collections::HashMap;
 
 type Bound = (Vec<cadmpeg_ir::ids::BodyId>, Vec<String>);

@@ -783,3 +783,28 @@ fn a_reversed_full_turn_is_typed_about_the_reversed_axis_without_a_warning() {
             .is_none());
     }
 }
+
+/// A revolve whose stored axis lies outside the plane of its sketch by more
+/// than the linear resolution states no axis, and the loss names it.
+#[test]
+fn an_axis_outside_the_profile_plane_is_named_and_not_stated() {
+    let resolution = crate::brep::graph::LINEAR_RESOLUTION_MM;
+    for (z, named) in [
+        (0.0, false),
+        (0.5 * resolution, false),
+        (2.0 * resolution, true),
+        (6.0, true),
+    ] {
+        let part = part(
+            FULL,
+            &with_centreline(),
+            vec![about([6.0, 0.0, z], [0.0, 1.0, 0.0])],
+        );
+        let (revolve, unread) = part.revolve("Revolve1");
+        let note = part.note(SldprtLossCode::FeatureRevolveAxisOffProfilePlane);
+        assert_eq!(note.is_some(), named, "{z}");
+        assert!(note.is_none_or(|note| note.message.contains(part.feature("Revolve1"))));
+        assert_eq!(revolve.axis.unwrap().resolved.is_none(), named, "{z}");
+        assert_eq!(!unread.is_empty(), named, "{z}");
+    }
+}

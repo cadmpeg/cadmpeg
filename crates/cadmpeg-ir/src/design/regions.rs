@@ -23,7 +23,6 @@ use crate::scalar::PositiveLength;
 use crate::sketches::{SketchEntityId, SketchId};
 
 mod faces;
-mod v10;
 
 pub use faces::{Face, FaceUse, Faces};
 

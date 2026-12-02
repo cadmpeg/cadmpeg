@@ -198,10 +198,9 @@ impl Operands {
                 let value = self
                     .values
                     .iter()
-                    .find(|p| p.native_ref.as_deref() == Some(raw.id().as_str()))?
-                    .value
-                    .as_ref()?;
-                Some((raw, value))
+                    .find(|p| p.native_ref.as_deref() == Some(raw.id().as_str()))
+                    .and_then(crate::test_support::records::value)?;
+                Some((raw, &*Box::leak(Box::new(value))))
             },
             |reference| {
                 self.dimensions
@@ -334,7 +333,7 @@ fn offset_uses_the_matching_positive_dimension_parameter() {
             .iter_mut()
             .find(|p| p.native_ref.as_deref() == Some(id.as_str()))
             .expect("neutral dimension")
-            .value = Some(ParameterValue::Length(
+            .value = Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
             Length::new(value * 10.0).expect("length"),
         ));
         assert_eq!(fixture.operation(), Err(NativeReason::Slot(9)));

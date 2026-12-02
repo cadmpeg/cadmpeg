@@ -33,7 +33,7 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::legacy::PrincipalUnitSystem;
 use crate::loss::CreoLossCode;
 
-mod names;
+pub(in crate::decode) mod names;
 mod operations;
 mod options;
 mod parameters;

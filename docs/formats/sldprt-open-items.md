@@ -1082,7 +1082,7 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Question.** Which field of a `moFavoriteHandle_c` decides the length of the bytes after its last `CString`?
 
-**Known.** The tail is a u32 flag word and 50 bytes in most handles; 85 bytes after the flag when bit 16 is set, with u32 `0` and a `CString` more when bit 0 is also set; 52 bytes and a `CString` and 18 bytes more when bit 7 is set. It is absent after a pattern-count dimension's handle and when an object follows at once, and can be 28 bytes before a reference object. Before an extrusion's 76-byte block it is zero bytes: usually 54, 50 at `swVersion` 14000, and 52 in some handles of `swVersion` 16000 and 19000. At `swVersion` 15000 and above, no byte of the handle's first 382 bytes separates the 52 from the 54, so a reader finds the 76-byte block after a run of zero bytes. The 122 or 194 bytes of f64 values seen after handles with flag bits 11 and 15 set are the handle's own view block (resolved 2026-10-21; §2.3). Before a sketch's in-context block the tail can be 52 bytes, told by the list that follows: a chain list, or a group header whose group data a reader would otherwise take for a chain count.
+**Known.** The tail is a u32 flag word and 50 bytes in most handles; 85 bytes after the flag when bit 16 is set, with u32 `0` and a `CString` more when bit 0 is also set; 52 bytes and a `CString` and 18 bytes more when bit 7 is set (14 below `swVersion` 16000, 12 at `swVersion` 13000). It is absent after a pattern-count dimension's handle and when an object follows at once, and can be 28 bytes before a reference object. Before an extrusion's 76-byte block it is zero bytes: usually 54, 50 at `swVersion` 14000, and 52 in some handles of `swVersion` 16000 and 19000. At `swVersion` 15000 and above, no byte of the handle's first 382 bytes separates the 52 from the 54, so a reader finds the 76-byte block after a run of zero bytes. The 122 or 194 bytes of f64 values seen after handles with flag bits 11 and 15 set are the handle's own view block (resolved 2026-10-21; §2.3). Before a sketch's in-context block the tail can be 52 bytes, told by the list that follows: a chain list, or a group header whose group data a reader would otherwise take for a chain count.
 
 **Need.** A writer has to write the tail a handle's reader expects; a wrong length shifts the object index count for the rest of the stream.
 
@@ -1112,13 +1112,13 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 ## 7. Assembly documents
 
-### AS-01. Mate-list record layout
+### AS-01. Mate operand geometry
 
-**Question.** What is the layout of the `moMate*` records in `Contents/Config-N-MatesList` (`sldprt.md` §11.3), and how does each operand bind to its component instance and face?
+**Question.** How does each mate operand (`sldprt.md` §11.3) bind to the face, edge, vertex or reference feature of its component, and where does a mate record store a reference to geometry of the assembly itself?
 
-**Known.** The section holds mate class tokens, mate feature names, instance names `<instance name>@<assembly name>`, the referenced documents' paths, and `SurfIdRep` face references. No field offsets are known.
+**Known.** An operand wrapper class states the kind of geometry: `moPlaneRef_w`, `moCylinderRef_w`, `moLineRef_w`, `moPointRef_w`. A component operand holds an instance name and `SurfIdRep` references. A line operand and a point operand on a body can hold one `SurfIdRep` string, that of one face, and the string can be equal for two different edges of that face. An origin operand is a `moPointRef_w` over a `moCompSketchEntHandle_c`. A reference to a plane of the assembly is not in the operand list. `Contents/3DExperienceExchange2` can hold a MessagePack map for a mate, with `Ref0`, `Ref1` and per-reference entries `target` and `uda0`; it holds no such map for some symmetric and width mates. No offsets of the operand records are known.
 
-**Need.** We must know the layout to transfer a mate as an assembly joint. Without it, the mates transfer only as occurrence placements.
+**Need.** We must know the operand records to transfer a mate as an assembly joint. Without them, the mates stay in native records.
 
 ### AS-02. Component placements of a compound-file assembly
 
@@ -1143,6 +1143,30 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 **Known.** The part decode of such a document gives no body. The streams are not in embedded documents (`sldprt.md` §11.4). Assembly features (cuts, holes) and the cached geometry of mate faces are the candidates.
 
 **Need.** We must know their content to transfer it or to state that it is not model geometry. Without it, the document keeps the part losses that report an untransferred Parasolid model.
+
+### AS-06. Repeated mate class after two or more later classes
+
+**Question.** Which class does a mate record state with a class reference when its list declared two or more mate classes after the first one?
+
+**Known.** The reference is the class-map index (`sldprt.md` §11.3). The header states the index of the first class. The index of a later class depends on every object and class between the two declarations.
+
+**Need.** We must know the records between two mates, to count the class map. Save a list with a coincident, a concentric and a parallel mate and then a second concentric mate, and compare the last class reference with the declarations.
+
+### AS-07. Further mate record fields
+
+**Question.** Where does a mate record store the second limit of a limit mate and the options of the other mate types, and what do the other bytes of the name tail and the u32 at the end of a `moMateCoordinate` record mean?
+
+**Known.** The name tail is 163 bytes (`sldprt.md` §11.3). Its byte at +1 is `0` or `1` and is not the suppression. A `moMateCoordinate` record whose axes are aligned ends with two empty framed strings and u32 `1`.
+
+**Need.** Save pairs of one assembly that differ in one of these controls, and compare the mate records. Without the fields, these options do not transfer.
+
+### AS-08. Dimension flip word
+
+**Question.** Is the flip word at the end of a distance or angle mate record (`sldprt.md` §11.3) the dimension flip of the mate, or a state of the dimension display that follows it?
+
+**Known.** The word is in the bytes after the dimension display object. It is `1` where `FlipDim` of the exchange map is `0`, and `0` where `FlipDim` is `1`. The decoder reads it as the flip and charges `assembly.mate-flip-assumed`.
+
+**Need.** Save one flipped distance mate and change only its dimension display, for example move the dimension text and reverse its arrows. Compare the word.
 
 ### EV-25. Turn sense of a partial revolution
 
@@ -1455,7 +1479,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which plane does the profile sketch of a revolution lie on where the axis read from its `moLineRef_w` record lies outside the plane the decoder binds the sketch to?
 
-**Known.** The record ends with its tail, a scalar, a point and a unit direction (`sldprt.md` §2). The decoder keeps such an axis and names the revolution under `feature.revolve-axis-off-profile-plane`. Each such axis compared with the B-rep is the axis of a B-rep cylinder, cone or torus of the part, or passes through the centre of a B-rep sphere of the part. An axis runs parallel to the bound plane at an offset, along its normal, or oblique to it. The decoder tests the axis against the plane at `1e-8` m, the usual value of the BODY node's `resolution_linear` field (`sldprt.md` §4.1), in place of the value the part states. The sketches are bound by the plane records of open item DI-73. The bound plane of an offset reference plane can itself be misplaced: the decoder places it at the distance the history text of its `D1` displays, rounded to the displayed decimals, and reads a number without a unit as millimetres whatever the document's length unit. A profile sketch on such a plane can lie on a plane that holds its axis while the bound plane does not.
+**Known.** The record ends with its tail, a scalar, a point and a unit direction (`sldprt.md` §2). The decoder reads such an axis, states no axis for the revolution, and names it under `feature.revolve-axis-off-profile-plane`. Each such axis compared with the B-rep is the axis of a B-rep cylinder, cone or torus of the part, or passes through the centre of a B-rep sphere of the part. An axis runs parallel to the bound plane at an offset, along its normal, or oblique to it. The decoder tests the axis against the plane at `1e-8` m, the usual value of the BODY node's `resolution_linear` field (`sldprt.md` §4.1), in place of the value the part states. The sketches are bound by the plane records of open item DI-73. The bound plane of an offset reference plane can itself be misplaced: the decoder places it at the distance the history text of its `D1` displays, rounded to the displayed decimals, and reads a number without a unit as millimetres whatever the document's length unit. A profile sketch on such a plane can lie on a plane that holds its axis while the bound plane does not.
 
 **Need.** For each revolution named, the plane record of its profile sketch, compared with the plane through the stored axis that holds the most profile points on B-rep vertices.
 

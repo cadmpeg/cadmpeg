@@ -6,6 +6,7 @@ use std::num::NonZeroU32;
 use cadmpeg_core::text::NonBlankString;
 
 use crate::design::dimension::Dimension;
+use crate::design::names::NativeName;
 use crate::design::parameter::{
     DesignParameter, Deviations, FitDeviations, LimitSide, ParameterDefinition, Tolerance,
 };
@@ -15,11 +16,12 @@ use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
 use crate::features::ParameterId;
 use crate::ids::CurveId;
 use crate::ids::{PmiId, ProductDefinitionId};
+use crate::pmi::modifiers::ToleranceModifier;
 use crate::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use crate::pmi::{
-    AngleSelection, DimensionDisplay, FitZone, GeometricToleranceKind, LimitsAndFits,
-    MeasuredAlong, MeasuredIn, Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension,
-    PmiDimensionKind, PmiMagnitude, PmiQuantity, PmiTarget, PmiValue, Presentation,
+    AngleSelection, DimensionDisplay, DimensionModifier, FitZone, GeometricToleranceKind,
+    LimitsAndFits, MeasuredAlong, MeasuredIn, Movable, Placement, PmiAnnotation, PmiDefinition,
+    PmiDimension, PmiDimensionKind, PmiMagnitude, PmiQuantity, PmiTarget, PmiValue, Presentation,
     PresentationForm, ViewElementRef,
 };
 use crate::references::InstanceTarget;
@@ -29,6 +31,13 @@ use crate::scalar::FiniteReal;
 use crate::transform::Transform;
 use crate::units::{FiniteVector, NonzeroVector};
 use crate::validate::validate_neutral;
+
+fn named(text: &str) -> NativeName {
+    NativeName::text(
+        crate::codec_id!("test"),
+        NonBlankString::new(text).expect("a name"),
+    )
+}
 
 fn parameter_id(key: &str) -> ParameterId {
     ParameterId::mint(format!("test:design:parameter#{key}")).expect("valid identity")
@@ -229,18 +238,9 @@ fn a_bound_nominal_takes_its_parameter_kind_as_its_quantity() {
                 Dimension::Negated(parameter_id("length")),
             ),
             bound(PmiDimensionKind::Angular, angle()),
-            bound(
-                PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("slope")),
-                ratio(),
-            ),
-            bound(
-                PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("taper")),
-                angle(),
-            ),
-            bound(
-                PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("offset")),
-                length(),
-            ),
+            bound(PmiDimensionKind::Native(named("slope")), ratio()),
+            bound(PmiDimensionKind::Native(named("taper")), angle()),
+            bound(PmiDimensionKind::Native(named("offset")), length()),
         ],
     );
     assert_errors(&mut ir, "", 0);
@@ -263,7 +263,7 @@ fn a_bound_nominal_takes_its_parameter_kind_as_its_quantity() {
 fn a_bound_nominal_binds_a_length_angle_or_dimensionless_parameter() {
     let other = |key: &str| {
         bound(
-            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("count")),
+            PmiDimensionKind::Native(named("count")),
             Dimension::Parameter(parameter_id(key)),
         )
     };
@@ -358,7 +358,7 @@ fn a_dimension_tolerance_goes_with_a_length_or_angle_and_a_fit_with_a_length() {
             None,
         ),
         stating(
-            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("slope")),
+            PmiDimensionKind::Native(named("slope")),
             None,
             Some(Tolerance::Deviations(deviations(-0.1, 0.1))),
             None,
@@ -386,7 +386,7 @@ fn a_dimension_tolerance_goes_with_a_length_or_angle_and_a_fit_with_a_length() {
 
     let mut ir = document([
         stating(
-            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("slope")),
+            PmiDimensionKind::Native(named("slope")),
             other(PmiQuantity::Ratio),
             Some(Tolerance::Deviations(deviations(-0.1, 0.1))),
             None,
@@ -479,7 +479,7 @@ fn decimals_are_a_length_or_angle_key() {
         stating(PmiDimensionKind::Size, None, None, Some(2)),
         stating(PmiDimensionKind::Angular, None, None, Some(1)),
         stating(
-            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("offset")),
+            PmiDimensionKind::Native(named("offset")),
             Some(literal(10.0, PmiQuantity::Length)),
             None,
             Some(2),
@@ -490,7 +490,7 @@ fn decimals_are_a_length_or_angle_key() {
 
     let mut ir = document([
         stating(
-            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("ratio")),
+            PmiDimensionKind::Native(named("ratio")),
             Some(literal(0.5, PmiQuantity::Ratio)),
             None,
             Some(2),
@@ -503,12 +503,7 @@ fn decimals_are_a_length_or_angle_key() {
             None,
             Some(2),
         ),
-        stating(
-            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("note")),
-            None,
-            None,
-            Some(2),
-        ),
+        stating(PmiDimensionKind::Native(named("note")), None, None, Some(2)),
     ]);
     assert_errors(
         &mut ir,
@@ -827,9 +822,9 @@ fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("chamfer"),
         Vec::new(),
-        PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Other(
-            cadmpeg_core::nonblank_literal!("chamfer"),
-        ))),
+        PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Native(named(
+            "chamfer",
+        )))),
     ));
     assert_errors(&mut ir, "unused", 0);
 }
@@ -900,18 +895,6 @@ fn a_view_element_names_a_view_and_states_no_instance() {
         },
     ));
     assert_errors(&mut ir, "names no view", 1);
-}
-
-#[test]
-fn an_other_dimension_kind_naming_a_typed_kind_is_refused() {
-    let mut ir = with_dimension(PmiDimension::new(PmiDimensionKind::Other(
-        cadmpeg_core::nonblank_literal!("chamfer"),
-    )));
-    assert_errors(&mut ir, "unused", 0);
-    let mut ir = with_dimension(PmiDimension::new(PmiDimensionKind::Other(
-        cadmpeg_core::nonblank_literal!("curve length"),
-    )));
-    assert_errors(&mut ir, "names a typed kind", 1);
 }
 
 #[test]
@@ -1312,13 +1295,78 @@ fn a_tolerance_without_a_magnitude_keeps_its_zone_and_largest_value() {
     };
     *magnitude = None;
     *maximum_upper = crate::scalar::PositiveLength::new(0.05);
-    modifiers.push("maximum_material_requirement".to_owned());
+    modifiers.push(ToleranceModifier::MaximumMaterialRequirement);
     let value = cadmpeg_core::serde_erase::json::to_value(&annotation.definition).expect("write");
     assert!(value.get("magnitude").is_none());
     let read: PmiDefinition = cadmpeg_core::serde_erase::json::from_value(value).expect("read");
     assert_eq!(read, annotation.definition);
     ir.model.pmi = vec![annotation];
     assert_errors(&mut ir, "", 0);
+}
+
+#[test]
+fn a_largest_value_needs_a_material_modifier() {
+    for (modifier, errors) in [
+        (ToleranceModifier::MaximumMaterialRequirement, 0),
+        (ToleranceModifier::LeastMaterialRequirement, 0),
+        (ToleranceModifier::FreeState, 1),
+        (
+            ToleranceModifier::Native(named("maximum_material_requirement")),
+            1,
+        ),
+    ] {
+        let mut annotation = tolerance("t", Vec::new(), Vec::new());
+        let PmiDefinition::GeometricTolerance {
+            modifiers,
+            maximum_upper,
+            ..
+        } = &mut annotation.definition
+        else {
+            panic!("a tolerance");
+        };
+        *maximum_upper = crate::scalar::PositiveLength::new(0.5);
+        modifiers.push(modifier);
+        let mut ir = CadIr::empty();
+        ir.model.pmi = vec![annotation];
+        assert_errors(&mut ir, "tolerance-zone constraints", errors);
+    }
+}
+
+#[test]
+fn a_projected_zone_is_a_modifier_or_a_projection() {
+    let projections = || {
+        let end = vec![InstanceTarget::new(PmiTarget::unresolved(
+            crate::codec_id!("test"),
+            cadmpeg_core::nonblank_literal!("top"),
+        ))];
+        vec![projection(end)]
+    };
+    for (projections, errors) in [(Vec::new(), 0), (projections(), 1)] {
+        let mut annotation = tolerance("t", Vec::new(), projections);
+        let PmiDefinition::GeometricTolerance { modifiers, .. } = &mut annotation.definition else {
+            panic!("a tolerance");
+        };
+        modifiers.push(ToleranceModifier::ProjectedZone { length: None });
+        let mut ir = CadIr::empty();
+        ir.model.pmi = vec![annotation];
+        assert_errors(&mut ir, "as a modifier and as a projection", errors);
+    }
+}
+
+#[test]
+fn a_theoretically_exact_modifier_stands_beside_a_tolerance_that_is_not_basic() {
+    for (tolerance, errors) in [
+        (Some(Tolerance::Deviations(deviations(-0.1, 0.1))), 0),
+        (Some(Tolerance::Basic), 1),
+        (None, 1),
+    ] {
+        let nominal = Some(literal(10.0, PmiQuantity::Length));
+        let mut dimension = stating(PmiDimensionKind::Size, nominal, tolerance, None);
+        dimension
+            .modifiers
+            .insert(DimensionModifier::TheoreticallyExact);
+        assert_errors(&mut document([dimension]), "theoretically exact", errors);
+    }
 }
 
 #[test]

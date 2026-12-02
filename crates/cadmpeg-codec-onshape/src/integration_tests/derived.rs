@@ -21,17 +21,8 @@ fn has_unsupported(report: &crate::test_support::Report) -> bool {
         .any(|loss| loss.code.as_deref() == Some("onshape/history.not-supported"))
 }
 
-fn design_reference(wire: &Value) -> Value {
-    serde_json::from_str(
-        wire["model"]["features"][2]["source_properties"]["design_reference"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap()
-}
-
 #[test]
-fn derived_studio_keeps_neutral_reference_and_generated_boolean_operands() {
+fn derived_studio_states_stored_geometry_and_generated_boolean_operands() {
     let (model, report) = read(&fixture("derived")).unwrap();
     assert_eq!(
         kinds(&model),
@@ -40,16 +31,6 @@ fn derived_studio_keeps_neutral_reference_and_generated_boolean_operands() {
         report.losses()
     );
     let wire = timeline(&model);
-    let reference = design_reference(&wire);
-    assert_eq!(reference["schema"], "dutchman.design-reference/2");
-    assert_eq!(reference["bodies"][0]["name"], "Tool");
-    // The fixture's STEP export leaves the sole solid unnamed; the captured design names it.
-    assert_eq!(reference["ir"]["geometry"]["bodies"][0]["name"], "Tool");
-    assert_eq!(reference_features(&reference), 2);
-    assert!(reference["step"]
-        .as_str()
-        .unwrap()
-        .starts_with("ISO-10303-21;"));
     assert_eq!(
         wire["model"]["feature_result_topologies"]
             .as_array()
@@ -386,11 +367,6 @@ fn derived_studios_validate_their_own_pin_and_continue_after_a_bad_reference_rec
             "{:?}",
             report.losses()
         );
-        let captured = design_reference(&timeline(&model));
-        assert_eq!(
-            reference_features(&captured),
-            if bad_record { 1 } else { 2 }
-        );
         assert!(!has_unsupported(&report), "{:?}", report.losses());
         assert_eq!(
             report.losses().iter().any(|loss| loss.states(
@@ -653,13 +629,4 @@ fn derived_bundle_owns_members_of_a_host_studio_whose_id_ends_in_partstudios() {
         "{:?}",
         report.losses()
     );
-}
-
-/// The feature count of the captured design: the CADIR wire leaves feature
-/// history out of `ir`, so the reference states it under `omitted`.
-fn reference_features(reference: &Value) -> usize {
-    assert!(reference["ir"]["model"]["features"]
-        .as_array()
-        .is_none_or(Vec::is_empty));
-    reference["omitted"]["features"].as_array().unwrap().len()
 }

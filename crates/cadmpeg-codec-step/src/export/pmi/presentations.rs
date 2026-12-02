@@ -17,11 +17,12 @@ use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 use super::dimensions::shows;
-use super::Writer;
+use super::{DrawingPlacement, Plan, Writer};
+use crate::export::drawing::flat_placement;
 use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
-use crate::writer::{refs, string, Ref};
+use crate::writer::{refs, string, Emitter, Ref};
 
 /// The carriers that only a presentation draws. They are in no representation
 /// of the shape.
@@ -43,9 +44,14 @@ impl<'a> Drawn<'a> {
             return drawn;
         }
         let mut written = HashSet::new();
+        let presentations = presentations_of(&ir.model.pmi);
         for annotation in &ir.model.pmi {
             if let PmiDefinition::Presentation(presentation) = &annotation.definition {
-                if refusal(presentation).is_none() {
+                let flat = matches!(
+                    settled(&presentations, presentation),
+                    Ok(Some(Placement::Drawing { .. })) | Err(_)
+                );
+                if !flat {
                     written.insert(&annotation.id);
                     drawn
                         .curves
@@ -64,15 +70,63 @@ impl<'a> Drawn<'a> {
     }
 }
 
-/// Why `presentation` has no place in a draughting model of the part.
-fn refusal(presentation: &Presentation) -> Option<&'static str> {
-    match presentation.placement {
-        Some(Placement::Drawing { .. }) => Some("a presentation is placed on a drawing"),
-        Some(Placement::Annotation { .. }) => {
-            Some("a presentation is placed on another annotation")
+fn presentations_of(annotations: &[PmiAnnotation]) -> HashMap<&str, &Presentation> {
+    let presentations = annotations
+        .iter()
+        .filter_map(|annotation| match &annotation.definition {
+            PmiDefinition::Presentation(presentation) => {
+                Some((annotation.id.as_str(), presentation))
+            }
+            _ => None,
+        });
+    presentations.collect()
+}
+
+/// The placement of `presentation` in a plane or on a drawing, or at a point.
+/// An offset from another presentation is added to the point of that one.
+fn settled(
+    presentations: &HashMap<&str, &Presentation>,
+    presentation: &Presentation,
+) -> Result<Option<Placement>, &'static str> {
+    let rotation = match &presentation.placement {
+        Some(Placement::Annotation { rotation, .. }) => *rotation,
+        other => return Ok(other.clone()),
+    };
+    let mut offset = Some([0.0; 2]);
+    let mut add = |at: &Option<FiniteVector<2>>| {
+        offset = offset.zip(*at).map(|([x, y], at)| {
+            let [u, v] = *at.as_raw();
+            [x + u, y + v]
+        });
+    };
+    let mut placement = presentation.placement.as_ref();
+    for _ in 0..=presentations.len() {
+        match placement {
+            Some(Placement::Annotation { on, at, .. }) => {
+                add(at);
+                let base = presentations.get(on.as_str());
+                placement = base.and_then(|base| base.placement.as_ref());
+            }
+            Some(Placement::Plane { plane, at, .. }) => {
+                add(at);
+                return Ok(Some(Placement::Plane {
+                    plane: *plane,
+                    at: offset.and_then(FiniteVector::new),
+                    rotation,
+                }));
+            }
+            Some(Placement::Drawing { on, at, .. }) => {
+                add(at);
+                return Ok(Some(Placement::Drawing {
+                    on: on.clone(),
+                    at: offset.and_then(FiniteVector::new),
+                    rotation,
+                }));
+            }
+            Some(Placement::Point(_)) | None => break,
         }
-        Some(Placement::Plane { .. } | Placement::Point(_)) | None => None,
     }
+    Err("a presentation is offset from one that states no frame")
 }
 
 /// The text alignment of an anchor.
@@ -106,7 +160,8 @@ struct Model {
 }
 
 impl<'a> Writer<'_, 'a> {
-    pub(super) fn presentations(&mut self, annotations: &'a [PmiAnnotation]) {
+    pub(super) fn presentations(&mut self, annotations: &'a [PmiAnnotation], drawings: &Plan<'a>) {
+        let by_id = presentations_of(annotations);
         let mut meshes = HashMap::<&str, Vec<Ref>>::new();
         for mesh in &self.b.ir.model.tessellations {
             if let Meshed::Presentation { presentation } = &mesh.of {
@@ -121,14 +176,55 @@ impl<'a> Writer<'_, 'a> {
             let PmiDefinition::Presentation(presentation) = &annotation.definition else {
                 continue;
             };
-            if let Some(why) = refusal(presentation) {
-                self.charges.not_written(annotation, why);
-                continue;
+            let placement = match settled(&by_id, presentation) {
+                Ok(placement) => placement,
+                Err(why) => {
+                    self.charges.not_written(annotation, why);
+                    continue;
+                }
+            };
+            if matches!(presentation.placement, Some(Placement::Annotation { .. })) {
+                self.charges
+                    .reduced(annotation, "the presentation that it is offset from");
             }
             let meshes = meshes.remove(annotation.id.as_str()).unwrap_or_default();
             let shape = self.space(annotation, presentation);
+            if let Some(Placement::Drawing { on, at, rotation }) = &placement {
+                let place = match at {
+                    Some(at) => drawings.place(on, *at.as_raw(), *rotation),
+                    None => None,
+                };
+                let Some((area, at, rotation)) = place else {
+                    let why = match at {
+                        Some(_) => "a presentation is on a drawing that was not written, or that is at more than one place",
+                        None => "a presentation on a drawing states no point there",
+                    };
+                    self.charges.not_written(annotation, why);
+                    continue;
+                };
+                let placement = flat_placement(&mut self.b.emitter, at, rotation);
+                let drawn = !meshes.is_empty() || !presentation.curves.is_empty();
+                let Some(item) = self.drawn_flat(annotation, presentation, placement, drawn) else {
+                    let why = "a presentation on a drawing has no text";
+                    self.charges.not_written(annotation, why);
+                    continue;
+                };
+                if annotation.visible == Some(false) {
+                    hidden.push((annotation.id.as_str(), item));
+                }
+                self.records.insert(annotation.id.as_str(), item);
+                let definitions = self.definitions(annotation, presentation, shape);
+                self.drawn.push(DrawingPlacement {
+                    area,
+                    item,
+                    definitions,
+                    annotation: annotation.id.as_str(),
+                });
+                continue;
+            }
+            let placement = placement.as_ref();
             let space = spaces.entry(shape.map(|shape| shape.0)).or_default();
-            let Some(item) = self.drawn(annotation, presentation, &meshes, space) else {
+            let Some(item) = self.drawn(annotation, presentation, placement, &meshes, space) else {
                 let why = "a presentation draws nothing that has a place in the file";
                 self.charges.not_written(annotation, why);
                 continue;
@@ -172,17 +268,20 @@ impl<'a> Writer<'_, 'a> {
         &mut self,
         annotation: &'a PmiAnnotation,
         presentation: &'a Presentation,
+        placement: Option<&Placement>,
         meshes: &[Ref],
         space: &mut Space,
     ) -> Option<Ref> {
-        let plane = match &presentation.placement {
+        let plane = match placement {
             Some(Placement::Plane { plane, .. }) => Some(plane),
             _ => None,
         };
         let frame = plane.filter(|plane| plane.proper_rigid_frame().is_some());
         let literal = match &presentation.text {
             Some(text) => {
-                let literal = self.literal(presentation, text);
+                let placement = placement.and_then(|placement| self.text_placement(placement));
+                let literal =
+                    placement.map(|placement| self.literal(presentation, text, placement));
                 if literal.is_none() {
                     self.charges
                         .reduced(annotation, "its text, for which no placement is stated");
@@ -231,7 +330,7 @@ impl<'a> Writer<'_, 'a> {
                 parts.extend(path.map(|path| ("LEADER_CURVE", path)));
                 let members = parts
                     .into_iter()
-                    .map(|(entity, item)| self.occurrence(entity, "", item))
+                    .map(|(entity, item)| occurrence(&mut self.b.emitter, entity, "", item))
                     .collect::<Vec<_>>();
                 self.b
                     .emitter
@@ -239,14 +338,14 @@ impl<'a> Writer<'_, 'a> {
             }
             None => {
                 let (entity, item) = parts.remove(0);
-                self.occurrence(entity, name, item)
+                occurrence(&mut self.b.emitter, entity, name, item)
             }
         };
         if presentation.anchor.is_some() && literal.is_none() {
             self.charges
                 .reduced(annotation, "the point that lies at its placement");
         }
-        self.place(annotation, presentation, literal.is_some(), item, space);
+        self.place(annotation, placement, literal.is_some(), item, space);
         Some(item)
     }
 
@@ -255,12 +354,12 @@ impl<'a> Writer<'_, 'a> {
     fn place(
         &mut self,
         annotation: &'a PmiAnnotation,
-        presentation: &Presentation,
+        placement: Option<&Placement>,
         text: bool,
         item: Ref,
         space: &mut Space,
     ) {
-        let Some(placement) = &presentation.placement else {
+        let Some(placement) = placement else {
             return;
         };
         let Placement::Plane {
@@ -289,7 +388,7 @@ impl<'a> Writer<'_, 'a> {
         }
         match self.placement("", plane) {
             Some(placement) => {
-                let style = self.style();
+                let style = style(&mut self.b.emitter);
                 let plane = self.b.emitter.emit("PLANE", &format!("'',{placement}"));
                 let plane = self.b.emitter.emit(
                     "ANNOTATION_PLANE",
@@ -303,20 +402,49 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// The text literal, where the document places it.
-    fn literal(&mut self, presentation: &Presentation, text: &str) -> Option<Ref> {
-        let placement = match &presentation.placement {
-            Some(Placement::Point(point)) => {
+    /// The text of a presentation on a sheet or a view, at `placement`.
+    fn drawn_flat(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        presentation: &'a Presentation,
+        placement: Ref,
+        drawn: bool,
+    ) -> Option<Ref> {
+        let text = presentation.text.as_ref()?;
+        let literal = self.literal(presentation, text, placement);
+        self.charge_form(annotation, presentation, false);
+        if drawn {
+            self.charges
+                .reduced(annotation, "what it draws in the space of the model");
+        }
+        let name = Self::name(annotation);
+        let entity = "ANNOTATION_TEXT_OCCURRENCE";
+        if !matches!(presentation.form, Some(PresentationForm::Dimension(_))) {
+            return Some(occurrence(&mut self.b.emitter, entity, name, literal));
+        }
+        let member = occurrence(&mut self.b.emitter, entity, "", literal);
+        Some(self.b.emitter.emit(
+            "DIMENSION_CALLOUT",
+            &format!("{},{}", string(name), refs(&[member])),
+        ))
+    }
+
+    /// The placement of a text in the space of the model.
+    fn text_placement(&mut self, placement: &Placement) -> Option<Ref> {
+        match placement {
+            Placement::Point(point) => {
                 let point = geometry::point(&mut self.b.emitter, point.get());
-                self.b
-                    .emitter
-                    .emit("AXIS2_PLACEMENT_3D", &format!("'',{point},$,$"))
+                Some(
+                    self.b
+                        .emitter
+                        .emit("AXIS2_PLACEMENT_3D", &format!("'',{point},$,$")),
+                )
             }
-            Some(Placement::Plane {
+            Placement::Plane {
                 plane,
                 at,
                 rotation,
-            }) => {
+            } => {
                 let mut rows = plane.affine_rows();
                 if let Some(at) = at {
                     let [x, y, z] = in_space(plane, at);
@@ -332,32 +460,19 @@ impl<'a> Writer<'_, 'a> {
                         row[1] = y * cos - x * sin;
                     }
                 }
-                self.placement("", &Transform::affine(rows)?)?
+                self.placement("", &Transform::affine(rows)?)
             }
-            _ => return None,
-        };
+            Placement::Drawing { .. } | Placement::Annotation { .. } => None,
+        }
+    }
+
+    fn literal(&mut self, presentation: &Presentation, text: &str, placement: Ref) -> Ref {
         let family = presentation
             .text_style
             .as_ref()
             .and_then(|style| style.font_family.as_deref());
-        let font = match family {
-            Some(family) => {
-                let source = self
-                    .b
-                    .emitter
-                    .emit_interned("EXTERNAL_SOURCE", "IDENTIFIER('')");
-                self.b.emitter.emit_interned(
-                    "EXTERNALLY_DEFINED_TEXT_FONT",
-                    &format!("IDENTIFIER({}),{source}", string(family)),
-                )
-            }
-            None => self.b.emitter.emit_interned("PRE_DEFINED_TEXT_FONT", "''"),
-        };
-        let alignment = string(&presentation.anchor.map_or_else(String::new, alignment));
-        Some(self.b.emitter.emit(
-            "TEXT_LITERAL",
-            &format!("'',{},{placement},{alignment},.RIGHT.,{font}", string(text)),
-        ))
+        let alignment = presentation.anchor.map_or_else(String::new, alignment);
+        literal(&mut self.b.emitter, text, placement, &alignment, family)
     }
 
     fn strokes(&mut self, annotation: &'a PmiAnnotation, presentation: &Presentation) -> Vec<Ref> {
@@ -393,33 +508,6 @@ impl<'a> Writer<'_, 'a> {
                 .emitter
                 .emit("POLYLINE", &format!("'',{}", refs(&points))),
         )
-    }
-
-    /// An annotation occurrence, which ISO 10303-46 requires to be a geometric
-    /// representation item also, and so a complex instance.
-    fn occurrence(&mut self, entity: &'static str, name: &str, item: Ref) -> Ref {
-        let style = self.style();
-        let mut parts = vec![
-            "ANNOTATION_OCCURRENCE()".to_owned(),
-            "GEOMETRIC_REPRESENTATION_ITEM()".to_owned(),
-            format!("REPRESENTATION_ITEM({})", string(name)),
-            format!("STYLED_ITEM(({style}),{item})"),
-            format!("{entity}()"),
-        ];
-        if entity == "LEADER_CURVE" {
-            parts.push("ANNOTATION_CURVE_OCCURRENCE()".to_owned());
-        }
-        parts.sort();
-        self.b
-            .emitter
-            .emit_raw(entity, &format!("({})", parts.join(" ")))
-    }
-
-    /// The style that states nothing.
-    fn style(&mut self) -> Ref {
-        self.b
-            .emitter
-            .emit_interned("PRESENTATION_STYLE_ASSIGNMENT", "(NULL_STYLE(.NULL.))")
     }
 
     fn charge_form(
@@ -594,6 +682,62 @@ impl<'a> Writer<'_, 'a> {
             );
         }
     }
+}
+
+/// An annotation occurrence, which ISO 10303-46 requires to be a geometric
+/// representation item also, and so a complex instance.
+pub(in crate::export) fn occurrence(
+    e: &mut Emitter,
+    entity: &'static str,
+    name: &str,
+    item: Ref,
+) -> Ref {
+    let style = style(e);
+    let mut parts = vec![
+        "ANNOTATION_OCCURRENCE()".to_owned(),
+        "GEOMETRIC_REPRESENTATION_ITEM()".to_owned(),
+        format!("REPRESENTATION_ITEM({})", string(name)),
+        format!("STYLED_ITEM(({style}),{item})"),
+        format!("{entity}()"),
+    ];
+    if entity == "LEADER_CURVE" {
+        parts.push("ANNOTATION_CURVE_OCCURRENCE()".to_owned());
+    }
+    parts.sort();
+    e.emit_raw(entity, &format!("({})", parts.join(" ")))
+}
+
+/// The style that states nothing.
+fn style(e: &mut Emitter) -> Ref {
+    e.emit_interned("PRESENTATION_STYLE_ASSIGNMENT", "(NULL_STYLE(.NULL.))")
+}
+
+/// A text literal. Without a family its font has no name.
+pub(in crate::export) fn literal(
+    e: &mut Emitter,
+    text: &str,
+    placement: Ref,
+    alignment: &str,
+    family: Option<&str>,
+) -> Ref {
+    let font = match family {
+        Some(family) => {
+            let source = e.emit_interned("EXTERNAL_SOURCE", "IDENTIFIER('')");
+            e.emit_interned(
+                "EXTERNALLY_DEFINED_TEXT_FONT",
+                &format!("IDENTIFIER({}),{source}", string(family)),
+            )
+        }
+        None => e.emit_interned("PRE_DEFINED_TEXT_FONT", "''"),
+    };
+    e.emit(
+        "TEXT_LITERAL",
+        &format!(
+            "'',{},{placement},{},.RIGHT.,{font}",
+            string(text),
+            string(alignment)
+        ),
+    )
 }
 
 /// The point of `plane` with the coordinates `at`.

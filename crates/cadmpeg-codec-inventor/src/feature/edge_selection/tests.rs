@@ -253,14 +253,14 @@ fn bind(
         &crate::test_support::records::nodes(features),
         operations,
         &mut results,
-    )?;
-    let mut extras = crate::arenas::Extras::default();
+    );
+    let mut extras = crate::feature::extra::Extras::default();
     extras.name_producers(operations);
     for feature in &mut *features {
         let record = feature.native_ref.clone().expect("record");
-        feature.dependencies = extras.of(&record).dependencies.clone();
+        feature.dependencies = extras.of(&record).dependencies.iter().cloned().collect();
     }
-    crate::feature::tests::copies::copy_changed(features, &before, operations)?;
+    crate::feature::tests::copies::copy_changed(features, &before, operations);
     *copies = results
         .iter()
         .map(crate::arenas::result_topology)

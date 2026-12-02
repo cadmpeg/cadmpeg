@@ -11,14 +11,13 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::features::profiles::SketchProfileRegion;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::SketchEntityUse;
 
 use super::{
-    containment, distance, encloses, polar, LoopCurve, ProfileIndex, EPS_PROFILE_WIRE_POINT_MM,
+    containment, distance, encloses, polar, LoopCurve, LoopRegion, ProfileIndex,
+    EPS_PROFILE_WIRE_POINT_MM,
 };
-use crate::sketch::read::ReadSketch;
+use crate::sketch::read::{CurveUse, ReadSketch};
 
 /// Most profile-table loops that a face split compares pairwise.
 const SPLIT_LOOP_LIMIT: usize = 128;
@@ -39,11 +38,11 @@ impl ProfileIndex<'_> {
     pub(super) fn material_faces(
         &self,
         sketch: &ReadSketch,
-        table: &[Vec<SketchEntityUse>],
+        table: &[Vec<CurveUse>],
         selected: &[usize],
         nested: &[(usize, Vec<usize>)],
         incomplete: &[Option<LoopCurve>],
-    ) -> Option<Vec<SketchProfileRegion>> {
+    ) -> Option<Vec<LoopRegion>> {
         let count = table.len();
         let selected_loops = selected.iter().copied().collect::<HashSet<_>>();
         let curves = if count > SPLIT_LOOP_LIMIT {
@@ -131,7 +130,7 @@ fn faces_of(
     outer: usize,
     holes: &[usize],
     free: &[usize],
-) -> Option<Vec<SketchProfileRegion>> {
+) -> Option<Vec<LoopRegion>> {
     let nodes = std::iter::once(outer)
         .chain(free.iter().copied())
         .collect::<Vec<_>>();
@@ -153,7 +152,10 @@ fn faces_of(
                 .filter(|member| parent(*member) == Some(*node))
                 .map(|member| u32::try_from(member).ok())
                 .collect::<Option<Vec<_>>>()?;
-            SketchProfileRegion::loops(u32::try_from(*node).ok()?, members).ok()
+            Some(LoopRegion {
+                outer: u32::try_from(*node).ok()?,
+                holes: members,
+            })
         })
         .collect()
 }

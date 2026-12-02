@@ -4,8 +4,9 @@ use cadmpeg_ir::scalar::Length;
 use serde_json::Value;
 
 use super::history::{History, OffsetPlane, Staged};
+use super::operation::Operation;
 use super::refusal::{Cause, Reading, Refusal};
-use super::{definition, features, sketch, topology, Mapping};
+use super::{features, sketch, topology, Mapping};
 
 const MATRIX_PERPENDICULAR_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 const MATRIX_ROTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
@@ -16,7 +17,7 @@ pub(super) fn map(
     inputs: &topology::Inputs<'_>,
     history: &History,
     staged: &mut Staged,
-) -> Reading<Value> {
+) -> Reading<Operation> {
     if let Some(reason) = unsupported(feature)? {
         return Err(Refusal::form(reason));
     }
@@ -32,17 +33,12 @@ pub(super) fn map(
         &|native| Ok(history.plane(native)?.json()),
     )?;
     let distance = features::quantity(features::parameter(feature, "offset")?, false, history)?;
-    staged.plane = Some(OffsetPlane {
+    let plane = OffsetPlane {
         support: sketch::SketchFrame::from_json(&frame)?,
         distance: Length::new(distance).ok_or("the plane offset is not finite")?,
-    });
-    Ok(definition(
-        "datum_offset_plane",
-        json!({
-            "reference":{"kind":"resolved_plane","frame":frame},
-            "distance":distance
-        }),
-    ))
+    };
+    staged.plane = Some(plane);
+    Ok(Operation::OffsetPlane(plane))
 }
 
 const FACE_ORIENTATION_UNPROVEN: &str = "the offset support face orientation and in-plane axis need a stored attachment proof (ONSHAPE-009)";

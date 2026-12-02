@@ -73,11 +73,6 @@ fn uncontradicted_travel_preserves_native_and_mirrored_controls() {
                     if vector.get() == Vector3::new(0.0, 0.0, z))),
             None => assert!(matches!(direction, ExtrudeDirection::ProfileNormal {})),
         }
-        assert!(!decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| { loss.code == SldprtLossCode::FeatureExtrudeDirectionUnresolved.kind() }));
     }
 }
 
@@ -152,15 +147,11 @@ fn stale_evaluation(
 #[test]
 fn decoded_opposite_cap_retains_travel_with_a_mirrored_cap_control() {
     for side in [-1.0, 1.0] {
-        let (direction, _, losses) = cap_pair(side, "Join", "");
+        let (direction, _, _) = cap_pair(side, "Join", "");
         assert_eq!(
             matches!(direction, ExtrudeDirection::Unresolved {}),
             side < 0.0,
             "side={side}",
-        );
-        assert_eq!(
-            has(&losses, SldprtLossCode::FeatureExtrudeDirectionUnresolved),
-            side < 0.0
         );
     }
 }
@@ -171,30 +162,28 @@ fn decoded_opposite_cap_retains_travel_with_a_mirrored_cap_control() {
 #[test]
 fn caps_along_the_normal_override_a_decoded_reversal() {
     for side in [-1.0, 1.0] {
-        let (direction, unread, losses) = cap_pair(side, "Join", r#" Reverse="true""#);
+        let (bytes, anchor) = lane_flagged(Some(side), None);
+        let decoded = decode(bytes);
+        let (feature, direction, _) = extrusion_state(decoded.ir(), anchor);
         let expected = if side > 0.0 {
             ExtrudeDirection::ProfileNormal {}
         } else {
             ExtrudeDirection::ReversedProfileNormal {}
         };
         assert_eq!(direction, expected, "side={side}");
-        assert_eq!(unread, side > 0.0);
-        let contradicted = losses
-            .iter()
-            .filter(|(kind, _)| *kind == SldprtLossCode::FeatureExtrudeReversalContradicted.kind())
-            .map(|(_, message)| message.as_str())
-            .collect::<Vec<_>>();
+        assert_eq!(
+            crate::history::extrude_direction::reversal_unread(&feature.source_properties),
+            side > 0.0
+        );
+        let losses = losses(&decoded);
+        let contradicted = messages(&losses, SldprtLossCode::FeatureExtrudeReversalContradicted);
         assert_eq!(contradicted.len(), usize::from(side > 0.0), "{losses:?}");
         assert!(
             contradicted
                 .iter()
-                .all(|message| message.contains("Extrusion \"Extrude\" (")),
+                .all(|message| message.contains("\"Extrude\" (")),
             "{contradicted:?}"
         );
-        assert!(!has(
-            &losses,
-            SldprtLossCode::FeatureExtrudeDirectionUnresolved
-        ));
     }
 }
 
@@ -634,10 +623,9 @@ fn lane_words(ir: &cadmpeg_ir::CadIr, anchor: usize) -> Vec<Vec<u8>> {
 }
 
 /// With no solid to test it, the reversal of an inactive configuration rests
-/// on the flag of its own lane, and the assumption names the configuration
-/// and the extrusion.
+/// on the flag of its own lane, and the assumption names the extrusion once.
 #[test]
-fn an_inactive_configuration_reversal_without_a_witness_is_named() {
+fn a_reversal_without_a_witness_is_named_once_for_its_configurations() {
     let (bytes, anchor) = lane_flagged(None, Some(0));
     let decoded = decode(bytes);
     let (_, direction, _) = extrusion_state(decoded.ir(), anchor);
@@ -651,22 +639,14 @@ fn an_inactive_configuration_reversal_without_a_witness_is_named() {
         &decode_losses,
         SldprtLossCode::FeatureExtrudeReversalAssumed,
     );
-    assert_eq!(assumed.len(), 2, "{decode_losses:?}");
-    assert_eq!(
-        assumed
-            .iter()
-            .filter(|message| message.contains("configuration \"Alternate\" (")
-                && message.contains("\"Extrude\" ("))
-            .count(),
-        1,
-        "{assumed:?}"
-    );
+    assert_eq!(assumed.len(), 1, "{decode_losses:?}");
+    assert!(assumed[0].contains("\"Extrude\" ("), "{assumed:?}");
 }
 
 /// The active solid witnesses the inactive state of the same extrusion with
 /// the same definition: where it contradicts the reversal, the state falls
-/// back with the model's feature and the contradiction names the
-/// configuration; where it holds it, the state keeps it unnamed.
+/// back with the model's feature, which the contradiction names; where it
+/// holds it, the state keeps it unnamed.
 #[test]
 fn an_inactive_configuration_reversal_follows_the_active_solid() {
     for side in [1.0, -1.0] {
@@ -687,16 +667,8 @@ fn an_inactive_configuration_reversal_follows_the_active_solid() {
         );
         assert_eq!(
             contradicted.len(),
-            if side > 0.0 { 2 } else { 0 },
-            "{decode_losses:?}"
-        );
-        assert_eq!(
-            contradicted
-                .iter()
-                .filter(|message| message.contains("configuration \"Alternate\" ("))
-                .count(),
             usize::from(side > 0.0),
-            "{contradicted:?}"
+            "{decode_losses:?}"
         );
         assert!(
             !has(
@@ -735,10 +707,10 @@ fn default_direction(ir: &cadmpeg_ir::CadIr) -> ExtrudeDirection {
 /// Where the lanes state different end conditions under flag `1`, the model
 /// feature travels along the normal, and the active solid tests the reversed
 /// state of the active configuration itself. Where the solid contradicts
-/// it, the state falls back and is named with its configuration, and the
-/// inactive state of the same extrusion follows it. Where the solid holds
-/// it, the state keeps it unnamed, and the inactive state, whose definition
-/// differs, rests on its flag and is named.
+/// it, the state falls back, and the inactive state of the same extrusion
+/// follows it. Where the solid holds it, both states keep it. The design
+/// states the model's travel, so no reversal is named, and the active
+/// configuration is where its lane's travel is another one.
 #[test]
 fn an_active_configuration_reversal_takes_the_active_solid_verdict() {
     for side in [1.0, -1.0] {
@@ -750,58 +722,67 @@ fn an_active_configuration_reversal_takes_the_active_solid_verdict() {
             ExtrudeDirection::ReversedProfileNormal {},
             "side={side}"
         );
-        let decode_losses = losses(&decoded);
-        let contradicted = messages(
-            &decode_losses,
-            SldprtLossCode::FeatureExtrudeReversalContradicted,
-        );
-        let assumed = messages(
-            &decode_losses,
-            SldprtLossCode::FeatureExtrudeReversalAssumed,
-        );
-        if side > 0.0 {
-            assert_eq!(
-                default_direction(decoded.ir()),
-                ExtrudeDirection::ProfileNormal {}
-            );
-            assert_eq!(
-                alternate_direction(decoded.ir()),
-                ExtrudeDirection::ProfileNormal {}
-            );
-            assert_eq!(contradicted.len(), 2, "{decode_losses:?}");
-            assert!(
-                contradicted
-                    .iter()
-                    .any(|message| message.contains("configuration \"Default\" (")
-                        && message.contains("as the solid of that configuration shows")),
-                "{contradicted:?}"
-            );
-            assert!(
-                contradicted
-                    .iter()
-                    .any(|message| message.contains("configuration \"Alternate\" (")
-                        && message.contains("as the active solid contradicts that flag")),
-                "{contradicted:?}"
-            );
-            assert!(assumed.is_empty(), "{decode_losses:?}");
+        let expected = if side > 0.0 {
+            ExtrudeDirection::ProfileNormal {}
         } else {
-            assert_eq!(
-                default_direction(decoded.ir()),
-                ExtrudeDirection::ReversedProfileNormal {}
-            );
-            assert_eq!(
-                alternate_direction(decoded.ir()),
-                ExtrudeDirection::ReversedProfileNormal {}
-            );
-            assert!(contradicted.is_empty(), "{decode_losses:?}");
-            assert_eq!(assumed.len(), 1, "{decode_losses:?}");
-            assert!(
-                assumed[0].contains("configuration \"Alternate\" (")
-                    && assumed[0].contains("the decoder tests no solid of that configuration"),
-                "{assumed:?}"
-            );
+            ExtrudeDirection::ReversedProfileNormal {}
+        };
+        assert_eq!(default_direction(decoded.ir()), expected, "side={side}");
+        assert_eq!(alternate_direction(decoded.ir()), expected, "side={side}");
+        let losses = losses(&decoded);
+        for code in [
+            SldprtLossCode::FeatureExtrudeReversalContradicted,
+            SldprtLossCode::FeatureExtrudeReversalAssumed,
+        ] {
+            assert!(!has(&losses, code), "side={side}: {losses:?}");
         }
+        assert_eq!(
+            names_default(&decoded),
+            side < 0.0,
+            "side={side}: {losses:?}"
+        );
     }
+}
+
+/// Whether a loss names `Extrude` as stated otherwise than by the lane of the
+/// active configuration `Default`.
+fn names_default(decoded: &cadmpeg_ir::codec::DecodeResult) -> bool {
+    let design = &decoded.ir().design;
+    let mut configurations = design.configurations.iter();
+    let default = configurations
+        .find(|configuration| {
+            let name = configuration.name.as_ref();
+            name.is_some_and(|name| *name == "Default")
+        })
+        .expect("the configuration Default");
+    let mut features = design.features.iter();
+    let extrude = features
+        .find(|feature| feature.name.as_deref() == Some("Extrude"))
+        .expect("the extrusion");
+    let named = format!("{} in {}", extrude.id.as_str(), default.id.as_str());
+    let losses = losses(decoded);
+    let code = SldprtLossCode::DesignConfigurationDefinitionUnstated;
+    messages(&losses, code)
+        .iter()
+        .any(|message| message.contains(&named))
+}
+
+/// With no solid to settle the travel, the lanes that state different end
+/// conditions leave the extrusion unreversed, and the active configuration,
+/// whose lane reverses it, is named.
+#[test]
+fn an_active_configuration_reversal_that_the_design_does_not_state_is_named() {
+    let (bytes, _) = lane_flagged(None, Some(1));
+    let decoded = decode(bytes);
+    let mut features = decoded.ir().design.features.iter();
+    let extrude = features.find(|feature| feature.name.as_deref() == Some("Extrude"));
+    let DesignOperation::Extrude(extrude) = &extrude.expect("the extrusion").definition.operation
+    else {
+        panic!("a design extrusion");
+    };
+    let unreversed = Some(DesignDirection::ProfileNormal { reversed: None });
+    assert_eq!(extrude.direction, unreversed);
+    assert!(names_default(&decoded), "{:?}", losses(&decoded));
 }
 
 /// Clearing the model's reversal clears the flag in every lane. The write

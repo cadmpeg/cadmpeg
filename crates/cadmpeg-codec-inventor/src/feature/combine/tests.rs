@@ -146,11 +146,8 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
     for (targets, tools, operation) in [
         (vec![], vec![7], 3),
         (vec![6, 8], vec![7], 3),
-        (vec![6], vec![], 3),
         (vec![6], vec![6], 3),
         (vec![6], vec![7, 6], 3),
-        (vec![6], vec![7, 7], 3),
-        (vec![6], vec![7, 0x8000_0007], 3),
         (vec![6], vec![0x8000_0006], 3),
         (vec![6], vec![99], 3),
         (vec![0], vec![7], 3),
@@ -186,6 +183,47 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
                 .find(|p| p.identity.record_ordinal + 1 == index)
         });
         assert!(projected.is_none());
+    }
+}
+
+#[test]
+fn an_empty_tool_collection_is_no_tool() {
+    let source = test_feature(0, 4, &[(0, 1), (1, 2), (2, 3), (3, 4)]);
+    let (targets, tools, operation) = (vec![6], vec![], 3);
+    let properties = properties(&targets, &tools, operation, false);
+    let mut operation = stated(&source, |index| {
+        properties
+            .iter()
+            .find(|p| p.identity.record_ordinal + 1 == index)
+    })
+    .expect("record");
+    operation.resolve(
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
+        Some(&properties[1].id()),
+        false,
+    );
+    let super::super::operation::Operation::Combine { tools, .. } = operation else {
+        panic!("combine");
+    };
+    assert!(matches!(
+        tools.decision,
+        super::super::maps::BodyDecision::Set { names } if names.is_empty()
+    ));
+}
+
+#[test]
+fn a_combine_of_a_repeated_tool_has_no_arena_copy() {
+    let source = test_feature(0, 4, &[(0, 1), (1, 2), (2, 3), (3, 4)]);
+    for tools in [&[7, 7], &[7, 0x8000_0007]] {
+        let properties = properties(&[6], tools, 3, false);
+        let operation = stated(&source, |index| {
+            properties
+                .iter()
+                .find(|p| p.identity.record_ordinal + 1 == index)
+        })
+        .expect("record");
+        assert!(operation.definition().is_none());
     }
 }
 
