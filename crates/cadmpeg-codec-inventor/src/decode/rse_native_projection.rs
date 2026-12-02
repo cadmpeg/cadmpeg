@@ -89,6 +89,13 @@ pub(super) fn project(
                 for section in &meta.tables.sections {
                     admit_native_items(ctx, 1)?;
                     projection.meta_sections.push(MetaSectionRecord {
+                        long_references: if section.number
+                            == crate::records::MetaSectionNumber::Seven
+                        {
+                            meta.tables.long_references.clone()
+                        } else {
+                            Vec::new()
+                        },
                         id: format!("inventor:rse:meta-section#{token}-{}", section.number),
                         token: token.to_owned(),
                         number: section.number,

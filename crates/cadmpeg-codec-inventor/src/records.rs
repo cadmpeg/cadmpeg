@@ -10,6 +10,7 @@ use cadmpeg_ir::unknown::part::{Cause, Part};
 use crate::layout::meta_body_prefix as meta_prefix;
 use crate::layout::meta_type_descriptor as type_desc;
 
+pub(crate) mod long_references;
 pub(crate) mod references;
 
 const SECTION_COUNT: usize = 11;
@@ -141,6 +142,7 @@ pub(crate) struct MetaTables<'a> {
     pub(crate) terminal_id: [u8; 16],
     pub(crate) block_table: PartOutcome<'a>,
     pub(crate) type_table: PartOutcome<'a>,
+    pub(crate) long_references: Vec<long_references::Entry>,
     pub(crate) references: [ReferenceTable<'a>; 3],
 }
 
@@ -428,6 +430,7 @@ pub(crate) fn parse_meta_tables<'a>(
         block_table,
         type_table,
         references,
+        long_references: Vec::new(),
     })
 }
 

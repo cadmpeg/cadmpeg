@@ -2207,3 +2207,14 @@ Segment major version 10.
 | 10 | 4 | `reference_index` | `u32` | little | spec | reference_index u32 state u8 |
 | 14 | 1 | `state` | `u8` | little | spec | reference_index u32 state u8 |
 | 15 | 4 | `value` | `u32` | little | spec | state u8 value u32 |
+
+## `long_meta_reference_prefix`
+
+Spec §3 · layout: byte offsets · size: 48 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/records/long_references.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 48 | `identifiers` | `bytes[48]` | little | spec | three 16-byte identifiers in stored order |

@@ -72,6 +72,8 @@ Sections 5 through 11 use backward framing. The eight bytes before a section pay
 
 Section 9 is a counted sequence of tagged reference entries. Each entry starts with `key:u16` and `tag:u8`. Tags 1 and 2 carry a 16-byte identifier. Tag 3 carries two u32 values. Entries have no padding, and the sequence exhausts the section payload. A section-9 payload that is not a complete tagged sequence, and whose length is the count times 19 bytes, keeps its entries untyped.
 
+In segment major version 10, the long section-7 form stores the discriminator's number of variable-length entries. Each entry starts with a 48-byte prefix of three 16-byte identifiers in stored order. A u32-counted UTF-16LE path follows the prefix, then two u32 state values, a u32-counted UTF-16LE name, and three u32 values. An empty string has a zero count. The entries exhaust the section payload.
+
 ## 4. RSe bulk stream and records
 
 A `B<token>` stream starts with a 16-byte prefix and a u16 form. The low byte at offset 16 is the envelope value. The high byte at offset 17 is the compression method: 1 is zlib and 2 is Zstandard. Other methods are invalid. The compressed body starts at offset 18 and occupies the remainder. Its compression framing follows section 3. The prefix and full u16 form are retained as envelope values; they do not select a segment by themselves.
