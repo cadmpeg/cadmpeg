@@ -657,22 +657,11 @@ fn configuration_row_losses_do_not_need_arena_configurations() {
         crate::design_v11::configurations::rows(&native.into(), &[], &[feature], &mut losses)
             .unwrap();
     assert_eq!(rows.len(), 2);
-    for (code, count) in [
-        (F3dLossCode::ConfigurationRuleUnbound, 1),
-        (F3dLossCode::ConfigurationParameterOverrideUnbound, 4),
-        (F3dLossCode::ConfigurationFeatureSuppressionUnbound, 2),
-        (F3dLossCode::ConfigurationSuppressionInferred, 1),
-    ] {
-        let note = losses
-            .iter()
-            .find(|note| note.code == code.kind())
-            .expect("configuration loss");
-        assert!(
-            note.message.starts_with(&format!("{count} ")),
-            "{}",
-            note.message
-        );
-    }
+    let [note] = losses.as_slice() else {
+        panic!("one free-rule loss: {losses:?}")
+    };
+    assert_eq!(note.code, F3dLossCode::ConfigurationRuleUnbound.kind());
+    assert!(note.message.starts_with("1 "));
 }
 
 #[test]
@@ -772,4 +761,36 @@ fn each_document_of_an_archive_states_the_rows_of_its_own_table() {
             .collect::<Vec<_>>(),
         [tall.as_str(), member.as_str()]
     );
+}
+
+#[test]
+fn configurations_without_history_are_reported_as_unscoped() {
+    let native = table(&document());
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(ctx, "design_configurations", &[native])
+            .unwrap();
+        crate::design_v11::project(
+            ctx,
+            &mut ir,
+            cadmpeg_core::decode::DecodeDepth::Design,
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+            &mut losses,
+        )
+        .unwrap();
+    });
+    assert!(ir.design.configurations.is_empty());
+    let notes = losses
+        .iter()
+        .filter(|note| {
+            note.code == crate::loss::F3dLossCode::ConfigurationReferencedDesignUnscoped.kind()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].message.contains("2 configuration row(s)"));
 }

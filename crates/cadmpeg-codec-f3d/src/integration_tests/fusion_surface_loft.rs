@@ -19,13 +19,13 @@ fn assert_surface_loft(bytes: &[u8]) {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::F3dLossCode::FeatureLoftSolidInferred.kind())
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::FeatureSweepResultModeInferred.kind())
         .collect::<Vec<_>>();
     assert_eq!(inferred.len(), 1);
     assert!(
         inferred[0]
             .message
-            .contains("the form of its result follows the kinds of its result bodies"),
+            .contains("the body form follows the bodies that the feature makes"),
         "{}",
         inferred[0].message
     );
@@ -86,7 +86,7 @@ fn a_loft_pass_refusal_keeps_the_decode_and_charges_a_loss() {
         bounded[0]
     );
     assert_eq!(
-        messages(crate::loss::F3dLossCode::FeatureLoftSolidInferred).len(),
+        messages(crate::loss::F3dLossCode::FeatureSweepResultModeInferred).len(),
         1
     );
 }
@@ -120,9 +120,7 @@ fn loft_evidence_leaves_the_required_design_timeline_its_entities() {
     let decoded = crate::decode::decode(&bounded, root)
         .expect("the optional Loft pass leaves enough entities for the timeline");
     assert_eq!(decoded.ir, required.ir);
-    assert!(decoded
-        .body
-        .losses
-        .iter()
-        .any(|loss| { loss.code == crate::loss::F3dLossCode::FeatureLoftSolidInferred.kind() }));
+    assert!(decoded.body.losses.iter().any(|loss| {
+        loss.code == crate::loss::F3dLossCode::FeatureSweepResultModeInferred.kind()
+    }));
 }

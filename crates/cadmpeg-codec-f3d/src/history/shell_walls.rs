@@ -159,13 +159,13 @@ pub(crate) fn losses(
             .iter()
             .map(|member| member.value)
             .collect::<Vec<_>>();
-        let mut recipes = BTreeSet::new();
-        for operand in operands.iter().filter(|operand| {
-            held(&operand.id, operand.scope_record_index)
-                && members.contains(&operand.record_index())
-        }) {
-            recipes.extend(operand.resolved_face_slots.iter().copied());
-        }
+        let recipes = crate::design::face_resolve::historical_face_group_slots(
+            group,
+            operands,
+            crate::design::face_resolve::FaceGroupMembers::Resolved,
+        )?
+        .into_iter()
+        .collect::<BTreeSet<_>>();
         if recipes.is_empty() {
             return None;
         }

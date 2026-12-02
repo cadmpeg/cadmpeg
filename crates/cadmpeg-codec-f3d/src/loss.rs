@@ -127,13 +127,6 @@ pub(crate) enum F3dLossCode {
     ConfigurationMemberUnassigned,
     /// Design configuration rules have no unambiguous activation target.
     ConfigurationRuleUnbound,
-    /// Design configuration parameter overrides have no parameter identity.
-    ConfigurationParameterOverrideUnbound,
-    /// Design configuration feature states have no feature identity.
-    ConfigurationFeatureSuppressionUnbound,
-    /// An active configuration's suppressed state is inferred while a
-    /// suppression column of its row names no feature.
-    ConfigurationSuppressionInferred,
     /// Design configuration root records name no active row of a unique table document.
     ConfigurationActiveRowUnbound,
     /// ACT component links have no resolved neutral product role.
@@ -783,6 +776,7 @@ pub(crate) enum F3dLossCode {
     /// after the last stored entry.
     FeatureCombineOperationEntriesAssumed,
     FeatureCombineKeptToolsJoinAssumed,
+    FeatureCombineKeptToolsCutAssumed,
     /// A Combine whose lists name its operands, whose other fields contradict
     /// the operand-list prologue or cannot be checked, and which no prologue
     /// reads stays native.
@@ -840,8 +834,6 @@ pub(crate) enum F3dLossCode {
     FeatureLoftListsUnresolved,
     /// A `Loft` projects the one role-`0x7` group of its rail list as a centerline.
     FeatureLoftCenterlineAssumed,
-    /// A new-body `Loft` takes its solid setting from the kinds of its output bodies.
-    FeatureLoftSolidInferred,
     /// A `SurfaceExtend` scope projects with an unresolved extension method.
     FeatureSurfaceExtendMethodUnresolved,
     FeatureSplitToolExtensionAssumed,
@@ -1219,13 +1211,6 @@ impl F3dLossCode {
             Self::CoilShortControlsAssumed => "feature.coil-short-controls-assumed",
             Self::ConfigurationMemberUnassigned => "configuration.member-unassigned",
             Self::ConfigurationRuleUnbound => "configuration.rule-unbound",
-            Self::ConfigurationParameterOverrideUnbound => {
-                "configuration.parameter-override-unbound"
-            }
-            Self::ConfigurationFeatureSuppressionUnbound => {
-                "configuration.feature-suppression-unbound"
-            }
-            Self::ConfigurationSuppressionInferred => "configuration.suppression-inferred",
             Self::ConfigurationActiveRowUnbound => "configuration.active-row-unbound",
             Self::ActComponentLinkUnresolved => "assembly.act-component-link-unresolved",
             Self::LocalOccurrenceUnplaced => "assembly.local-occurrence-unplaced",
@@ -1719,6 +1704,7 @@ impl F3dLossCode {
                 "feature.combine-operation-entries-assumed"
             }
             Self::FeatureCombineKeptToolsJoinAssumed => "feature.combine-kept-tools-join-assumed",
+            Self::FeatureCombineKeptToolsCutAssumed => "feature.combine-kept-tools-cut-assumed",
             Self::FeatureCombineOperandListRefused => "feature.combine-operand-list-refused",
             Self::FeatureCombineToolConsumptionAssumed => {
                 "feature.combine-tool-consumption-assumed"
@@ -1759,7 +1745,6 @@ impl F3dLossCode {
             Self::FeatureLoftSettingsAssumed => "feature.loft-settings-assumed",
             Self::FeatureLoftListsUnresolved => "feature.loft-lists-unresolved",
             Self::FeatureLoftCenterlineAssumed => "feature.loft-centerline-assumed",
-            Self::FeatureLoftSolidInferred => "feature.loft-solid-inferred",
             Self::FeatureSplitBodyFaceToolGroupAssumed => {
                 "feature.split-body-face-tool-group-assumed"
             }
@@ -2056,9 +2041,6 @@ impl F3dLossCode {
             | Self::CoilShortControlsAssumed
             | Self::ConfigurationMemberUnassigned
             | Self::ConfigurationRuleUnbound
-            | Self::ConfigurationParameterOverrideUnbound
-            | Self::ConfigurationFeatureSuppressionUnbound
-            | Self::ConfigurationSuppressionInferred
             | Self::ConfigurationActiveRowUnbound
             | Self::ActComponentLinkUnresolved
             | Self::ComponentBodyOwnerUnresolved
@@ -2375,6 +2357,7 @@ impl F3dLossCode {
             | Self::FeatureCombinePrologueAssumed
             | Self::FeatureCombineOperationEntriesAssumed
             | Self::FeatureCombineKeptToolsJoinAssumed
+            | Self::FeatureCombineKeptToolsCutAssumed
             | Self::FeatureCombineOperandListRefused
             | Self::FeatureCombineToolConsumptionAssumed
             | Self::FeatureSplitFaceGroupsUnresolved
@@ -2407,7 +2390,6 @@ impl F3dLossCode {
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
             | Self::FeatureLoftCenterlineAssumed
-            | Self::FeatureLoftSolidInferred
             | Self::FeatureSurfaceExtendMethodUnresolved
             | Self::FeatureSplitToolExtensionAssumed
             | Self::FeatureSplitToolExtensionUnresolved
@@ -2582,9 +2564,6 @@ impl F3dLossCode {
             | Self::ConfigurationMemberUnassigned
             | Self::ConfigurationProjectionNative
             | Self::ConfigurationRuleUnbound
-            | Self::ConfigurationParameterOverrideUnbound
-            | Self::ConfigurationFeatureSuppressionUnbound
-            | Self::ConfigurationSuppressionInferred
             | Self::ConfigurationActiveRowUnbound
             | Self::DrawingDocumentOmitted
             | Self::XrefPlacementMetadataNative
@@ -2892,6 +2871,7 @@ impl F3dLossCode {
             | Self::FeatureCombinePrologueAssumed
             | Self::FeatureCombineOperationEntriesAssumed
             | Self::FeatureCombineKeptToolsJoinAssumed
+            | Self::FeatureCombineKeptToolsCutAssumed
             | Self::FeatureCombineOperandListRefused
             | Self::FeatureCombineToolConsumptionAssumed
             | Self::FeatureSplitFaceGroupsUnresolved
@@ -2924,7 +2904,6 @@ impl F3dLossCode {
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
             | Self::FeatureLoftCenterlineAssumed
-            | Self::FeatureLoftSolidInferred
             | Self::FeatureSurfaceExtendMethodUnresolved
             | Self::FeatureSplitToolExtensionAssumed
             | Self::FeatureSplitToolExtensionUnresolved
@@ -3208,9 +3187,6 @@ mod tests {
                 "feature.coil-short-controls-assumed",
                 "configuration.member-unassigned",
                 "configuration.rule-unbound",
-                "configuration.parameter-override-unbound",
-                "configuration.feature-suppression-unbound",
-                "configuration.suppression-inferred",
                 "configuration.active-row-unbound",
                 "assembly.act-component-link-unresolved",
                 "assembly.local-occurrence-unplaced",
@@ -3544,6 +3520,7 @@ mod tests {
                 "feature.combine-prologue-assumed",
                 "feature.combine-operation-entries-assumed",
                 "feature.combine-kept-tools-join-assumed",
+                "feature.combine-kept-tools-cut-assumed",
                 "feature.combine-operand-list-refused",
                 "feature.combine-tool-consumption-assumed",
                 "feature.split-face-groups-unresolved",
@@ -3576,7 +3553,6 @@ mod tests {
                 "feature.loft-settings-assumed",
                 "feature.loft-lists-unresolved",
                 "feature.loft-centerline-assumed",
-                "feature.loft-solid-inferred",
                 "feature.surface-extend-method-unresolved",
                 "feature.split-tool-extension-assumed",
                 "feature.split-tool-extension-unresolved",

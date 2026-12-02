@@ -253,3 +253,30 @@ fn a_base_feature_notes_its_null_flag_and_the_order_of_its_runs() {
     assert!(stated.noted(F3dLossCode::FeatureBaseFeatureNullFlagAssumed));
     assert!(stated.noted(F3dLossCode::FeatureBaseFeatureSuffixRunOrderAssumed));
 }
+
+#[test]
+fn a_derived_base_snapshot_still_reports_the_omitted_source() {
+    use crate::records::feature::derived_base::{
+        DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
+    };
+    let located32 = |value| Located { value, offset: 0 };
+    let located64 = |value| Located { value, offset: 0 };
+    let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), SCOPE);
+    scope.derived_base_owner = Some(DesignDerivedBaseOwner {
+        record_index: located32(OWNER),
+        repeat_offset: 0,
+        result_body: Some(located32(7)),
+    });
+    scope.derived_base_source = Some(DesignDerivedBaseSource {
+        parameter_body: located64(1),
+        result_body: located64(7),
+        owner_record: located64(u64::from(OWNER)),
+        source_body: located64(2),
+        result_repeat_offset: 0,
+        snapshot: Some(DesignDerivedBaseSnapshot { body_slot: 1 }),
+    });
+    let stated = bound(Document::new([scope]), &["a"], &[(7, "a")]).stated();
+    assert_eq!(contributed(&stated), Some(&[body("a")][..]));
+    assert!(stated.lost("the source of the derived bodies"));
+    assert!(!stated.lost("the frame"));
+}
