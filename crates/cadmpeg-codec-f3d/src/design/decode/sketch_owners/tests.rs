@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{assign, parse_collection};
+use super::{listed, parse_collection, Components};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::serde_erase::json;
@@ -122,23 +122,29 @@ fn collection_ownership_assigns_a_component_and_reports_an_unresolved_link() {
     let owned = SketchId::mint("test:model:sketch#owned").unwrap();
     let unresolved = SketchId::mint("test:model:sketch#unresolved").unwrap();
     let root = SketchId::mint("test:model:sketch#root").unwrap();
-    let mut definitions = [json::from_value(cadmpeg_core::json!({
+    let definitions = [json::from_value(cadmpeg_core::json!({
         "id": product, "kind": "part", "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": [], "bodies": []
     }))
     .unwrap()];
-    let owners = [(owned.clone(), Some(product)), (unresolved.clone(), None)]
-        .into_iter()
-        .collect();
-    let sketches = [owned.clone(), unresolved, root].into_iter().collect();
+    let owners = [
+        (owned.clone(), Some(product.clone())),
+        (unresolved.clone(), None),
+    ]
+    .into_iter()
+    .collect();
+    let sketches = [&owned, &unresolved, &root].into_iter().collect();
     let mut losses = Vec::new();
-    assign(
-        &owners,
+    let listed = listed(
+        owners,
         &sketches,
-        &mut definitions,
-        &std::collections::BTreeSet::default(),
+        &Components {
+            streams: &std::collections::BTreeMap::default(),
+            definitions: &definitions,
+            implicit_roots: &std::collections::BTreeSet::default(),
+        },
         &mut losses,
     );
-    assert_eq!(definitions[0].sketches, [owned]);
+    assert_eq!(listed.into_iter().collect::<Vec<_>>(), [(owned, product)]);
     assert_eq!(losses.len(), 1);
     assert!(losses
         .iter()

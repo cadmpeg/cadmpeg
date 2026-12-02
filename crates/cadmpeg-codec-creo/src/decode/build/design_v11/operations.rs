@@ -15,7 +15,7 @@ use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::sketches::SketchId;
 
 use crate::decode::feature_record::{FeatureRecord, RowClass};
-use crate::decode::operation::{CoordinateFrame, Operation, TreeNode};
+use crate::decode::operation::{Operation, TreeNode};
 
 use super::names::Names;
 use super::options;
@@ -99,15 +99,6 @@ fn unresolved(family: OperationFamily, native_options: NativeOptions) -> Project
         native_options,
         source_settings: NativeOptions::new(),
     })
-}
-
-fn frame_value(frame: &CoordinateFrame) -> FrameValue {
-    FrameValue {
-        origin: frame.origin,
-        x_axis: frame.x_axis,
-        y_axis: frame.y_axis,
-        z_axis: frame.z_axis,
-    }
 }
 
 /// The operation of `record`. The options of a sketch feature are its

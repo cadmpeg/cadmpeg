@@ -12,7 +12,8 @@ use cadmpeg_ir::features::{Feature, FeatureId};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::arenas::{self, Extras, Sources};
+use crate::arenas::{self, Sources};
+use crate::feature::extra::Extras;
 use crate::feature::node::{Node, Nodes};
 use crate::feature::operation::{Operation, Operations};
 use crate::feature::result::FeatureResult;
@@ -33,7 +34,7 @@ pub(crate) fn native_feature(
     record: String,
 ) -> Result<Feature, CodecError> {
     let node = Node::feature(identity, record, 0, label)?;
-    arenas::feature(&node, None, &Sources::default(), None)
+    Ok(arenas::feature(&node, None, &Sources::default(), None))
 }
 
 fn copy_operation(
@@ -49,7 +50,7 @@ fn copy_operation(
         extras.name_planes(&BTreeMap::from([(node.record.clone(), operation.clone())]));
     }
     let extra = extras.of(&node.record);
-    arenas::feature(&node, operation, sources, Some(extra))
+    Ok(arenas::feature(&node, operation, sources, Some(extra)))
 }
 
 /// The copies of one read of the feature record `source`.
@@ -219,7 +220,7 @@ pub(crate) fn project(
         nodes,
         &Sources::new(inventory, sketches.sketches),
         &read.extras,
-    )?;
+    );
     let input_topologies = arenas::input_topologies(nodes)?;
     let result_topologies = read
         .results
@@ -254,26 +255,18 @@ pub(crate) fn results(copies: &[FeatureResultTopology]) -> Vec<FeatureResult> {
 }
 
 /// Copies the operations that differ from `before` to their features.
-pub(crate) fn copy_changed(
-    features: &mut [Feature],
-    before: &Operations,
-    operations: &Operations,
-) -> Result<(), CodecError> {
+pub(crate) fn copy_changed(features: &mut [Feature], before: &Operations, operations: &Operations) {
     for feature in features {
         let record = feature
             .native_ref
             .clone()
             .unwrap_or_else(|| feature.id.to_string());
-        let old = before.get(&record).map(Operation::definition).transpose()?;
-        let new = operations
-            .get(&record)
-            .map(Operation::definition)
-            .transpose()?;
+        let old = before.get(&record).and_then(Operation::definition);
+        let new = operations.get(&record).and_then(Operation::definition);
         if let Some(new) = new.filter(|new| old.as_ref() != Some(new)) {
             feature.evaluation.set_definition(new);
         }
     }
-    Ok(())
 }
 
 /// Runs `join` on the records of `features`, and copies what it joins.
@@ -285,7 +278,7 @@ pub(crate) fn join_inputs(
     let before = operations.clone();
     let nodes = records::nodes(features);
     join(&nodes, operations)?;
-    copy_changed(features, &before, operations)?;
+    copy_changed(features, &before, operations);
     arenas::input_topologies(Nodes {
         nodes: &nodes,
         operations,
@@ -310,11 +303,9 @@ pub(crate) fn resolve_bodies(
         inventory,
         operations,
     );
-    copy_changed(&mut ir.model.features, &BTreeMap::new(), operations).expect("definitions");
+    copy_changed(&mut ir.model.features, &BTreeMap::new(), operations);
     for feature in &mut ir.model.features {
-        if let Some(outputs) =
-            crate::feature::body_selection::outputs(&feature.id, &results, bodies)
-        {
+        if let Some(outputs) = arenas::outputs(&feature.id, &results, bodies) {
             feature.evaluation.set_outputs(outputs);
         }
     }
@@ -333,8 +324,7 @@ pub(crate) fn copy_added(
             continue;
         };
         let extra = extras.of(&node.record);
-        let copy = arenas::feature(node, Some(operation), &Sources::default(), Some(extra))
-            .expect("feature copy");
+        let copy = arenas::feature(node, Some(operation), &Sources::default(), Some(extra));
         feature.source_tag = copy.source_tag;
         feature.source_properties.extend(extra.properties.clone());
         feature

@@ -33,6 +33,7 @@ pub(crate) mod mesh_feature;
 pub(crate) mod origin_types;
 pub(crate) mod parameter_machinery;
 pub(crate) mod procedural_support;
+pub(crate) mod producers;
 pub(crate) mod reverse_normal;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;

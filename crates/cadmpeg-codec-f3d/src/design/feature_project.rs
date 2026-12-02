@@ -1336,12 +1336,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
         };
         if let Some(results) =
             crate::records::feature::derived_base::feature_derived_base_scopes(feature, scopes)
-                .and_then(|group| {
-                    group
-                        .into_iter()
-                        .map(|scope| Some(u64::from(scope.derived_base_owner?.result_body?.value)))
-                        .collect::<Option<Vec<_>>>()
-                })
+                .and_then(|group| crate::design::stored_results::derived_results(&group))
         {
             let bodies = design_body_selection(scope, results.into_iter(), body_bindings);
             if matches!(
@@ -1715,35 +1710,20 @@ fn full_round_fillet_source<'a>(
 
 fn design_body_selection(
     scope: &DesignParameterScope,
-    entity_suffixes: impl ExactSizeIterator<Item = u64>,
+    entity_suffixes: impl Iterator<Item = u64>,
     body_bindings: &[DesignBodyBinding],
 ) -> cadmpeg_ir::features::selections::BodySelection {
     use cadmpeg_ir::features::selections::BodySelection;
 
-    let stream = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);
-    let expected_count = entity_suffixes.len();
-    let mut bodies = Vec::new();
-    for suffix in entity_suffixes {
-        let mut matches = body_bindings.iter().filter(|binding| {
-            native_stream(binding.id()) == Some(stream) && binding.entity_suffix == suffix
-        });
-        let Some(body) = matches.next().and_then(|binding| binding.body.as_ref()) else {
-            return BodySelection::Native(scope.id.clone());
-        };
-        if matches.any(|candidate| candidate.body.as_ref() != Some(body)) {
-            return BodySelection::Native(scope.id.clone());
-        }
-        bodies.push(body.clone());
-    }
-    if bodies.len() == expected_count {
-        if let Ok(bodies) = cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies) {
-            return BodySelection::Resolved {
+    crate::design::stored_results::bound_bodies(scope, entity_suffixes, body_bindings)
+        .and_then(|bodies| cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies).ok())
+        .map_or_else(
+            || BodySelection::Native(scope.id.clone()),
+            |bodies| BodySelection::Resolved {
                 bodies,
                 native: scope.id.clone(),
-            };
-        }
-    }
-    BodySelection::Native(scope.id.clone())
+            },
+        )
 }
 
 /// Native and neutral records that solve a Loft point section.

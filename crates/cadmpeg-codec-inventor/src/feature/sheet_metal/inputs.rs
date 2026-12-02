@@ -114,7 +114,6 @@ pub(in crate::feature) fn project(
                     native: native.clone(),
                 };
             }
-            operation.definition()?;
             ctx.charge_entities(
                 1 + cadmpeg_core::decode::u64_from_index(edges.len()),
                 "project Inventor historical attachment edges",

@@ -218,7 +218,6 @@ pub(in crate::feature) fn project<'a>(
     };
     ctx.charge_entities(1, "project Inventor unfold or refold")?;
     let operation = operation(kind, operands);
-    operation.definition()?;
     Ok(Ok(operation))
 }
 

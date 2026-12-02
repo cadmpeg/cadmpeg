@@ -1064,8 +1064,7 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
 
 /// Restate the model-class and design records that name a record the pass
 /// moved out of the geometry: an appearance binding or a tessellation of it
-/// stays in its source record, with a loss; a legacy feature lists only the
-/// bodies of the current model it produces; and a stored-geometry feature
+/// stays in its source record, with a loss; and a stored-geometry feature
 /// names the bodies of the state after it (§5.10).
 fn restate_references(
     ir: &mut CadIr,
@@ -1115,8 +1114,6 @@ fn restate_references(
             "{bindings} appearance binding(s) and {tessellations} tessellation(s) of shapes held outside the current geometry remain in the GUI document and the shape payload records"
         )));
     }
-
-    crate::design::arenas::drop_outputs(ir)?;
 
     // A stored-geometry feature names the bodies of the state after it: an
     // evaluation's, or the current state's where it is the `Tip`.

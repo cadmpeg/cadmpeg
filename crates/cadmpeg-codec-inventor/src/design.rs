@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
@@ -536,17 +535,24 @@ pub(crate) fn inventory(
     Ok(inventory)
 }
 
+/// A cached parameter value in the dimension of its unit.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ParameterValue {
+    Length(Length),
+    Angle(Angle),
+    Real(FiniteReal),
+}
+
 /// One parameter read from its `PmDc` record, its unit, and its expression.
 ///
-/// The design parameter and the arena parameter are both filled from this
-/// read. It holds no arena parameter.
+/// The design parameter is filled from this read.
 #[derive(Clone)]
 pub(crate) struct ReadParameter {
     pub(crate) id: ParameterId,
     pub(crate) owner: Option<cadmpeg_ir::features::FeatureId>,
     /// Source order. Graph closure uses it as the heap key.
     pub(crate) source_ordinal: u32,
-    /// Evaluation order assigned by graph closure. The arena parameter copies it.
+    /// Evaluation order assigned by graph closure.
     pub(crate) closure_ordinal: u32,
     pub(crate) name: String,
     pub(crate) expression: String,
@@ -572,27 +578,6 @@ impl ReadParameter {
             }
             PmDcUnitDimension::Dimensionless => Some(ParameterValue::Real(number)),
         }
-    }
-}
-
-/// The arena parameter copied from `read`. Deleting this fill removes the
-/// arena parameter and leaves the design parameter unchanged.
-pub(crate) fn arena_parameter(read: &ReadParameter) -> DesignParameter {
-    let mut dependencies = cadmpeg_ir::features::selections::DistinctMembers::default();
-    dependencies.extend(read.dependencies.iter().cloned());
-    DesignParameter {
-        product_definition: None,
-        id: read.id.clone(),
-        owner: read.owner.clone(),
-        ordinal: read.closure_ordinal,
-        name: read.name.clone(),
-        expression: read.expression.clone(),
-        display: None,
-        value: read.value(),
-        dependencies,
-        properties: std::collections::BTreeMap::new(),
-        pmi: None,
-        native_ref: Some(read.native_ref.clone()),
     }
 }
 
@@ -753,9 +738,6 @@ pub(crate) fn project_parameters(
             ParameterValue::Length(value) => FiniteReal::new(value.get()),
             ParameterValue::Angle(value) => FiniteReal::new(value.get()),
             ParameterValue::Real(value) => Some(*value),
-            ParameterValue::Integer(_) | ParameterValue::Boolean(_) | ParameterValue::String(_) => {
-                None
-            }
         };
         let Some(number) = number else {
             unresolved += 1;
@@ -1731,7 +1713,7 @@ mod tests {
         projection
             .reads
             .iter()
-            .map(super::arena_parameter)
+            .map(crate::arenas::parameter)
             .collect()
     }
 
