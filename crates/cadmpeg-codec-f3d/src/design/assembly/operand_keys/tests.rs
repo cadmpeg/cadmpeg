@@ -15,16 +15,16 @@ fn occurrence(name: &str) -> Occurrence {
 fn inserted_document_path_reaches_the_nested_occurrence_then_its_native_child() {
     let outer = occurrence("outer");
     let mut inserted = occurrence("outer:xref-0-0");
-    inserted.native_ref = Some("inserted-carrier".into());
+    inserted.native_ref = Some(cadmpeg_ir::ids::Identity::new("f3d:carrier#inserted").unwrap());
     let mut local = occurrence("outer:xref-0-0:local");
-    local.native_ref = Some("local-carrier".into());
+    local.native_ref = Some(cadmpeg_ir::ids::Identity::new("f3d:carrier#local").unwrap());
     let parents = BTreeMap::from([
         (inserted.id.clone(), outer.id.clone()),
         (local.id.clone(), inserted.id.clone()),
     ]);
     let keys = OperandKeys(BTreeMap::from([
-        ("inserted-carrier", "native-inserted-guid"),
-        ("local-carrier", "native-local-guid"),
+        ("f3d:carrier#inserted", "native-inserted-guid"),
+        ("f3d:carrier#local", "native-local-guid"),
     ]));
     let mut selected = outer.id.clone();
     let mut path = vec!["XREF-0-0".into(), "NATIVE-LOCAL-GUID".into(), "face".into()];
@@ -63,12 +63,12 @@ fn identity_and_native_key_matches_on_distinct_children_leave_the_path_unconsume
     let outer = occurrence("outer");
     let inserted = occurrence("outer:xref-0-0");
     let mut other = occurrence("outer:other");
-    other.native_ref = Some("other-carrier".into());
+    other.native_ref = Some(cadmpeg_ir::ids::Identity::new("f3d:carrier#other").unwrap());
     let parents = BTreeMap::from([
         (inserted.id.clone(), outer.id.clone()),
         (other.id.clone(), outer.id.clone()),
     ]);
-    let keys = OperandKeys(BTreeMap::from([("other-carrier", "xref-0-0")]));
+    let keys = OperandKeys(BTreeMap::from([("f3d:carrier#other", "xref-0-0")]));
     let mut selected = outer.id.clone();
     let expected = selected.clone();
     let mut path = vec!["xref-0-0".into()];

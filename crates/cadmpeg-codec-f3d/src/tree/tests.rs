@@ -585,7 +585,7 @@ fn an_operand_names_an_external_instance_by_its_identity_segment() {
         ),
     ];
     let mut instance = occurrence("f3d:model:occurrence#a:xref-0-0", DOCUMENT, 3.0);
-    instance.native_ref = Some(NATIVE.to_owned());
+    instance.native_ref = Some(cadmpeg_ir::ids::Identity::new(NATIVE).unwrap());
     ir.model.occurrences = vec![occurrence("f3d:model:occurrence#a", PART, 10.0), instance];
     let reference: crate::records::xref::XrefReference =
         cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
