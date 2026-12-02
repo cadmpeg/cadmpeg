@@ -1806,7 +1806,7 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
         for _ in 0..count {
             reader.ptr(None)?;
         }
-        reader.expect_zeros(2, "plane trailer chooser zero")?;
+        super::feature::chooser_end(reader, "plane trailer chooser zero")?;
         return Ok(());
     }
     let word = reader.pu16(reader.p + 2)?;

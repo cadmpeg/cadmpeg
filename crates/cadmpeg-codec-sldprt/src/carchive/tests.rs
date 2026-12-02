@@ -917,3 +917,28 @@ fn a_region_below_11000_without_the_marker_keeps_two_u32() {
     bytes.extend_from_slice(&[3, 0, 0, 0, 1]);
     assert_eq!(region_end(&bytes, Some(5000)), 2 + 30 + 8);
 }
+
+fn with_reader<T>(bytes: &[u8], f: impl FnOnce(&mut Reader<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(10000));
+    f(&mut reader)
+}
+
+#[test]
+fn a_chooser_list_ends_after_two_zero_bytes_or_before_an_object() {
+    let mut zeros = vec![0, 0];
+    zeros.extend_from_slice(&[0xff, 0xff, 1, 0]);
+    let mut object = vec![0xff, 0xff, 1, 0];
+    object.extend_from_slice(&[0; 8]);
+    let other = vec![9, 0, 0, 0];
+    let end = |bytes: &[u8]| {
+        with_reader(bytes, |r| {
+            super::rules::feature::chooser_end(r, "chooser").map(|()| r.p)
+        })
+    };
+    assert_eq!(end(&zeros).expect("zeros"), 2);
+    assert_eq!(end(&object).expect("object"), 0);
+    assert!(end(&other).is_err());
+}

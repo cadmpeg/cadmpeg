@@ -1321,6 +1321,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a sketch with one closed profile in a part of `swVersion` 10000 and read the region. Save a second sketch with a chain that the profile does not close.
 
+### EV-48. The two zero bytes after a contour chooser below 11000
+
+**Question.** What do the two zero bytes write that a plane trailer or a face geometry writes after its `moContourChooser_c` hops, and why do parts of `swVersion` 10000 omit them before an object?
+
+**Known.** The reader takes the two bytes when they are zero and ends the list without them when an object follows at once.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch on a face and a sketch on a plane, each followed by an extrusion, and compare the trailer bytes.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?
