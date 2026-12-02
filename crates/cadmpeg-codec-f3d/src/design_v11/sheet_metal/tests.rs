@@ -502,6 +502,7 @@ fn a_reference_framed_flange_keeps_its_boundaries_as_options() {
     .stated();
     assert!(stated.lost("the width") && stated.marked);
     assert!(stated.noted(F3dLossCode::EdgeSignedOffsetsAssumed));
+    assert!(stated.noted(F3dLossCode::EdgeTangentDatumAssumed));
     let flange = flange(&stated);
     assert_eq!(names(&flange.edges), [101]);
     assert_eq!(
