@@ -1014,17 +1014,6 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         procedural_surfaces: brep_carried,
         procedural_curves: brep_carried,
         assets: Omitted,
-        features: Written,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: Written,
-        parameters: Written,
-        sketches: Written,
-        sketch_entities: Written,
-        sketch_constraints: Written,
-        spatial_sketches: Written,
-        spatial_sketch_entities: Written,
-        spatial_sketch_constraints: Omitted,
         product_definitions: Omitted,
         occurrences: Omitted,
         drawings: Omitted,
@@ -1048,22 +1037,11 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
     }
 }
 
-/// What a synthesis does with each arena. It reads no design arena that the
-/// CADIR wire omits, and its plan names each design record it does not write.
+/// What a synthesis does with each arena: its plan names each design record
+/// it does not write.
 fn synthesis_coverage() -> ArenaDispositions {
-    use ArenaDisposition::{Ignored, Reported};
+    use ArenaDisposition::Reported;
     ArenaDispositions {
-        features: Ignored,
-        feature_input_topologies: Ignored,
-        feature_result_topologies: Ignored,
-        configurations: Ignored,
-        parameters: Ignored,
-        sketches: Ignored,
-        sketch_entities: Ignored,
-        sketch_constraints: Ignored,
-        spatial_sketches: Ignored,
-        spatial_sketch_entities: Ignored,
-        spatial_sketch_constraints: Ignored,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Reported),
         ..semantic_coverage(false)
     }
@@ -1091,17 +1069,6 @@ pub(crate) fn stored_part_coverage() -> ArenaDispositions {
         procedural_surfaces: Reported,
         procedural_curves: Reported,
         assets: Reported,
-        features: Reported,
-        feature_input_topologies: Reported,
-        feature_result_topologies: Reported,
-        configurations: Reported,
-        parameters: Reported,
-        sketches: Reported,
-        sketch_entities: Reported,
-        sketch_constraints: Reported,
-        spatial_sketches: Reported,
-        spatial_sketch_entities: Reported,
-        spatial_sketch_constraints: Reported,
         product_definitions: Reported,
         occurrences: Reported,
         drawings: Reported,

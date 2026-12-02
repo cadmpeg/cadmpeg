@@ -113,8 +113,7 @@ fn topology_commit_error(context: &str, error: &DraftError) -> Result<String, Co
         DraftError::Resource(limit) => Err(CodecError::ResourceLimit(*limit)),
 DraftError::Admission(message) => Ok(message.to_owned()),
 DraftError::IdentityCollision(identity) => Ok(format!("{context} conflicts with decoded topology: identity collision at '{identity}': {error}")),
-        DraftError::UnresolvedReference { .. }
-        | DraftError::FeatureParents { .. } => {
+        DraftError::UnresolvedReference { .. } => {
             Ok(format!("{context} conflicts with decoded topology: {error}"))
         }
     }

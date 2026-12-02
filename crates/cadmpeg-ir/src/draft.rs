@@ -13,17 +13,10 @@ use crate::appearance::{Appearance, AppearanceBinding};
 use crate::attributes::SourceAttribute;
 use crate::document::{CadIr, Model, Topology};
 use crate::drawings::Drawing;
-use crate::features::evaluation::{FeatureInputTopology, FeatureResultTopology};
-use crate::features::parameters::{DesignConfiguration, DesignParameter};
-use crate::features::Feature;
 use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
 use crate::products::{Occurrence, ProductDefinition};
 use crate::provenance::Exactness;
 use crate::schema::{EntityKind, EntitySchema};
-use crate::sketches::{
-    Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
-    SpatialSketchEntity,
-};
 use crate::subd::SubdSurface;
 use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
@@ -45,28 +38,16 @@ pub trait ArenaEntity: private::Sealed + EntitySchema + Sized {
 #[derive(Debug)]
 pub struct ModelCheckpoint {
     lengths: [usize; crate::document::MODEL_ARENA_COUNT],
-    feature_parents: crate::document::FeatureRegenerationParents,
 }
 
 impl ModelCheckpoint {
-    /// Capture a decoded document's arena lengths and feature-parent table.
+    /// Capture a decoded document's arena lengths.
     pub fn capture(document: &CadIr) -> Self {
-        Self::with_parents(
-            document,
-            document.model.feature_regeneration_parents.clone(),
-        )
-    }
-
-    fn with_parents(
-        document: &CadIr,
-        feature_parents: crate::document::FeatureRegenerationParents,
-    ) -> Self {
         macro_rules! capture_lengths {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => { [$(document.$home.$field.len()),*] };
         }
         Self {
             lengths: crate::document::arena_registry!(capture_lengths),
-            feature_parents,
         }
     }
 
@@ -84,13 +65,12 @@ impl ModelCheckpoint {
         T::arena_mut(document).get_mut(self.length::<T>()..)
     }
 
-    /// Discards appended entities and restores captured feature-parent relations.
+    /// Discards appended entities.
     ///
     /// This is an append-only checkpoint, not a snapshot of existing entities.
     /// Between capture and discard, callers must not remove, reorder, or modify
     /// entities that preceded the checkpoint.
     pub fn discard_appended(&self, document: &mut CadIr) -> Result<(), CodecError> {
-        let parents = self.feature_parents.clone();
         macro_rules! admit_truncation {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
                 if document.$home.$field.len() < self.length::<$ty>() {
@@ -99,21 +79,16 @@ impl ModelCheckpoint {
             )*};
         }
         crate::document::arena_registry!(admit_truncation);
-        self.restore(document, parents);
-        Ok(())
-    }
-
-    /// Compare captured arena lengths and feature-parent tables.
-    pub fn same_state(&self, other: &Self) -> bool {
-        self.lengths == other.lengths && self.feature_parents == other.feature_parents
-    }
-
-    fn restore(&self, document: &mut CadIr, parents: crate::document::FeatureRegenerationParents) {
         macro_rules! truncate_arenas {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => { $(document.$home.$field.truncate(self.length::<$ty>());)* };
         }
         crate::document::arena_registry!(truncate_arenas);
-        document.model.feature_regeneration_parents = parents;
+        Ok(())
+    }
+
+    /// Compare captured arena lengths.
+    pub fn same_state(&self, other: &Self) -> bool {
+        self.lengths == other.lengths
     }
 }
 
@@ -206,14 +181,6 @@ pub enum DraftError {
         owner: String,
         /// Missing target identity.
         target: String,
-    },
-    /// Model-owned feature parents do not form an admitted combined graph.
-    #[error("staged feature {owner} has invalid parent relations: {message}")]
-    FeatureParents {
-        /// Feature whose ownership or predecessor relation is invalid.
-        owner: crate::features::FeatureId,
-        /// The violated graph invariant and affected identities.
-        message: String,
     },
 }
 
@@ -370,7 +337,6 @@ impl<A> ModelDraft<A> {
 
     fn validate_with_contains(
         &mut self,
-        base: &Model,
         contains: impl Fn(&str) -> bool,
         ctx: &DecodeContext<'_>,
     ) -> Result<Result<(), DraftError>, CodecError> {
@@ -412,18 +378,6 @@ impl<A> ModelDraft<A> {
             };
         }
         crate::document::arena_registry!(validate_arenas);
-        if !self.staged.model.features.is_empty()
-            || self.staged.model.has_feature_regeneration_parents()
-        {
-            if let Err(error) =
-                crate::document::feature_parents::validate(&[base, &self.staged.model])
-            {
-                return Ok(Err(DraftError::FeatureParents {
-                    owner: error.owner().clone(),
-                    message: format!("{error}"),
-                }));
-            }
-        }
         Ok(Ok(()))
     }
 }
@@ -1214,7 +1168,6 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
             .as_mut()
             .ok_or_else(|| CodecError::Malformed("committed identity index is absent".into()))?;
         if let Err(error) = draft.validate_with_contains(
-            &base.model,
             |identity| committed_identity_contains(base, &self.unknowns, identities, identity),
             ctx,
         )? {
@@ -1239,7 +1192,6 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
 #[cfg(test)]
 mod tests {
     mod accounting;
-    mod feature_parents;
     mod native_identity_slots;
     mod owned_session;
     mod scaling;
@@ -1336,7 +1288,6 @@ mod tests {
     #[test]
     fn checkpoint_discards_appends_outside_the_geometry_arenas() {
         use crate::assets::{Asset, AssetContent, AssetData};
-        use crate::features::{Feature, FeatureDefinition, FeatureOperation};
 
         let mut ir = CadIr::empty();
         ir.geometry
@@ -1353,94 +1304,8 @@ mod tests {
             },
             native_ref: None,
         });
-        for (ordinal, key) in ["parent", "child"].into_iter().enumerate() {
-            ir.model.features.push(Feature {
-                product_definition: None,
-                id: format!("test:checkpoint:feature#{key}").try_into().unwrap(),
-                ordinal: cadmpeg_core::decode::u64_from_index(ordinal),
-                name: None,
-                suppressed: None,
-                dependencies: crate::features::selections::DistinctMembers::default(),
-                source_properties: std::collections::BTreeMap::default(),
-                source_tag: None,
-                source_text: None,
-                source_content: crate::features::FeatureContent::default(),
-                evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-                ),
-                native_ref: None,
-            });
-        }
-        ir.model
-            .set_feature_regeneration_parent(
-                &("test:checkpoint:feature#child".try_into().unwrap()),
-                &("test:checkpoint:feature#parent".try_into().unwrap()),
-            )
-            .unwrap();
         checkpoint.discard_appended(&mut ir).unwrap();
         assert_eq!(ir, original);
-    }
-
-    #[test]
-    fn decoded_draft_accepts_the_same_feature_parent_graph() {
-        crate::test_support::with_service_decode_context(|ctx| {
-            let draft = feature_parents::parent_draft();
-            let expected = draft.model().clone();
-            let mut ir = CadIr::empty();
-            let mut session = CommitSession::new(&mut ir, ctx, None).unwrap();
-            session.commit_model(draft).unwrap().unwrap();
-            assert_eq!(session.document().model, expected);
-            Ok(())
-        })
-        .unwrap();
-    }
-
-    #[test]
-    fn draft_commit_preserves_admitted_feature_regeneration_parents() {
-        use crate::features::{Feature, FeatureDefinition, FeatureOperation};
-
-        let mut draft = ModelDraft::new();
-        for (ordinal, key) in ["parent", "child"].into_iter().enumerate() {
-            draft
-                .insert(Feature {
-                    product_definition: None,
-                    id: format!("test:draft:feature#{key}").try_into().unwrap(),
-                    ordinal: cadmpeg_core::decode::u64_from_index(ordinal),
-                    name: None,
-                    suppressed: None,
-                    dependencies: crate::features::selections::DistinctMembers::default(),
-                    source_properties: std::collections::BTreeMap::default(),
-                    source_tag: None,
-                    source_text: None,
-                    source_content: crate::features::FeatureContent::default(),
-                    evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-                        FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-                    ),
-                    native_ref: None,
-                })
-                .unwrap();
-        }
-        let child = "test:draft:feature#child".try_into().unwrap();
-        let parent = "test:draft:feature#parent".try_into().unwrap();
-        draft
-            .model_mut()
-            .set_feature_regeneration_parent(&(child), &(parent))
-            .unwrap();
-        let expected = draft.model().clone();
-        let mut ir = CadIr::empty();
-        draft
-            .commit_model(
-                &mut ir,
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-            )
-            .unwrap()
-            .unwrap();
-        assert_eq!(ir.model, expected);
-        assert_eq!(
-            ir.model
-                .feature_regeneration_parent(&"test:draft:feature#child".try_into().unwrap()),
-            Some(&"test:draft:feature#parent".try_into().unwrap())
-        );
     }
 
     #[test]

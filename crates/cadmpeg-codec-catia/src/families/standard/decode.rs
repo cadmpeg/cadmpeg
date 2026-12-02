@@ -1747,17 +1747,6 @@ fn retain_standard_population_model(ir: &mut CadIr) {
     retain_standard!(
         model:
         assets,
-        features,
-        feature_input_topologies,
-        feature_result_topologies,
-        configurations,
-        parameters,
-        sketches,
-        sketch_entities,
-        sketch_constraints,
-        spatial_sketches,
-        spatial_sketch_entities,
-        spatial_sketch_constraints,
         product_definitions,
         occurrences,
         drawings,

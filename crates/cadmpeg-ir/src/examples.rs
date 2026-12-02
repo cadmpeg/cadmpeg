@@ -72,35 +72,6 @@ type FaceDef = (
     [(usize, bool); 4],
 );
 
-/// [`unit_cube`] with one base feature.
-#[cfg(test)]
-pub(crate) fn unit_cube_with_feature() -> Result<CadIr, ExampleError> {
-    let mut ir = unit_cube()?;
-    let feature = crate::features::FeatureId::mint("synthetic:model:feature#base")
-        .map_err(|_| ExampleError::Geometry("the base feature has an identity"))?;
-    ir.model.features.push(crate::features::Feature {
-        product_definition: None,
-        id: feature,
-        ordinal: 0,
-        name: Some("Base Feature".to_owned()),
-        suppressed: Some(false),
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            crate::features::FeatureDefinition::Operation(
-                crate::features::FeatureOperation::Sketch {
-                    sketch: crate::features::SketchFeatureBinding::Unresolved,
-                },
-            ),
-        ),
-        native_ref: None,
-    });
-    Ok(ir)
-}
-
 /// A `10 mm` axis-aligned cube spanning the origin to `(10, 10, 10)`, with
 /// the root definition that lists its body (§8.1).
 pub fn unit_cube() -> Result<CadIr, ExampleError> {

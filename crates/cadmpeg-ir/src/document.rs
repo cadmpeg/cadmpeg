@@ -23,9 +23,6 @@ use crate::appearance::{Appearance, AppearanceBinding};
 use crate::attributes::SourceAttribute;
 use crate::design::evaluation::Cycles;
 use crate::drawings::Drawing;
-use crate::features::evaluation::{FeatureInputTopology, FeatureResultTopology};
-use crate::features::parameters::{DesignConfiguration, DesignParameter};
-use crate::features::Feature;
 use crate::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralCurveRow, ProceduralSurface,
     ProceduralSurfaceRow, Surface, SurfaceGeometry,
@@ -34,10 +31,6 @@ use crate::hash::finite_json::CanonicalJsonError;
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::native::Native;
 use crate::products::{Occurrence, ProductDefinition};
-use crate::sketches::{
-    Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
-    SpatialSketchEntity,
-};
 use crate::subd::SubdSurface;
 use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
@@ -49,7 +42,6 @@ use cadmpeg_core::text::NonBlankString;
 pub(crate) mod census;
 pub(crate) mod design_records;
 mod design_references;
-pub(crate) mod feature_parents;
 mod legacy;
 mod one_zero;
 pub mod procedural;
@@ -63,11 +55,6 @@ impl<T: Borrow<NativeUnknownRecord>> Serialize for UnknownProjection<T> {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct FeatureRegenerationParents(
-    BTreeMap<crate::features::FeatureId, crate::features::FeatureId>,
-);
-
 /// Every neutral arena with its [`ArenaClass`] token (`model`, `design`, or
 /// `process`) and its home token, the [`CadIr`] field that holds it
 /// (`geometry`, `model`, `design`, or `process`).
@@ -77,9 +64,7 @@ pub(crate) struct FeatureRegenerationParents(
 /// [`every_arena_registry!`], which drop the class token. A consumer reaches
 /// an arena of a document as `ir.$home.$field`. The arenas of the `design`
 /// and `process` homes follow every other, so the canonical index of every
-/// other arena does not depend on them. A `model` arena whose attributes are
-/// `serde(skip)` is held in memory and left out of the CADIR wire
-/// ([`ArenaName::WIRE_OMITTED`]).
+/// other arena does not depend on them.
 macro_rules! classified_arena_registry {
     ($macro:ident) => {
         $crate::document::classified_arena_registry! { @entries [$macro] }
@@ -103,17 +88,6 @@ macro_rules! classified_arena_registry {
             procedural_surfaces: ProceduralSurface, model, geometry, "Procedural surface arena.", [], [cfg_attr(feature = "schema", schemars(with = "Vec<ProceduralSurface>"))];
             procedural_curves: ProceduralCurve, model, geometry, "Procedural curve arena.", [], [cfg_attr(feature = "schema", schemars(with = "Vec<ProceduralCurve>"))];
             assets: crate::assets::Asset, model, model, "Embedded and externally referenced document resources.", [];
-            features: Feature, design, model, "Feature arena.", [serde(skip)];
-            feature_input_topologies: FeatureInputTopology, design, model, "Feature input-topology arena.", [serde(skip)];
-            feature_result_topologies: FeatureResultTopology, design, model, "Feature result-topology arena.", [serde(skip)];
-            configurations: DesignConfiguration, design, model, "Design configuration arena.", [serde(skip)];
-            parameters: DesignParameter, design, model, "Design parameter arena.", [serde(skip)];
-            sketches: Sketch, design, model, "Planar sketch arena.", [serde(skip)];
-            sketch_entities: SketchEntity, design, model, "Solved sketch entity arena.", [serde(skip)];
-            sketch_constraints: SketchConstraint, design, model, "Sketch constraint arena.", [serde(skip)];
-            spatial_sketches: SpatialSketch, design, model, "Spatial sketch arena.", [serde(skip)];
-            spatial_sketch_entities: SpatialSketchEntity, design, model, "Solved spatial sketch entity arena.", [serde(skip)];
-            spatial_sketch_constraints: SpatialSketchConstraint, design, model, "Spatial sketch constraint arena.", [serde(skip)];
             product_definitions: ProductDefinition, model, model, "Product definition arena.", [];
             occurrences: Occurrence, model, model, "Product occurrence arena.", [];
             drawings: Drawing, model, model, "Drawing set, sheet, template, view, group, and clip arena.", [];
@@ -190,34 +164,6 @@ macro_rules! every_arena_registry {
     };
 }
 pub(crate) use every_arena_registry;
-
-/// The `field: Type, class, home;` entry of every arena whose registry
-/// attributes are exactly `serde(skip)`: the arenas a [`Model`] holds in
-/// memory and the CADIR wire leaves out ([`ArenaName::WIRE_OMITTED`]).
-macro_rules! wire_omitted_arenas {
-    ($macro:ident) => {
-        $crate::document::classified_arena_registry! {
-            @entries [$crate::document::keep_wire_omitted] $macro
-        }
-    };
-}
-pub(crate) use wire_omitted_arenas;
-
-macro_rules! keep_wire_omitted {
-    (@munch $target:ident [$($kept:tt)*]) => {
-        $target! { $($kept)* }
-    };
-    (@munch $target:ident [$($kept:tt)*] $field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [serde(skip)] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
-        $crate::document::keep_wire_omitted! { @munch $target [$($kept)* $field: $ty, $class, $home;] $($rest)* }
-    };
-    (@munch $target:ident [$($kept:tt)*] $field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
-        $crate::document::keep_wire_omitted! { @munch $target [$($kept)*] $($rest)* }
-    };
-    ($target:ident; $($entries:tt)*) => {
-        $crate::document::keep_wire_omitted! { @munch $target [] $($entries)* }
-    };
-}
-pub(crate) use keep_wire_omitted;
 
 macro_rules! strip_arena_class {
     ($target:ident; $($field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
@@ -540,13 +486,6 @@ macro_rules! model_read_value {
     };
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FeatureRegenerationEdge {
-    child: crate::features::FeatureId,
-    parent: crate::features::FeatureId,
-}
-
 macro_rules! sorted_model_type {
     (surfaces, $ty:ty, $l:lifetime) => { Vec<SurfaceWire<$l>> };
     (curves, $ty:ty, $l:lifetime) => { Vec<CurveWire<$l>> };
@@ -623,6 +562,7 @@ macro_rules! declare_homes {
     (@split [$($geometry:tt)*] [$($model:tt)*] [$($design:tt)*] [$($process:tt)*]) => {
         declare_topology! { $($geometry)* }
         declare_model! { $($model)* }
+        declare_model_wire! { $($model)* }
         declare_design! { $($design)* }
         declare_process! { $($process)* }
     };
@@ -994,15 +934,12 @@ macro_rules! declare_model {
                 #[doc = $doc]
                 pub $field: Vec<$ty>,
             )*
-            pub(crate) feature_regeneration_parents: FeatureRegenerationParents,
         }
 
-        /// Two models are equal when they hold the same records and
-        /// feature-parent relations.
+        /// Two models are equal when they hold the same records.
         impl PartialEq for Model {
             fn eq(&self, other: &Self) -> bool {
-                $(self.$field == other.$field &&)*
-                    self.feature_regeneration_parents == other.feature_regeneration_parents
+                true $(&& self.$field == other.$field)*
             }
         }
 
@@ -1010,24 +947,15 @@ macro_rules! declare_model {
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
-            /// Moves every arena and feature-parent relation from another
-            /// model.
+            /// Moves every arena from another model.
             pub(crate) fn append(&mut self, mut other: Self) {
                 self.append_arenas(&mut other);
-                self.feature_regeneration_parents.0
-                    .append(&mut other.feature_regeneration_parents.0);
             }
 
-            /// The records and feature-parent relations of this model whose
-            /// identities `ids` holds.
+            /// The records of this model whose identities `ids` holds.
             pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
-                let mut selected = self.repro_select_arenas(ids);
-                selected.feature_regeneration_parents.0 = self.feature_regeneration_parents.0.iter()
-                    .filter(|(child, parent)| ids.contains(child.as_str()) && ids.contains(parent.as_str()))
-                    .map(|(child, parent)| (child.clone(), parent.clone())).collect();
-                selected
+                self.repro_select_arenas(ids)
             }
-
             /// Append every arena of `other` onto the matching arena of this
             /// model, passing each entity through `rewrite`.
             ///
@@ -1039,12 +967,7 @@ macro_rules! declare_model {
             pub fn extend_rewritten<R: EntityRewrite>(
                 &mut self, mut other: Self, rewrite: &mut R,
             ) -> Result<(), ModelRewriteError<R::Error>> {
-                self.extend_rewritten_arenas(&mut other, rewrite)?;
-                for (child, parent) in other.feature_regeneration_parents.0 {
-                    let edge = rewrite.rewrite(FeatureRegenerationEdge { child, parent }).map_err(ModelRewriteError::Rewrite)?;
-                    self.feature_regeneration_parents.0.insert(edge.child, edge.parent);
-                }
-                Ok(())
+                self.extend_rewritten_arenas(&mut other, rewrite)
             }
         }
     };
@@ -1616,21 +1539,19 @@ macro_rules! declare_arena_name {
                 ids
             }
 
-            /// Each record of an arena the CADIR wire carries whose canonical
-            /// JSON, written alone, is refused, with the refusal.
+            /// Each record whose canonical JSON, written alone, is refused,
+            /// with the refusal.
             pub(crate) fn unwritable(self) -> Vec<(crate::give_up::Seed, crate::hash::finite_json::CanonicalJsonError)> {
                 let mut unwritable = Vec::new();
-                $(if !ArenaName::WIRE_OMITTED.contains(&arena_name!($field, $class, $home)) {
-                    for record in &self.$home.$field {
-                        if let Some(refusal) = crate::hash::canonical_refusal(record) {
-                            unwritable.push((
-                                crate::give_up::Seed {
-                                    arena: crate::give_up::Arena::Home { home: stringify!($home), field: stringify!($field) },
-                                    id: crate::schema::ArenaRecord::record_identity(record).to_owned(),
-                                },
-                                refusal,
-                            ));
-                        }
+                $(for record in &self.$home.$field {
+                    if let Some(refusal) = crate::hash::canonical_refusal(record) {
+                        unwritable.push((
+                            crate::give_up::Seed {
+                                arena: crate::give_up::Arena::Home { home: stringify!($home), field: stringify!($field) },
+                                id: crate::schema::ArenaRecord::record_identity(record).to_owned(),
+                            },
+                            refusal,
+                        ));
                     }
                 })*
                 unwritable
@@ -1725,7 +1646,6 @@ macro_rules! count_arenas {
 /// take the first canonical indices.
 pub(crate) const MODEL_ARENA_COUNT: usize = arena_registry!(count_arenas);
 
-every_arena_registry!(declare_homes);
 arena_registry!(assert_entity_schemas);
 every_arena_registry!(assert_arena_records);
 every_arena_registry!(declare_document_arenas);
@@ -1781,7 +1701,6 @@ macro_rules! declare_model_wire {
             fn into_model(mut self) -> Model {
                 Model {
                     $($field: model_read_value!(self, $field),)*
-                    ..Model::default()
                 }
             }
         }
@@ -1845,7 +1764,6 @@ macro_rules! declare_model_wire {
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 Self {
                     $($field: home.arena(stringify!($field), model_read_id!($field, $ty)),)*
-                    ..Self::default()
                 }
             }
         }
@@ -1866,41 +1784,7 @@ macro_rules! declare_model_wire {
     };
 }
 
-/// The entries of the `model` home that the CADIR wire carries: every entry
-/// whose registry attributes are other than `serde(skip)`.
-macro_rules! keep_model_wire {
-    (@munch $target:ident [$($kept:tt)*]) => {
-        $target! { $($kept)* }
-    };
-    (@munch $target:ident [$($kept:tt)*] $field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [serde(skip)] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
-        keep_model_wire! { @munch $target [$($kept)*] $($rest)* }
-    };
-    (@munch $target:ident [$($kept:tt)*] $field:ident: $ty:ty, $class:ident, model, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
-        keep_model_wire! { @munch $target [$($kept)* $field: $ty, model, $doc, [$($attribute),*] $(, [$($schema_attr),*])?;] $($rest)* }
-    };
-    (@munch $target:ident [$($kept:tt)*] $field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
-        keep_model_wire! { @munch $target [$($kept)*] $($rest)* }
-    };
-    ($target:ident; $($entries:tt)*) => {
-        keep_model_wire! { @munch $target [] $($entries)* }
-    };
-}
-
-classified_arena_registry! { @entries [keep_model_wire] declare_model_wire }
-
-macro_rules! declare_wire_omitted {
-    ($($field:ident: $ty:ty, $class:ident, $home:ident;)*) => {
-        impl ArenaName {
-            /// The arenas of the `model` home that a decoded [`Model`] holds in
-            /// memory and the CADIR wire leaves out. A model read from CADIR JSON
-            /// holds none of their records.
-            pub const WIRE_OMITTED: &'static [Self] = &[$(arena_name!($field, $class, $home)),*];
-        }
-
-    };
-}
-
-wire_omitted_arenas!(declare_wire_omitted);
+every_arena_registry!(declare_homes);
 
 /// Borrowed geometry and topology arenas for an embedded semantic record.
 pub struct GeometrySnapshot<'a> {
@@ -2218,118 +2102,6 @@ impl JsonSchema for CensusKey {
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         String::json_schema(generator)
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-enum RegenerationParentError<'a> {
-    #[error("tree child `{0}` already has a structural parent")]
-    TreeChild(&'a crate::features::FeatureId),
-    #[error("missing child feature `{0}`")]
-    MissingChild(&'a crate::features::FeatureId),
-    #[error("missing parent feature `{0}`")]
-    MissingParent(&'a crate::features::FeatureId),
-    #[error("parent feature `{parent}` does not precede child `{child}`")]
-    NotPreceding {
-        child: &'a crate::features::FeatureId,
-        parent: &'a crate::features::FeatureId,
-    },
-}
-
-impl Model {
-    /// Structural tree owner of `child`, derived from tree-node child lists.
-    pub fn feature_tree_parent(
-        &self,
-        child: &crate::features::FeatureId,
-    ) -> Option<&crate::features::FeatureId> {
-        self.features.iter().find_map(|candidate| {
-            let crate::features::FeatureDefinition::Operation(
-                crate::features::FeatureOperation::TreeNode { children, .. },
-            ) = candidate.evaluation.definition()
-            else {
-                return None;
-            };
-            children.contains(child).then_some(&candidate.id)
-        })
-    }
-
-    pub(crate) fn has_feature_regeneration_parents(&self) -> bool {
-        !self.feature_regeneration_parents.0.is_empty()
-    }
-
-    /// Regeneration predecessor of a feature that no tree node owns.
-    pub fn feature_regeneration_parent(
-        &self,
-        child: &crate::features::FeatureId,
-    ) -> Option<&crate::features::FeatureId> {
-        self.feature_regeneration_parents.0.get(child)
-    }
-
-    /// Structural owner, or the regeneration predecessor when no tree owns it.
-    pub fn feature_parent(
-        &self,
-        child: &crate::features::FeatureId,
-    ) -> Option<&crate::features::FeatureId> {
-        self.feature_tree_parent(child)
-            .or_else(|| self.feature_regeneration_parents.0.get(child))
-    }
-
-    fn validate_regeneration_parent<'a>(
-        &self,
-        child: &'a crate::features::FeatureId,
-        parent: &'a crate::features::FeatureId,
-    ) -> Result<(), RegenerationParentError<'a>> {
-        for candidate in &self.features {
-            if let crate::features::FeatureDefinition::Operation(
-                crate::features::FeatureOperation::TreeNode { children, .. },
-            ) = candidate.evaluation.definition()
-            {
-                for member in children {
-                    if member.as_str() == child.as_str() {
-                        return Err(RegenerationParentError::TreeChild(child));
-                    }
-                }
-            }
-        }
-        let mut child_ordinal = None;
-        for feature in &self.features {
-            if feature.id.as_str() == child.as_str() {
-                child_ordinal = Some(feature.ordinal);
-                break;
-            }
-        }
-        let Some(child_ordinal) = child_ordinal else {
-            return Err(RegenerationParentError::MissingChild(child));
-        };
-        let mut parent_ordinal = None;
-        for feature in &self.features {
-            if feature.id.as_str() == parent.as_str() {
-                parent_ordinal = Some(feature.ordinal);
-                break;
-            }
-        }
-        let Some(parent_ordinal) = parent_ordinal else {
-            return Err(RegenerationParentError::MissingParent(parent));
-        };
-        if parent_ordinal >= child_ordinal {
-            return Err(RegenerationParentError::NotPreceding { child, parent });
-        }
-        Ok(())
-    }
-
-    /// Set a decoded regeneration predecessor.
-    pub fn set_feature_regeneration_parent(
-        &mut self,
-        child: &crate::features::FeatureId,
-        parent: &crate::features::FeatureId,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        if let Err(error) = self.validate_regeneration_parent(child, parent) {
-            return Err(cadmpeg_core::CodecError::malformed(format!("{error}")));
-        }
-        self.feature_regeneration_parents
-            .0
-            .insert(child.clone(), parent.clone());
-        Ok(())
     }
 }
 
@@ -3094,8 +2866,6 @@ impl CadIr {
                 })
                 .collect::<BTreeMap<_, _>>()
         });
-        let original_parents = (!model.feature_regeneration_parents.0.is_empty())
-            .then(|| self.model.feature_regeneration_parents.clone());
         macro_rules! append_and_admit {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {{
                 $(let $field = self.$home.$field.len();)*
@@ -3118,7 +2888,6 @@ impl CadIr {
                 let result = admit(self);
                 if !result.as_ref().is_ok_and(|inner| inner.is_ok()) {
                     $(self.$home.$field.truncate($field);)*
-                    if let Some(parents) = original_parents { self.model.feature_regeneration_parents = parents; }
                     if let Some(lengths) = &native_lengths {
                         self.native.0.retain(|format, namespace| {
                             let Some(arenas) = lengths.get(format) else { return false; };
@@ -3510,7 +3279,7 @@ impl CadIr {
 
     /// Removes each id of `gone`, which no record of the document holds, from
     /// the collections keyed by their members' own ids: the current name
-    /// table and the regeneration parents of features (§3.3). An entry of
+    /// table (§3.3). An entry of
     /// the name table whose name names an id of `gone` keeps its native name
     /// alone, and is released with its key where it has none (§5.7).
     pub(crate) fn release_keyed(&mut self, gone: &std::collections::BTreeSet<String>) {
@@ -3538,12 +3307,6 @@ impl CadIr {
                 .collect::<BTreeMap<_, _>>()
                 .into();
         }
-        self.model
-            .feature_regeneration_parents
-            .0
-            .retain(|child, parent| {
-                !gone.contains(child.as_str()) && !gone.contains(parent.as_str())
-            });
     }
 
     /// Sort geometry, model, design, process, native, and unknown-record

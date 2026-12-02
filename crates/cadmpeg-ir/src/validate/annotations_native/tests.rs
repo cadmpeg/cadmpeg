@@ -519,45 +519,6 @@ fn a_field_path_of_a_design_record_is_checked_against_that_record() {
     );
 }
 
-/// A design record and the model record it restates share an id, and the
-/// CADIR wire carries the design record alone: a field path names a field of
-/// the design record.
-#[test]
-fn a_design_record_takes_no_field_path_from_the_model_record_it_restates() {
-    use crate::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-    let mut ir = crate::validate::design::fixture::document();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:design:feature#fillet").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-        ),
-        native_ref: None,
-    });
-    let mut annotations = crate::AnnotationBuilder::new();
-    for field in ["definition", "ordinal"] {
-        annotations
-            .derived("test:design:feature#fillet", field)
-            .unwrap();
-    }
-    let findings = annotation_findings(&ir, annotations.build());
-    assert!(
-        matches!(findings.as_slice(), [finding]
-            if finding.severity == crate::report::Severity::Warning
-                && finding.entity.as_deref() == Some("test:design:feature#fillet")
-                && finding.message.contains("`ordinal`")),
-        "{findings:?}"
-    );
-}
-
 /// A design scope has the id of its product definition, and the CADIR wire
 /// carries both: a field path at that id names a field of either record.
 #[test]

@@ -223,7 +223,7 @@ pub(crate) fn patch_payload(
     let mut keep =
         |parameter: &crate::design_read::parameters::Parameter, record: &str, reason: &str| {
             kept.push(cadmpeg_ir::codec::write::edit_dropped_note(
-                cadmpeg_ir::schema::EntityKind::Parameter,
+                cadmpeg_ir::schema::EntityKind::DesignParameter,
                 format!(
                     "PMI dimension record {record} of parameter {} keeps its stored {reason}.",
                     parameter.id.as_str()

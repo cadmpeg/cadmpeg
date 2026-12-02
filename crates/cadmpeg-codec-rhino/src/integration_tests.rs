@@ -1396,7 +1396,6 @@ fn native_retentions_are_charged_and_excluded_from_the_decoded_census() {
 
     // The hatch loop curve is a real neutral carrier even though the fill is not.
     assert!(!result.ir().geometry.curves.is_empty());
-    assert!(result.ir().model.features.is_empty());
     for kind in ["hatch", "polyedge_reference"] {
         crate::test_support::native_feature(result.ir(), kind);
     }
@@ -1465,8 +1464,6 @@ fn a_dimension_states_what_it_measures_and_how_it_is_drawn() {
     let text_point = [2.0, 3.0];
     let result = decode(dimension_archive([0; 16], Some(text_point)));
     assert_eq!(result.ir().model.pmi.len(), 2);
-    assert!(result.ir().model.parameters.is_empty());
-    assert!(result.ir().model.features.is_empty());
 
     let record = &result
         .ir()

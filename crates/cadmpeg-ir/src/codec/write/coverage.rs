@@ -229,9 +229,7 @@ macro_rules! declare_arena_dispositions {
 
 crate::document::every_arena_registry!(declare_arena_dispositions);
 
-/// What a CADIR write does with each arena: it writes every arena but those
-/// the wire omits ([`crate::document::ArenaName::WIRE_OMITTED`]), which the
-/// wrapper names in an `arena.omitted` loss.
+/// What a CADIR write does with each arena: it writes every arena.
 pub(super) fn cadir_dispositions() -> ArenaDispositions {
     macro_rules! written {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
@@ -242,14 +240,5 @@ pub(super) fn cadir_dispositions() -> ArenaDispositions {
             }
         };
     }
-    macro_rules! omit {
-        ($($field:ident: $ty:ty, $class:ident, $home:ident;)*) => {
-            |dispositions: &mut ArenaDispositions| {
-                $(dispositions.$field = ArenaDisposition::Omitted;)*
-            }
-        };
-    }
-    let mut dispositions = crate::document::arena_registry!(written);
-    (crate::document::wire_omitted_arenas!(omit))(&mut dispositions);
-    dispositions
+    crate::document::arena_registry!(written)
 }

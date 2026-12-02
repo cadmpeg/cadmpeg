@@ -19,7 +19,6 @@ use crate::validate::validate_neutral;
 use crate::{diff, CadIr};
 
 mod append;
-mod feature_parents;
 mod scope;
 mod unknowns;
 
@@ -214,9 +213,6 @@ fn entity_schema_registry_covers_arenas_and_unit_cube_references_resolve() {
         };
     }
     super::arena_registry!(visit_arenas);
-    for parent in ir.model.feature_regeneration_parents.0.values() {
-        visit(parent.as_str()).unwrap();
-    }
     assert!(missing.is_empty(), "unresolved references: {missing:?}");
 }
 
@@ -595,19 +591,23 @@ fn current_document_excludes_source_byte_accounting() {
     assert!(json.get("byte_ledger").is_none());
 }
 
-fn parameter(id: &str) -> crate::features::parameters::DesignParameter {
-    crate::features::parameters::DesignParameter {
-        product_definition: None,
+fn parameter(id: &str) -> crate::design::parameter::DesignParameter {
+    crate::design::parameter::DesignParameter {
         id: crate::features::ParameterId::mint(id).unwrap(),
+        scope: crate::ids::ProductDefinitionId::mint("test:model:product-definition#root").unwrap(),
         owner: None,
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "1mm".into(),
-        display: None,
+        position: None,
+        name: None,
+        kind: None,
+        unit: None,
+        definition: crate::design::parameter::ParameterDefinition::Driven,
         value: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        properties: std::collections::BTreeMap::new(),
-        pmi: None,
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
         native_ref: None,
     }
 }
@@ -740,11 +740,11 @@ fn a_document_with_records_of_an_excluded_class_reads_and_names_each_arena() {
 fn a_design_record_outside_the_scope_is_kept_on_set_and_on_write() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.set_scope(ContentScope::geometry());
-    ir.model
+    ir.design
         .parameters
         .push(parameter("synthetic:test:parameter#depth"));
     let violation = ScopeViolation::Populated {
-        arena: ArenaName::parse("parameters").unwrap(),
+        arena: ArenaName::parse("design.parameters").unwrap(),
     };
     assert_eq!(ir.scope_violations(), [violation]);
     ir.set_scope(ContentScope::geometry());
@@ -767,17 +767,6 @@ fn every_design_arena_is_classified_design() {
     assert_eq!(
         design,
         [
-            "features",
-            "feature_input_topologies",
-            "feature_result_topologies",
-            "configurations",
-            "parameters",
-            "sketches",
-            "sketch_entities",
-            "sketch_constraints",
-            "spatial_sketches",
-            "spatial_sketch_entities",
-            "spatial_sketch_constraints",
             "design.scopes",
             "design.containers",
             "design.features",
@@ -859,52 +848,6 @@ fn a_classified_source_carries_its_format_once() {
     let error = json::from_value::<SourceMeta>(restated)
         .expect_err("a classified identity carries no second format");
     assert!(error.to_string().contains("format"), "{error}");
-}
-
-/// Every optional feature key is left out when it holds no value, so a stated
-/// `null` is refused by name.
-#[test]
-fn a_stated_null_is_refused_on_every_feature_key_written_by_omission() {
-    use crate::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:model:feature#0").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-        ),
-        native_ref: None,
-    });
-    let feature = json::to_value(&ir.model.features[0]).unwrap();
-
-    for key in [
-        "product_definition",
-        "name",
-        "suppressed",
-        "source_tag",
-        "source_text",
-        "native_ref",
-    ] {
-        let mut value = feature.clone();
-        value
-            .as_object_mut()
-            .unwrap()
-            .insert(key.to_owned(), serde_json::Value::Null);
-        let error = json::from_value::<Feature>(value).unwrap_err().to_string();
-        assert!(
-            error.contains("this key states a value or is left out; it does not state null"),
-            "feature.{key}: {error}"
-        );
-    }
 }
 
 #[test]
@@ -1104,7 +1047,7 @@ fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
 /// The wire writes every `model` arena but those the registry marks omitted,
 /// and the reader refuses those.
 #[test]
-fn model_wire_omits_exactly_the_marked_arenas() {
+fn model_wire_writes_every_model_arena() {
     let value = json::to_value(super::Model::default()).unwrap();
     let written: std::collections::BTreeSet<&str> = value
         .as_object()
@@ -1115,12 +1058,7 @@ fn model_wire_omits_exactly_the_marked_arenas() {
     let expected: std::collections::BTreeSet<&str> = super::ArenaName::ALL
         .iter()
         .filter(|arena| arena.home() == super::ArenaHome::Model)
-        .filter(|arena| !super::ArenaName::WIRE_OMITTED.contains(arena))
         .map(|arena| arena.key())
         .collect();
     assert_eq!(written, expected);
-    assert!(super::ArenaName::WIRE_OMITTED
-        .iter()
-        .all(|arena| arena.home() == super::ArenaHome::Model));
-    assert_eq!(super::ArenaName::WIRE_OMITTED.len(), 11);
 }

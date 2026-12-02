@@ -58,9 +58,7 @@ impl OwnerFindings {
 }
 
 /// Checks that every typed reference of a `geometry` or `model` record
-/// resolves. Where the document holds design records, a record the CADIR wire
-/// carries names no record of the arenas the wire omits, but the `design`
-/// record that restates it.
+/// resolves.
 pub(super) fn check_typed_references(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &CadIr,

@@ -1737,8 +1737,7 @@ fn cube_with_model_records() -> CadIr {
 
 /// The typed walk of a record names each id that the walk of its JSON,
 /// typed by the CADIR schema, names, other than the record's own, and no
-/// other (§3.3). A record of an arena the wire omits, which the schema
-/// does not type, names the ids of its typed references.
+/// other (§3.3).
 #[test]
 fn the_typed_walk_names_what_the_schema_walk_names() {
     use super::{NativeLinks, References, Walk};
@@ -1747,7 +1746,6 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
     assert_eq!(Walk::of("model", "product_definitions"), Walk::Typed);
     assert_eq!(Walk::of("model", "colliders"), Walk::Typed);
     assert_eq!(Walk::of("model", "pmi"), Walk::Json);
-    assert_eq!(Walk::of("model", "features"), Walk::Typed);
 
     let mut pointless = crate::examples::unit_cube().unwrap();
     let point = pointless.geometry.points.remove(0).id;
@@ -1759,11 +1757,6 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
             "cube without a point",
             pointless,
             Some(point.as_str().to_owned()),
-        ),
-        (
-            "cube with a feature",
-            crate::examples::unit_cube_with_feature().unwrap(),
-            None,
         ),
         (
             "directed subd sum",

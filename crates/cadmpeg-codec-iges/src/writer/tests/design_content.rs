@@ -2,16 +2,15 @@
 //! Design content IGES has no place for is left out and reported; the shape
 //! beside it is written (§3.4, Content the target cannot hold).
 
-use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::parameters::DesignParameter;
-use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file;
@@ -34,30 +33,25 @@ fn tetrahedron() -> CadIr {
     ir
 }
 
-/// Adds one feature, one parameter and one attribute on the first body: the
-/// design content a part from a history-based system holds beside its shape.
+/// Adds one parameter and one attribute on the first body: the design
+/// content a part from a history-based system holds beside its shape.
 fn with_design_content(ir: &mut CadIr) {
-    ir.model.features.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": "cadir:model:feature#boss", "ordinal": 0, "name": "Boss", "suppressed": false,
-            "definition": {"kind": "operation", "value": {"kind": "stored_geometry", "value": {}}},
-            "outputs": [], "dependencies": [], "source_properties": {},
-            "source_content": []
-        }))
-        .expect("feature"),
-    );
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
-        id: ParameterId::mint("cadir:model:parameter#height").expect("identity"),
+    ir.design.parameters.push(DesignParameter {
+        id: ParameterId::mint("cadir:design:parameter#height").expect("identity"),
+        scope: ProductDefinitionId::mint("cadir:model:product#root").expect("identity"),
         owner: None,
-        ordinal: 0,
-        name: "Height".into(),
-        expression: "12mm".into(),
-        display: None,
+        position: None,
+        name: None,
+        kind: None,
+        unit: None,
+        definition: ParameterDefinition::Driven,
         value: None,
-        dependencies: DistinctMembers::default(),
-        properties: BTreeMap::new(),
-        pmi: None,
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
         native_ref: None,
     });
     ir.model.attributes.push(SourceAttribute {
@@ -91,9 +85,8 @@ fn a_solid_with_design_content_is_written_and_the_content_reported() {
     assert_eq!(
         omitted,
         [
-            "the iges write does not represent model arena `features`: 1 record(s) omitted: cadir:model:feature#boss",
-            "the iges write does not represent model arena `parameters`: 1 record(s) omitted: cadir:model:parameter#height",
             "the iges write does not represent model arena `attributes`: 1 record(s) omitted: cadir:model:attribute#finish",
+            "the iges write does not represent model arena `design.parameters`: 1 record(s) omitted: cadir:design:parameter#height",
         ]
     );
     let decoded = IgesCodec

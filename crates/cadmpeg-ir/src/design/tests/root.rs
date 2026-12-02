@@ -380,8 +380,7 @@ fn design_arenas_are_named_by_their_home() {
     assert_eq!(features.key(), "features");
     assert_eq!(features.home(), crate::document::ArenaHome::Design);
     assert_eq!(features.class(), ArenaClass::Design);
-    let v10 = ArenaName::parse("features").unwrap();
-    assert_eq!(v10.home(), crate::document::ArenaHome::Model);
+    assert!(ArenaName::parse("features").is_none());
     let census = CadIr::empty().census();
     for arena in ["scopes", "containers", "features", "evaluations"] {
         assert_eq!(census[format!("design.{arena}").as_str()], 0);

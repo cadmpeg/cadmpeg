@@ -283,97 +283,6 @@ fn cadir_encoder_writes_a_repeated_id_once() {
     assert_eq!(kept, &original);
 }
 
-/// A native-record link to a record of an arena the CADIR wire omits names
-/// no written record: the write states the native record without that link,
-/// keeps its other links, and names the cleared link. The output checks with
-/// the Errors of the fixture it extends only.
-#[test]
-fn cadir_encoder_clears_a_native_link_to_an_omitted_record() {
-    use crate::features::{
-        Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-        SketchFeatureBinding,
-    };
-
-    const FEATURE: &str = "synthetic:test:feature#detail-view";
-    const ANNOTATION: &str = "test:native:annotation#1";
-    const NOTE: &str = "test:native:annotation#2";
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint(FEATURE).unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Unresolved,
-            }),
-        ),
-        native_ref: None,
-    });
-    let links = |record: &crate::native::NativeRecord| record.field("links");
-    let record = |id: &str, fields: serde_json::Value| {
-        crate::native::NativeRecord::new(
-            crate::ids::Identity::new(id).unwrap(),
-            fields.as_object().cloned().unwrap(),
-        )
-        .unwrap()
-    };
-    let annotation = record(ANNOTATION, cadmpeg_core::json!({"links": [FEATURE, NOTE]}));
-    let note = record(NOTE, cadmpeg_core::json!({}));
-    ir.native
-        .namespace_mut(crate::codec_id!("test"))
-        .arenas_mut()
-        .insert(
-            cadmpeg_core::nonblank_literal!("annotations"),
-            vec![annotation, note],
-        );
-
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(&ir, None))
-        .expect("plan CADIR export");
-    let unwritable = plan
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "value.unwritable")
-        .map(|loss| loss.message.clone())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        unwritable,
-        [format!(
-            "the cadir write writes each native record without its link to a record of an \
-             arena the CADIR wire omits (1): {ANNOTATION} -> {FEATURE}"
-        )]
-    );
-    let mut encoded = Vec::new();
-    plan.write_to(&mut encoded).unwrap();
-    let written = CadIr::from_json(std::str::from_utf8(&encoded).unwrap()).unwrap();
-    let records = &written.native.namespace("test").unwrap().arenas()["annotations"];
-    assert_eq!(links(&records[0]), Some(cadmpeg_core::json!([NOTE])));
-    let errors = |ir: &CadIr| {
-        validate_neutral(ir, Vec::new())
-            .unwrap()
-            .findings
-            .into_iter()
-            .filter(|finding| finding.severity == Severity::Error)
-            .collect::<Vec<_>>()
-    };
-    let found = errors(&written);
-    assert!(
-        found
-            .iter()
-            .all(|finding| finding.check != Check::NativeLinks),
-        "{found:?}"
-    );
-    assert_eq!(found, errors(&unit_cube().unwrap()));
-}
-
 #[test]
 fn cadir_encoder_census_matches_validation_counts() {
     let ir = directed_subd_sum().unwrap();
@@ -741,27 +650,7 @@ fn design_parameter(key: &str) -> crate::design::parameter::DesignParameter {
     }
 }
 
-/// The v10 parameter `key`, whose owner no design parameter of these tests
-/// states.
-fn v10_parameter(key: &str) -> crate::features::parameters::DesignParameter {
-    crate::features::parameters::DesignParameter {
-        id: crate::features::ParameterId::mint(format!("test:design:parameter#{key}")).unwrap(),
-        product_definition: None,
-        owner: Some(crate::features::FeatureId::mint("test:design:feature#v10").unwrap()),
-        ordinal: 0,
-        name: String::new(),
-        expression: String::new(),
-        display: None,
-        value: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        properties: std::collections::BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    }
-}
-
-/// `omitted` names the arenas the `arena.omitted` losses name: an omitted
-/// design arena that a v10 record restates is not among them.
+/// `omitted` names the arenas the `arena.omitted` losses name.
 #[test]
 fn omitted_names_the_arenas_the_omission_losses_name() {
     let mut ir = CadIr::empty();
@@ -770,16 +659,11 @@ fn omitted_names_the_arenas_the_omission_losses_name() {
     assert!(dispositions.omitted(&ir).is_empty());
     dispositions.design.parameters = ArenaDisposition::Omitted;
     assert_eq!(dispositions.omitted(&ir), ["design.parameters"]);
-
-    ir.model.parameters.push(v10_parameter("v10"));
-    dispositions.parameters = ArenaDisposition::Omitted;
-    assert_eq!(dispositions.omitted(&ir), ["parameters"]);
 }
 
-/// While a document holds a v10 design record, an omitted design-home arena
-/// restates what the v10 path writes and is charged nothing.
+/// An omitted design-home arena that holds a record is charged.
 #[test]
-fn an_omitted_design_arena_is_charged_only_without_v10_design_records() {
+fn an_omitted_design_arena_is_charged() {
     let mut ir = CadIr::empty();
     ir.design.parameters.push(design_parameter("v11"));
     let omitted = ArenaCoverage::Declared(uniform_dispositions(ArenaDisposition::Omitted));
@@ -789,67 +673,6 @@ fn an_omitted_design_arena_is_charged_only_without_v10_design_records() {
         losses[0].message.contains("`design.parameters`"),
         "{losses:?}"
     );
-
-    ir.model.parameters.push(v10_parameter("v10"));
-    let losses = coverage_losses(&ir, omitted);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].message.contains("`parameters`"), "{losses:?}");
-}
-
-/// A payload that reads no arena the CADIR wire omits writes none of what a
-/// v10 design record restates, so it is charged as the document read from
-/// CADIR JSON is.
-#[test]
-fn a_payload_that_reads_no_wire_omitted_arena_charges_the_design_home_alone() {
-    let mut ir = CadIr::empty();
-    ir.design.parameters.push(design_parameter("v11"));
-    let mut dispositions = uniform_dispositions(ArenaDisposition::Omitted);
-    macro_rules! ignore {
-        ($($field:ident: $ty:ty, $class:ident, $home:ident;)*) => {
-            |dispositions: &mut ArenaDispositions| {
-                $(dispositions.$field = ArenaDisposition::Ignored;)*
-            }
-        };
-    }
-    (crate::document::wire_omitted_arenas!(ignore))(&mut dispositions);
-    let coverage = ArenaCoverage::Declared(dispositions);
-    let read = coverage_losses(&ir, coverage);
-    assert_eq!(read.len(), 1, "{read:?}");
-
-    ir.model.parameters.push(v10_parameter("v10"));
-    assert_eq!(coverage_losses(&ir, coverage), read);
-}
-
-/// No v10 record restates an evaluation, so an omitted `design.evaluations`
-/// arena is charged while the document holds v10 design records.
-#[test]
-fn an_omitted_evaluation_arena_is_charged_beside_v10_design_records() {
-    use crate::design::evaluation::{Evaluation, EvaluationStatus};
-
-    let mut ir = CadIr::empty();
-    ir.model.parameters.push(v10_parameter("v10"));
-    ir.design.parameters.push(design_parameter("v11"));
-    ir.design.evaluations.push(Evaluation {
-        id: crate::design::ids::EvaluationId::mint("test:design:evaluation#1").unwrap(),
-        scope: crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
-        configuration: None,
-        of: crate::design::refs::Evaluated::Tool(
-            crate::features::FeatureId::mint("test:design:feature#v10").unwrap(),
-        ),
-        status: EvaluationStatus::Stale,
-        content: None,
-        native_ref: None,
-    });
-    let losses = coverage_losses(
-        &ir,
-        ArenaCoverage::Declared(uniform_dispositions(ArenaDisposition::Omitted)),
-    );
-    assert_eq!(losses.len(), 2, "{losses:?}");
-    for (loss, arena) in losses.iter().zip(["parameters", "design.evaluations"]) {
-        assert_eq!(loss.code.namespace(), "export");
-        assert_eq!(loss.code.local_code(), "arena.omitted");
-        assert!(loss.message.contains(&format!("`{arena}`")), "{losses:?}");
-    }
 }
 
 /// An omitted sketch arena of the design home is charged as an omitted
@@ -1110,16 +933,16 @@ fn a_writer_reports_the_members_its_target_does_not_hold() {
 
 #[test]
 fn an_ignored_arena_charges_no_loss_when_it_holds_a_record() {
-    let ir = crate::examples::unit_cube_with_feature().expect("valid fixture");
-    assert_eq!(ir.model.features.len(), 1);
+    let ir = unit_cube().expect("valid unit cube fixture");
+    assert_eq!(ir.geometry.bodies.len(), 1);
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
-    dispositions.features = ArenaDisposition::Ignored;
+    dispositions.bodies = ArenaDisposition::Ignored;
     assert!(
         coverage_losses(&ir, ArenaCoverage::Declared(dispositions)).is_empty(),
         "an ignored arena is not an omission"
     );
     assert!(!ArenaDisposition::Ignored.carries());
-    dispositions.features = ArenaDisposition::Omitted;
+    dispositions.bodies = ArenaDisposition::Omitted;
     let losses = coverage_losses(&ir, ArenaCoverage::Declared(dispositions));
     assert_eq!(losses.len(), 1, "{losses:?}");
 }
@@ -1141,9 +964,9 @@ fn written_reported_dropped_and_complete_coverage_charge_no_loss() {
 fn arena_dispositions_carry_each_declared_field() {
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
     dispositions.faces = ArenaDisposition::Dropped;
-    dispositions.features = ArenaDisposition::Omitted;
+    dispositions.points = ArenaDisposition::Omitted;
     assert!(!dispositions.carries(EntityKind::Face));
-    assert!(!dispositions.carries(EntityKind::Feature));
+    assert!(!dispositions.carries(EntityKind::Point));
     assert!(dispositions.carries(EntityKind::Edge));
     let reported = uniform_dispositions(ArenaDisposition::Reported);
     for kind in EntityKind::ALL {

@@ -64,23 +64,6 @@ fn design_parameter(key: &str, kind: ValueKind) -> DesignParameter {
     }
 }
 
-fn model_parameter(key: &str) -> crate::features::parameters::DesignParameter {
-    crate::features::parameters::DesignParameter {
-        product_definition: None,
-        id: parameter_id(key),
-        owner: None,
-        ordinal: 0,
-        name: key.into(),
-        expression: "1mm".into(),
-        display: None,
-        value: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    }
-}
-
 fn document(dimensions: impl IntoIterator<Item = PmiDimension>) -> CadIr {
     let mut ir = CadIr::empty();
     for (index, dimension) in dimensions.into_iter().enumerate() {
@@ -315,13 +298,6 @@ fn a_bound_nominal_names_a_parameter_of_the_document() {
         Dimension::Parameter(parameter_id("missing")),
     )]);
     assert_errors(&mut ir, "which is no parameter of the document", 1);
-
-    let mut ir = document([bound(
-        PmiDimensionKind::Size,
-        Dimension::Parameter(parameter_id("model")),
-    )]);
-    ir.model.parameters.push(model_parameter("model"));
-    assert_errors(&mut ir, "", 0);
 }
 
 fn literal(value: f64, quantity: PmiQuantity) -> Dimension<PmiValue> {

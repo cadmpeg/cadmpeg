@@ -12,7 +12,6 @@ use crate::CadIr;
 
 #[derive(Clone, Copy, Debug)]
 enum Home {
-    Model,
     Design,
     Neither,
 }
@@ -24,40 +23,6 @@ fn missing(home: Home) -> Vec<String> {
     let mut ir = CadIr::empty();
     ir.set_scope(ContentScope::design());
     match home {
-        Home::Model => {
-            ir.model
-                .parameters
-                .push(crate::features::parameters::DesignParameter {
-                    product_definition: None,
-                    id: parameter.clone(),
-                    owner: None,
-                    ordinal: 0,
-                    name: "Mass".into(),
-                    expression: "1".into(),
-                    display: None,
-                    value: None,
-                    dependencies: crate::features::selections::DistinctMembers::default(),
-                    properties: BTreeMap::new(),
-                    pmi: None,
-                    native_ref: None,
-                });
-            ir.model
-                .configurations
-                .push(crate::features::parameters::DesignConfiguration {
-                    id: configuration.clone(),
-                    ordinal: 0,
-                    active: true,
-                    source_index: None,
-                    name: Some("Large".into()),
-                    material: None,
-                    properties: BTreeMap::new(),
-                    parameter_overrides: BTreeMap::new(),
-                    bodies: None,
-                    parameter_values: BTreeMap::new(),
-                    feature_states: BTreeMap::new(),
-                    native_ref: None,
-                });
-        }
         Home::Design => {
             ir.design
                 .parameters
@@ -113,10 +78,8 @@ fn missing(home: Home) -> Vec<String> {
 }
 
 #[test]
-fn an_attribute_resolves_a_configuration_and_a_parameter_in_either_home() {
-    for home in [Home::Model, Home::Design] {
-        assert_eq!(missing(home), Vec::<String>::new(), "{home:?}");
-    }
+fn an_attribute_resolves_a_design_configuration_and_parameter() {
+    assert_eq!(missing(Home::Design), Vec::<String>::new());
     assert_eq!(
         missing(Home::Neither),
         [

@@ -200,7 +200,6 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
     );
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 2);
-    assert!(ir.model.features.is_empty());
 
     let [root] = ir.model.product_definitions.as_slice() else {
         panic!("one root definition");
