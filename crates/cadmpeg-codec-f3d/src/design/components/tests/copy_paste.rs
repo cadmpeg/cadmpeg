@@ -120,7 +120,7 @@ fn project(
     scope: &DesignParameterScope,
     carriers: &[DesignComponentOccurrence],
     projected: &[Occurrence],
-) -> (FeatureDefinition, Vec<cadmpeg_ir::report::loss::LossNote>) {
+) -> FeatureDefinition {
     let mut definitions = Vec::new();
     let mut component_definitions_by_record = BTreeMap::new();
     for carrier in carriers {
@@ -170,7 +170,7 @@ fn project(
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(native()),
         native_ref: Some(scope.id.clone()),
     };
-    let mut losses = super::super::placed::tests::project(
+    super::super::placed::tests::project(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(scope),
         &super::super::placed::Sources {
@@ -180,21 +180,21 @@ fn project(
             occurrences: projected,
         },
     );
-    losses.extend(super::super::project_copy_paste_transfer_features(
+    super::super::project_copy_paste_transfer_features(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(scope),
         carriers,
         projected,
         &definitions,
         &component_definitions_by_record,
-    ));
-    (feature.evaluation.definition().clone(), losses)
+    );
+    feature.evaluation.definition().clone()
 }
 
 #[test]
 fn a_strict_copy_transfer_retains_history_when_its_occurrence_resolves() {
     let projected = [product_occurrence(&copy())];
-    let (definition, losses) = project(
+    let definition = project(
         &strict_copy_scope(translated(6.0)),
         &[source(), copy()],
         &projected,
@@ -220,17 +220,12 @@ fn a_strict_copy_transfer_retains_history_when_its_occurrence_resolves() {
     assert_eq!(component, target_owner);
     assert_eq!(source_transform, target_transform);
     assert_eq!(source_transform.unwrap().rows()[0][3], 60.0);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureOccurrenceTransferSourceUnresolved.kind()
-    );
 }
 
 #[test]
 fn a_copy_transfer_keeps_decoded_placement_when_occurrence_join_is_missing() {
     let scope = copy_scope(translated(6.0));
-    let (definition, losses) = project(&scope, &[source()], &[]);
+    let definition = project(&scope, &[source()], &[]);
     let FeatureDefinition::Operation(FeatureOperation::ComponentTransfer {
         mode,
         occurrence,
@@ -248,24 +243,16 @@ fn a_copy_transfer_keeps_decoded_placement_when_occurrence_join_is_missing() {
     assert_eq!(occurrence, None);
     assert_eq!(source_transform, target_transform);
     assert_eq!(target_transform.unwrap().rows()[0][3], 60.0);
-    let codes = losses
-        .iter()
-        .map(|loss| loss.code.local_code())
-        .collect::<Vec<_>>();
-    assert!(codes.contains(&"feature.occurrence-transfer-occurrence-unresolved"));
-    assert!(codes.contains(&"feature.occurrence-transfer-owner-unresolved"));
-    assert!(codes.contains(&"feature.occurrence-transfer-source-unresolved"));
-    assert!(losses.iter().all(|loss| loss.message.contains(&scope.id)));
 }
 
 #[test]
-fn unreadable_copy_placements_emit_the_placement_loss() {
+fn unreadable_copy_placements_stay_native() {
     let mut scope = copy_scope(translated(6.0));
     let intent = scope.occurrence_transfer_intent.as_mut().unwrap();
     intent.source_transform = None;
     intent.target_transform = None;
     let projected = [product_occurrence(&copy())];
-    let (definition, losses) = project(&scope, &[source(), copy()], &projected);
+    let definition = project(&scope, &[source(), copy()], &projected);
     let FeatureDefinition::Operation(FeatureOperation::ComponentTransfer {
         source_transform,
         target_transform,
@@ -276,12 +263,6 @@ fn unreadable_copy_placements_emit_the_placement_loss() {
     };
     assert_eq!(source_transform, None);
     assert_eq!(target_transform, None);
-    assert!(losses.iter().any(|loss| {
-        loss.code.local_code() == "feature.occurrence-transfer-placement-unresolved"
-    }));
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "feature.occurrence-transfer-source-unresolved" }));
 }
 
 #[test]
@@ -303,7 +284,7 @@ fn a_copy_transfer_uses_the_stream_qualified_projected_occurrence_id() {
         &other_stream.occurrence_guid,
     );
     assert_ne!(projected_primary.id, projected_other.id);
-    let (definition, _) = project(
+    let definition = project(
         &copy_scope(translated(6.0)),
         &[primary.clone(), other_stream.clone()],
         &[projected_primary.clone(), projected_other],
@@ -331,7 +312,7 @@ fn a_copy_transfer_uses_the_stream_qualified_projected_occurrence_id() {
 #[test]
 fn a_cut_transfer_projects_when_its_source_owner_does_not_resolve() {
     let projected = [product_occurrence(&copy())];
-    let (definition, losses) = project(&cut_scope(translated(6.0)), &[copy()], &projected);
+    let definition = project(&cut_scope(translated(6.0)), &[copy()], &projected);
     let FeatureDefinition::Operation(FeatureOperation::ComponentTransfer {
         mode,
         occurrence,
@@ -354,7 +335,4 @@ fn a_cut_transfer_projects_when_its_source_owner_does_not_resolve() {
     assert_eq!(target_owner, component);
     assert_eq!(source_transform, None);
     assert_eq!(target_transform.unwrap().rows()[0][3], 60.0);
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "feature.occurrence-transfer-owner-unresolved" }));
 }

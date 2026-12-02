@@ -87,13 +87,12 @@ fn modify_projects_a_move_of_its_listed_body_groups() {
         group(54, DesignOperandRole::BODIES_A),
         group(56, DesignOperandRole::BODIES_A),
     ];
-    let mut losses = Vec::new();
     let Some(FeatureDefinition::Operation(FeatureOperation::MoveBody {
         bodies,
         translation,
         rotation,
         copies,
-    })) = crate::design::feature_project::body_ops::project_modify(&scope, &groups, &mut losses)
+    })) = crate::design::feature_project::body_ops::project_modify(&scope, &groups)
     else {
         panic!("MoveBody");
     };
@@ -113,15 +112,6 @@ fn modify_projects_a_move_of_its_listed_body_groups() {
     assert_eq!(translation.z, 0.);
     assert_eq!(rotation, None);
     assert_eq!(copies, 0);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureModifyUnlistedGroupsAssumed.kind()
-    );
-    assert_eq!(
-        losses[0].message,
-        "Modify scope f3d:test:scope#12 moves the bodies of its listed body groups [54, 56]; its unlisted body groups [50, 52] are assumed to select the same bodies (DR-374)."
-    );
 }
 
 #[test]
@@ -134,7 +124,6 @@ fn modify_with_one_listed_group_selects_that_group() {
     ];
     let scope = modify_scope(half_turn, vec![54]);
     let group = group(54, DesignOperandRole::BODIES_A);
-    let mut losses = Vec::new();
     let Some(FeatureDefinition::Operation(FeatureOperation::MoveBody {
         bodies,
         rotation: Some(rotation),
@@ -142,7 +131,6 @@ fn modify_with_one_listed_group_selects_that_group() {
     })) = crate::design::feature_project::body_ops::project_modify(
         &scope,
         std::slice::from_ref(&group),
-        &mut losses,
     )
     else {
         panic!("MoveBody");
@@ -154,12 +142,10 @@ fn modify_with_one_listed_group_selects_that_group() {
 
 #[test]
 fn modify_stays_native_without_each_listed_body_group_or_with_a_reflection() {
-    let mut losses = Vec::new();
     let scope = modify_scope(TRANSLATION, vec![54, 56]);
     assert!(crate::design::feature_project::body_ops::project_modify(
         &scope,
-        &[group(54, DesignOperandRole::BODIES_A)],
-        &mut losses
+        &[group(54, DesignOperandRole::BODIES_A)]
     )
     .is_none());
     assert!(crate::design::feature_project::body_ops::project_modify(
@@ -167,8 +153,7 @@ fn modify_stays_native_without_each_listed_body_group_or_with_a_reflection() {
         &[
             group(54, DesignOperandRole::BODIES_A),
             group(56, DesignOperandRole::ROLE_0X10),
-        ],
-        &mut losses
+        ]
     )
     .is_none());
     let reflection = [
@@ -180,24 +165,20 @@ fn modify_stays_native_without_each_listed_body_group_or_with_a_reflection() {
     let scope = modify_scope(reflection, vec![54]);
     assert!(crate::design::feature_project::body_ops::project_modify(
         &scope,
-        &[group(54, DesignOperandRole::BODIES_A)],
-        &mut losses
+        &[group(54, DesignOperandRole::BODIES_A)]
     )
     .is_none());
-    assert!(losses.is_empty());
 }
 
 #[test]
 fn modify_keeps_its_move_when_a_table_position_breaks_the_body_group_run() {
     let scope = modify_scope(TRANSLATION, vec![54]);
-    let mut losses = Vec::new();
     let projected = crate::design::feature_project::body_ops::project_modify(
         &scope,
         &[
             group(52, DesignOperandRole::BODIES_A),
             group(54, DesignOperandRole::BODIES_A),
         ],
-        &mut losses,
     );
     assert!(matches!(
         projected,
@@ -205,21 +186,6 @@ fn modify_keeps_its_move_when_a_table_position_breaks_the_body_group_run() {
             FeatureOperation::MoveBody { .. }
         ))
     ));
-    let codes = losses
-        .iter()
-        .map(|note| note.code.clone())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        codes,
-        vec![
-            crate::loss::F3dLossCode::FeatureModifyUnlistedGroupsAssumed.kind(),
-            crate::loss::F3dLossCode::FeatureModifyTableAssumed.kind(),
-        ]
-    );
-    assert_eq!(
-        losses[1].message,
-        "Modify scope f3d:test:scope#12 stores ordered references [50] where its table holds single-member body groups, each followed by its member; the MoveBody assumes that they leave the moved bodies unchanged (DR-374)."
-    );
 }
 
 #[test]
@@ -230,7 +196,6 @@ fn modify_keeps_its_move_when_it_commits_a_history_state() {
             draft.history_state_id = Some(7);
         })
         .unwrap();
-    let mut losses = Vec::new();
     assert!(crate::design::feature_project::body_ops::project_modify(
         &scope,
         &[
@@ -239,16 +204,6 @@ fn modify_keeps_its_move_when_it_commits_a_history_state() {
             group(54, DesignOperandRole::BODIES_A),
             group(56, DesignOperandRole::BODIES_A),
         ],
-        &mut losses,
     )
     .is_some());
-    assert_eq!(losses.len(), 2);
-    assert_eq!(
-        losses[1].code,
-        crate::loss::F3dLossCode::FeatureModifyStateAssumed.kind()
-    );
-    assert_eq!(
-        losses[1].message,
-        "Modify scope f3d:test:scope#12 commits history state 7; the MoveBody assumes that the state leaves the motion of the transform record unchanged (DR-374)."
-    );
 }

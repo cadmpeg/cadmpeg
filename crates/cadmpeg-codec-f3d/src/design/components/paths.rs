@@ -219,10 +219,9 @@ impl LocalOccurrencePaths {
 pub(crate) fn bind_feature_paths(
     features: &mut [cadmpeg_ir::features::Feature],
     paths: &LocalOccurrencePaths,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+) {
     use cadmpeg_ir::features::patterns::PatternSeed;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let mut losses = Vec::new();
     for feature in features {
         let Some(stream) = feature
             .native_ref
@@ -263,14 +262,9 @@ pub(crate) fn bind_feature_paths(
                     .into(),
                 parameters: BTreeMap::new(),
             });
-            losses.push(
-                crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved
-                    .note("a component feature has no unique expanded occurrence path"),
-            );
         }
         feature.evaluation.set_definition(definition);
     }
-    losses
 }
 
 #[cfg(test)]

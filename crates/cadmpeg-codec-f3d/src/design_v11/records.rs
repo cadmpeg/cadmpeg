@@ -39,6 +39,7 @@ use crate::records::sketch_geometry::{
 };
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchRelation;
+use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand};
 use crate::records::topology::entity_selection::{
@@ -131,6 +132,7 @@ declare_records! {
     design_dimension_presentation_frames: DesignDimensionPresentationFrame, |record| &record.id;
     design_construction_operand_groups: DesignConstructionOperandGroup, |record| &record.id;
     design_face_operands: DesignFaceOperand, |record| &record.id;
+    design_body_recipe_operands: DesignBodyRecipeOperand, |record| &record.id;
     design_face_source_groups: DesignFaceSourceGroup, |record| &record.id;
     design_entity_selection_operands: DesignEntitySelectionOperand, |record| &record.id;
     design_profile_curve_selections: DesignProfileCurveSelection, |record| &record.id;

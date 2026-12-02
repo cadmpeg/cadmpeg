@@ -127,7 +127,7 @@ fn projected(
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
     outputs: &OutputFacts,
-) -> (Feature, Vec<LossNote>) {
+) -> Feature {
     let (_, source) = fixture();
     let mut feature = feature(&source);
     let archive = crate::test_support::zip_fixture::f3d_with_smbh(
@@ -151,15 +151,11 @@ fn projected(
                 .iter()
                 .map(|scope| (scope.id.clone(), vec![read_scope(bytes, &records, scope)]))
                 .collect();
-            let notes = project_one(&mut feature, &inputs, outputs, &observations).unwrap();
+            project_one(&mut feature, &inputs, outputs, &observations).unwrap();
             let once = feature.clone();
-            assert!(
-                project(std::slice::from_mut(&mut feature), &inputs, outputs)
-                    .unwrap()
-                    .is_empty()
-            );
+            project(std::slice::from_mut(&mut feature), &inputs, outputs).unwrap();
             assert_eq!(feature, once);
-            (feature.clone(), notes)
+            feature.clone()
         })
     })
 }
@@ -169,7 +165,7 @@ fn altered_compact_control_keeps_join_and_all_six_independent_scalars() {
     let (bytes, scope) = fixture();
     let mut outputs = OutputFacts::default();
     outputs.0.insert(feature(&scope).id, BodyKind::Solid);
-    let (feature, notes) = projected(
+    let feature = projected(
         &bytes,
         &[scope],
         &[
@@ -201,9 +197,6 @@ fn altered_compact_control_keeps_join_and_all_six_independent_scalars() {
     assert_eq!(twist.unwrap().get(), 0.0);
     assert_eq!(taper.unwrap().get(), -0.125);
     assert!(!path_tangent && !linearize);
-    assert!(notes
-        .iter()
-        .any(|note| note.code == F3dLossCode::FeatureSweepOperationPrefixAssumed.kind()));
     let evidence: serde_json::Value =
         serde_json::from_str(feature.source_properties.get("sweep:source").unwrap()).unwrap();
     assert_eq!(
@@ -220,7 +213,7 @@ fn role43_section_is_independent_of_missing_scalar_and_unknown_operation() {
     bytes[540..548].copy_from_slice(&f64::NAN.to_le_bytes());
     let mut outputs = OutputFacts::default();
     outputs.0.insert(feature(&scope).id, BodyKind::Solid);
-    let (feature, notes) = projected(
+    let feature = projected(
         &bytes,
         &[scope],
         &[
@@ -243,12 +236,6 @@ fn role43_section_is_independent_of_missing_scalar_and_unknown_operation() {
     assert!(path.is_some());
     assert!(path_extent.is_none());
     assert_eq!(twist.unwrap().get(), 0.0);
-    assert!(notes
-        .iter()
-        .any(|note| note.code == F3dLossCode::FeatureSweepSectionRoleAssumed.kind()));
-    assert!(notes
-        .iter()
-        .any(|note| note.code == F3dLossCode::FeatureSweepOperationUnresolved.kind()));
     assert!(json::to_value(shape)
         .unwrap()
         .to_string()
@@ -273,10 +260,10 @@ fn ambiguous_scalar_frames_do_not_erase_other_lanes_or_duplicate_intervening_byt
 }
 
 #[test]
-fn missing_twist_is_reported_without_erasing_taper_or_extent() {
+fn missing_twist_keeps_taper_and_extent() {
     let (mut bytes, scope) = fixture();
     bytes[1000..1008].copy_from_slice(&f64::NAN.to_le_bytes());
-    let (feature, notes) = projected(&bytes, &[scope], &[], &OutputFacts::default());
+    let feature = projected(&bytes, &[scope], &[], &OutputFacts::default());
     let FeatureDefinition::Operation(FeatureOperation::Sweep {
         twist,
         taper,
@@ -289,21 +276,17 @@ fn missing_twist_is_reported_without_erasing_taper_or_extent() {
     assert!(twist.is_none());
     assert_eq!(taper.unwrap().get(), -0.125);
     assert_eq!(path_extent.as_ref().unwrap().along_fraction.get(), 0.75);
-    assert!(notes.iter().any(
-        |note| note.code == F3dLossCode::FeatureSweepScalarUnresolved.kind()
-            && note.message.contains("twist or taper")
-    ));
 }
 
 #[test]
-fn known_compact_operation_survives_an_unreadable_scalar_without_assumption() {
+fn known_compact_operation_survives_an_unreadable_scalar() {
     let (mut bytes, scope) = fixture();
     bytes[21..25].copy_from_slice(&2u32.to_le_bytes());
     bytes[25] = 1;
     bytes[540..548].copy_from_slice(&f64::NAN.to_le_bytes());
     let mut outputs = OutputFacts::default();
     outputs.0.insert(feature(&scope).id, BodyKind::Solid);
-    let (feature, notes) = projected(&bytes, &[scope], &[], &outputs);
+    let feature = projected(&bytes, &[scope], &[], &outputs);
     let FeatureDefinition::Operation(FeatureOperation::Sweep {
         shape,
         path_extent,
@@ -321,9 +304,6 @@ fn known_compact_operation_survives_an_unreadable_scalar_without_assumption() {
     );
     assert!(path_extent.is_none());
     assert_eq!(taper.unwrap().get(), -0.125);
-    assert!(!notes.iter().any(|note| note.code
-        == F3dLossCode::FeatureSweepOperationPrefixAssumed.kind()
-        || note.code == F3dLossCode::FeatureSweepOperationUnresolved.kind()));
 }
 
 #[test]
@@ -352,7 +332,7 @@ fn sheet_mode_requires_known_new_body_operation() {
                 }));
             })
             .unwrap();
-        let (feature, _) = projected(&bytes, &[scope.clone()], &[], &outputs);
+        let feature = projected(&bytes, &[scope.clone()], &[], &outputs);
         let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) =
             feature.evaluation.definition()
         else {
@@ -392,7 +372,7 @@ fn profile_carrier_is_preserved_without_widening_to_whole_sketch() {
             }));
         })
         .unwrap();
-    let (feature, notes) = projected(
+    let feature = projected(
         &bytes,
         &[scope],
         &[
@@ -405,16 +385,13 @@ fn profile_carrier_is_preserved_without_widening_to_whole_sketch() {
     let value = json::to_value(feature.evaluation.definition()).unwrap();
     assert!(value.to_string().contains("design-record-header#2000"));
     assert!(value.to_string().contains("operand-group#32"));
-    assert!(notes
-        .iter()
-        .any(|note| note.code == F3dLossCode::FeatureSweepProfileCarrierAssumed.kind()));
 }
 
 #[test]
 fn absent_or_competing_scopes_still_project_with_unresolved_fields() {
     let (bytes, scope) = fixture();
     for scopes in [Vec::new(), vec![scope.clone(), scope.clone()]] {
-        let (feature, notes) = projected(&bytes, &scopes, &[], &OutputFacts::default());
+        let feature = projected(&bytes, &scopes, &[], &OutputFacts::default());
         let evidence: serde_json::Value =
             serde_json::from_str(feature.source_properties.get("sweep:source").unwrap()).unwrap();
         if scopes.len() == 2 {
@@ -427,9 +404,6 @@ fn absent_or_competing_scopes_still_project_with_unresolved_fields() {
             feature.evaluation.definition(),
             FeatureDefinition::Operation(FeatureOperation::Sweep { .. })
         ));
-        assert!(notes
-            .iter()
-            .any(|note| note.code == F3dLossCode::FeatureSweepSourceUnavailable.kind()));
     }
 }
 
