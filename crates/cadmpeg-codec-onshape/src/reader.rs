@@ -936,11 +936,13 @@ fn studio_in(
                     .collect();
                 if let [(native, Some(part_name))] = made.as_slice() {
                     let body = id("body", native);
-                    if inputs
-                        .parts(features.len())
-                        .is_ok_and(|final_parts| !final_parts.contains_key(*native))
+                    if single_body.is_none()
+                        && !part_bodies.contains_key(&ordinal)
+                        && !inputs
+                            .parts(features.len())
+                            .is_ok_and(|final_parts| final_parts.contains_key(*native))
                     {
-                        report.push_coded(name, OnshapeLossCode::HistoricalPartName, format!("intermediate body {body} has name {part_name:?}, but the body is absent from current geometry"));
+                        report.push_coded(name, OnshapeLossCode::HistoricalPartName, format!("intermediate body {body} has name {part_name:?}, but no current body is matched to it"));
                     }
                     result = Some(vec![body.clone()]);
                 }

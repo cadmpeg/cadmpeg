@@ -61,21 +61,27 @@ fn derived_studio_states_stored_geometry_and_generated_boolean_operands() {
 
 #[test]
 fn a_consumed_intermediate_part_name_is_reported() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == "partstudios/studio/bodydetails/4.json" {
-            value["bodies"][0]["id"] = json!("finished");
-        }
-    });
-    let result = crate::test_support::review::decode(&bytes);
-    assert!(
-        result.report().losses.iter().any(|loss| {
-            crate::loss::OnshapeLossCode::HistoricalPartName.matches(loss)
-                && loss.message.contains("base")
-                && loss.message.contains("Plate")
-        }),
-        "{:?}",
-        result.report().losses
-    );
+    for unread in [false, true] {
+        let bytes = changed(&fixture("derived"), |path, value| {
+            if path == "partstudios/studio/bodydetails/4.json" {
+                if unread {
+                    value["microversionId"] = json!("different");
+                } else {
+                    value["bodies"][0]["id"] = json!("finished");
+                }
+            }
+        });
+        let result = crate::test_support::review::decode(&bytes);
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                crate::loss::OnshapeLossCode::HistoricalPartName.matches(loss)
+                    && loss.message.contains("base")
+                    && loss.message.contains("Plate")
+            }),
+            "{:?}",
+            result.report().losses
+        );
+    }
 }
 
 #[test]
