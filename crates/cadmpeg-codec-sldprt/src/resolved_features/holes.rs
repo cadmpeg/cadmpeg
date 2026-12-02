@@ -19,6 +19,8 @@ use cadmpeg_ir::scalar::SlopeAngle;
 use cadmpeg_ir::units::FinitePoint2;
 use std::collections::{HashMap, HashSet};
 
+pub(crate) mod catalog;
+
 const EPS_HOLE_POSITION: f64 = 1.0e-8;
 const EPS_HOLE_GEOMETRY: f64 = 1.0e-9;
 const EPS_HOLE_EXACT_GEOMETRY: f64 = 1.0e-12;

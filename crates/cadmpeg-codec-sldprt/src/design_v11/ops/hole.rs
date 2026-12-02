@@ -483,13 +483,39 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if start.is_none() {
         reader.unread("the start face of a hole");
     }
+    let mut standard = None;
+    let mut conflicting_standard = false;
+    for lane in reader.context.read.lanes {
+        let ranges = crate::resolved_features::holes::feature_object_byte_ranges(
+            reader.context.read.histories,
+            lane,
+        );
+        let Some(&(_, start, end)) = ranges.get(reader.record.id.as_str()) else {
+            continue;
+        };
+        let Some(value) =
+            crate::resolved_features::holes::catalog::read(&lane.native_payload[start..end])
+        else {
+            continue;
+        };
+        if standard.as_ref().is_some_and(|previous| previous != &value) {
+            conflicting_standard = true;
+        }
+        standard = Some(value);
+    }
+    if conflicting_standard {
+        standard = None;
+    }
+    if standard.is_none() {
+        reader.unread("the catalogue designation of a hole");
+    }
     FeatureOperation::Hole(Box::new(Hole {
         positions,
         start,
         direction,
         shape,
         extent,
-        standard: None,
+        standard,
         thread,
         targets: Some(Targets::unread(Anchor::Input)),
         series: Vec::new(),

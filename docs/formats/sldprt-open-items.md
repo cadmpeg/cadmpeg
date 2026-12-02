@@ -1540,3 +1540,11 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The decoder stamps one codec digest over each kind of record: the neutral features (`sldprt_neutral_feature_local_sha256`), the neutral parameters (`sldprt_neutral_parameter_local_sha256`), the neutral configurations (`sldprt_neutral_configuration_local_sha256`), the native feature-history records (`sldprt_native_history_sha256`) and the native parameter entries (`sldprt_native_parameter_sha256`). A moved digest isolates the kind of record that the edit changes. The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-150. Hole Wizard end condition and start face
+
+**Question.** Which fields of a Hole Wizard data record state the end condition and the start face independently of the profile sketch?
+
+**Known.** The data group has two parameter names, three control words, and the standard, fastener type and size strings. The profile sketch supplies diameter and depth parameters. A profile depth states an amount. The catalogue designation does not establish a Through All end condition or a start-face reference. The typed hole keeps a named loss for unread operands.
+
+**Need.** A part with one plain Hole Wizard hole on a planar face, saved with Blind and Through All end conditions at the same diameter and position. Compare the data groups, profile dimensions and face references. Repeat with a changed support face.
