@@ -489,8 +489,22 @@ fn combine_names_its_body_records_and_the_tools_it_keeps() {
         created_body_nodes: Vec::new(),
         consumed_body_nodes: Vec::new(),
     });
+    let mut join_scope = scope.clone();
+    let DesignScopePayloadMut::Combine(join) = join_scope.payload_mut() else {
+        panic!("combine scope")
+    };
+    join.operation.as_mut().unwrap().operation = BooleanKind::Join;
+    let join = Document::new([join_scope]).stated();
+    assert!(join.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
+    let FeatureOperation::Combine(combine) = join.operation else {
+        panic!("expected a combine")
+    };
+    assert_eq!(combine.op, Some(BooleanOp::Join));
+    assert_eq!(combine.tools_after, Some(ToolDisposition::Kept));
+
     let stated = Document::new([scope]).stated();
     assert!(stated.complete());
+    assert!(!stated.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
     let FeatureOperation::Combine(combine) = stated.operation else {
         panic!("expected a combine")
     };
