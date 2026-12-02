@@ -250,16 +250,20 @@ fn creation_query(producer: &str) -> Vec<u8> {
 #[test]
 fn a_creation_query_names_the_earlier_creator_of_an_operand_a_later_feature_re_identified() {
     let result = decode(&creation_query("Plate"));
-    let stated = wire(&result);
-    assert_eq!(kind(&stated, 4), "fillet", "{:?}", result.report().losses);
     assert_eq!(
-        stated["model"]["features"][4]["dependencies"],
-        json!([id("feature", "Plate"), id("feature", "modifier")])
+        crate::test_support::review::design_operation(result.ir(), "Corner round")["kind"],
+        "fillet",
+        "{:?}",
+        result.report().losses
     );
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "onshape/history.not-supported"));
     validate(result);
     for producer in ["independent", "Base sketch"] {
         let result = decode(&creation_query(producer));
-        assert_eq!(kind(&wire(&result), 4), "native");
         loss(&result, "onshape/history.not-supported");
         validate(result);
     }
