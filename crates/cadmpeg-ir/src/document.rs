@@ -1999,16 +1999,12 @@ macro_rules! declare_wire_omitted {
 
         impl Model {
             /// Drops what the CADIR wire omits: the records of those arenas,
-            /// their feature-parent relations and restatements, and
-            /// `ProductDefinition.sketches`.
+            /// their feature-parent relations and restatements.
             /// The model then holds what its CADIR JSON reads back as.
             pub fn drop_omitted_arenas(&mut self) {
                 $(self.$field.clear();)*
                 self.feature_regeneration_parents = FeatureRegenerationParents::default();
                 self.restated = crate::design::projection::restated::Restatements::default();
-                for definition in &mut self.product_definitions {
-                    definition.sketches.clear();
-                }
                 self.omitted = OmittedArenas::NotRead;
             }
 
@@ -2025,14 +2021,6 @@ macro_rules! declare_wire_omitted {
                 self.feature_regeneration_parents
                     .clone_from(&decoded.feature_regeneration_parents);
                 self.restated.clone_from(&decoded.restated);
-                for definition in &mut self.product_definitions {
-                    definition.sketches = decoded
-                        .product_definitions
-                        .iter()
-                        .find(|candidate| candidate.id == definition.id)
-                        .map(|candidate| candidate.sketches.clone())
-                        .unwrap_or_default();
-                }
                 self.omitted.clone_from(&decoded.omitted);
             }
 

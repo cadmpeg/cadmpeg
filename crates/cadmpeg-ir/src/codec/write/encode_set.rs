@@ -156,7 +156,6 @@ pub(super) fn output_document(
         definition.bodies.clear();
         definition.occurrences.clear();
         definition.instance_bodies.clear();
-        definition.sketches.clear();
     }
     for definition in &mut out.model.product_definitions {
         definition.generated_from = None;
@@ -498,9 +497,7 @@ fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 17] {
 /// ([`design_records`]); a mesh of a definition and a point cloud by their
 /// definition; a native record by the `File` definition whose key qualifies
 /// its scope, and by the root definition where its scope is unqualified
-/// (§2.2). Of the earlier design model, a feature is owned by its product
-/// definition, a parameter by its product definition and by its owner
-/// feature, and a sketch by each definition that lists it.
+/// (§2.2).
 fn unheld_records(
     ir: &CadIr,
     definitions: &BTreeMap<&ProductDefinitionId, &ProductDefinition>,
@@ -513,46 +510,6 @@ fn unheld_records(
         Some(_) | None => Reach::Unowned,
     };
     let model = &ir.model;
-    let features: BTreeMap<&str, Reach> = model
-        .features
-        .iter()
-        .map(|feature| (feature.id.as_str(), of(feature.product_definition.as_ref())))
-        .collect();
-    let feature = |id: Option<&str>| {
-        id.and_then(|id| features.get(id).copied())
-            .unwrap_or(Reach::Unowned)
-    };
-    let parameters = model.parameters.iter().map(|parameter| {
-        let owner = feature(parameter.owner.as_ref().map(FeatureId::as_str));
-        let reach = match of(parameter.product_definition.as_ref()) {
-            Reach::Other => Reach::Other,
-            Reach::Held if owner == Reach::Other => Reach::Other,
-            Reach::Held => Reach::Held,
-            Reach::Unowned => owner,
-        };
-        (parameter.id.as_str(), reach)
-    });
-    let listing: BTreeMap<&str, Reach> = model
-        .product_definitions
-        .iter()
-        .flat_map(|definition| {
-            let reach = of(Some(&definition.id));
-            definition
-                .sketches
-                .iter()
-                .map(move |sketch| (sketch.as_str(), reach))
-        })
-        .fold(BTreeMap::new(), |mut listing, (sketch, reach)| {
-            let entry = listing.entry(sketch).or_insert(reach);
-            if reach == Reach::Held {
-                *entry = Reach::Held;
-            }
-            listing
-        });
-    let sketches = model.sketches.iter().map(|sketch| {
-        let id = sketch.id.as_str();
-        (id, listing.get(id).copied().unwrap_or(Reach::Unowned))
-    });
     let tessellations = model.tessellations.iter().filter_map(|tessellation| {
         let reach = match &tessellation.of {
             Meshed::Display { definition } | Meshed::Definition { definition, .. } => {
@@ -598,13 +555,6 @@ fn unheld_records(
             }
         }
     };
-    sort(
-        "model",
-        "features",
-        &mut features.iter().map(|(id, reach)| (*id, *reach)),
-    );
-    sort("model", "parameters", &mut { parameters });
-    sort("model", "sketches", &mut { sketches });
     sort("model", "tessellations", &mut { tessellations });
     sort("model", "point_clouds", &mut { point_clouds });
     for (field, records) in design_records(&ir.design) {

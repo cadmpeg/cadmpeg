@@ -15,7 +15,6 @@ use crate::design::selection::OccurrencePath;
 use crate::design::units::UnitSystem;
 use crate::document::SourceMeta;
 use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
-use crate::sketches::SketchId;
 use crate::transform::Transform;
 
 crate::ids::id_type!(
@@ -135,11 +134,6 @@ pub struct ProductDefinition {
         deserialize_with = "deserialize_default_representation"
     )]
     pub default_representation: Option<RepresentationRef>,
-    /// The sketches of the model's sketch arena that the definition owns.
-    /// The list names records of that arena and, like it, stays out of the
-    /// CADIR wire.
-    #[serde(skip)]
-    pub sketches: Vec<SketchId>,
     /// The unit system the definition's source document is authored and
     /// displayed in.
     #[serde(
@@ -200,7 +194,6 @@ impl ProductDefinition {
             instance_bodies: Vec::new(),
             representations: None,
             default_representation: None,
-            sketches: Vec::new(),
             units: None,
             general_tolerance: None,
             unstated: None,
@@ -246,7 +239,6 @@ impl ProductDefinition {
             && self.instance_bodies.is_empty()
             && self.representations.is_none()
             && self.default_representation.is_none()
-            && self.sketches.is_empty()
             && self.units.is_none()
             && self.general_tolerance.is_none()
             && self.active.is_none()

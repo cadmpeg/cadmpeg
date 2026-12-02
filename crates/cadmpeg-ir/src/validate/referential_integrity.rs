@@ -262,7 +262,6 @@ mod tests {
     use crate::math::Point3;
     use crate::report::{check::Check, Severity};
     use crate::tessellation::{Tessellation, TessellationMesh, TessellationTextureAssignment};
-    use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn model_target_is_checked_against_its_named_state() {
@@ -444,28 +443,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reference_to_a_missing_design_record_is_an_error() {
-        let mut definition: crate::products::ProductDefinition =
-            json::from_value(cadmpeg_core::json!({
-                "id": "test:model:product#owner", "bom_properties": {},
-                "storage": {"kind": "embedded"}, "bodies": [], "occurrences": [],
-                "instance_bodies": []
-            }))
-            .unwrap();
-        definition.sketches = vec!["test:design:sketch#missing".try_into().unwrap()];
-        for mut ir in [read_from_cadir(), crate::CadIr::empty()] {
-            ir.model.product_definitions.push(definition.clone());
-            let findings = unresolved(&ir);
-            assert_eq!(findings.len(), 1, "{findings:?}");
-            assert_eq!(findings[0].severity, Severity::Error);
-            assert_eq!(
-                findings[0].message,
-                "unresolved typed reference test:design:sketch#missing"
-            );
-        }
-    }
-
-    #[test]
     fn typed_reference_validation_propagates_depth_refusal() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
         use cadmpeg_core::CodecError;
@@ -502,8 +479,6 @@ mod tests {
         ir.model
             .product_definitions
             .push(crate::products::ProductDefinition {
-                sketches: Vec::default(),
-
                 id: owner.try_into().unwrap(),
                 kind: Some(crate::products::ProductDefinitionKind::Part),
                 source_name: Some("test:model:name#plain".into()),
