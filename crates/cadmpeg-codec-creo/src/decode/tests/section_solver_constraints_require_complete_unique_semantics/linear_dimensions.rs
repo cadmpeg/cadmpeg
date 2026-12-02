@@ -778,21 +778,11 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         &duplicate_constraint[0].0.kind,
         SectionRelationKind::Native {
             native_kind,
-            native_properties,
             parameter: None,
             entities,
-            operands,
-            ..
+            indexed: true,
         } if native_kind == "creo:relation:0"
             && entities.is_empty()
-            && native_properties == &std::collections::BTreeMap::from([
-                ("dimension_id".to_string(), "0".to_string()),
-                ("sign".to_string(), "1".to_string()),
-            ])
-            && matches!(operands.as_slice(), [operand]
-                if operand.native_kind == "relat_ptr"
-                    && operand.object_index == 8
-                    && operand.field.is_none())
     ));
 }
 

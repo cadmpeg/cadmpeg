@@ -9,13 +9,12 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
-use cadmpeg_ir::ids::{BodyId, FaceId, FeatureResultTopologyId};
-use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length, NonZeroLength, PositiveLength};
+use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::transform::Transform;
 
-use super::arenas::ArenaCopy;
 use super::features::FeatureBooleanKind;
 
 /// One labeled operation of the feature history.
@@ -29,8 +28,9 @@ pub(crate) struct Operation {
     pub(crate) definition: Definition,
     /// The result bodies the operation record relates to it.
     pub(crate) outputs: Vec<BodyId>,
+    /// Earlier operations that supply a body or construction used by this operation.
+    pub(crate) parents: Vec<FeatureId>,
     pub(crate) uses: Vec<ParameterUse>,
-    pub(crate) copy: ArenaCopy,
 }
 
 /// One expression the operation consumes.
@@ -390,64 +390,6 @@ pub(crate) struct History {
     pub(crate) operations: Vec<Operation>,
     pub(crate) arrangements: Vec<ArrangementRecord>,
     pub(crate) results: Vec<ResultState>,
-    /// The expression tables of the part, in file order.
-    pub(crate) tables: Vec<EquationTable>,
-    /// The expressions of the tables, each table in dependency order.
-    pub(crate) parameters: Vec<ExpressionParameter>,
-    pub(crate) initial: Option<InitialBodies>,
-}
-
-impl History {
-    /// The ordinal of the initial bodies, which follow the expression tables.
-    pub(crate) fn initial_ordinal(&self) -> u64 {
-        cadmpeg_core::decode::u64_from_index(self.tables.len())
-    }
-
-    /// The ordinal of the first operation.
-    pub(crate) fn first_ordinal(&self) -> u64 {
-        self.initial_ordinal() + u64::from(self.initial.is_some())
-    }
-}
-
-/// One expression table of the part.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct EquationTable {
-    pub(crate) id: FeatureId,
-    pub(crate) parameters: Vec<ParameterId>,
-}
-
-/// The value an expression has in its unit.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum ExpressionValue {
-    Length(Length),
-    Angle(Angle),
-}
-
-/// One expression of a table.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ExpressionParameter {
-    pub(crate) id: ParameterId,
-    /// The table of the expression.
-    pub(crate) owner: FeatureId,
-    /// The place of the expression in its table.
-    pub(crate) ordinal: u32,
-    pub(crate) name: String,
-    pub(crate) expression: String,
-    pub(crate) value: Option<ExpressionValue>,
-    pub(crate) dependencies: Vec<ParameterId>,
-    pub(crate) properties: BTreeMap<NonBlankString, String>,
-    /// The expression record.
-    pub(crate) native_ref: String,
-}
-
-/// The bodies of the part when the replay of its operations begins.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct InitialBodies {
-    pub(crate) id: FeatureId,
-    /// The bodies that no operation makes.
-    pub(crate) bodies: Vec<BodyId>,
-    /// The segment binding records of the bodies.
-    pub(crate) bindings: Vec<String>,
 }
 
 /// The decoded records of one `SKETCH` operation.
@@ -495,15 +437,11 @@ pub(crate) struct ArrangementRecord {
     pub(crate) active_use: Option<String>,
 }
 
-/// The result state an operation's body write names: the bodies it states and
-/// the current members of their GROUPs.
+/// The current members of the GROUPs that an operation's body writes name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResultState {
-    pub(crate) id: FeatureResultTopologyId,
     pub(crate) feature: FeatureId,
-    pub(crate) bodies: Vec<NonBlankString>,
     pub(crate) members: ResultMembers,
-    pub(crate) native_ref: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

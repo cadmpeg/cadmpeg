@@ -48,8 +48,12 @@ fn with_members(mut scope: DesignParameterScope, members: Vec<u32>) -> DesignPar
     scope
 }
 
+/// The codes of `losses` but for that of the operands in the terms of the
+/// source.
 fn codes(losses: &[LossNote]) -> Vec<&str> {
-    losses.iter().map(|loss| loss.code.local_code()).collect()
+    let native = F3dLossCode::FeatureDesignOperandNative.kind();
+    let losses = losses.iter().filter(|loss| loss.code != native);
+    losses.map(|loss| loss.code.local_code()).collect()
 }
 
 #[test]

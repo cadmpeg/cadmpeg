@@ -4,7 +4,6 @@ use super::body_written;
 use crate::native::attach::feature_projection::{body_writing_definition, stored_brep_definition};
 use crate::native::operation::Definition;
 use cadmpeg_ir::ids::BodyId;
-use std::collections::BTreeMap;
 
 #[test]
 fn nx_brep_projects_to_stored_geometry_only_with_unique_result_bodies() {
@@ -20,15 +19,12 @@ fn nx_brep_projects_to_stored_geometry_only_with_unique_result_bodies() {
 #[test]
 fn nx_body_writing_brep_retains_unresolved_family() {
     assert_eq!(
-        body_writing_definition("BREP", &body_written(), None),
+        body_writing_definition("BREP", &[&body_written()], None),
         Some(Definition::Brep)
     );
 }
 
 #[test]
 fn nx_non_body_writing_brep_remains_native_for_result_review() {
-    assert_eq!(
-        body_writing_definition("BREP", &BTreeMap::new(), None),
-        None
-    );
+    assert_eq!(body_writing_definition("BREP", &[], None), None);
 }

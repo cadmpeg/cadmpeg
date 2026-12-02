@@ -105,7 +105,22 @@ pub(super) fn stated_with_nodes(
 
 fn unresolved(operation: &Operation) -> FeatureOperation {
     match operation.family() {
-        Some(family) => FeatureOperation::unresolved(family),
+        Some(family) => {
+            let mut unresolved = FeatureOperation::unresolved(family);
+            if let (
+                Operation::Corner { bend },
+                FeatureOperation::Unresolved { native_options, .. },
+            ) = (operation, &mut unresolved)
+            {
+                if let Some(id) = cadmpeg_core::text::NonBlankString::new(bend.to_string()) {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("inventor:paired_bend"),
+                        cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(id)),
+                    );
+                }
+            }
+            unresolved
+        }
         None => stored(&[]),
     }
 }

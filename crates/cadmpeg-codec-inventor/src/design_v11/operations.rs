@@ -27,6 +27,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     records: &[crate::feature::PmDcFeature],
+    properties: &[crate::feature::PmDcFeatureProperty],
     parameters: &[crate::design::PmDcParameter],
     reads: super::Reads<'_>,
     losses: &mut Vec<LossNote>,
@@ -37,6 +38,15 @@ pub(super) fn project(
     // One arrangement per sketch serves every feature that cuts it.
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
+    let properties = cadmpeg_core::decode::unique_index(properties.iter().map(|property| {
+        (
+            (
+                property.identity.segment_token.as_str(),
+                property.identity.record_ordinal,
+            ),
+            property,
+        )
+    }));
     let parameters = cadmpeg_core::decode::unique_index(parameters.iter().map(|p| {
         (
             (p.identity.segment_token.as_str(), p.identity.record_ordinal),
@@ -115,6 +125,28 @@ pub(super) fn project(
                 }
             }
             bind_operands(&mut definition.operation, recorded, &binding);
+            let controls = crate::feature::source_options::controls(recorded, record, |ordinal| {
+                properties
+                    .get(&(record.identity.segment_token.as_str(), ordinal))
+                    .copied()
+                    .flatten()
+            });
+            if !controls.is_empty() {
+                if let Some(options) =
+                    super::feature_options::options_mut(&mut definition.operation)
+                {
+                    ctx.charge_entities(
+                        cadmpeg_core::decode::u64_from_index(controls.len()),
+                        "state Inventor operation controls",
+                    )?;
+                    options.extend(controls);
+                } else {
+                    losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
+                        "Feature {} has source controls that its design operation cannot state.",
+                        node.id
+                    )));
+                }
+            }
         }
         target.definition = definition;
         if partial {

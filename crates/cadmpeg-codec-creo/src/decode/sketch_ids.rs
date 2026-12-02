@@ -280,17 +280,6 @@ pub(super) fn sketch_native_ref(sketch: &SketchId) -> String {
     format!("creo:featdefs:sketch#{}", sketch_identity_scope(sketch))
 }
 
-pub(super) fn sketch_section_curve_id(sketch: &SketchId, suffix: impl std::fmt::Display) -> String {
-    let namespace = &crate::identity::FEATDEFS_SECTION_CURVE;
-    format!(
-        "{}:{}:{}#{}:{suffix}",
-        namespace.format(),
-        namespace.scope(),
-        namespace.kind(),
-        sketch_identity_scope(sketch)
-    )
-}
-
 pub(super) fn typed_sketch_section_curve_id(
     sketch: &SketchId,
     suffix: impl std::fmt::Display,

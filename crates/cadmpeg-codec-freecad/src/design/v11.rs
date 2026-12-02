@@ -42,7 +42,6 @@ use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::design::body::ReadBody;
 use crate::design::curve::ReadCurve;
 use crate::design::feature::{ReadFeature, ReadFuzzy};
 use crate::design::operation::ReadOperation;
@@ -54,6 +53,7 @@ use crate::product::{ProductNodes, UnresolvedLink};
 
 mod joints;
 mod native_values;
+pub(crate) mod omissions;
 mod operations;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
@@ -201,6 +201,14 @@ pub(crate) fn project(
     );
     if features.is_empty() && parameters.is_empty() {
         return Ok(());
+    }
+    for body in &history.bodies {
+        if !body.read.name.trim().is_empty() {
+            losses.push(FreecadLossCode::FeatureBodyNameNotStated.note(format!(
+                "Body {} is named {:?}; its design container has no name.",
+                body.read.id, body.read.name
+            )));
+        }
     }
     let scope = sketches::Scope {
         ctx,
@@ -749,7 +757,6 @@ pub(super) struct History<'a> {
 /// A `PartDesign::Body`: its members in `Group` order and its `Tip`.
 pub(super) struct BodyHistory<'a> {
     pub(super) read: &'a ReadFeature,
-    pub(super) tree: &'a ReadBody,
     pub(super) members: Vec<FeatureId>,
     pub(super) tip: Option<FeatureId>,
 }
@@ -779,7 +786,6 @@ impl<'a> History<'a> {
             let tip = tree.tip.clone().filter(|tip| members.contains(tip));
             bodies.push(BodyHistory {
                 read: feature,
-                tree,
                 members,
                 tip,
             });
