@@ -1337,6 +1337,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a sketch with one projected vertex in a part of `swVersion` 10000 and again in 11000, then compare the bytes after the version.
 
+### EV-51. The second word of a sketch head
+
+**Question.** What does the u16 after a sketch's point count write when it is `1`?
+
+**Known.** The word is `0` in every sketch that the reader accepted before; in some parts of `swVersion` 10000 it is `1` and the point records, curves and tail read as in other sketches.
+
+**Need.** Save a part of `swVersion` 10000 with one sketch and compare its head after adding a point.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?

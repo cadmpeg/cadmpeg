@@ -672,14 +672,22 @@ fn ispoly(reader: &Reader<'_>, at: usize) -> Res<bool> {
     Ok(tagword(word))
 }
 
-/// `sgSketch` (`sketch`).
-pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
-    reader.st.sk.set_pgmdone(false);
+/// The head of a sketch: the point count *N*, the second word (`0`, or `1` in
+/// some parts of `swVersion` 10000; EV-51), a u16, two zero bytes and the
+/// u32 *K*.
+pub(crate) fn sketch_head(reader: &mut Reader<'_>) -> Res<(u32, u32)> {
     let big_n = reader.u32()?;
-    reader.expect_bytes(&[0, 0], "")?;
+    reader.u16()?;
     reader.u16()?;
     reader.expect_bytes(&[0, 0], "")?;
     let big_k = reader.u32()?;
+    Ok((big_n, big_k))
+}
+
+/// `sgSketch` (`sketch`).
+pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
+    reader.st.sk.set_pgmdone(false);
+    let (big_n, big_k) = sketch_head(reader)?;
     for _ in 0..big_n {
         record(reader)?;
     }

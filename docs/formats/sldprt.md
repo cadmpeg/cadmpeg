@@ -2122,7 +2122,7 @@ An `sgSketch` object writes, in order:
 
 | Field |
 | --- |
-| little-endian u32 count *N*, u16 `0`, u16, u16 `0`, little-endian u32 |
+| little-endian u32 count *N*, a u16 (`0`; `1` in some parts of `swVersion` 10000, open item EV-51), u16, u16 `0`, little-endian u32 |
 | *N* point records |
 | little-endian u32, then curve records for as long as one follows (lines and arcs); a record projected from outside the sketch (an `sgExtEnt_c` at +35) can stand among them, and the list ends at its last curve record |
 | further curve lists: a 12-byte header (little-endian u32 `0` or `0x10000`, a little-endian u32, and a little-endian u32 flag `1`) before each later run of curve records, or a 16-byte header (little-endian u16 `0`, a little-endian u16, then the 12-byte form) before a run of ellipses; or a little-endian u32 alone (as before the first list), or two zero bytes alone (before a list of text records), or — after a list ending in a line from an external reference (5 parts) — eight zero bytes, u32 `0x10000`, a u32 (`0x80000`, `0x800000`), a u32 (`4`, `7`) and u32 `1`; then zero bytes, 36 of them in the sketches examined when the last curve list holds lines, 22 when it holds arcs and 20 or 24 when it holds ellipses (open item EV-16) |

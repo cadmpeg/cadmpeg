@@ -961,3 +961,23 @@ fn a_vertex_block_ends_after_22_zero_bytes_or_18_before_a_name() {
         None
     );
 }
+#[test]
+fn a_sketch_head_takes_a_second_word_of_one() {
+    let mut bytes = 5_u32.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&[1, 0, 2, 0, 0, 0]);
+    bytes.extend_from_slice(&7_u32.to_le_bytes());
+    let (head, end) = with_reader(&bytes, |r| {
+        let head = super::rules::sketch::sketch_head(r).expect("head");
+        (head, r.p)
+    });
+    assert_eq!(head, (5, 7));
+    assert_eq!(end, 14);
+}
+
+#[test]
+fn a_sketch_head_refuses_a_non_zero_third_word() {
+    let mut bytes = 5_u32.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&[0, 0, 2, 0, 1, 0]);
+    bytes.extend_from_slice(&7_u32.to_le_bytes());
+    assert!(with_reader(&bytes, super::rules::sketch::sketch_head).is_err());
+}
