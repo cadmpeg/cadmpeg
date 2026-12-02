@@ -2467,7 +2467,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** Scopes with decoded connector frames project a neutral relation that preserves their facing, angle, and offsets. Adjacent decoded motion supplies the motion when available; the relation is otherwise fixed. `assembly.motion-binding-assumed` records this binding assumption.
 
-### DR-1176. Forms of a GeometricRelationship scope other than a planar or cylindrical mate
+### DR-1187. Forms of a GeometricRelationship scope other than a planar or cylindrical mate
 
 **Question.** What do relation code 6, the center relation record, the tangent relation record, and the angular relation record that names a reference face state about their operands?
 
@@ -2477,7 +2477,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-1179. Displayed poses that disagree with the entry of the last scope
+### DR-1188. Displayed poses that disagree with the entry of the last scope
 
 **Question.** Which state makes the displayed pose of an inserted component differ from the entry of its last `GeometricRelationship` scope, and where does a file store the suppression of such a constraint?
 
