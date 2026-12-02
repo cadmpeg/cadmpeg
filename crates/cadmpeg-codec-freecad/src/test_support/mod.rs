@@ -111,7 +111,7 @@ pub(crate) fn assert_native_feature_losses(
         .map(|name| {
             result
                 .ir()
-                .model
+                .design
                 .features
                 .iter()
                 .find(|feature| feature.name.as_deref() == Some(name))
@@ -135,7 +135,10 @@ pub(crate) fn assert_native_feature_losses(
                         .provenance
                         .as_ref()
                         .and_then(|provenance| provenance.tag.as_deref())
-                        == feature.native_ref.as_deref())
+                        == feature
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str))
                 .count(),
             1,
             "{losses:?}"
@@ -149,7 +152,10 @@ pub(crate) fn assert_native_feature_losses(
                 .provenance
                 .as_ref()
                 .and_then(|provenance| provenance.tag.as_deref())
-                == feature.native_ref.as_deref()));
+                == feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)));
         } else {
             assert_eq!(loss.code.local_code(), "feature.native-value-omitted");
             assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
@@ -174,11 +180,13 @@ pub(crate) fn state_of(
 ) -> Option<cadmpeg_ir::CadIr> {
     use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
     let native = format!("fcstd:native:object#{object}");
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(native.as_str()))?;
+    let feature = ir.design.features.iter().find(|feature| {
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(native.as_str())
+    })?;
     let of = if tool {
         Evaluated::Tool(feature.id.clone())
     } else {
@@ -212,36 +220,6 @@ pub(crate) fn state_of(
     let mut state = ir.clone();
     state.geometry = records;
     Some(state)
-}
-
-/// The model that holds the result of legacy feature `feature` and that
-/// result's bodies: a free feature's outputs in the current model, or the
-/// state after a Body member ([`state_of`]).
-pub(crate) fn result_of(
-    ir: &cadmpeg_ir::CadIr,
-    feature: &cadmpeg_ir::features::Feature,
-) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::ids::BodyId>) {
-    let outputs = feature.evaluation.outputs();
-    if !outputs.is_empty() {
-        return (ir.clone(), outputs.clone());
-    }
-    let object = feature
-        .native_ref
-        .as_deref()
-        .and_then(|native| native.split_once('#'))
-        .map_or("", |(_, object)| object);
-    match state_of(ir, object, false) {
-        Some(state) => {
-            let bodies = state
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect();
-            (state, bodies)
-        }
-        None => (ir.clone(), Vec::new()),
-    }
 }
 
 /// The presentation of the annotation object `name`.

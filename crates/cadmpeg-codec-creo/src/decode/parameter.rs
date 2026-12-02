@@ -31,12 +31,7 @@ pub(super) enum ParameterSource {
     },
     /// An assignment of a curve relation.
     Assignment {
-        ordinal: usize,
         assignment: CurveExpressionAssignment,
-        /// The names the text reads that no assignment and no dimension has.
-        external: Vec<String>,
-        /// The names the text reads that more than one assignment has.
-        ambiguous: Vec<String>,
         /// The names the text reads that close a cycle of the relation.
         cyclic: Vec<String>,
     },
@@ -142,7 +137,6 @@ pub(super) mod test_support {
             name.to_owned(),
             reading,
             ParameterSource::Assignment {
-                ordinal: 0,
                 assignment: CurveExpressionAssignment {
                     target: CurveExpressionTarget::Parameter {
                         name: name.to_owned(),
@@ -154,8 +148,6 @@ pub(super) mod test_support {
                     activation: CurveExpressionActivation::Active,
                     offset: 0,
                 },
-                external: Vec::new(),
-                ambiguous: Vec::new(),
                 cyclic: Vec::new(),
             },
         )

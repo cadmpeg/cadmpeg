@@ -3,16 +3,12 @@ use super::*;
 use crate::feature::operation::operands::{GeneratedEdge, InputEdge, InputFace};
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId, HistoricalFaceId};
+use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::units::UnitVector3;
 
 const GROUP: &str = "inventor:pmdc:selection#synthetic";
-
-fn state() -> FeatureInputTopologyId {
-    FeatureInputTopologyId::mint("inventor:design:feature-input#synthetic").expect("id")
-}
 
 fn point(x: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3::new(x, 2.0, 3.0)).expect("point")
@@ -44,7 +40,6 @@ fn input_edges_keep_their_selector_and_sample() {
         tangent: UnitVector3::X_AXIS,
     };
     let value = edges(&EdgeRead::Historical {
-        state: state(),
         edges: vec![InputEdge {
             id: HistoricalEdgeId::mint("inventor:input-edge#synthetic-7").expect("id"),
             selector: 7,
@@ -88,11 +83,9 @@ fn generated_edges_keep_their_feature_and_local_name() {
 
 #[test]
 fn selected_path_curves_keep_source_order_at_the_input_state() {
-    let sketch = SketchId::mint("test:design:sketch#path").expect("sketch");
     let curves = ["last", "first", "middle"]
         .map(|name| SketchEntityId::mint(format!("test:design:entity#{name}")).expect("entity"));
     let read = crate::feature::operation::PathRead::Curves {
-        sketch,
         curves: curves.to_vec(),
     };
     let selected = path_read(&read).expect("selected path");
@@ -131,7 +124,6 @@ fn native_path_keeps_the_complete_operand_at_the_input_state() {
 #[test]
 fn input_faces_keep_their_selectors_and_the_items_that_did_not_join() {
     let value = faces(&FaceRead::Historical {
-        state: state(),
         faces: vec![InputFace {
             id: HistoricalFaceId::mint("inventor:input-face#synthetic-9").expect("id"),
             selector: 9,

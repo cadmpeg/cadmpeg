@@ -236,7 +236,10 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
         panic!("one feature");
     };
     assert_eq!(
-        feature.native_ref.as_deref(),
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("rhino:history:record#00000000-0000-0000-0000-000000000001")
     );
     assert_eq!(feature.suppressed, None);

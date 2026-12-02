@@ -17,20 +17,60 @@ use super::output_properties::{
     EPS_HISTORY_BODY_BBOX_UNCHANGED_E4, EPS_HISTORY_VERTEX_ABSORBED_DIST_SQ_E4,
 };
 use super::topology_rows::KeyedRows;
+use crate::design::stored_results::Producer;
 use crate::history_records::AsmHistory;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// Whether a Combine transition deletes a solid body. None means its
+/// history, transition, or deleted body topology cannot be read.
+pub(crate) fn combine_deletes_solid(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> Option<bool> {
+    let state = super::face_selections::scope_selection_state(
+        scope,
+        scope_histories,
+        histories,
+        |_, _| false,
+    )?;
+    let history = &histories[state.history];
+    let transition = history.states()[state.state].transition.as_ref()?;
+    let deleted = &transition.topology.bodies.deleted;
+    if deleted.is_empty() {
+        return Some(false);
+    }
+    let before = history.topology(&history.states()[state.previous])?;
+    if deleted.iter().any(|body| !before.bodies.contains(body)) {
+        return None;
+    }
+    let bodies = HistoricalBodyIndex::new(before);
+    if deleted
+        .iter()
+        .any(|body| bodies.has_complete_solid_topology(*body) && bodies.is_solid(*body))
+    {
+        return Some(true);
+    }
+    deleted
+        .iter()
+        .all(|body| bodies.has_complete_solid_topology(*body))
+        .then_some(false)
+}
 
 pub(crate) struct BoundFeatureOutputs {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) sweep_kinds: crate::design::feature_project::sweep_fallback::OutputFacts,
-    /// The placed result state of each feature, in input slice order.
+    /// The placed result state of each producer, in input slice order.
     pub(crate) placements: Vec<Option<PlacedState>>,
     /// The bodies that the feature of each scope makes or changes, by scope.
     pub(crate) bodies: HashMap<String, Vec<cadmpeg_ir::ids::BodyId>>,
 }
 
+/// Bind the bodies that each producer makes or changes, and copy them with the
+/// measures of their states to the features of the v10 arena.
 pub(crate) fn bind_feature_outputs(
     features: &mut [cadmpeg_ir::features::Feature],
+    producers: &[Producer<'_>],
     scopes: &[crate::records::feature::scope::DesignParameterScope],
     histories: &mut [AsmHistory],
     active_bodies: &[cadmpeg_ir::topology::Body],
@@ -57,29 +97,45 @@ pub(crate) fn bind_feature_outputs(
             }
         }
     }
-    let placements = feature_placements(features, scopes, histories, scope_histories);
-    let feature_sources = features
+    let placements = feature_placements(producers, histories, scope_histories);
+    let mut positions = HashMap::new();
+    for (position, producer) in producers.iter().enumerate() {
+        positions
+            .entry(producer.scope.id.as_str())
+            .or_insert(position);
+    }
+    let rows = features
+        .iter()
+        .map(|feature| positions.get(feature.native_ref.as_deref()?).copied())
+        .collect::<Vec<_>>();
+    let feature_sources = producers
         .iter()
         .zip(&placements)
-        .map(|(feature, placement)| {
+        .map(|(producer, placement)| {
             let placement = (*placement)?;
             let PreviousState::Linked(previous_state_id, origin) = placement.from.previous else {
                 return None;
             };
             let state_id = placement.state_id;
             let interval_history = placement.interval_history(origin);
-            let mut inferred_from_blob = false;
             let (history, _, _) = match interval_history {
                 HistoryPlacement::Unresolved => {
-                    unique_history_state_pair(histories, state_id, previous_state_id).or_else(|| {
-                        inferred_from_blob = true;
-                        super::output_blob::output_blob_history_pair(
-                            feature, state_id, previous_state_id, histories,
-                        )
-                    })
+                    unique_history_state_pair(histories, state_id, previous_state_id).or_else(
+                        || {
+                            super::output_blob::output_blob_history_pair(
+                                producer.results.as_deref()?,
+                                state_id,
+                                previous_state_id,
+                                histories,
+                            )
+                        },
+                    )
                 }
                 history => history_state_pair(
-                    &histories[history.index()?], state_id, previous_state_id, false,
+                    &histories[history.index()?],
+                    state_id,
+                    previous_state_id,
+                    false,
                 ),
             }?;
             if placement.from.state_id != state_id
@@ -88,20 +144,14 @@ pub(crate) fn bind_feature_outputs(
                     placement.from.state_id,
                     previous_state_id,
                     !matches!(origin, PredecessorSource::Stored),
-                ).is_none()
+                )
+                .is_none()
             {
                 return None;
             }
-            if inferred_from_blob {
-                losses.push(crate::loss::F3dLossCode::HistoricalOutputBlobHistoryInferred.note(
-                    format!(
-                        "feature {}: its scope has no bound history and several histories hold its state pair; it reads {}, the one history of the BREP blob that holds its outputs.",
-                        feature.id.as_str(),
-                        history.id
-                    ),
-                ));
-            }
-            histories.iter().position(|candidate| std::ptr::eq(candidate, history))
+            histories
+                .iter()
+                .position(|candidate| std::ptr::eq(candidate, history))
         })
         .collect::<Vec<_>>();
     let output_chains = placements
@@ -160,13 +210,14 @@ pub(crate) fn bind_feature_outputs(
     );
     let mut treatment_states = HashMap::<(usize, i64), Vec<EdgeMidpointRequest>>::new();
     for (feature_index, feature) in features.iter().enumerate() {
-        let Some(placement) = placements[feature_index] else {
+        let Some((row, placement)) =
+            rows[feature_index].and_then(|row| Some((row, placements[row]?)))
+        else {
             continue;
         };
         let PreviousState::Linked(previous_state_id, _) = placement.from.previous else {
             continue;
         };
-        let state_id = placement.state_id;
         let op = match feature.evaluation.definition() {
             FeatureDefinition::Operation(op) => op,
             FeatureDefinition::PostProcess { operation, .. } => operation,
@@ -176,18 +227,9 @@ pub(crate) fn bind_feature_outputs(
             FeatureOperation::Chamfer { groups, .. } => groups.iter().map(|g| &g.edges).collect(),
             _ => continue,
         };
-        let (slots, has_unresolved) =
-            collect_edge_midpoint_slots(&feature.id, previous_state_id, &selections);
-        if has_unresolved || slots.is_empty() {
-            losses.push(
-                crate::loss::F3dLossCode::HistoricalEdgeMidpointsUnresolved.note(format!(
-                    "feature {} edge selection cannot resolve historical midpoints for state {state_id}",
-                    feature.id
-                )),
-            );
-        }
+        let slots = collect_edge_midpoint_slots(&feature.id, previous_state_id, &selections);
         if !slots.is_empty() {
-            if let Some(history_index) = feature_sources[feature_index] {
+            if let Some(history_index) = feature_sources[row] {
                 treatment_states
                     .entry((history_index, previous_state_id))
                     .or_default()
@@ -195,13 +237,6 @@ pub(crate) fn bind_feature_outputs(
                         feature_index,
                         slots,
                     });
-            } else {
-                losses.push(
-                    crate::loss::F3dLossCode::HistoricalEdgeMidpointsUnresolved.note(format!(
-                        "feature {} edge selection has no bound input state {previous_state_id}",
-                        feature.id
-                    )),
-                );
             }
         }
     }
@@ -251,7 +286,6 @@ pub(crate) fn bind_feature_outputs(
                 },
                 &mut super::output_measure::ParallelMeasureTargets {
                     treatment_states: &mut treatment_states,
-                    losses: &mut losses,
                     feature_edge_midpoints: &mut feature_edge_midpoints,
                     state_deleted_bodies: &mut state_deleted_bodies,
                     state_face_planes: &mut state_face_planes,
@@ -357,14 +391,6 @@ pub(crate) fn bind_feature_outputs(
                             .and_then(|_| samples.as_ref()?.get(slot));
                         if let Some(sample) = sample {
                             midpoints.push(sample.interior);
-                        } else {
-                            losses.push(
-                                crate::loss::F3dLossCode::HistoricalEdgeMidpointsUnresolved.note(
-                                    format!(
-                                        "historical edge slot {slot} has no carrier sample in bound input state {cur_state_id}"
-                                    ),
-                                ),
-                            );
                         }
                     }
                     if !midpoints.is_empty() {
@@ -430,25 +456,7 @@ pub(crate) fn bind_feature_outputs(
                         }
                         if output_states.contains(&state_key) {
                             center_bounds_list.push((b, bds));
-                            if !topology_complete || !evidence.missing_evidence.is_empty() {
-                                let detail = if evidence.missing_evidence.is_empty() {
-                                    "incomplete topology".to_owned()
-                                } else {
-                                    evidence.missing_evidence.join("; ")
-                                };
-                                losses.push(
-                                    crate::loss::F3dLossCode::HistoricalBodyCenterPartial.note(format!(
-                                        "historical solid body {b} uses partial center bounds in state {cur_state_id}: {detail}"
-                                    )),
-                                );
-                            }
                         }
-                    } else {
-                        losses.push(
-                            crate::loss::F3dLossCode::HistoricalBodyBoundsUnresolved.note(format!(
-                                "historical solid body {b} has unresolved bounds in state {cur_state_id}"
-                            )),
-                        );
                     }
                 }
                 if !vertices_map.is_empty() {
@@ -592,52 +600,46 @@ pub(crate) fn bind_feature_outputs(
                 .or_insert_with(|| Some(outputs));
         }
     }
-    for ((_, state_id), requests) in treatment_states {
-        for EdgeMidpointRequest { feature_index, .. } in requests {
-            losses.push(
-                crate::loss::F3dLossCode::HistoricalEdgeMidpointsUnresolved.note(format!(
-                    "feature {} edge selection has no available input state {state_id}",
-                    features[feature_index].id
-                )),
-            );
-        }
-    }
     let stored_active = super::stored_bodies::ActiveBodies::new(active_bodies, primary_brep);
     let merging_patterns = super::output_properties::patterns_merging_seed_copies(features, scopes);
     let mut ordered_indices: Vec<usize> = (0..features.len()).collect();
     ordered_indices.sort_by_key(|&i| features[i].ordinal);
     let mut prev_feature_solid = HashMap::<usize, &BTreeSet<i64>>::new();
     let mut absorbed_bodies = HashMap::<usize, BTreeSet<i64>>::new();
-    let mut bodies = HashMap::new();
+    let mut outputs = Vec::new();
+    for (index, producer) in producers.iter().enumerate() {
+        let chain = output_chains[index]
+            .as_ref()
+            .and_then(|chain| Some((chain.history, chain.outputs(&state_outputs)?)));
+        let bound = match placements[index] {
+            Some(placement) if !holds_snapshot(producer) => producer_outputs(
+                producer,
+                placement,
+                (feature_sources[index].is_some(), chain),
+                &state_outputs,
+                (&*histories, &stored_active),
+                &mut losses,
+            )?,
+            _ => None,
+        };
+        outputs.push(bound);
+    }
     for idx in ordered_indices {
         let feature = &mut features[idx];
-        if feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| scopes.iter().find(|scope| scope.id == id))
-            .and_then(|scope| scope.derived_base_source.as_ref())
-            .is_some_and(|source| source.snapshot.is_some())
-        {
+        let Some(row) = rows[idx] else {
+            continue;
+        };
+        if holds_snapshot(&producers[row]) {
             continue;
         }
-        let Some(placement) = placements[idx] else {
+        let Some(placement) = placements[row] else {
             continue;
         };
         let PreviousState::Linked(previous_state_id, _) = placement.from.previous else {
-            if let Some(reason) = unlinked_reason(placement.from.previous) {
-                if feature.evaluation.outputs().is_empty() && !placement.stored_output {
-                    losses.push(
-                        crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.note(format!(
-                            "{} has state {} of scope {} in the body history, and {reason}.",
-                            feature.id, placement.from.state_id, placement.scope
-                        )),
-                    );
-                }
-            }
             continue;
         };
         let state_id = placement.state_id;
-        let bound_history = feature_sources[idx];
+        let bound_history = feature_sources[row];
         let history_source = bound_history.and_then(|h| historical_brep_source(&histories[h].id));
         let cur_key = bound_history.map(|h| (h, state_id));
         let prev_key = bound_history.map(|h| (h, previous_state_id));
@@ -657,10 +659,7 @@ pub(crate) fn bind_feature_outputs(
         }
 
         let prev_feat_solid = bound_history.and_then(|h| prev_feature_solid.get(&h).copied());
-        let feature_scope = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| scopes.iter().find(|scope| scope.id == id));
+        let feature_scope = Some(producers[row].scope);
         let op_ref = match feature.evaluation.definition() {
             FeatureDefinition::Operation(op) => op,
             FeatureDefinition::PostProcess { operation, .. } => operation,
@@ -823,7 +822,7 @@ pub(crate) fn bind_feature_outputs(
                 let solid_outputs = state_solid_outputs.get(&cur_key).map(Vec::as_slice);
                 let after_solid = state_solid_bodies.get(&cur_key)?;
                 let before_solid = state_solid_bodies.get(&prev_key).or(prev_feat_solid);
-                let plane = resolve_split_result_plane(&SplitResultPlaneContext {
+                resolve_split_result_plane(&SplitResultPlaneContext {
                     candidates,
                     centers,
                     vertices,
@@ -831,21 +830,7 @@ pub(crate) fn bind_feature_outputs(
                     before_solid,
                     after_solid,
                     targets,
-                })?;
-                let detail = if !candidates.has_bodies && after_solid.is_empty() {
-                    "coplanar inserted faces in bodyless state"
-                } else if !candidates.all_bodies_complete || centers.len() < 2 {
-                    "coplanar inserted faces with incomplete body evidence"
-                } else {
-                    "result faces and body geometry"
-                };
-                losses.push(
-                    crate::loss::F3dLossCode::HistoricalSplitPlaneInferred.note(format!(
-                        "SplitBody feature {} assumes its split_plane from {detail} in state {state_id}",
-                        feature.id
-                    )),
-                );
-                Some(plane)
+                })
             })
         } else {
             None
@@ -960,7 +945,6 @@ pub(crate) fn bind_feature_outputs(
                 .or_insert(formatted);
         }
         if deleted_set.is_empty() && !combine_states_applied_operation(feature, scopes) {
-            let mut assumed_cut = false;
             feature.evaluation.edit(|def, _| {
                 if let FeatureDefinition::Operation(FeatureOperation::Combine {
                     op,
@@ -976,15 +960,9 @@ pub(crate) fn bind_feature_outputs(
                         && *keep_tools
                     {
                         *op = cadmpeg_ir::features::operation_settings::BooleanKind::Cut;
-                        assumed_cut = true;
                     }
                 }
             });
-            if assumed_cut {
-                losses.push(crate::loss::F3dLossCode::FeatureCombineKeptToolsCutAssumed.note(
-                    format!("feature {} assumes Cut for a stored Join with kept tools and no deleted bodies", feature.id),
-                ));
-            }
         }
         if let Some(solid_outputs) = cur_key.and_then(|k| state_solid_outputs.get(&k)) {
             let mut filtered: Vec<i64> = if let (Some(before), Some(after)) =
@@ -1038,74 +1016,27 @@ pub(crate) fn bind_feature_outputs(
             }
             entry.extend(newly_absorbed);
         }
-        if placement.stored_output || (bound_history.is_some() && state_id == previous_state_id) {
-            continue;
-        }
-        let chain_outputs = output_chains
-            .get(idx)
-            .and_then(Option::as_ref)
-            .and_then(|chain| Some((chain.history, chain.outputs(&state_outputs)?)));
-        let Some((history_index, outputs)) = chain_outputs else {
-            losses.push(crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.note(format!(
-                "{} has no complete unique output transition chain from state {previous_state_id} to state {state_id}.",
-                feature.id
-            )));
+        let Some(bound) = &outputs[row] else {
             continue;
         };
-        let outputs = crate::records::feature::derived_base::derived_base_output_order(
-            feature,
-            scopes,
-            history_index,
-            &state_outputs,
-            outputs,
-        );
-        let source = historical_brep_source(&histories[history_index].id);
-        let mut resolved = Vec::new();
-        let mut saved_edges = Vec::new();
-        for slot in &outputs {
-            if let Some(body) = stored_active.resolve(&[*slot], source) {
-                resolved.extend(body.iter().cloned());
-            } else if stored_active.is_saved_edge(*slot, source) {
-                saved_edges.push(slot.to_string());
-            }
-        }
-        if resolved.len() + saved_edges.len() != outputs.len() {
-            losses.push(crate::loss::F3dLossCode::FeatureOutputBodyUnbound.note(format!(
-                "{} has {} affected body slot(s) without a unique active body in its BREP namespace.",
-                feature.id, outputs.len() - resolved.len() - saved_edges.len()
-            )));
-        }
-        if !saved_edges.is_empty() {
+        if !bound.saved_edges.is_empty() {
             feature.source_properties.insert(
                 cadmpeg_core::nonblank_literal!("affected_saved_edges"),
-                saved_edges.join(","),
+                bound.saved_edges.join(","),
             );
         }
-        let complete_sweep_output = resolved.len() == outputs.len() && saved_edges.is_empty();
-        let resolved = cadmpeg_ir::features::selections::DistinctMembers::try_from(resolved)
-            .map_err(cadmpeg_core::CodecError::from)?;
-        if let Some(scope) = feature.native_ref.clone() {
-            bodies.insert(scope, resolved.as_slice().to_vec());
-        }
-        feature.evaluation.set_outputs(resolved);
-        sweep_kinds.record(feature, active_bodies, complete_sweep_output);
-        if let Some(scope) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| scopes.iter().find(|scope| scope.id == id))
-        {
-            let stored = super::stored_bodies::bind_history_outputs(
-                feature,
-                scope,
-                &outputs,
-                source,
-                &stored_active,
-            );
-            if let Some(stored) = stored {
-                bodies.insert(scope.id.clone(), stored.as_slice().to_vec());
-                feature.evaluation.set_outputs(stored);
-                bind_base_feature_output_selection(feature)?;
-            }
+        feature.evaluation.set_outputs(bound.bodies.clone());
+        sweep_kinds.record(feature, active_bodies, bound.complete());
+        let stored = super::stored_bodies::bind_history_outputs(
+            feature,
+            producers[row].scope,
+            &bound.slots,
+            bound.source.as_deref(),
+            &stored_active,
+        );
+        if let Some(stored) = stored {
+            feature.evaluation.set_outputs(stored);
+            bind_base_feature_output_selection(feature)?;
         }
     }
     let base_scopes = scopes
@@ -1125,14 +1056,20 @@ pub(crate) fn bind_feature_outputs(
     Ok(BoundFeatureOutputs {
         losses,
         sweep_kinds,
-        bodies,
+        bodies: producers
+            .iter()
+            .zip(outputs)
+            .filter_map(|(producer, bound)| {
+                Some((producer.scope.id.clone(), bound?.bodies.as_slice().to_vec()))
+            })
+            .collect(),
         placements: placements
-            .into_iter()
-            .zip(feature_sources)
-            .map(|(placement, interval_history)| {
-                let placement = placement?;
+            .iter()
+            .zip(&feature_sources)
+            .map(|(placement, source)| {
+                let placement = (*placement)?;
                 let history = match placement.history {
-                    HistoryPlacement::Unresolved => interval_history?,
+                    HistoryPlacement::Unresolved => (*source)?,
                     history => history.index()?,
                 };
                 Some(PlacedState {
@@ -1142,6 +1079,102 @@ pub(crate) fn bind_feature_outputs(
             })
             .collect(),
     })
+}
+
+/// Whether a stored snapshot of the body history states the result.
+fn holds_snapshot(producer: &Producer<'_>) -> bool {
+    let source = producer.scope.derived_base_source.as_ref();
+    source.is_some_and(|source| source.snapshot.is_some())
+}
+
+/// The bodies that a producer makes or changes.
+struct ProducerOutputs {
+    slots: Vec<i64>,
+    bodies: cadmpeg_ir::features::selections::DistinctMembers<cadmpeg_ir::ids::BodyId>,
+    /// The slots that hold a saved free edge.
+    saved_edges: Vec<String>,
+    /// The BREP namespace of the slots.
+    source: Option<String>,
+}
+
+impl ProducerOutputs {
+    /// Whether every slot holds a result body.
+    fn complete(&self) -> bool {
+        self.bodies.len() == self.slots.len() && self.saved_edges.is_empty()
+    }
+}
+
+/// The outputs of `producer` in the history and states of `chain`, where its
+/// records do not state its results. `held` is whether a history holds its
+/// state interval.
+fn producer_outputs(
+    producer: &Producer<'_>,
+    placement: FeaturePlacement<'_>,
+    (held, chain): (bool, Option<(usize, Vec<i64>)>),
+    state_outputs: &HashMap<(usize, i64), Option<Vec<i64>>>,
+    (histories, active): (&[AsmHistory], &super::stored_bodies::ActiveBodies<'_>),
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Option<ProducerOutputs>, cadmpeg_core::CodecError> {
+    let state_id = placement.state_id;
+    if producer.results.is_some() {
+        return Ok(None);
+    }
+    let PreviousState::Linked(previous_state_id, _) = placement.from.previous else {
+        if let Some(reason) = unlinked_reason(placement.from.previous) {
+            losses.push(
+                crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.note(format!(
+                    "{} has state {} of scope {} in the body history, and {reason}.",
+                    producer.id, placement.from.state_id, placement.scope
+                )),
+            );
+        }
+        return Ok(None);
+    };
+    if held && state_id == previous_state_id {
+        return Ok(None);
+    }
+    let Some((history, mut slots)) = chain else {
+        losses.push(crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.note(format!(
+            "{} has no complete unique output transition chain from state {previous_state_id} to state {state_id}.",
+            producer.id
+        )));
+        return Ok(None);
+    };
+    if let Some(group) = &producer.group {
+        slots = crate::records::feature::derived_base::derived_base_output_order(
+            group,
+            history,
+            state_outputs,
+            slots,
+        );
+    }
+    let source = historical_brep_source(&histories[history].id);
+    let mut resolved = Vec::new();
+    let mut saved_edges = Vec::new();
+    for slot in &slots {
+        if let Some(body) = active.resolve(&[*slot], source) {
+            resolved.extend(body.iter().cloned());
+        } else if active.is_saved_edge(*slot, source) {
+            saved_edges.push(slot.to_string());
+        }
+    }
+    let bound = resolved.len() + saved_edges.len();
+    if bound != slots.len() {
+        losses.push(
+            crate::loss::F3dLossCode::FeatureOutputBodyUnbound.note(format!(
+            "{} has {} affected body slot(s) without a unique active body in its BREP namespace.",
+            producer.id,
+            slots.len() - bound
+        )),
+        );
+    }
+    Ok(Some(ProducerOutputs {
+        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(resolved)
+            .map_err(cadmpeg_core::CodecError::from)?,
+        saved_edges,
+        source: source.map(str::to_owned),
+        slots,
+    }))
 }
 
 pub(super) fn combine_states_applied_operation(
@@ -1165,7 +1198,6 @@ struct FeaturePlacement<'a> {
     scope: &'a str,
     from: ScopeStates,
     history: HistoryPlacement,
-    stored_output: bool,
 }
 
 impl FeaturePlacement<'_> {
@@ -1187,29 +1219,21 @@ impl FeaturePlacement<'_> {
     }
 }
 
-/// The history state a feature's scope produces and the states of the scope
+/// The history state a producer's scope produces and the states of the scope
 /// whose previous state it follows. A derived base group produces the state
 /// of its last scope from the previous state of its first.
 fn feature_placements<'a>(
-    features: &[cadmpeg_ir::features::Feature],
-    scopes: &'a [crate::records::feature::scope::DesignParameterScope],
+    producers: &[Producer<'a>],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Vec<Option<FeaturePlacement<'a>>> {
-    let mut scopes_by_id = HashMap::new();
-    for scope in scopes {
-        scopes_by_id.entry(scope.id.as_str()).or_insert(scope);
-    }
     let mut states_by_scope = HashMap::new();
-    features
+    producers
         .iter()
-        .map(|feature| {
-            let &scope = scopes_by_id.get(feature.native_ref.as_deref()?)?;
-            let group =
-                crate::records::feature::derived_base::feature_derived_base_scopes(feature, scopes);
-            let (first, last) = match &group {
+        .map(|producer| {
+            let (first, last) = match &producer.group {
                 Some(group) => (*group.first()?, *group.last()?),
-                None => (scope, scope),
+                None => (producer.scope, producer.scope),
             };
             let state_id = last.history_state_id()?;
             let from = (*states_by_scope
@@ -1239,7 +1263,6 @@ fn feature_placements<'a>(
                 scope: &first.id,
                 from,
                 history,
-                stored_output: super::stored_bodies::has_stored_outputs(feature, scope),
             })
         })
         .collect()

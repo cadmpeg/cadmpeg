@@ -14,64 +14,192 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+fn assert_native_properties(ir: &cadmpeg_ir::CadIr, name: &str, expected: &[(&str, &str)]) {
+    let native = sldprt_native(ir);
+    let record = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .find(|feature| feature.name == name)
+        .unwrap();
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap();
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(record.id.as_str())
+    );
+    for &(key, value) in expected {
+        assert_eq!(record.properties.get(key).map(String::as_str), Some(value));
+    }
+}
+
+fn assert_native_dimensions(ir: &cadmpeg_ir::CadIr, name: &str, expected: &[(&str, &str)]) {
+    let native = sldprt_native(ir);
+    let record = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .find(|feature| feature.name == name)
+        .unwrap();
+    for &(key, value) in expected {
+        assert_eq!(record.parameters.get(key).map(String::as_str), Some(value));
+    }
+}
+
+fn operation<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    name: &str,
+) -> &'a cadmpeg_ir::design::feature::FeatureOperation {
+    &ir.design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap()
+        .definition
+        .operation
+}
+
+fn assert_parameter(ir: &cadmpeg_ir::CadIr, id: &cadmpeg_ir::features::ParameterId, expected: f64) {
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    let parameter = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| &parameter.id == id)
+        .unwrap();
+    assert!(
+        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)
+    );
+}
+
+fn assert_principal_plane(
+    ir: &cadmpeg_ir::CadIr,
+    name: &str,
+    expected: cadmpeg_ir::design::selection::PrincipalEntity,
+) {
+    use cadmpeg_ir::design::{
+        construction::InputReference,
+        feature::FeatureOperation,
+        ops::datum::DatumElement,
+        selection::{PickTarget, Picks},
+    };
+    let FeatureOperation::Datum(datum) = operation(ir, name) else {
+        panic!("{name}: datum")
+    };
+    let DatumElement::Plane(plane) = &datum.element else {
+        panic!("{name}: plane")
+    };
+    assert!(
+        matches!(plane.inputs.as_slice(), [input] if matches!(&input.reference, Some(InputReference::Picks(selection)) if matches!(&selection.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Principal { entity, .. } if *entity == expected)))))
+    );
+}
+
+fn asserted_thickness(ir: &cadmpeg_ir::CadIr, name: &str) {
+    use cadmpeg_ir::design::{
+        dimension::Dimension, feature::FeatureOperation, options::Thickness,
+        parameter::ParameterValue,
+    };
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap();
+    let thickness = match &feature.definition.operation {
+        FeatureOperation::Shell(shell) => &shell.thickness,
+        FeatureOperation::Thicken(thicken) => &thicken.thickness,
+        other => panic!("unexpected operation: {other:?}"),
+    };
+    let Some(Thickness::OneSide {
+        value: Some(Dimension::Parameter(id)),
+        ..
+    }) = thickness
+    else {
+        panic!("thickness: {thickness:?}")
+    };
+    let parameter = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| &parameter.id == id)
+        .unwrap();
+    assert!(
+        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - 2.032).abs() < 1e-12)
+    );
+}
+
 #[test]
 fn decode_reads_typed_shell() {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Shell Name="Thin" Type="Shell" id="14" RemovedFaces="face:4" Outward="false"><Dimension Name="Thickness">0.08in</Dimension></Shell></Keywords>"#,
-    ));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Shell Name="Thin" Type="Shell" id="14" RemovedFaces="face:4" Outward="false"><Dimension Name="Thickness">0.08in</Dimension></Shell></Keywords>"#));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Shell {
-            removed_faces: FaceSelection::Native(selection),
-            thickness: Some(value),
-            outward: Some(false),
-            ..
-        }) if selection == "face:4" && (value.get() - 2.032).abs() < 1.0e-12
-    ));
+    asserted_thickness(decoded.ir(), "Thin");
+    let native = sldprt_native(decoded.ir());
+    let feature = &native.feature_histories[0].features[0];
+    let design = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Thin"))
+        .unwrap();
+    assert_eq!(
+        design
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(feature.id.as_str())
+    );
+    assert_eq!(feature.properties["RemovedFaces"], "face:4");
+    assert_eq!(feature.properties["Outward"], "false");
+    assert_eq!(feature.parameters["Thickness"], "0.08in");
 }
 
 #[test]
 fn decode_reads_typed_thicken() {
-    use cadmpeg_ir::features::direct_edit::ThickenSide;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Thicken Name="Wall" Type="Thicken" id="15" Faces="face:4" BothSides="false" Reverse="true"><Dimension Name="Thickness">0.08in</Dimension></Thicken></Keywords>"#,
-    ));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Thicken Name="Wall" Type="Thicken" id="15" Faces="face:4" BothSides="false" Reverse="true"><Dimension Name="Thickness">0.08in</Dimension></Thicken></Keywords>"#));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Thicken {
-            faces: FaceSelection::Native(selection),
-            thickness: Some(value),
-            side: Some(ThickenSide::Reverse), .. }) if selection == "face:4" && (value.get() - 2.032).abs() < 1.0e-12
-    ));
+    asserted_thickness(decoded.ir(), "Wall");
+    let native = sldprt_native(decoded.ir());
+    let feature = &native.feature_histories[0].features[0];
+    let design = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Wall"))
+        .unwrap();
+    assert_eq!(
+        design
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(feature.id.as_str())
+    );
+    assert_eq!(feature.properties["Faces"], "face:4");
+    assert_eq!(feature.properties["BothSides"], "false");
+    assert_eq!(feature.properties["Reverse"], "true");
+    assert_eq!(feature.parameters["Thickness"], "0.08in");
 }
 
 #[test]
 fn decode_reads_positional_thicken_dimension() {
-    use cadmpeg_ir::features::direct_edit::ThickenSide;
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::options::Thickness;
+    use cadmpeg_ir::design::selection::Picks;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -88,26 +216,52 @@ fn decode_reads_positional_thicken_dimension() {
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
     let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Thicken {
-            faces: FaceSelection::Unresolved,
-            thickness: Some(actual_thickness),
-            side: Some(ThickenSide::Forward), .. }) if actual_thickness.get() == 6.0
-    ));
-    assert_eq!(
-        decoded.ir().model.parameters[0].value,
-        Some(ParameterValue::Length(Length::new(6.0).unwrap()))
-    );
+    let ir = decoded.ir();
+    let parameter = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "D1")
+        })
+        .expect("thickness parameter");
+    let FeatureOperation::Thicken(thicken) = &ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Wall"))
+        .expect("thicken feature")
+        .definition
+        .operation
+    else {
+        panic!("thicken")
+    };
+    assert_eq!(thicken.faces.picks, Picks::Unread);
+    assert!(matches!(&thicken.thickness, Some(Thickness::OneSide {
+        value: Some(Dimension::Parameter(id)), side: None,
+    }) if id == &parameter.id));
+    assert_eq!(parameter.value, None);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let source = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .find(|feature| feature.name == "Wall")
+        .unwrap();
+    assert_eq!(source.parameters.get("D1").map(String::as_str), Some("6"));
 }
 
 #[test]
 fn decode_reads_typed_scale() {
-    use cadmpeg_ir::features::direct_edit::{ScaleCenter, ScaleFactors};
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::math::Point3;
-
+    use cadmpeg_ir::design::{feature::FeatureOperation, ops::body::TransformStep};
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -122,44 +276,47 @@ fn decode_reads_typed_scale() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Scale {
-            bodies: BodySelection::Native(selection),
-            center: Some(ScaleCenter::Point(checked_geometry_1)),
-            factors: ScaleFactors::Uniform { factor },
-        }) if (selection == "body:1" && factor.get() == 2.0) && matches!(checked_geometry_1.get(), Point3 { x: 1.0, y: 2.0, z: 3.0 })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Scale {
-            center: Some(ScaleCenter::Centroid),
-            ..
-        })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Scale {
-            center: Some(ScaleCenter::ModelOrigin),
-            ..
-        })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[3].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Scale {
-            center: Some(ScaleCenter::Native(reference)),
-            ..
-        }) if reference == "csys:4"
-    ));
+    for (name, properties, factor) in [
+        (
+            "Point",
+            &[("Bodies", "body:1"), ("Center", "1mm,2mm,3mm")][..],
+            "2",
+        ),
+        (
+            "Centroid",
+            &[("Bodies", "body:1"), ("CenterType", "Centroid")][..],
+            "1.1",
+        ),
+        (
+            "Origin",
+            &[("Bodies", "body:1"), ("CenterType", "Origin")][..],
+            "1.2",
+        ),
+        (
+            "Reference",
+            &[
+                ("Bodies", "body:1"),
+                ("CenterType", "CoordinateSystem"),
+                ("CenterRef", "csys:4"),
+            ][..],
+            "1.3",
+        ),
+    ] {
+        let FeatureOperation::TransformBodies(transform) = operation(decoded.ir(), name) else {
+            panic!("scale")
+        };
+        assert!(matches!(
+            transform.transformation.steps.as_slice(),
+            [TransformStep::Scale { .. }]
+        ));
+        assert_native_properties(decoded.ir(), name, properties);
+        assert_native_dimensions(decoded.ir(), name, &[("Factor", factor)]);
+    }
 }
 
 #[test]
 fn semantic_writer_retains_partial_native_scale_construction() {
-    use cadmpeg_ir::features::direct_edit::{ScaleCenter, ScaleFactors};
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::{feature::FeatureOperation, ops::body::TransformStep};
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -178,22 +335,28 @@ fn semantic_writer_retains_partial_native_scale_construction() {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Scale {
-            bodies: BodySelection::Native(bodies),
-            center: None,
-            factors: ScaleFactors::Unresolved {},
-        }) if bodies == "body:1"
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Scale {
-            bodies: BodySelection::Unresolved,
-            center: Some(ScaleCenter::Centroid),
-            factors: ScaleFactors::Unresolved {},
-        })
-    ));
+    for name in ["Unknown center", "Partial axes"] {
+        let FeatureOperation::TransformBodies(transform) = operation(decoded.ir(), name) else {
+            panic!("scale")
+        };
+        assert!(matches!(
+            transform.transformation.steps.as_slice(),
+            [TransformStep::Scale {
+                center: None,
+                factors: None
+            }]
+        ));
+    }
+    assert_native_properties(
+        decoded.ir(),
+        "Unknown center",
+        &[
+            ("Bodies", "body:1"),
+            ("CenterType", "Point"),
+            ("Center", "invalid"),
+        ],
+    );
+    assert_native_properties(decoded.ir(), "Partial axes", &[("CenterType", "Centroid")]);
 
     for (index, feature) in decoded.ir_mut().design.features.iter_mut().enumerate() {
         feature.name = Some(format!("Renamed scale {}", index + 1));
@@ -211,9 +374,10 @@ fn semantic_writer_retains_partial_native_scale_construction() {
 
 #[test]
 fn decode_reads_extrusion_with_unresolved_blind_extent() {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::{
+        feature::FeatureOperation,
+        ops::shared::{Limit, Span},
+    };
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -223,26 +387,22 @@ fn decode_reads_extrusion_with_unresolved_blind_extent() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Unresolved {},
-                    ..
-                },
-            },
-            ..
-        })
-    ));
+    let FeatureOperation::Extrude(extrude) = operation(decoded.ir(), "Boss-Extrude1") else {
+        panic!("extrude")
+    };
+    assert!(
+        matches!(&extrude.span, Some(Span::Between { end, .. }) if matches!(&**end, Limit::Unread))
+    );
+    assert_native_properties(decoded.ir(), "Boss-Extrude1", &[("EndCondition", "Blind")]);
+    assert_native_dimensions(decoded.ir(), "Boss-Extrude1", &[("Depth", "0mm")]);
 }
 
 #[test]
 fn semantic_writer_round_trips_extrusion_with_unrecognized_end_condition() {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::{
+        feature::FeatureOperation,
+        ops::shared::{Limit, Span},
+    };
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -258,18 +418,17 @@ fn semantic_writer_round_trips_extrusion_with_unrecognized_end_condition() {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Unresolved {},
-                    ..
-                },
-            },
-            ..
-        })
-    ));
+    let FeatureOperation::Extrude(extrude) = operation(decoded.ir(), "Boss-Extrude1") else {
+        panic!("extrude")
+    };
+    assert!(
+        matches!(&extrude.span, Some(Span::Between { end, .. }) if matches!(&**end, Limit::Unread))
+    );
+    assert_native_properties(
+        decoded.ir(),
+        "Boss-Extrude1",
+        &[("EndCondition", "Unrecognized")],
+    );
 
     assert_eq!(
         sldprt_native(decoded.ir()).feature_histories[0].features[0].parameters["Draft"],
@@ -292,10 +451,9 @@ fn semantic_writer_round_trips_extrusion_with_unrecognized_end_condition() {
 
 #[test]
 fn decode_reads_typed_draft() {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::math::Vector3;
-
+    use cadmpeg_ir::design::{
+        dimension::Dimension, feature::FeatureOperation, ops::dressup::DraftAngle,
+    };
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -305,30 +463,31 @@ fn decode_reads_typed_draft() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Draft {
-            faces: FaceSelection::Native(faces),
-            anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                plane: FaceSelection::Native(neutral_plane),
-                pull: Some(cadmpeg_ir::features::direct_edit::DraftPull { direction: geometry_1, plane: None, frame: None }),
-            },
-            angle: Some(value),
-            outward: Some(false),
-            second_side: None,
-        }) if ( faces == "face:1,face:2"
-            && neutral_plane == "face:3"
-            && (value.get() - 3f64.to_radians()).abs() < 1.0e-12) && matches!(geometry_1.get(), Vector3 { x: 0.0, y: 0.0, z: 1.0 })
-    ));
+    let FeatureOperation::Draft(draft) = operation(decoded.ir(), "Taper") else {
+        panic!("draft")
+    };
+    let [set] = draft.sets.as_slice() else {
+        panic!("draft sets")
+    };
+    let Some(DraftAngle::One(Dimension::Parameter(angle))) = &set.angle else {
+        panic!("draft angle")
+    };
+    assert_parameter(decoded.ir(), angle, 3f64.to_radians());
+    assert_native_properties(
+        decoded.ir(),
+        "Taper",
+        &[
+            ("Faces", "face:1,face:2"),
+            ("NeutralPlane", "face:3"),
+            ("Direction", "0,0,1"),
+            ("Outward", "false"),
+        ],
+    );
 }
 
 #[test]
 fn decode_reads_draft_without_angle_or_outward() {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::math::Vector3;
-
+    use cadmpeg_ir::design::feature::FeatureOperation;
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -338,27 +497,28 @@ fn decode_reads_draft_without_angle_or_outward() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Draft {
-            faces: FaceSelection::Native(faces),
-            anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                plane: FaceSelection::Native(neutral_plane),
-                pull: Some(cadmpeg_ir::features::direct_edit::DraftPull { direction: geometry_1, plane: None, frame: None }),
-            },
-            angle: None,
-            outward: None,
-            second_side: None,
-        }) if ( faces == "face:1,face:2" && neutral_plane == "face:3") && matches!(geometry_1.get(), Vector3 { x: 0.0, y: 0.0, z: 1.0 })
-    ));
+    let FeatureOperation::Draft(draft) = operation(decoded.ir(), "Taper") else {
+        panic!("draft")
+    };
+    assert!(draft.sets.iter().all(|set| set.angle.is_none()));
+    assert_native_properties(
+        decoded.ir(),
+        "Taper",
+        &[
+            ("Faces", "face:1,face:2"),
+            ("NeutralPlane", "face:3"),
+            ("Direction", "0,0,1"),
+        ],
+    );
+    let native = sldprt_native(decoded.ir());
+    assert!(!native.feature_histories[0].features[0]
+        .properties
+        .contains_key("Outward"));
 }
 
 #[test]
 fn decode_reads_absent_feature_selections() {
-    use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::{feature::FeatureOperation, selection::Picks};
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -372,41 +532,26 @@ fn decode_reads_absent_feature_selections() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            groups,
-            ..
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-            edges: EdgeSelection::Unresolved, ..
-        }])
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Shell {
-            removed_faces: FaceSelection::Unresolved,
-            ..
-        })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Draft {
-            faces: FaceSelection::Unresolved,
-            anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                plane: FaceSelection::Unresolved,
-                ..
-            },
-            ..
-        })
-    ));
+    let FeatureOperation::Chamfer(chamfer) = operation(decoded.ir(), "Bevel") else {
+        panic!("chamfer")
+    };
+    assert!(matches!(chamfer.sets.as_slice(), [set] if matches!(set.edges.picks, Picks::Unread)));
+    let FeatureOperation::Shell(shell) = operation(decoded.ir(), "Thin") else {
+        panic!("shell")
+    };
+    assert!(matches!(shell.removed.picks, Picks::Unread));
+    let FeatureOperation::Draft(draft) = operation(decoded.ir(), "Taper") else {
+        panic!("draft")
+    };
+    assert!(
+        matches!(draft.sets.as_slice(), [set] if matches!(&set.faces, Some(faces) if matches!(faces.picks, Picks::Unread)))
+    );
+    assert!(draft.neutral.is_none());
 }
 
 #[test]
 fn decode_reads_typed_combine() {
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::feature::FeatureOperation;
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -416,28 +561,24 @@ fn decode_reads_typed_combine() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
     assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Combine {
-            operands,
-            op: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
-            keep_tools: false,
-            ..
-        }) if matches!(
-            (operands.target(), operands.tools()),
-            (BodySelection::Native(target), BodySelection::Native(tools))
-                if target == "body:1" && tools == "body:2,body:3"
-        )
+        operation(decoded.ir(), "Union"),
+        FeatureOperation::Combine(_)
     ));
+    assert_native_properties(
+        decoded.ir(),
+        "Union",
+        &[
+            ("Target", "body:1"),
+            ("Tools", "body:2,body:3"),
+            ("Operation", "Join"),
+        ],
+    );
 }
 
 #[test]
 fn decode_reads_delete_and_keep_body() {
-    use cadmpeg_ir::features::operation_settings::BodyRetentionMode;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::{feature::FeatureOperation, ops::body::Retention};
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -450,29 +591,21 @@ fn decode_reads_delete_and_keep_body() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteBody {
-            bodies: BodySelection::Native(bodies),
-            mode: BodyRetentionMode::DeleteSelected,
-        }) if bodies == "body:2,body:3"
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteBody {
-            bodies: BodySelection::Native(bodies),
-            mode: BodyRetentionMode::KeepSelected,
-        }) if bodies == "body:1"
-    ));
+    for (name, bodies, retention) in [
+        ("Discard", "body:2,body:3", Retention::DeleteSelected),
+        ("Isolate", "body:1", Retention::KeepSelected),
+    ] {
+        let FeatureOperation::DeleteBodies(delete) = operation(decoded.ir(), name) else {
+            panic!("delete bodies")
+        };
+        assert_eq!(delete.retain, Some(retention));
+        assert_native_properties(decoded.ir(), name, &[("Bodies", bodies)]);
+    }
 }
 
 #[test]
 fn decode_resolves_sparse_body_delete_keep_operation() {
-    use cadmpeg_ir::features::operation_settings::BodyRetentionMode;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::{feature::FeatureOperation, selection::Picks};
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -487,21 +620,17 @@ fn decode_resolves_sparse_body_delete_keep_operation() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteBody {
-            bodies: BodySelection::Unresolved,
-            mode: BodyRetentionMode::Unresolved,
-        })
-    ));
+    let FeatureOperation::DeleteBodies(delete) = operation(decoded.ir(), "Body-Delete/Keep 1")
+    else {
+        panic!("delete bodies")
+    };
+    assert!(matches!(delete.bodies.picks, Picks::Unread));
+    assert_eq!(delete.retain, None);
 }
 
 #[test]
 fn decode_reads_typed_delete_face() {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::feature::FeatureOperation;
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -511,21 +640,20 @@ fn decode_reads_typed_delete_face() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
     assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteFace {
-            faces: FaceSelection::Native(faces),
-            heal: true,
-        }) if faces == "face:4,face:5"
+        operation(decoded.ir(), "Remove Boss"),
+        FeatureOperation::DeleteFaces(_)
     ));
+    assert_native_properties(
+        decoded.ir(),
+        "Remove Boss",
+        &[("Faces", "face:4,face:5"), ("Heal", "true")],
+    );
 }
 
 #[test]
 fn decode_reads_typed_replace_face() {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::feature::FeatureOperation;
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -535,24 +663,20 @@ fn decode_reads_typed_replace_face() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
     assert!(matches!(
-    decoded.ir().model.features[0].evaluation.definition(),
-    FeatureDefinition::Operation(FeatureOperation::ReplaceFace { operands })
-        if matches!(
-            (operands.targets(), operands.replacements(),),
-            (FaceSelection::Native(targets), FaceSelection::Native(replacements),)
-                if targets == "face:4,face:5" && replacements == "face:8"
-        )));
+        operation(decoded.ir(), "Patch"),
+        FeatureOperation::ReplaceFaces(_)
+    ));
+    assert_native_properties(
+        decoded.ir(),
+        "Patch",
+        &[("Faces", "face:4,face:5"), ("ReplacementFaces", "face:8")],
+    );
 }
 
 #[test]
 fn decode_reads_all_move_face_forms() {
-    use cadmpeg_ir::features::direct_edit::FaceMotion;
-
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::math::{Point3, Vector3};
-
+    use cadmpeg_ir::design::feature::FeatureOperation;
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -562,50 +686,44 @@ fn decode_reads_all_move_face_forms() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::MoveFace {
-            motion: FaceMotion::Offset {
-                distance: actual_distance
-            },
-            ..
-        }) if actual_distance.get() == 2.0
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::MoveFace {
-            motion: FaceMotion::Translate {
-                direction: geometry_1,
-                distance: actual_distance,
-            },
-            ..
-        }) if ( actual_distance.get() == 3.0) && matches!(geometry_1.get(), Vector3 {
-                    x: 1.0,
-                    y: 0.0,
-                    z: 0.0
-                })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::MoveFace {
-            motion: FaceMotion::Rotate {
-                axis_origin: geometry_1,
-                axis_dir: geometry_2,
-                angle: value,
-            },
-            ..
-        }) if ( (value.get() - 15f64.to_radians()).abs() < 1.0e-12)
-        && matches!(geometry_1.get(), Point3 { x: 1.0, y: 2.0, z: 3.0 })
-        && matches!(geometry_2.get(), Vector3 { x: 0.0, y: 0.0, z: 1.0 })
-    ));
+    for (name, properties, dimension) in [
+        (
+            "Offset",
+            &[("Faces", "face:1"), ("Mode", "Offset")][..],
+            ("Distance", "2mm"),
+        ),
+        (
+            "Translate",
+            &[
+                ("Faces", "face:2"),
+                ("Mode", "Translate"),
+                ("Direction", "1,0,0"),
+            ][..],
+            ("Distance", "3mm"),
+        ),
+        (
+            "Rotate",
+            &[
+                ("Faces", "face:3"),
+                ("Mode", "Rotate"),
+                ("AxisOrigin", "1mm,2mm,3mm"),
+                ("AxisDirection", "0,0,1"),
+            ][..],
+            ("Angle", "15deg"),
+        ),
+    ] {
+        assert!(matches!(
+            operation(decoded.ir(), name),
+            FeatureOperation::MoveFaces(_)
+        ));
+        assert_native_properties(decoded.ir(), name, properties);
+        assert_native_dimensions(decoded.ir(), name, &[dimension]);
+    }
 }
 
 #[test]
 fn decode_reads_typed_dome() {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::{dimension::Dimension, feature::FeatureOperation};
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -615,23 +733,27 @@ fn decode_reads_typed_dome() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Dome {
-            faces: FaceSelection::Native(faces),
-            height: Some(value),
-            elliptical: Some(false),
-            reverse: Some(false),
-        }) if faces == "face:9" && (value.get() - 6.35).abs() < 1.0e-12
-    ));
+    let FeatureOperation::Dome(dome) = operation(decoded.ir(), "Crown") else {
+        panic!("dome")
+    };
+    let Some(Dimension::Parameter(height)) = &dome.height else {
+        panic!("height")
+    };
+    assert_parameter(decoded.ir(), height, 6.35);
+    assert_native_properties(
+        decoded.ir(),
+        "Crown",
+        &[
+            ("Faces", "face:9"),
+            ("Elliptical", "false"),
+            ("Reverse", "false"),
+        ],
+    );
 }
 
 #[test]
 fn semantic_writer_retains_partial_native_dome_construction() {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::feature::FeatureOperation;
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -647,15 +769,19 @@ fn semantic_writer_retains_partial_native_dome_construction() {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Dome {
-            faces: FaceSelection::Native(faces),
-            height: None,
-            elliptical: Some(true),
-            reverse: None,
-        }) if faces == "face:12"
-    ));
+    let FeatureOperation::Dome(dome) = operation(decoded.ir(), "Partial dome") else {
+        panic!("dome")
+    };
+    assert!(dome.height.is_none());
+    assert_native_properties(
+        decoded.ir(),
+        "Partial dome",
+        &[
+            ("Faces", "face:12"),
+            ("Elliptical", "true"),
+            ("Reverse", "invalid"),
+        ],
+    );
 
     decoded.ir_mut().design.features[0].name = Some("Renamed dome".into());
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
@@ -667,9 +793,10 @@ fn semantic_writer_retains_partial_native_dome_construction() {
 
 #[test]
 fn semantic_writer_round_trips_principal_reference_planes() {
-    use cadmpeg_ir::features::{
-        FeatureDefinition, FeatureOperation, PrincipalPlane, UnresolvedFamily,
+    use cadmpeg_ir::design::{
+        construction::InputReference, ops::datum::DatumElement, selection::Picks,
     };
+    use cadmpeg_ir::design::{feature::FeatureOperation, selection::PrincipalEntity};
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -690,26 +817,29 @@ fn semantic_writer_round_trips_principal_reference_planes() {
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
     let decoded = EditableDecodeResult::from(decoded);
-    for (feature, plane) in decoded.ir().model.features[..3].iter().zip([
-        PrincipalPlane::Front,
-        PrincipalPlane::Top,
-        PrincipalPlane::Right,
-    ]) {
-        assert_eq!(
-            *feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane { plane })
-        );
+    for (name, plane) in [
+        ("Vorne", PrincipalEntity::XyPlane),
+        ("Oben", PrincipalEntity::XzPlane),
+        ("Rechts", PrincipalEntity::YzPlane),
+    ] {
+        assert_principal_plane(decoded.ir(), name, plane);
     }
     assert!(matches!(
-        decoded.ir().model.features[3].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::DatumPlane
-        })
+        operation(decoded.ir(), "Plane2"),
+        FeatureOperation::Datum(_)
     ));
-    assert!(matches!(
-        decoded.ir().model.features[4].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "Ebene"
-    ));
+    let FeatureOperation::Datum(custom) = operation(decoded.ir(), "Reserved-shaped custom record")
+    else {
+        panic!("custom datum")
+    };
+    assert!(
+        matches!(&custom.element, DatumElement::Plane(plane) if matches!(plane.inputs.as_slice(), [input] if matches!(&input.reference, Some(InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread))))
+    );
+    assert_native_properties(
+        decoded.ir(),
+        "Reserved-shaped custom record",
+        &[("NativeRole", "custom")],
+    );
 
     let mut encoded = Vec::new();
     crate::test_support::plan_inherited_write(
@@ -721,23 +851,13 @@ fn semantic_writer_round_trips_principal_reference_planes() {
     let regenerated = SldprtCodec
         .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(
-        regenerated.ir().model.features[..3]
-            .iter()
-            .map(|feature| feature.evaluation.definition().clone())
-            .collect::<Vec<_>>(),
-        vec![
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                plane: PrincipalPlane::Front,
-            }),
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                plane: PrincipalPlane::Top,
-            }),
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                plane: PrincipalPlane::Right,
-            }),
-        ]
-    );
+    for (name, plane) in [
+        ("Vorne", PrincipalEntity::XyPlane),
+        ("Oben", PrincipalEntity::XzPlane),
+        ("Rechts", PrincipalEntity::YzPlane),
+    ] {
+        assert_principal_plane(regenerated.ir(), name, plane);
+    }
     assert_eq!(
         sldprt_native(regenerated.ir()).feature_histories[0].features[0].kind,
         "Ebene"
@@ -746,7 +866,7 @@ fn semantic_writer_round_trips_principal_reference_planes() {
 
 #[test]
 fn semantic_writer_round_trips_legacy_principal_plane_triplet() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, PrincipalPlane};
+    use cadmpeg_ir::design::selection::PrincipalEntity;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -759,15 +879,12 @@ fn semantic_writer_round_trips_legacy_principal_plane_triplet() {
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap(),
     );
-    for (feature, plane) in decoded.ir().model.features.iter().zip([
-        PrincipalPlane::Front,
-        PrincipalPlane::Top,
-        PrincipalPlane::Right,
-    ]) {
-        assert_eq!(
-            *feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane { plane })
-        );
+    for (name, plane) in [
+        ("A", PrincipalEntity::XyPlane),
+        ("B", PrincipalEntity::XzPlane),
+        ("C", PrincipalEntity::YzPlane),
+    ] {
+        assert_principal_plane(decoded.ir(), name, plane);
     }
 
     let mut encoded = Vec::new();
@@ -780,14 +897,21 @@ fn semantic_writer_round_trips_legacy_principal_plane_triplet() {
     let regenerated = SldprtCodec
         .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().model.features, regenerated.ir().model.features);
+    for (name, plane) in [
+        ("A", PrincipalEntity::XyPlane),
+        ("B", PrincipalEntity::XzPlane),
+        ("C", PrincipalEntity::YzPlane),
+    ] {
+        assert_principal_plane(regenerated.ir(), name, plane);
+    }
 }
 
 #[test]
 fn semantic_writer_round_trips_sparse_localized_offset_plane() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::design::{
+        construction::ScalarDimension, dimension::Dimension, feature::FeatureOperation,
+        ops::datum::DatumElement,
+    };
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -809,17 +933,14 @@ fn semantic_writer_round_trips_sparse_localized_offset_plane() {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: None,
-            distance: actual_distance,
-        }) if actual_distance.get() == 3.0
-    ));
-    assert_eq!(
-        decoded.ir().model.parameters[0].value,
-        Some(ParameterValue::Length(Length::new(3.0).unwrap()))
-    );
+    let FeatureOperation::Datum(datum) = operation(decoded.ir(), "Plano2") else {
+        panic!("datum")
+    };
+    let DatumElement::Plane(plane) = &datum.element else {
+        panic!("plane")
+    };
+    assert!(plane.inputs.iter().any(|input| matches!(&input.value, Some(ScalarDimension::Length(Dimension::Literal(value))) if value.get() == 3.0)), "plane: {plane:?}");
+    assert_native_dimensions(decoded.ir(), "Plano2", &[("D1", "3")]);
 
     crate::test_support::set_dimension(
         &mut decoded.ir_mut(),
@@ -833,11 +954,21 @@ fn semantic_writer_round_trips_sparse_localized_offset_plane() {
     assert_eq!(native.parameters["D1"], "-4.5mm");
     assert!(!native.properties.contains_key("Reference"));
     assert!(!native.properties.contains_key("Plane"));
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: None,
-            distance: actual_distance,
-        }) if actual_distance.get() == -4.5
-    ));
+    let FeatureOperation::Datum(datum) = operation(regenerated.ir(), "Plano2") else {
+        panic!("datum")
+    };
+    let DatumElement::Plane(plane) = &datum.element else {
+        panic!("plane")
+    };
+    assert!(
+        plane.inputs.iter().any(|input| match &input.value {
+            Some(ScalarDimension::Length(Dimension::Literal(value))) => value.get() == -4.5,
+            Some(ScalarDimension::Length(Dimension::Parameter(id))) => {
+                assert_parameter(regenerated.ir(), id, -4.5);
+                true
+            }
+            _ => false,
+        }),
+        "plane: {plane:?}"
+    );
 }

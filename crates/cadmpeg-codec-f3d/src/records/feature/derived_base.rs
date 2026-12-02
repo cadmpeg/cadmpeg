@@ -252,7 +252,7 @@ pub(crate) fn take_owner_positions<'a>(
 /// owner's timeline position: the owner is a timeline item of the stream,
 /// the scope holds an ordinal and is no timeline item itself, and no other
 /// scope of the group holds an ordinal.
-fn projected_derived_base_group<'a>(
+pub(crate) fn projected_derived_base_group<'a>(
     scope: &super::scope::DesignParameterScope,
     scopes: &'a [super::scope::DesignParameterScope],
     ordinals: &std::collections::HashMap<(&str, u32), u64>,
@@ -272,15 +272,11 @@ fn projected_derived_base_group<'a>(
     .then_some(group)
 }
 
-/// Lists the scopes of each derived base group on the feature projected at
-/// the position of the group's owner, under [`derived_base_scopes_property`].
-pub(crate) fn mark_group_features(
-    features: &mut [cadmpeg_ir::features::Feature],
-    scopes: &[super::scope::DesignParameterScope],
+/// The records of the items of `timelines`, by stream.
+pub(crate) fn timeline_items(
     timelines: &[crate::records::entity_header::DesignFeatureTimeline],
-    ordinals: &std::collections::HashMap<(&str, u32), u64>,
-) {
-    let timeline_items = timelines
+) -> std::collections::HashSet<(&str, u64)> {
+    timelines
         .iter()
         .flat_map(|timeline| {
             let stream =
@@ -291,7 +287,18 @@ pub(crate) fn mark_group_features(
                 .iter()
                 .map(move |item| (stream, item.value))
         })
-        .collect::<std::collections::HashSet<_>>();
+        .collect()
+}
+
+/// Lists the scopes of each derived base group on the feature projected at
+/// the position of the group's owner, under [`derived_base_scopes_property`].
+pub(crate) fn mark_group_features(
+    features: &mut [cadmpeg_ir::features::Feature],
+    scopes: &[super::scope::DesignParameterScope],
+    timelines: &[crate::records::entity_header::DesignFeatureTimeline],
+    ordinals: &std::collections::HashMap<(&str, u32), u64>,
+) {
+    let timeline_items = timeline_items(timelines);
     for feature in features {
         let Some(group) = feature
             .native_ref
@@ -315,31 +322,14 @@ pub(crate) fn mark_group_features(
     }
 }
 
-/// The feature among `features` that lists `scope` in its derived base group.
-pub(crate) fn group_feature<'a>(
-    features: &'a [cadmpeg_ir::features::Feature],
-    scopes: &[super::scope::DesignParameterScope],
-    scope: &super::scope::DesignParameterScope,
-) -> Option<&'a cadmpeg_ir::features::Feature> {
-    features.iter().find(|feature| {
-        feature_derived_base_scopes(feature, scopes)
-            .is_some_and(|group| group.iter().any(|member| member.id == scope.id))
-    })
-}
-
-/// The outputs of a derived base group feature in the record-index order of
-/// its scopes, each scope contributing the outputs of its own history state;
-/// every other feature keeps `outputs`.
+/// `outputs` in the order of the scopes of a derived base group, each scope
+/// contributing the outputs of its own history state.
 pub(crate) fn derived_base_output_order(
-    feature: &cadmpeg_ir::features::Feature,
-    scopes: &[super::scope::DesignParameterScope],
+    group: &[&super::scope::DesignParameterScope],
     history_index: usize,
     state_outputs: &std::collections::HashMap<(usize, i64), Option<Vec<i64>>>,
     outputs: Vec<i64>,
 ) -> Vec<i64> {
-    let Some(group) = feature_derived_base_scopes(feature, scopes) else {
-        return outputs;
-    };
     let mut ordered = Vec::new();
     for scope in group {
         let Some(Some(slots)) = scope

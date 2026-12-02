@@ -3,7 +3,6 @@ use crate::design::decode::scopes::shared_frames::{exact_fixed_scalar, extrude_o
 use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::ids::native_stream;
 use crate::layout::compact_sweep_prologue as prefix;
-use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
@@ -22,7 +21,6 @@ use cadmpeg_ir::features::sweeps::{
 };
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::native::bytes::NativeBytes;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Fraction};
 use cadmpeg_ir::topology::{Body, BodyKind};
 use serde::Serialize;
@@ -199,14 +197,14 @@ pub(crate) fn project(
     features: &mut [Feature],
     inputs: &Inputs<'_>,
     outputs: &OutputFacts,
-) -> Result<Vec<LossNote>, CodecError> {
+) -> Result<(), CodecError> {
     let candidates = features
         .iter()
         .enumerate()
         .filter_map(|(index, feature)| is_native(feature).then_some(index))
         .collect::<Vec<_>>();
     if candidates.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let native_refs = candidates
         .iter()
@@ -219,21 +217,15 @@ pub(crate) fn project(
         .collect::<Vec<_>>();
     let observations = observations(inputs, &scopes)?;
     let mut planned = Vec::new();
-    let mut losses = Vec::new();
     for index in candidates {
         let mut replacement = features[index].clone();
-        losses.extend(project_one(
-            &mut replacement,
-            inputs,
-            outputs,
-            &observations,
-        )?);
+        project_one(&mut replacement, inputs, outputs, &observations)?;
         planned.push((index, replacement));
     }
     for (index, replacement) in planned {
         features[index] = replacement;
     }
-    Ok(losses)
+    Ok(())
 }
 
 fn project_one(
@@ -241,7 +233,7 @@ fn project_one(
     inputs: &Inputs<'_>,
     outputs: &OutputFacts,
     observations: &HashMap<String, Vec<Readout>>,
-) -> Result<Vec<LossNote>, CodecError> {
+) -> Result<(), CodecError> {
     let scopes = inputs
         .scopes
         .iter()
@@ -309,22 +301,6 @@ fn project_one(
                 .map(|value| value.value)
             })
     });
-    let mut losses = Vec::new();
-    let mut note = |code: F3dLossCode, text: &str| {
-        losses.push(code.note(format!("feature {}: {text}", feature.id)));
-    };
-    if scope.is_none() || readout.is_none() {
-        note(F3dLossCode::FeatureSweepSourceUnavailable, "Sweep source bytes or unique scope are unavailable; independently decoded records are retained");
-    }
-    if construction.is_none() && readout.is_some_and(|value| value.assumed_join_offset.is_some()) {
-        note(F3dLossCode::FeatureSweepOperationPrefixAssumed, "the compact offset-21 word is read as Join despite the zero offset-25 control; its control semantics remain unresolved");
-    }
-    if operation.is_none() {
-        note(
-            F3dLossCode::FeatureSweepOperationUnresolved,
-            "the Sweep operation has no unique supported reading",
-        );
-    }
     let owned = groups
         .iter()
         .copied()
@@ -351,12 +327,6 @@ fn project_one(
         }
     });
     let section: SheetSweepSection = if let (Some(scope), Some(group)) = (scope, profile) {
-        if group.role() == DesignOperandRole::ROLE_0X43 {
-            note(
-                F3dLossCode::FeatureSweepSectionRoleAssumed,
-                "the unique role-0x43 group is interpreted as the Sweep section",
-            );
-        }
         let carrier = scope.sweep_profile().filter(|operand| {
             group
                 .members()
@@ -368,7 +338,6 @@ fn project_one(
         if let Some(profile) = resolved {
             SweepSection::Profile(profile.arena(&crate::ids::neutral_feature_id(scope))?)
         } else if let Some(carrier) = carrier {
-            note(F3dLossCode::FeatureSweepProfileCarrierAssumed, "the profile carrier's explicit selection supplies the section without a separate selection group");
             SweepSection::Profile(PlanarProfileRef::Native(format!(
                 "{}:design-record-header#{}",
                 stream.unwrap_or_default(),
@@ -378,10 +347,6 @@ fn project_one(
             SweepSection::Profile(PlanarProfileRef::Native(group.id.clone()))
         }
     } else {
-        note(
-            F3dLossCode::FeatureSweepSelectionUnresolved,
-            "the section has no unique source carrier; all candidates are retained",
-        );
         SweepSection::Unresolved
     };
     let mut paths = owned
@@ -410,12 +375,6 @@ fn project_one(
     } else {
         None
     };
-    if path.is_none() {
-        note(
-            F3dLossCode::FeatureSweepSelectionUnresolved,
-            "the path has no unique source ordering; all path groups are retained",
-        );
-    }
     let extent = |first: usize| {
         Some(SweepPathExtent {
             along_fraction: Fraction::new(values[first]?)?,
@@ -423,18 +382,6 @@ fn project_one(
         })
     };
     let path_extent = extent(0);
-    if path_extent.is_none() {
-        note(
-            F3dLossCode::FeatureSweepScalarUnresolved,
-            "the directed path fractions cannot form a unique bounded extent",
-        );
-    }
-    if values[4].is_none() || values[5].is_none() {
-        note(
-            F3dLossCode::FeatureSweepScalarUnresolved,
-            "the twist or taper lane has no unique finite owner-linked value",
-        );
-    }
     let guide_rail = match (paths_ordered, paths.get(1), extent(2)) {
         (true, Some(group), Some(extent)) => Some(SweepGuideRail {
             path: resolve_path(group)?,
@@ -442,28 +389,12 @@ fn project_one(
         }),
         _ => None,
     };
-    if paths.len() > 1 && guide_rail.is_none() {
-        note(
-            F3dLossCode::FeatureSweepScalarUnresolved,
-            "the guide rail or its directed fractions are unresolved",
-        );
-    }
     let guide = only(
         owned
             .iter()
             .copied()
             .filter(|group| group.role() == DesignOperandRole::FACES),
     );
-    if guide.is_none()
-        && owned
-            .iter()
-            .any(|group| group.role() == DesignOperandRole::FACES)
-    {
-        note(
-            F3dLossCode::FeatureSweepSelectionUnresolved,
-            "the guide surface has competing source groups; all candidates are retained",
-        );
-    }
     let orientation = guide.map(|group| SweepOrientation::GuideSurface {
         faces: scope
             .and_then(|scope| {
@@ -476,17 +407,6 @@ fn project_one(
             })
             .unwrap_or_else(|| FaceSelection::Native(group.id.clone())),
     });
-    if owned.iter().any(|group| {
-        matches!(
-            group.role(),
-            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-        )
-    }) {
-        note(
-            F3dLossCode::FeatureSweepTargetsNative,
-            "Sweep input body targets remain in source evidence",
-        );
-    }
     let mode = match (outputs.0.get(&feature.id), operation) {
         (Some(BodyKind::Solid), Some(operation)) => SweepMode::Solid {
             op: match operation {
@@ -499,26 +419,6 @@ fn project_one(
         (Some(BodyKind::Sheet), Some(DesignExtrudeOperation::NewBody)) => SweepMode::Surface {},
         _ => SweepMode::Unresolved {},
     };
-    if matches!(mode, SweepMode::Unresolved {}) {
-        note(
-            F3dLossCode::FeatureSweepResultModeUnresolved,
-            "the bound output kinds and source operation do not establish a supported neutral result mode",
-        );
-    } else {
-        note(F3dLossCode::FeatureSweepResultModeInferred, "the result family follows complete bound output kinds with the source operation preserved");
-    }
-    note(
-        F3dLossCode::FeatureSweepPathTangentAssumedFalse,
-        "the undecoded path-tangent control is assumed false",
-    );
-    note(
-        F3dLossCode::FeatureSweepLinearizeAssumedFalse,
-        "the undecoded linearize control is assumed false",
-    );
-    note(
-        F3dLossCode::FeatureSweepControlsUninterpreted,
-        "unclassified Sweep controls and settings remain in source evidence",
-    );
     let readouts = feature
         .native_ref
         .as_ref()
@@ -553,7 +453,7 @@ fn project_one(
             scale: None,
             allow_multi_profile_faces: None,
         }));
-    Ok(losses)
+    Ok(())
 }
 
 #[derive(serde::Serialize)]

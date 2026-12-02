@@ -466,8 +466,6 @@ pub(crate) enum PmDcSketchConstraintKind {
 
 pub(crate) struct SketchProjection {
     pub(crate) reads: read::SketchReads,
-    /// The relations of the constraints in `reads`, in the same order.
-    pub(crate) relations: Vec<read::PendingConstraint>,
     pub(crate) unresolved_sketches: usize,
     pub(crate) unresolved_entities: usize,
     pub(crate) unresolved_constraints: usize,
@@ -2184,7 +2182,6 @@ pub(crate) fn project(
             entities: read_entities,
             constraints: read_constraints,
         },
-        relations,
         unresolved_sketches,
         unresolved_entities,
         unresolved_constraints,
@@ -2427,36 +2424,62 @@ fn project_constraint(
             second,
             parameter,
             ..
-        } => {
-            let members = [resolve(first)?, resolve(second)?];
-            let parameter = resolve_parameter(constraint, parameter, parameters)?;
-            (
-                read::RelationDecision::HorizontalDistance {
-                    first: members[0].id.clone(),
-                    second: members[1].id.clone(),
-                    parameter,
-                },
-                None,
-                members,
-            )
         }
-        PmDcSketchConstraintKind::VerticalDistance {
+        | PmDcSketchConstraintKind::VerticalDistance {
             first,
             second,
             parameter,
             ..
         } => {
+            let horizontal = matches!(
+                constraint.kind,
+                PmDcSketchConstraintKind::HorizontalDistance { .. }
+            );
             let members = [resolve(first)?, resolve(second)?];
             let parameter = resolve_parameter(constraint, parameter, parameters)?;
-            (
-                read::RelationDecision::VerticalDistance {
-                    first: members[0].id.clone(),
-                    second: members[1].id.clone(),
+            let coordinate = |member: &read::ReadEntity| match member.curve.planar {
+                Some(PlanarCurve::Point(point)) if horizontal => Some(point.get().u),
+                Some(PlanarCurve::Point(point)) => Some(point.get().v),
+                _ => None,
+            };
+            // The parameter is a magnitude; §6.1 orders the points so the
+            // signed difference `b - a` is non-negative.
+            let ordered = match (coordinate(members[0]), coordinate(members[1])) {
+                (Some(a), Some(b)) if b >= a => Some([members[0], members[1]]),
+                (Some(_), Some(_)) => Some([members[1], members[0]]),
+                _ => None,
+            };
+            let decision = match ordered {
+                Some([a, b]) if horizontal => read::RelationDecision::HorizontalDistance {
+                    first: a.id.clone(),
+                    second: b.id.clone(),
                     parameter,
                 },
-                None,
-                members,
-            )
+                Some([a, b]) => read::RelationDecision::VerticalDistance {
+                    first: a.id.clone(),
+                    second: b.id.clone(),
+                    parameter,
+                },
+                None => native(
+                    if horizontal {
+                        cadmpeg_core::nonblank_literal!("horizontal_distance_dimension")
+                    } else {
+                        cadmpeg_core::nonblank_literal!("vertical_distance_dimension")
+                    },
+                    members,
+                    Some(parameter),
+                    vec![
+                        native_operand(constraint, cadmpeg_core::nonblank_literal!("first"), first),
+                        native_operand(
+                            constraint,
+                            cadmpeg_core::nonblank_literal!("second"),
+                            second,
+                        ),
+                    ],
+                    header_flags,
+                ),
+            };
+            (decision, None, members)
         }
         PmDcSketchConstraintKind::Radius { entity, .. } => {
             let member = resolve(entity)?;
@@ -2826,29 +2849,11 @@ fn native_operand(
     }
 }
 
-#[cfg(test)]
-pub(crate) fn project_geometry(
-    entity: &PmDcSketchEntity,
-    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
-) -> Option<cadmpeg_ir::sketches::SketchGeometry> {
-    crate::arenas::sketch::arena_geometry(&read_geometry(entity, entities)?)
-}
-
 pub(crate) fn read_geometry(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<read::ReadCurve> {
     read_placed_geometry(entity, entities, &BlockPlacement::IDENTITY)
-}
-
-/// The solved geometry of an entity, moved by a block placement.
-#[cfg(test)]
-fn project_placed_geometry(
-    entity: &PmDcSketchEntity,
-    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
-    placement: &BlockPlacement,
-) -> Option<cadmpeg_ir::sketches::SketchGeometry> {
-    crate::arenas::sketch::arena_geometry(&read_placed_geometry(entity, entities, placement)?)
 }
 
 /// The curve read from an entity record, moved by a block placement.
@@ -2990,7 +2995,7 @@ fn read_placed_geometry(
             let (sin, cos) =
                 cadmpeg_ir::math::portable::Portable::portable_sin_cos(major_angle.get());
             let major = cadmpeg_ir::units::UnitVector2::new([cos, sin])?;
-            Some(read::ReadCurve::ellipse(
+            Some(read::ReadCurve::geometric(
                 cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
                     center: cadmpeg_ir::units::FinitePoint2::new(neutral_point(center))?,
                     major,
@@ -3000,7 +3005,6 @@ fn read_placed_geometry(
                     ],
                     range: None,
                 },
-                major_angle,
             ))
         }
         PmDcSketchEntityKind::BlockInstance { .. }
@@ -3618,18 +3622,18 @@ pub(crate) mod tests {
     use super::{
         block_curve_offsets, block_definition_curves, distinct_operand_keys, entity_endpoint_refs,
         inventory, json_wire, parse_constraint, parse_direction, parse_entity, parse_sketch,
-        parse_transform, placed_endpoint_refs, project_placed_geometry, solver_hint,
-        BlockPlacement, PmDcSketchConstraint, PmDcSketchConstraintKind, PmDcSketchEntity,
-        PmDcSketchEntityKind, PmDcSketchEntityPayload, PmDcSketchPayload, PmDcTransformPayload,
-        PointTail, SketchConstraintTag, SketchEntityTag, SketchInventory, BLOCK_INSTANCE_TYPE,
-        CIRCLE_TYPE, COINCIDENT_TYPE, DIRECTION_TYPE, HORIZONTAL_TYPE, LINE_TYPE, MIDPOINT_TYPE,
-        POINT_TYPE, SKETCH_TYPE, TRANSFORM_TYPE,
+        parse_transform, placed_endpoint_refs, read_placed_geometry, solver_hint, BlockPlacement,
+        PmDcSketchConstraint, PmDcSketchConstraintKind, PmDcSketchEntity, PmDcSketchEntityKind,
+        PmDcSketchEntityPayload, PmDcSketchPayload, PmDcTransformPayload, PointTail,
+        SketchConstraintTag, SketchEntityTag, SketchInventory, BLOCK_INSTANCE_TYPE, CIRCLE_TYPE,
+        COINCIDENT_TYPE, DIRECTION_TYPE, HORIZONTAL_TYPE, LINE_TYPE, MIDPOINT_TYPE, POINT_TYPE,
+        SKETCH_TYPE, TRANSFORM_TYPE,
     };
     use crate::container::InventorContainer;
     use crate::pmdc::{PmDcReference, PmDcReferenceList};
     use crate::record_identity::Located;
     use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
-    use crate::test_support::sketches::project;
+    use crate::sketch::project;
     use crate::test_support::test_fixtures::{
         content, content_at, parse, primary_envelope_fixture,
     };
@@ -3638,7 +3642,6 @@ pub(crate) mod tests {
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::sketches::SketchPlacement;
 
     fn real(value: f64) -> FiniteReal {
         FiniteReal::new(value).expect("finite test scalar")
@@ -3651,36 +3654,13 @@ pub(crate) mod tests {
     }
 
     fn circle_profile_entity() -> super::read::ReadEntity {
-        crate::test_support::sketches::entity_read(&cadmpeg_ir::sketches::SketchEntity::new(
-            cadmpeg_ir::sketches::SketchEntityId::mint("inventor:test:entity#1")
-                .expect("entity id"),
-            cadmpeg_ir::sketches::SketchId::mint("inventor:test:sketch#1").expect("sketch id"),
-            cadmpeg_ir::sketches::SketchGeometry::try_from(
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Circle {
-                    center: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    radius: cadmpeg_ir::scalar::Length::new(1.0).expect("positive radius"),
-                },
-            )
-            .expect("circle geometry"),
-        ))
+        test_entity(1, test_circle())
     }
 
     #[test]
     fn line_component_collects_a_single_line() {
-        let entity = cadmpeg_ir::sketches::SketchEntity::new(
-            cadmpeg_ir::sketches::SketchEntityId::mint("inventor:test:entity#2")
-                .expect("entity id"),
-            cadmpeg_ir::sketches::SketchId::mint("inventor:test:sketch#1").expect("sketch id"),
-            cadmpeg_ir::sketches::SketchGeometry::try_from(
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Line {
-                    start: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    end: cadmpeg_ir::math::Point2::new(1.0, 0.0),
-                },
-            )
-            .expect("line geometry"),
-        )
-        .with_endpoint_refs(vec!["point-a".into(), "point-b".into()]);
-        let entity = crate::test_support::sketches::entity_read(&entity);
+        let mut entity = test_entity(2, test_line());
+        entity.endpoint_refs = vec!["point-a".into(), "point-b".into()];
         let adjacency = std::collections::HashMap::from([
             ("point-a", vec![0_usize]),
             ("point-b", vec![0_usize]),
@@ -3693,24 +3673,16 @@ pub(crate) mod tests {
         const LINES: u32 = 1 << 14;
         let lines = (0..LINES)
             .map(|ordinal| {
-                cadmpeg_ir::sketches::SketchEntity::new(
-                    cadmpeg_ir::sketches::SketchEntityId::mint(format!(
-                        "inventor:test:entity#{ordinal}"
-                    ))
-                    .expect("entity id"),
-                    cadmpeg_ir::sketches::SketchId::mint("inventor:test:sketch#1")
-                        .expect("sketch id"),
-                    cadmpeg_ir::sketches::SketchGeometry::try_from(
-                        cadmpeg_ir::sketches::SketchGeometryDefinition::Line {
-                            start: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                            end: cadmpeg_ir::math::Point2::new(1.0, f64::from(ordinal)),
-                        },
-                    )
-                    .expect("line geometry"),
-                )
-                .with_endpoint_refs(vec!["hub".to_owned(), format!("tip-{ordinal}")])
+                let mut line = test_entity(
+                    ordinal,
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
+                        start: finite_point(0.0, 0.0),
+                        end: finite_point(1.0, f64::from(ordinal)),
+                    },
+                );
+                line.endpoint_refs = vec!["hub".to_owned(), format!("tip-{ordinal}")];
+                line
             })
-            .map(|line| crate::test_support::sketches::entity_read(&line))
             .collect::<Vec<_>>();
         let entities = lines.iter().collect::<Vec<_>>();
         let mut adjacency = std::collections::HashMap::<&str, Vec<usize>>::new();
@@ -3924,6 +3896,7 @@ pub(crate) mod tests {
         assert_eq!(
             project(&ctx, &inventory, &[])
                 .expect("project the sketch inventory")
+                .reads
                 .sketches
                 .len(),
             1
@@ -3945,18 +3918,10 @@ pub(crate) mod tests {
             cadmpeg_ir::identity_key!("segment"),
             0,
         );
-        let entity = cadmpeg_ir::sketches::SketchEntity::new(
-            cadmpeg_ir::sketches::SketchEntityId::mint("inventor:test:entity#1")
-                .expect("entity id"),
-            cadmpeg_ir::sketches::SketchId::mint("inventor:test:sketch#1").expect("sketch id"),
-            cadmpeg_ir::sketches::SketchGeometry::try_from(
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Point {
-                    position: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                },
-            )
-            .expect("point geometry"),
+        let entity = test_entity(
+            1,
+            cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(finite_point(0.0, 0.0)),
         );
-        let entity = crate::test_support::sketches::entity_read(&entity);
         let entities = std::collections::HashMap::from([(("segment", 0), &entity)]);
         let parameters = std::collections::HashMap::new();
         let arena = DecodeArena::new();
@@ -4723,8 +4688,8 @@ pub(crate) mod tests {
             .expect("projection context");
         let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
         assert_eq!(projected.unresolved_construction, 1);
-        assert_eq!(projected.entities.len(), 8);
-        assert!(projected.sketches[0].profiles.is_empty());
+        assert_eq!(projected.reads.entities.len(), 8);
+        assert!(projected.reads.sketches[0].profiles.is_empty());
     }
 
     #[test]
@@ -4775,16 +4740,16 @@ pub(crate) mod tests {
                 if incompatible_arc {
                     assert_eq!(projected.unresolved_sketches, 1);
                     assert_eq!(projected.unresolved_entities, 4);
-                    assert!(projected.sketches.is_empty());
-                    assert!(projected.entities.is_empty());
+                    assert!(projected.reads.sketches.is_empty());
+                    assert!(projected.reads.entities.is_empty());
                 } else {
                     assert_eq!(projected.unresolved_sketches, 0);
                     assert_eq!(projected.unresolved_entities, 0);
-                    assert_eq!(projected.sketches.len(), 1);
-                    assert_eq!(projected.entities.len(), 3);
+                    assert_eq!(projected.reads.sketches.len(), 1);
+                    assert_eq!(projected.reads.entities.len(), 3);
                     assert!(matches!(
-                        projected.entities[2].geometry.definition(),
-                        cadmpeg_ir::sketches::SketchGeometryDefinition::Nurbs { .. }
+                        projected.reads.entities[2].curve.planar.as_ref(),
+                        Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Nurbs(_))
                     ));
                 }
             }
@@ -4800,11 +4765,8 @@ pub(crate) mod tests {
         let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
         assert_eq!(projected.unresolved_sketches, 0);
         assert_eq!(projected.unresolved_entities, 0);
-        assert_eq!(projected.sketches[0].profiles[0].len(), 4);
-        assert!(matches!(
-            projected.sketches[0].placement,
-            SketchPlacement::Resolved { .. }
-        ));
+        assert_eq!(projected.reads.sketches[0].profiles[0].len(), 4);
+        assert!(projected.reads.sketches[0].frame.is_some());
 
         let mut mapped_constraint = content(11);
         mapped_constraint.extend_from_slice(&(-1i32).to_le_bytes());
@@ -4844,8 +4806,8 @@ pub(crate) mod tests {
         let incomplete = project(&ctx, &inventory, &[]).expect("incomplete sketch projection");
         assert_eq!(incomplete.unresolved_sketches, 1);
         assert_eq!(incomplete.unresolved_constraints, 1);
-        assert!(incomplete.sketches.is_empty());
-        assert!(incomplete.entities.is_empty());
+        assert!(incomplete.reads.sketches.is_empty());
+        assert!(incomplete.reads.entities.is_empty());
     }
 
     fn circle_bytes(index: u32, sketch: u32, points: [u32; 2], center: u32, state: u8) -> Vec<u8> {
@@ -4938,29 +4900,31 @@ pub(crate) mod tests {
         assert_eq!(projected.unresolved_sketches, 0);
         assert_eq!(projected.unresolved_entities, 0);
         let arc = projected
+            .reads
             .entities
             .iter()
-            .find_map(|entity| match *entity.geometry.definition() {
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Arc {
+            .find_map(|entity| match entity.curve.planar.as_ref() {
+                Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Arc {
                     radius,
-                    start_angle,
-                    end_angle,
+                    start,
+                    end,
                     ..
-                } => Some((radius.get(), start_angle.get(), end_angle.get())),
+                }) => Some((radius.get(), start.get(), end.get())),
                 _ => None,
             })
             .expect("projected arc");
         assert_eq!(arc, (10.0, 0.0, std::f64::consts::PI));
         assert!(matches!(
             projected
+                .reads
                 .constraints
                 .iter()
-                .map(|constraint| constraint.definition.kind())
+                .map(|constraint| &constraint.design.relation)
                 .collect::<Vec<_>>()[..],
-            [cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Midpoint { .. }]
+            [cadmpeg_ir::design::ops::sketch::SketchRelation::Midpoint { .. }]
         ));
-        assert_eq!(projected.sketches[0].profiles.len(), 1);
-        assert_eq!(projected.sketches[0].profiles[0].len(), 2);
+        assert_eq!(projected.reads.sketches[0].profiles.len(), 1);
+        assert_eq!(projected.reads.sketches[0].profiles[0].len(), 2);
     }
 
     fn located(
@@ -5059,35 +5023,36 @@ pub(crate) mod tests {
         assert_eq!(projected.unresolved_sketches, 0);
         let placed = |ordinal: u32| {
             projected
+                .reads
                 .entities
                 .iter()
                 .find(|entity| {
-                    entity.id().as_str()
+                    entity.id.as_str()
                         == format!("inventor:design:sketch-entity#segment-9-{ordinal}")
                 })
                 .expect("placed block curve")
         };
         let circle = placed(21);
-        assert_eq!(circle.sketch, projected.sketches[0].id);
+        assert_eq!(circle.sketch, projected.reads.sketches[0].id);
         assert_eq!(
             circle.native_ref.as_deref(),
             Some("inventor:pmdc:sketch-entity#segment-21")
         );
         assert!(matches!(
-            *circle.geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { center, radius }
-                if center == Point2::new(50.0, 0.0) && radius.get() == 10.0
+            circle.curve.planar.as_ref(),
+            Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Circle { center, radius })
+                if center.get() == Point2::new(50.0, 0.0) && radius.get() == 10.0
         ));
         assert!(matches!(
-            *placed(24).geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Line { start, end }
-                if start == Point2::new(50.0, 10.0) && end == Point2::new(50.0, 30.0)
+            placed(24).curve.planar.as_ref(),
+            Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { start, end })
+                if start.get() == Point2::new(50.0, 10.0) && end.get() == Point2::new(50.0, 30.0)
         ));
         // The placed circle is a profile loop of the consuming sketch.
-        assert!(projected.sketches[0]
+        assert!(projected.reads.sketches[0]
             .profiles
             .iter()
-            .any(|profile| profile.len() == 1 && profile[0].entity == *circle.id()));
+            .any(|profile| profile.len() == 1 && profile[0].entity == circle.id));
     }
 
     #[test]
@@ -5106,14 +5071,14 @@ pub(crate) mod tests {
         let mirror = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]].map(|row| row.map(real));
         let placement = BlockPlacement::new(&mirror).expect("rigid placement");
         let geometry =
-            project_placed_geometry(arc, &entities, &placement).expect("placed arc geometry");
+            read_placed_geometry(arc, &entities, &placement).expect("placed arc geometry");
         // The upper half arc from (1, 0) to (-1, 0) becomes the lower half arc
         // from (-1, 0) to (1, 0).
         assert!(matches!(
-            *geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Arc { start_angle, end_angle, .. }
-                if start_angle.get() == std::f64::consts::PI
-                    && end_angle.get() == std::f64::consts::TAU
+            geometry.planar,
+            Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Arc { start, end, .. })
+                if start.get() == std::f64::consts::PI
+                    && end.get() == std::f64::consts::TAU
         ));
         assert_eq!(
             placed_endpoint_refs(arc, &entities, &placement),
@@ -5226,38 +5191,48 @@ pub(crate) mod tests {
         assert!(!solver_hint(&as_tangent(&hinted_relation(3))));
     }
 
+    fn finite_point(x: f64, y: f64) -> cadmpeg_ir::units::FinitePoint2 {
+        cadmpeg_ir::units::FinitePoint2::new(Point2::new(x, y)).expect("point")
+    }
+
     fn test_entity(
         ordinal: u32,
-        definition: cadmpeg_ir::sketches::SketchGeometryDefinition,
-    ) -> cadmpeg_ir::sketches::SketchEntity {
-        cadmpeg_ir::sketches::SketchEntity::new(
-            cadmpeg_ir::sketches::SketchEntityId::mint(format!("inventor:test:entity#{ordinal}"))
-                .expect("entity id"),
-            cadmpeg_ir::sketches::SketchId::mint("inventor:test:sketch#1").expect("sketch id"),
-            cadmpeg_ir::sketches::SketchGeometry::try_from(definition).expect("entity geometry"),
-        )
-    }
-
-    fn test_line() -> cadmpeg_ir::sketches::SketchGeometryDefinition {
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Line {
-            start: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-            end: cadmpeg_ir::math::Point2::new(1.0, 0.0),
+        curve: cadmpeg_ir::design::ops::sketch::PlanarCurve,
+    ) -> super::read::ReadEntity {
+        super::read::ReadEntity {
+            id: cadmpeg_ir::sketches::SketchEntityId::mint(format!(
+                "inventor:test:entity#{ordinal}"
+            ))
+            .expect("entity id"),
+            sketch: cadmpeg_ir::sketches::SketchId::mint("inventor:test:sketch#1")
+                .expect("sketch id"),
+            curve: super::read::ReadCurve::geometric(curve),
+            construction: false,
+            native_ref: None,
+            endpoint_refs: Vec::new(),
         }
     }
 
-    fn test_arc() -> cadmpeg_ir::sketches::SketchGeometryDefinition {
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Arc {
-            center: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-            radius: cadmpeg_ir::scalar::Length::new(1.0).expect("radius"),
-            start_angle: cadmpeg_ir::scalar::Angle::new(0.0).expect("start angle"),
-            end_angle: cadmpeg_ir::scalar::Angle::new(1.0).expect("end angle"),
+    fn test_line() -> cadmpeg_ir::design::ops::sketch::PlanarCurve {
+        cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
+            start: finite_point(0.0, 0.0),
+            end: finite_point(1.0, 0.0),
         }
     }
 
-    fn test_circle() -> cadmpeg_ir::sketches::SketchGeometryDefinition {
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Circle {
-            center: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-            radius: cadmpeg_ir::scalar::Length::new(1.0).expect("radius"),
+    fn test_arc() -> cadmpeg_ir::design::ops::sketch::PlanarCurve {
+        cadmpeg_ir::design::ops::sketch::PlanarCurve::Arc {
+            center: finite_point(0.0, 0.0),
+            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
+            start: cadmpeg_ir::scalar::Angle::new(0.0).expect("start angle"),
+            end: cadmpeg_ir::scalar::Angle::new(1.0).expect("end angle"),
+        }
+    }
+
+    fn test_circle() -> cadmpeg_ir::design::ops::sketch::PlanarCurve {
+        cadmpeg_ir::design::ops::sketch::PlanarCurve::Circle {
+            center: finite_point(0.0, 0.0),
+            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
         }
     }
 
@@ -5265,11 +5240,11 @@ pub(crate) mod tests {
     /// 8 and 4) with the given geometries.
     fn projects_with(
         constraint: &PmDcSketchConstraint,
-        first: cadmpeg_ir::sketches::SketchGeometryDefinition,
-        second: cadmpeg_ir::sketches::SketchGeometryDefinition,
+        first: cadmpeg_ir::design::ops::sketch::PlanarCurve,
+        second: cadmpeg_ir::design::ops::sketch::PlanarCurve,
     ) -> bool {
-        let first = crate::test_support::sketches::entity_read(&test_entity(7, first));
-        let second = crate::test_support::sketches::entity_read(&test_entity(3, second));
+        let first = test_entity(7, first);
+        let second = test_entity(3, second);
         let entities =
             std::collections::HashMap::from([(("segment", 7), &first), (("segment", 3), &second)]);
         let arena = DecodeArena::new();
@@ -5385,7 +5360,7 @@ pub(crate) mod tests {
         let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
         assert_eq!(projected.unresolved_sketches, 0);
         assert_eq!(projected.unresolved_constraints, 0);
-        assert_eq!(projected.constraints.len(), 1);
+        assert_eq!(projected.reads.constraints.len(), 1);
     }
 
     /// The closed square with a horizontal constraint on its first line, the
@@ -5426,9 +5401,9 @@ pub(crate) mod tests {
         let unique = project(&ctx, &constrained_square_inventory(), &[]).expect("projection");
         assert_eq!(
             (
-                unique.sketches.len(),
-                unique.entities.len(),
-                unique.constraints.len()
+                unique.reads.sketches.len(),
+                unique.reads.entities.len(),
+                unique.reads.constraints.len()
             ),
             (1, 8, 1)
         );
@@ -5442,9 +5417,9 @@ pub(crate) mod tests {
             let mut inventory = constrained_square_inventory();
             duplicate(&mut inventory);
             let projected = project(&ctx, &inventory, &[]).expect("projection");
-            assert!(projected.sketches.is_empty());
-            assert!(projected.entities.is_empty());
-            assert!(projected.constraints.is_empty());
+            assert!(projected.reads.sketches.is_empty());
+            assert!(projected.reads.entities.is_empty());
+            assert!(projected.reads.constraints.is_empty());
             assert_eq!(
                 (
                     projected.unresolved_sketches,
@@ -5605,6 +5580,7 @@ pub(crate) mod tests {
     mod circle_parameter;
     mod construction_flags;
     mod degenerate_line;
+    mod horizontal_vertical_distance;
     mod member_curve;
     mod non_geometric;
     mod point_tail_projection;

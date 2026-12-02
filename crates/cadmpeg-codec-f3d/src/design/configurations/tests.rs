@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    attach_roots, inferred_configuration_suppression_count, project,
-    reconcile_active_configurations, root_document, unresolved_configuration_member_count,
-    unresolved_configuration_parameter_override_count, unresolved_configuration_rule_count,
-    unresolved_configuration_suppressed_feature_count,
+    attach_roots, project, reconcile_active_configurations, root_document,
+    unresolved_configuration_member_count,
 };
 use crate::records::configuration::{
     DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
@@ -170,14 +168,6 @@ fn configuration_cells_bind_targets_by_record_index() {
         first.feature_states[&feature.id].evaluation,
         ConfigurationEvaluation::Active { ref outputs } if outputs.is_empty()
     ));
-    assert_eq!(
-        unresolved_configuration_parameter_override_count(&projected),
-        0
-    );
-    assert_eq!(
-        unresolved_configuration_suppressed_feature_count(&projected),
-        0
-    );
 }
 
 #[test]
@@ -222,16 +212,6 @@ fn configuration_cells_without_a_neutral_target_stay_properties() {
             .find(|configuration| configuration.name.as_deref() == Some("Configuration 1"))
             .unwrap();
         assert_eq!(first.properties["suppressed:F"], "false", "{name}");
-        assert_eq!(
-            unresolved_configuration_suppressed_feature_count(&projected),
-            2,
-            "{name}"
-        );
-        assert_eq!(
-            unresolved_configuration_parameter_override_count(&projected),
-            if unresolved_height { 4 } else { 2 },
-            "{name}"
-        );
     }
 }
 
@@ -299,7 +279,6 @@ fn configuration_rules_bind_only_one_named_row() {
         tall.properties["activation_rule:rule.dsgcfgrule"],
         "width > 20 mm"
     );
-    assert_eq!(unresolved_configuration_rule_count(&native, &projected), 0);
 
     let duplicate = table_document(
         "1",
@@ -319,7 +298,10 @@ fn configuration_rules_bind_only_one_named_row() {
         rule("partial.dsgcfgrule", &json!({"when": "w > 1", "x": 7})),
     ];
     let projected = project(&native, &natives.targets()).unwrap().configurations;
-    assert_eq!(unresolved_configuration_rule_count(&native, &projected), 2);
+    assert!(projected.iter().all(|row| row
+        .properties
+        .keys()
+        .all(|key| !key.as_str().starts_with("activation_rule:"))));
     assert_eq!(unresolved_configuration_member_count(&native), 1);
 }
 
@@ -423,7 +405,6 @@ fn the_active_configuration_and_the_feature_states_fill_each_others_gaps() {
     let mut features = vec![unlisted, unstated, stored];
     let mut configurations = vec![configuration.clone(), inactive];
     reconcile_active_configurations(&mut features, &mut configurations, &configured).unwrap();
-    assert_eq!(inferred_configuration_suppression_count(&configurations), 0);
 
     // A suppressed feature no row names gains a row in the active configuration only.
     assert!(configurations[0].feature_states[&features[0].id]
@@ -575,6 +556,9 @@ fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     }
     natives.neutral_features[0] = inferred.clone();
     natives.scopes.push(scope(315));
+    for (scope, feature) in natives.scopes.iter_mut().zip([&inferred, &unstated]) {
+        scope.output_bodies = feature.evaluation.outputs().as_slice().to_vec();
+    }
     natives.neutral_features.push(unstated.clone());
     let mut document = table(&table_document(
         "1",
@@ -642,7 +626,64 @@ fn an_inferred_suppressed_state_names_its_assumption_when_a_column_is_unresolved
     assert!(configurations[0].feature_states[&features[0].id]
         .evaluation
         .is_suppressed());
-    assert_eq!(inferred_configuration_suppression_count(&configurations), 1);
+    let key = format!("suppression_inferred:{}", features[0].id);
+    assert_eq!(configurations[0].properties[key.as_str()], "true");
+}
+
+#[test]
+fn configuration_row_losses_do_not_need_arena_configurations() {
+    use crate::loss::F3dLossCode;
+    let mut table = table(&document());
+    table.set_active_row(active("1", "tall")).unwrap();
+    let scope = scope(600);
+    let feature = crate::design::features::Feature {
+        id: crate::ids::neutral_feature_id(&scope),
+        scope: &scope,
+        ordinal: 0,
+        name: "feature".to_owned(),
+        suppressed: true,
+        sketch: None,
+    };
+    let native = crate::native::F3dNative {
+        design_configurations: vec![
+            table,
+            rule("partial.dsgcfgrule", &json!({"when": "w > 1", "x": 7})),
+        ],
+        design_parameter_scopes: vec![scope.clone()],
+        ..Default::default()
+    };
+    let mut losses = Vec::new();
+    let rows =
+        crate::design_v11::configurations::rows(&native.into(), &[], &[feature], &mut losses)
+            .unwrap();
+    assert_eq!(rows.len(), 2);
+    let [note] = losses.as_slice() else {
+        panic!("one free-rule loss: {losses:?}")
+    };
+    assert_eq!(note.code, F3dLossCode::ConfigurationRuleUnbound.kind());
+    assert!(note.message.starts_with("1 "));
+}
+
+#[test]
+fn unreadable_configuration_rows_report_projection_loss() {
+    use crate::loss::F3dLossCode;
+    let other = DesignConfiguration::try_new(
+        "Other.dsgcfg".into(),
+        DesignConfigurationKind::Table,
+        document().as_object().unwrap().clone(),
+    )
+    .unwrap();
+    let native = crate::native::F3dNative {
+        design_configurations: vec![table(&document()), other],
+        ..Default::default()
+    };
+    let mut losses = Vec::new();
+    let rows =
+        crate::design_v11::configurations::rows(&native.into(), &[], &[], &mut losses).unwrap();
+    assert!(rows.is_empty());
+    assert!(losses
+        .iter()
+        .any(|note| note.code == F3dLossCode::ConfigurationProjectionNative.kind()));
 }
 
 #[test]
@@ -708,7 +749,8 @@ fn each_document_of_an_archive_states_the_rows_of_its_own_table() {
         design_configurations: documents,
         ..Default::default()
     };
-    let rows = crate::design_v11::configurations::rows(&native.into(), &[], &[]);
+    let rows =
+        crate::design_v11::configurations::rows(&native.into(), &[], &[], &mut Vec::new()).unwrap();
     let tall = crate::ids::neutral_configuration_id(ENTRY, "tall");
     let member = crate::ids::qualify(tall.as_str(), "part-7").unwrap();
     assert_eq!(rows.len(), 4);
@@ -719,4 +761,36 @@ fn each_document_of_an_archive_states_the_rows_of_its_own_table() {
             .collect::<Vec<_>>(),
         [tall.as_str(), member.as_str()]
     );
+}
+
+#[test]
+fn configurations_without_history_are_reported_as_unscoped() {
+    let native = table(&document());
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(ctx, "design_configurations", &[native])
+            .unwrap();
+        crate::design_v11::project(
+            ctx,
+            &mut ir,
+            cadmpeg_core::decode::DecodeDepth::Design,
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+            &mut losses,
+        )
+        .unwrap();
+    });
+    assert!(ir.design.configurations.is_empty());
+    let notes = losses
+        .iter()
+        .filter(|note| {
+            note.code == crate::loss::F3dLossCode::ConfigurationReferencedDesignUnscoped.kind()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].message.contains("2 configuration row(s)"));
 }

@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design booleans-patterns transfer unit tests.
 
-use crate::design::tests::definition;
 use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
 use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
 use crate::{test_support::non_placement_losses, FcstdCodec};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
 const EPS_PATTERN_ANGLE: f64 = 1.0e-12;
-const EPS_PATTERN_ANGLE_DEGREES: f64 = 1.0e-12;
 
 fn pattern_scalar(name: &str, value: f64) -> PropertyRecord {
     let xml = format!("<Property><Float value=\"{value}\"/></Property>");
@@ -50,6 +47,9 @@ fn an_extent_is_held_as_it_is_stored() {
 
 #[test]
 fn transfers_ordered_part_boolean_operands_and_infers_dependencies() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::options::BooleanOp;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="5">
  <Object type="Part::Box" name="A" id="1"/>
@@ -74,61 +74,48 @@ fn transfers_ordered_part_boolean_operands_and_infers_dependencies() {
     let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("feature")
+            .unwrap()
     };
-    assert!(matches!(
-        feature("Cut").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Combine {
-                op: cadmpeg_ir::features::operation_settings::BooleanKind::Cut,
-                ..
-            }
-        )
-    ));
-    assert_eq!(
-        feature("Cut")
-            .dependencies
-            .iter()
-            .map(cadmpeg_ir::FeatureId::as_str)
-            .collect::<Vec<_>>(),
-        ["fcstd:design:feature#A", "fcstd:design:feature#B"]
-    );
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Combine {
-            operands,
-
-            op,
-            keep_tools,
-            ..
-        },
-    ) = feature("Fuse").evaluation.definition()
-    else {
-        panic!("multi-fuse");
-    };
-    let target = operands.target();
-    let tools = operands.tools();
-    assert_eq!(
-        *op,
-        cadmpeg_ir::features::operation_settings::BooleanKind::Join
-    );
-    assert!(!keep_tools);
-    assert!(matches!(
-        target,
-        cadmpeg_ir::features::selections::BodySelection::Native(value) if value.ends_with(":link:0")
-    ));
-    assert!(matches!(
-        tools,
-        cadmpeg_ir::features::selections::BodySelection::Native(value) if value.ends_with(":links:1..2")
-    ));
+    for (name, op, target, tools) in [
+        ("Cut", BooleanOp::Cut, Some("A"), vec!["B"]),
+        ("Fuse", BooleanOp::Join, None, vec!["Cut", "C"]),
+    ] {
+        let Operation::Combine(combine) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        assert_eq!(combine.op, Some(op));
+        if let Some(target) = target {
+            let Picks::Named(picks) = &combine.target.as_ref().unwrap().picks else {
+                panic!("target")
+            };
+            assert!(
+                matches!(&picks.as_slice()[0].target, PickTarget::FeatureResult(id) if id == &feature(target).id)
+            );
+        } else {
+            assert!(combine.target.is_none());
+        }
+        let Picks::Named(picks) = &combine.tools.picks else {
+            panic!("tools")
+        };
+        assert_eq!(picks.as_slice().len(), tools.len());
+        for (pick, name) in picks.as_slice().iter().zip(tools) {
+            assert!(
+                matches!(&pick.target, PickTarget::FeatureResult(id) if id == &feature(name).id)
+            );
+        }
+    }
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
 #[test]
 pub(crate) fn transfers_partdesign_boolean_base_and_group_rules() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::options::BooleanOp;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="5">
  <Object type="Part::Box" name="A" id="1"/><Object type="Part::Box" name="B" id="2"/><Object type="Part::Box" name="C" id="3"/>
@@ -147,34 +134,39 @@ pub(crate) fn transfers_partdesign_boolean_base_and_group_rules() {
             &DecodeOptions::default(),
         )
         .expect("PartDesign booleans");
-    let definition = |name: &str| {
+    let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("boolean")
-            .evaluation
-            .definition()
+            .unwrap()
     };
-    assert!(matches!(
-        definition("Fuse"), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Combine {
-            operands,
-
-            op: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
-            keep_tools: false,
-            ..
-        }) if matches!((operands.target(), operands.tools(),), (cadmpeg_ir::features::selections::BodySelection::Native(target), cadmpeg_ir::features::selections::BodySelection::Native(tools),) if target.ends_with(":Group:link:2")
-            && tools.ends_with(":Group:links:0..2"))));
-    assert!(matches!(
-        definition("Cut"), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Combine {
-            operands,
-
-            op: cadmpeg_ir::features::operation_settings::BooleanKind::Cut,
-            keep_tools: false,
-            ..
-        }) if matches!((operands.target(), operands.tools(),), (cadmpeg_ir::features::selections::BodySelection::Native(target), cadmpeg_ir::features::selections::BodySelection::Native(tools),) if target.ends_with(":BaseFeature") && tools.ends_with(":Group"))));
+    for (name, op, target, tools) in [
+        ("Fuse", BooleanOp::Join, "C", vec!["A", "B"]),
+        ("Cut", BooleanOp::Cut, "A", vec!["B", "C"]),
+    ] {
+        let Operation::Combine(combine) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        assert_eq!(combine.op, Some(op));
+        let Picks::Named(picks) = &combine.target.as_ref().unwrap().picks else {
+            panic!("target")
+        };
+        assert!(
+            matches!(&picks.as_slice()[0].target, PickTarget::FeatureResult(id) if id == &feature(target).id)
+        );
+        let Picks::Named(picks) = &combine.tools.picks else {
+            panic!("tools")
+        };
+        assert_eq!(picks.as_slice().len(), tools.len());
+        for (pick, name) in picks.as_slice().iter().zip(tools) {
+            assert!(
+                matches!(&pick.target, PickTarget::FeatureResult(id) if id == &feature(name).id)
+            );
+        }
+    }
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
@@ -227,28 +219,23 @@ fn distinguishes_absent_and_malformed_partdesign_boolean_type() {
                 &DecodeOptions::default(),
             )
             .expect("PartDesign boolean selector");
-        let definition = result
+        let definition = &result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some("Boolean"))
             .expect("Boolean feature")
-            .evaluation
-            .definition();
+            .definition
+            .operation;
         if expected_native {
-            assert!(matches!(
-                definition,
-                FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::Boolean"
-            ));
+            assert!(
+                matches!(definition, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Boolean")
+            );
         } else {
-            assert!(matches!(
-                definition,
-                FeatureDefinition::Operation(FeatureOperation::Combine {
-                    op: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
-                    ..
-                })
-            ));
+            assert!(
+                matches!(definition, cadmpeg_ir::design::feature::FeatureOperation::Combine(combine) if combine.op == Some(cadmpeg_ir::design::options::BooleanOp::Join))
+            );
         }
         assert_valid_document(result.ir());
     }
@@ -256,6 +243,11 @@ fn distinguishes_absent_and_malformed_partdesign_boolean_type() {
 
 #[test]
 pub(crate) fn transfers_uniform_irregular_and_two_axis_patterns() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::body::PatternSeeds;
+    use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="6">
  <Object type="PartDesign::LinearPattern" name="Uniform" id="2"/>
@@ -342,81 +334,128 @@ pub(crate) fn transfers_uniform_irregular_and_two_axis_patterns() {
     let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("feature")
+            .unwrap()
     };
     assert!(matches!(
-        feature("Seed").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::StoredGeometry {}
-        )
+        feature("Seed").definition.operation,
+        Operation::Stored { .. }
     ));
-    assert!(matches!(
-        feature("Uniform").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Pattern {
-            seeds,
-            pattern: admitted_pattern,
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Linear {
-                direction: Some(direction),
-                spacing: actual_spacing,
-                count: 4,
-                ..
-            } if (seeds.len() == 1 && direction.y == 1.0) && actual_spacing.get() == 4.0)
-    ));
-    assert!(matches!(
-        feature("Custom").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::LinearOffsets { direction: Some(direction), offsets } if direction.x == 1.0 && offsets.iter().map(|offset| offset.get()).collect::<Vec<_>>() == [0.0, 2.0, 9.0])
-    ));
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        },
-    ) = feature("TwoAxis").evaluation.definition()
-    else {
-        panic!("two-axis pattern")
+    let pattern = |name: &str| {
+        let Operation::Pattern(pattern) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        let PatternSeeds::Features { features, .. } = &pattern.seeds else {
+            panic!("{name} seeds")
+        };
+        let Picks::Named(picks) = &features.picks else {
+            panic!("{name} seed picks")
+        };
+        assert!(
+            matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::FeatureResult(id) if id == &feature("Seed").id))
+        );
+        pattern
     };
-    let cadmpeg_ir::features::patterns::PatternTransform::Composite { stages } =
-        admitted_pattern.definition()
-    else {
-        panic!("composite pattern");
+    let parameter = |owner: &str, name: &str| {
+        let id = &feature(owner).id;
+        let parameter = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter.owner
+                    == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                        id.clone(),
+                    ))
+                    && parameter
+                        .name
+                        .as_ref()
+                        .is_some_and(|value| value.as_str() == name)
+            })
+            .unwrap();
+        match &parameter.value {
+            Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => value.get(),
+            Some(cadmpeg_ir::design::parameter::ParameterValue::Integer(value)) => {
+                f64::from(i32::try_from(*value).unwrap())
+            }
+            _ => panic!("{owner}.{name}"),
+        }
     };
-    assert_eq!(stages.len(), 2);
+    assert_eq!(parameter("Uniform", "Length"), 12.0);
+    assert_eq!(parameter("Uniform", "Occurrences"), 4.0);
+    assert_eq!(parameter("TwoAxis", "Length"), 4.0);
+    assert_eq!(parameter("TwoAxis", "Occurrences"), 3.0);
+    assert_eq!(parameter("NativeDirection", "Length"), 8.0);
+    assert_eq!(parameter("NativeDirection", "Occurrences"), 3.0);
+    let PatternLayout::Linear(uniform) = &pattern("Uniform").layout else {
+        panic!("uniform")
+    };
+    assert_eq!(
+        uniform
+            .first
+            .direction
+            .resolved
+            .as_ref()
+            .unwrap()
+            .as_raw()
+            .y,
+        1.0
+    );
     assert!(matches!(
-        stages[0].pattern.definition(),
-        cadmpeg_ir::features::patterns::PatternTransform::Linear { count: 3, .. }
+        &uniform.first.run.spacing,
+        Spacing::Span {
+            count: Some(_),
+            span: Some(_)
+        }
     ));
-    assert!(matches!(stages[1].pattern.definition(),
-        cadmpeg_ir::features::patterns::PatternTransform::LinearOffsets { direction: Some(direction), offsets }
-            if direction.y == -1.0 && offsets.iter().map(|offset| offset.get()).collect::<Vec<_>>() == [0.0, 1.0, 5.0]
-    ));
+    let PatternLayout::Linear(custom) = &pattern("Custom").layout else {
+        panic!("custom")
+    };
+    assert_eq!(
+        custom.first.direction.resolved.as_ref().unwrap().as_raw().x,
+        1.0
+    );
+    assert!(
+        matches!(&custom.first.run.spacing, Spacing::List(gaps) if matches!(gaps.as_slice(), [Some(Dimension::Literal(a)), Some(Dimension::Literal(b))] if a.get() == 2.0 && b.get() == 7.0))
+    );
+    let PatternLayout::Linear(grid) = &pattern("TwoAxis").layout else {
+        panic!("grid")
+    };
     assert!(matches!(
-        feature("PolarCustom").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::CircularAngles { angles, .. } if angles.iter().zip([0.0, 10.0, 30.0, 40.0]).all(|(angle, expected)|
-            (angle.get().to_degrees() - expected).abs() < EPS_PATTERN_ANGLE_DEGREES))
+        &grid.first.run.spacing,
+        Spacing::Span {
+            count: Some(_),
+            span: Some(_)
+        }
     ));
+    let second = grid.second.as_ref().unwrap();
+    assert_eq!(second.direction.resolved.as_ref().unwrap().as_raw().y, -1.0);
+    assert!(
+        matches!(&second.run.spacing, Spacing::List(gaps) if matches!(gaps.as_slice(), [Some(Dimension::Literal(a)), Some(Dimension::Literal(b))] if a.get() == 1.0 && b.get() == 4.0))
+    );
+    let PatternLayout::Circular(polar) = &pattern("PolarCustom").layout else {
+        panic!("polar")
+    };
+    assert!(matches!(&polar.angular.spacing, Spacing::List(gaps)
+        if matches!(gaps.as_slice(), [Some(Dimension::Literal(a)), Some(Dimension::Literal(b)), Some(_)]
+            if (a.get().to_degrees() - 10.0).abs() < 1.0e-12 && (b.get().to_degrees() - 20.0).abs() < 1.0e-12)));
+    assert!((parameter("PolarCustom", "Offset").to_degrees() - 30.0).abs() < 1.0e-12);
+    let PatternLayout::Linear(native) = &pattern("NativeDirection").layout else {
+        panic!("native direction")
+    };
+    assert!(native.first.direction.resolved.is_none());
+    assert!(!native.first.direction.inputs.is_empty());
     assert!(matches!(
-        feature("NativeDirection").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Linear {
-                direction: None,
-                spacing: actual_spacing,
-                count: 3,
-                ..
-            } if actual_spacing.get() == 4.0)
+        &native.first.run.spacing,
+        Spacing::Span {
+            count: Some(_),
+            span: Some(_)
+        }
     ));
-    assert_eq!(feature("Uniform").dependencies.len(), 1);
     assert_eq!(result.report().losses.len(), 1);
     assert_eq!(
         result.report().losses[0].code.local_code(),
@@ -427,6 +466,8 @@ pub(crate) fn transfers_uniform_irregular_and_two_axis_patterns() {
 
 #[test]
 fn distinguishes_absent_and_malformed_pattern_modes() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
     let pattern_document = |linear_mode: &str, polar_mode: &str, mode2: &str| {
         let linear_count = 5 + usize::from(!linear_mode.is_empty());
         let polar_count = 5 + usize::from(!polar_mode.is_empty());
@@ -452,52 +493,89 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
     };
 
     let absent = decode(&pattern_document("", "", ""));
-    assert!(matches!(&(definition(&absent, "Linear")),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Linear {
-                spacing: actual_spacing,
-                count: 3,
-                ..
-            } if actual_spacing.get() == 4.0)
-    ));
-    assert!(matches!(&(definition(&absent, "Polar")),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Circular {
-                angle,
-                count: 3,
-                ..
-            } if (angle.get() - std::f64::consts::PI).abs() < EPS_PATTERN_ANGLE)
-    ));
-    let FeatureDefinition::Operation(FeatureOperation::Pattern {
-        pattern: admitted_pattern,
-        ..
-    }) = definition(&absent, "TwoAxis")
-    else {
-        panic!("two-axis absent modes");
+    let pattern = |name: &str| {
+        let feature = absent
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap();
+        let Operation::Pattern(pattern) = &feature.definition.operation else {
+            panic!("{name}")
+        };
+        pattern
     };
-    let cadmpeg_ir::features::patterns::PatternTransform::Composite { stages } =
-        admitted_pattern.definition()
-    else {
-        panic!("composite pattern");
+    let PatternLayout::Linear(linear) = &pattern("Linear").layout else {
+        panic!("linear")
     };
-    assert!(matches!(stages[0].pattern.definition(),
-        cadmpeg_ir::features::patterns::PatternTransform::Linear {
-            spacing: actual_spacing,
-            count: 3,
-            ..
-        } if actual_spacing.get() == 4.0
+    assert!(matches!(
+        linear.first.run.spacing,
+        Spacing::Span {
+            count: Some(_),
+            span: Some(_)
+        }
     ));
-    assert!(matches!(stages[1].pattern.definition(),
-        cadmpeg_ir::features::patterns::PatternTransform::Linear {
-            spacing: actual_spacing,
-            count: 2,
-            ..
-        } if actual_spacing.get() == 6.0
+    let PatternLayout::Circular(polar) = &pattern("Polar").layout else {
+        panic!("polar")
+    };
+    assert!(matches!(
+        polar.angular.spacing,
+        Spacing::Span {
+            count: Some(_),
+            span: Some(_)
+        }
     ));
+    let PatternLayout::Linear(grid) = &pattern("TwoAxis").layout else {
+        panic!("grid")
+    };
+    assert!(matches!(
+        grid.first.run.spacing,
+        Spacing::Span {
+            count: Some(_),
+            span: Some(_)
+        }
+    ));
+    assert!(matches!(
+        grid.second.as_ref().unwrap().run.spacing,
+        Spacing::Span {
+            count: Some(_),
+            span: Some(_)
+        }
+    ));
+    for (owner, name, value) in [
+        ("Linear", "Length", 8.0),
+        ("Polar", "Angle", std::f64::consts::PI),
+        ("TwoAxis", "Length", 8.0),
+        ("TwoAxis", "Length2", 6.0),
+    ] {
+        let feature = absent
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(owner))
+            .unwrap();
+        let parameter = absent
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter.owner
+                    == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                        feature.id.clone(),
+                    ))
+                    && parameter
+                        .name
+                        .as_ref()
+                        .is_some_and(|name_| name_.as_str() == name)
+            })
+            .unwrap();
+        assert!(
+            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(actual)) if (actual.get() - value).abs() < 1e-12)
+        );
+    }
     assert!(absent.report().losses.is_empty());
 
     let malformed_values = [
@@ -544,10 +622,18 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
             } else {
                 "PartDesign::LinearPattern"
             };
-            assert!(matches!(
-                definition(&result, target),
-                FeatureDefinition::Operation(FeatureOperation::Native { kind: actual, .. }) if actual.as_str() == kind
-            ));
+            let operation = &result
+                .ir()
+                .design
+                .features
+                .iter()
+                .find(|feature| feature.name.as_deref() == Some(target))
+                .unwrap()
+                .definition
+                .operation;
+            assert!(
+                matches!(operation, Operation::Native { kind: actual, .. } if actual.as_str() == format!("fcstd:{kind}"))
+            );
             crate::test_support::assert_native_feature_losses(
                 &result,
                 &[target],
@@ -771,13 +857,15 @@ fn distinguishes_absent_and_malformed_pattern_occurrence_and_reversal_carriers()
     }
 
     fn assert_native(result: &cadmpeg_ir::codec::DecodeResult, name: &str, kind: &str) {
-        let actual = definition(result, name);
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap();
         assert!(
-            matches!(
-                actual,
-                FeatureDefinition::Operation(FeatureOperation::Native { kind: actual, .. }) if actual.as_str() == kind
-            ),
-            "{name}: {actual:?}"
+            matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind: actual, .. } if actual.as_str() == format!("fcstd:{kind}"))
         );
         crate::test_support::assert_native_feature_losses(
             result,
@@ -786,160 +874,180 @@ fn distinguishes_absent_and_malformed_pattern_occurrence_and_reversal_carriers()
             false,
         );
     }
-
-    let selected = decode(&pattern_document(None));
-    assert!(matches!(&(definition(&selected, "Linear")),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Linear {
-                direction: Some(direction),
-                count: 4,
-                ..
-            } if *direction == cadmpeg_ir::math::Vector3::new(-1.0, 0.0, 0.0))
-    ));
-    assert!(matches!(&(definition(&selected, "LegacyLinear")),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Linear { count: 4, .. })
-    ));
-    assert!(matches!(&(definition(&selected, "Polar")),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Circular {
-                axis_dir,
-                angle,
-                count: 4,
-                ..
-            } if *axis_dir == cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0)
-            && (angle.get() - std::f64::consts::PI).abs() < EPS_PATTERN_ANGLE)
-    ));
-    let FeatureDefinition::Operation(FeatureOperation::Pattern {
-        pattern: admitted_pattern,
-        ..
-    }) = definition(&selected, "TwoAxis")
-    else {
-        panic!("selected two-axis pattern");
-    };
-    let cadmpeg_ir::features::patterns::PatternTransform::Composite { stages } =
-        admitted_pattern.definition()
-    else {
-        panic!("composite pattern");
-    };
-    assert_eq!(stages.len(), 2);
-    assert!(matches!(
-        stages[0].pattern.definition(),
-        cadmpeg_ir::features::patterns::PatternTransform::Linear { count: 3, .. }
-    ));
-    assert!(matches!(stages[1].pattern.definition(),
-        cadmpeg_ir::features::patterns::PatternTransform::Linear {
-            direction: Some(direction),
-            count: 3,
-            ..
-        } if *direction == cadmpeg_ir::math::Vector3::new(0.0, -1.0, 0.0)
-    ));
-    assert!(matches!(&(definition(&selected, "Scaled")),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Scale { count: 4, .. })
-    ));
-    assert!(matches!(&(definition(&selected, "InactiveTwoAxis")),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Linear { count: 3, .. })
-    ));
-    assert!(selected.report().losses.is_empty());
-
-    let absent = [
-        ("Linear", "Reversed", None),
-        ("Linear", "Occurrences", None),
-        ("Polar", "Reversed", None),
-        ("Polar", "Occurrences", None),
-        ("TwoAxis", "Reversed2", None),
-        ("TwoAxis", "Occurrences2", None),
-        ("Scaled", "Occurrences", None),
-    ];
-    for (object, name, replacement) in absent {
-        let result = decode(&pattern_document(Some((object, name, replacement))));
-        assert!(result.report().losses.is_empty(), "{object}.{name}");
-        match (object, name) {
-            ("Linear", "Reversed") => assert!(matches!(&(definition(&result, object)),
-                FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    pattern: admitted_pattern,
-                    ..
-                }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Linear {
-                        direction: Some(direction),
-                        count: 4,
-                        ..
-                    } if *direction == cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
-            )),
-            ("Linear", "Occurrences") => assert!(matches!(&(definition(&result, object)),
-                FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    pattern: admitted_pattern,
-                    ..
-                }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Linear { count: 2, .. })
-            )),
-            ("Polar", "Reversed") => assert!(matches!(&(definition(&result, object)),
-                FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    pattern: admitted_pattern,
-                    ..
-                }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Circular {
-                        axis_dir,
-                        count: 4,
-                        ..
-                    } if *axis_dir == cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0))
-            )),
-            ("Polar", "Occurrences") => assert!(matches!(&(definition(&result, object)),
-                FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    pattern: admitted_pattern,
-                    ..
-                }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Circular {
-                        count: 3,
-                        axis_dir,
-                        ..
-                    } if *axis_dir == cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0))
-            )),
-            ("TwoAxis", "Reversed2") => {
-                let FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    pattern: admitted_pattern,
-                    ..
-                }) = definition(&result, object)
-                else {
-                    panic!("absent second reversal");
+    fn pattern<'a>(
+        result: &'a cadmpeg_ir::codec::DecodeResult,
+        name: &str,
+    ) -> &'a cadmpeg_ir::design::ops::body::Pattern {
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap();
+        let cadmpeg_ir::design::feature::FeatureOperation::Pattern(pattern) =
+            &feature.definition.operation
+        else {
+            panic!("{name}")
+        };
+        pattern
+    }
+    fn count(
+        result: &cadmpeg_ir::codec::DecodeResult,
+        value: &cadmpeg_ir::design::dimension::Dimension<u32>,
+    ) -> u32 {
+        use cadmpeg_ir::design::{dimension::Dimension, parameter::ParameterValue};
+        match value {
+            Dimension::Literal(value) => *value,
+            Dimension::Parameter(id) => {
+                let parameter = result
+                    .ir()
+                    .design
+                    .parameters
+                    .iter()
+                    .find(|parameter| &parameter.id == id)
+                    .unwrap();
+                let Some(ParameterValue::Integer(value)) = &parameter.value else {
+                    panic!("count parameter")
                 };
-                let cadmpeg_ir::features::patterns::PatternTransform::Composite { stages } =
-                    admitted_pattern.definition()
-                else {
-                    panic!("composite pattern");
-                };
-                assert!(matches!(stages[1].pattern.definition(),
-                    cadmpeg_ir::features::patterns::PatternTransform::Linear {
-                        direction: Some(direction),
-                        count: 3,
-                        ..
-                    } if *direction == cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
-                ));
+                u32::try_from(*value).unwrap()
             }
-            ("TwoAxis", "Occurrences2") => assert!(matches!(&(definition(&result, object)),
-                FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    pattern: admitted_pattern,
-                    ..
-                }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Linear { count: 3, .. })
-            )),
-            ("Scaled", "Occurrences") => assert!(matches!(&(definition(&result, object)),
-                FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    pattern: admitted_pattern,
-                    ..
-                }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Scale { count: 2, .. })
-            )),
-            _ => unreachable!(),
+            Dimension::Negated(_) => panic!("negative count"),
         }
     }
-
+    fn run_count(
+        result: &cadmpeg_ir::codec::DecodeResult,
+        spacing: &cadmpeg_ir::design::ops::shared::Spacing<cadmpeg_ir::scalar::Length>,
+    ) -> u32 {
+        use cadmpeg_ir::design::ops::shared::Spacing;
+        match spacing {
+            Spacing::Span {
+                count: Some(value), ..
+            }
+            | Spacing::Pitch {
+                count: Some(value), ..
+            } => count(result, value),
+            _ => panic!("spacing count"),
+        }
+    }
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
+    let selected = decode(&pattern_document(None));
+    for (name, expected, direction) in [
+        ("Linear", 4, -1.0),
+        ("LegacyLinear", 4, 1.0),
+        ("InactiveTwoAxis", 3, 1.0),
+    ] {
+        let PatternLayout::Linear(layout) = &pattern(&selected, name).layout else {
+            panic!("{name}")
+        };
+        assert_eq!(run_count(&selected, &layout.first.run.spacing), expected);
+        assert_eq!(
+            layout.first.direction.resolved.as_ref().unwrap().as_raw().x,
+            direction
+        );
+        assert!(layout.second.is_none());
+    }
+    let PatternLayout::Circular(polar) = &pattern(&selected, "Polar").layout else {
+        panic!("polar")
+    };
+    assert_eq!(
+        polar.axis.resolved.as_ref().unwrap().direction.as_raw().z,
+        -1.0
+    );
+    let cadmpeg_ir::design::ops::shared::Spacing::Span {
+        count: Some(occurrences),
+        span: Some(angle),
+    } = &polar.angular.spacing
+    else {
+        panic!("polar spacing")
+    };
+    assert_eq!(count(&selected, occurrences), 4);
+    let cadmpeg_ir::design::dimension::Dimension::Parameter(angle_id) = angle else {
+        panic!("polar angle parameter")
+    };
+    let value = &selected
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| &parameter.id == angle_id)
+        .unwrap()
+        .value;
+    assert!(
+        matches!(value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(angle)) if (angle.get() - std::f64::consts::PI).abs() < EPS_PATTERN_ANGLE)
+    );
+    let PatternLayout::Linear(grid) = &pattern(&selected, "TwoAxis").layout else {
+        panic!("grid")
+    };
+    assert_eq!(run_count(&selected, &grid.first.run.spacing), 3);
+    let second = grid.second.as_ref().unwrap();
+    assert_eq!(run_count(&selected, &second.run.spacing), 3);
+    assert_eq!(second.direction.resolved.as_ref().unwrap().as_raw().y, -1.0);
+    let PatternLayout::Scale(scale) = &pattern(&selected, "Scaled").layout else {
+        panic!("scale")
+    };
+    assert_eq!(count(&selected, scale.count.as_ref().unwrap()), 4);
+    assert!(selected.report().losses.is_empty());
+    for (object, name) in [
+        ("Linear", "Reversed"),
+        ("Linear", "Occurrences"),
+        ("Polar", "Reversed"),
+        ("Polar", "Occurrences"),
+        ("TwoAxis", "Reversed2"),
+        ("TwoAxis", "Occurrences2"),
+        ("Scaled", "Occurrences"),
+    ] {
+        let result = decode(&pattern_document(Some((object, name, None))));
+        assert!(result.report().losses.is_empty(), "{object}.{name}");
+        match (object, name, &pattern(&result, object).layout) {
+            ("Linear", "Reversed", PatternLayout::Linear(layout)) => assert_eq!(
+                layout.first.direction.resolved.as_ref().unwrap().as_raw().x,
+                1.0
+            ),
+            ("Linear", "Occurrences", PatternLayout::Linear(layout)) => {
+                assert_eq!(run_count(&result, &layout.first.run.spacing), 2);
+            }
+            ("Polar", "Reversed", PatternLayout::Circular(layout)) => assert_eq!(
+                layout.axis.resolved.as_ref().unwrap().direction.as_raw().z,
+                1.0
+            ),
+            ("Polar", "Occurrences", PatternLayout::Circular(layout)) => {
+                use cadmpeg_ir::design::ops::shared::Spacing;
+                let Spacing::Span {
+                    count: Some(value), ..
+                } = &layout.angular.spacing
+                else {
+                    panic!("polar count")
+                };
+                assert_eq!(count(&result, value), 3);
+                assert_eq!(
+                    layout.axis.resolved.as_ref().unwrap().direction.as_raw().z,
+                    -1.0
+                );
+            }
+            ("TwoAxis", "Reversed2", PatternLayout::Linear(layout)) => assert_eq!(
+                layout
+                    .second
+                    .as_ref()
+                    .unwrap()
+                    .direction
+                    .resolved
+                    .as_ref()
+                    .unwrap()
+                    .as_raw()
+                    .y,
+                1.0
+            ),
+            ("TwoAxis", "Occurrences2", PatternLayout::Linear(layout)) => {
+                assert!(layout.second.is_none());
+                assert_eq!(run_count(&result, &layout.first.run.spacing), 3);
+            }
+            ("Scaled", "Occurrences", PatternLayout::Scale(layout)) => {
+                assert_eq!(count(&result, layout.count.as_ref().unwrap()), 2);
+            }
+            _ => panic!("{object}.{name}"),
+        }
+    }
     let inactive_reversal = decode(&pattern_document(Some((
         "InactiveTwoAxis",
         "Reversed2",
@@ -947,14 +1055,12 @@ fn distinguishes_absent_and_malformed_pattern_occurrence_and_reversal_carriers()
             r#"<Property name="Reversed2" type="App::PropertyString"><String value="true"/></Property>"#,
         ),
     ))));
-    assert!(
-        matches!(&(definition(&inactive_reversal, "InactiveTwoAxis")),
-            FeatureDefinition::Operation(FeatureOperation::Pattern {
-                pattern: admitted_pattern,
-                ..
-            }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Linear { count: 3, .. })
-        )
-    );
+    let PatternLayout::Linear(layout) = &pattern(&inactive_reversal, "InactiveTwoAxis").layout
+    else {
+        panic!("inactive")
+    };
+    assert!(layout.second.is_none());
+    assert_eq!(run_count(&inactive_reversal, &layout.first.run.spacing), 3);
     assert!(inactive_reversal.report().losses.is_empty());
 
     let boolean_variants = [
@@ -1092,6 +1198,8 @@ fn distinguishes_absent_and_malformed_pattern_occurrence_and_reversal_carriers()
 
 #[test]
 fn resolves_datum_references_for_polar_and_mirror_patterns() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="7">
  <Object type="Part::Box" name="Seed" id="1"/>
@@ -1131,53 +1239,77 @@ fn resolves_datum_references_for_polar_and_mirror_patterns() {
             &DecodeOptions::default(),
         )
         .expect("referenced patterns");
-    let definition = |name: &str| {
-        result
+    let pattern = |name: &str| {
+        let feature = result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("pattern")
-            .evaluation
-            .definition()
+            .unwrap();
+        let Operation::Pattern(pattern) = &feature.definition.operation else {
+            panic!("{name}")
+        };
+        pattern
     };
-    assert!(matches!(&(definition("Ring")),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Circular {
-                axis_origin,
-                axis_dir,
-                angle,
-                count: 4,
-            } if *axis_origin == cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
-            && *axis_dir == cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
-            && (angle.get() - std::f64::consts::TAU).abs() < EPS_PATTERN_ANGLE)
-    ));
-    assert!(matches!(&(definition("Mirror")),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Mirror {
-                plane_origin,
-                plane_normal,
-            } if *plane_origin == cadmpeg_ir::math::Point3::new(4.0, 5.0, 6.0)
-            && *plane_normal == cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0))
-    ));
-    assert!(matches!(&(definition("FaceMirror")),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::MirrorReference {
-                plane: cadmpeg_ir::features::selections::FaceSelection::Native(plane),
-            } if plane.ends_with(":MirrorPlane"))
-    ));
-    assert!(non_placement_losses(result.report()).is_empty());
+    let PatternLayout::Circular(ring) = &pattern("Ring").layout else {
+        panic!("ring")
+    };
+    let axis = ring.axis.resolved.as_ref().unwrap();
+    assert_eq!(
+        axis.origin.get(),
+        cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
+    );
+    assert_eq!(
+        *axis.direction.as_raw(),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
+    );
+    assert!(!ring.axis.inputs.is_empty());
+    let PatternLayout::Mirror(mirror) = &pattern("Mirror").layout else {
+        panic!("mirror")
+    };
+    let plane = mirror.plane.resolved.as_ref().unwrap();
+    assert_eq!(
+        plane.origin.get(),
+        cadmpeg_ir::math::Point3::new(4.0, 5.0, 6.0)
+    );
+    assert_eq!(
+        *plane.normal.as_raw(),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+    );
+    let PatternLayout::Mirror(face) = &pattern("FaceMirror").layout else {
+        panic!("face mirror")
+    };
+    assert!(face.plane.resolved.is_none());
+    assert!(!face.plane.inputs.is_empty());
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    assert!(properties
+        .iter()
+        .any(|property| property.owner.ends_with("#FaceMirror")
+            && property.name == "MirrorPlane"
+            && property
+                .links()
+                .iter()
+                .flatten()
+                .any(|link| link.subelements() == ["Face1"])));
+    assert_eq!(
+        non_placement_losses(result.report()),
+        vec![&crate::loss::FreecadLossCode::FeatureBodyNameNotStated.note(
+            "Body fcstd:design:feature#Body is named \"Body\"; its design container has no name."
+        )]
+    );
 }
 
 #[test]
 fn rejects_ambiguous_axis_and_plane_reference_carriers() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="8">
  <Object type="Part::Box" name="Seed" id="1"/>
@@ -1218,31 +1350,40 @@ fn rejects_ambiguous_axis_and_plane_reference_carriers() {
             &DecodeOptions::default(),
         )
         .expect("ambiguous datum references");
-    let definition = |name: &str| {
+    let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("pattern")
-            .evaluation
-            .definition()
+            .unwrap()
     };
     for name in ["MultipleTargets", "MultipleSelectors"] {
-        assert!(matches!(
-            definition(name),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::PolarPattern"
-        ));
+        assert!(
+            matches!(&feature(name).definition.operation, Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::PolarPattern")
+        );
     }
-    assert!(matches!(&(definition("MultiplePlanes")),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::MirrorReference {
-                plane: cadmpeg_ir::features::selections::FaceSelection::Native(plane),
-            } if plane.ends_with(":MirrorPlane"))
-    ));
+    let Operation::Pattern(pattern) = &feature("MultiplePlanes").definition.operation else {
+        panic!("mirror")
+    };
+    let PatternLayout::Mirror(mirror) = &pattern.layout else {
+        panic!("mirror layout")
+    };
+    assert!(mirror.plane.resolved.is_none());
+    assert!(!mirror.plane.inputs.is_empty());
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    assert!(properties
+        .iter()
+        .any(|property| property.owner.ends_with("#MultiplePlanes")
+            && property.name == "MirrorPlane"
+            && property.links().len() == 2));
     assert_eq!(non_placement_losses(result.report()).len(), 2);
     assert!(non_placement_losses(result.report()).iter().all(|loss| {
         loss.code.namespace() == "fcstd"
@@ -1253,6 +1394,9 @@ fn rejects_ambiguous_axis_and_plane_reference_carriers() {
 
 #[test]
 fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::{CompositeStage, PatternLayout, Spacing};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">
  <Object type="Part::Box" name="Seed" id="1"/>
@@ -1285,50 +1429,59 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
             &DecodeOptions::default(),
         )
         .expect("scaled multi-transform");
-    let definition = |name: &str| {
-        result
+    let pattern = |name: &str| {
+        let feature = result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("feature")
-            .evaluation
-            .definition()
+            .unwrap();
+        let Operation::Pattern(pattern) = &feature.definition.operation else {
+            panic!("{name}")
+        };
+        pattern
     };
-    assert!(matches!(&(definition("Scaled")),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), cadmpeg_ir::features::patterns::PatternTransform::Scale {
-                center: cadmpeg_ir::features::patterns::PatternScaleCenter::FirstSeedCentroid,
-                final_factor,
-                count: 3,
-            } if final_factor.get() == 2.5)
-    ));
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        },
-    ) = definition("Multi")
-    else {
-        panic!("expected composite pattern");
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    let transformations = properties
+        .iter()
+        .find(|property| property.owner.ends_with("#Multi") && property.name == "Transformations")
+        .unwrap();
+    assert_eq!(
+        transformations
+            .links()
+            .iter()
+            .flatten()
+            .filter_map(|link| link.object())
+            .collect::<Vec<_>>(),
+        ["fcstd:native:object#Linear", "fcstd:native:object#Scaled"]
+    );
+    assert!(properties
+        .iter()
+        .any(|property| property.owner.ends_with("#Scaled")
+            && property.name == "Factor"
+            && property.xml.text().contains("2.5")));
+    let PatternLayout::Composite(stages) = &pattern("Multi").layout else {
+        panic!("composite")
     };
-    let cadmpeg_ir::features::patterns::PatternTransform::Composite { stages } =
-        admitted_pattern.definition()
-    else {
-        panic!("composite pattern");
+    let [CompositeStage::Linear(linear), CompositeStage::Scale(scale)] = stages.as_slice() else {
+        panic!("ordered stages")
     };
-    assert_eq!(stages.len(), 2);
     assert!(matches!(
-        stages[0].pattern.definition(),
-        cadmpeg_ir::features::patterns::PatternTransform::Linear { count: 3, .. }
+        &linear.first.run.spacing,
+        Spacing::Span {
+            count: Some(Dimension::Literal(3)),
+            ..
+        }
     ));
-    assert!(matches!(
-        stages[1].pattern.definition(),
-        cadmpeg_ir::features::patterns::PatternTransform::Scale { count: 3, .. }
-    ));
+    assert!(matches!(&scale.count, Some(Dimension::Literal(3))));
+    assert!(matches!(&scale.factor, Some(Dimension::Literal(value)) if value.get() == 2.5));
     let losses = non_placement_losses(result.report());
     assert_eq!(losses.len(), 1);
     assert_eq!(
@@ -1386,24 +1539,39 @@ fn polar_pattern_about_origin_axis_lines_uses_local_x_of_the_line() {
             .expect("origin axis pattern");
         let ring = result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some("Ring"))
             .expect("pattern");
-        let cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Pattern { pattern, .. },
-        ) = ring.evaluation.definition()
+        let cadmpeg_ir::design::feature::FeatureOperation::Pattern(pattern) =
+            &ring.definition.operation
         else {
-            panic!("{name}: pattern is not a neutral operation");
+            panic!("{name}: pattern")
         };
-        let cadmpeg_ir::features::patterns::PatternTransform::Circular {
-            axis_dir, count, ..
-        } = pattern.definition()
+        let cadmpeg_ir::design::ops::shared::PatternLayout::Circular(layout) = &pattern.layout
         else {
-            panic!("{name}: pattern is not circular");
+            panic!("{name}: circular")
         };
-        assert_eq!(*count, 6);
+        let axis_dir = layout.axis.resolved.as_ref().unwrap().direction.as_raw();
+        let cadmpeg_ir::design::ops::shared::Spacing::Span {
+            count: Some(cadmpeg_ir::design::dimension::Dimension::Parameter(id)),
+            ..
+        } = &layout.angular.spacing
+        else {
+            panic!("{name}: spacing")
+        };
+        let parameter = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| &parameter.id == id)
+            .unwrap();
+        assert!(matches!(
+            parameter.value,
+            Some(cadmpeg_ir::design::parameter::ParameterValue::Integer(6))
+        ));
         assert!(
             (axis_dir.x - expected[0]).abs() < EPS_ORIGIN_AXIS
                 && (axis_dir.y - expected[1]).abs() < EPS_ORIGIN_AXIS

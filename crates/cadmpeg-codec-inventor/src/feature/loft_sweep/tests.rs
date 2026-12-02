@@ -81,7 +81,7 @@ fn decoded_sweeps_report_native_paths_separately_from_native_controls() {
     use crate::feature::maps::ProfileRead;
     use crate::feature::operation::BodyBoolean;
     use crate::feature::operation::{Operation, PathRead};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::sketches::SketchEntityId;
 
     let sweep = |path: PathRead| Operation::Sweep {
         profile: ProfileRead::Native("test:pmdc:profile#section".to_owned()),
@@ -92,7 +92,6 @@ fn decoded_sweeps_report_native_paths_separately_from_native_controls() {
         sweep(PathRead::Native("test:pmdc:path#first".to_owned())),
         sweep(PathRead::Native("test:pmdc:path#second".to_owned())),
         sweep(PathRead::Curves {
-            sketch: SketchId::mint("test:design:sketch#path").expect("sketch"),
             curves: vec![SketchEntityId::mint("test:design:entity#curve").expect("entity")],
         }),
     ];
