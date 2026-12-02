@@ -2378,10 +2378,12 @@ impl ComponentInserts {
         for insert in &self.unresolved {
             let definition = ProductDefinitionId::mint(format!("{}/unresolved", insert.id))
                 .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?;
-            definitions.push(ProductDefinition::new(
+            let mut product = ProductDefinition::new(
                 definition.clone(),
                 Storage::External(cadmpeg_ir::products::ExternalDocument::default()),
-            ));
+            );
+            product.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            definitions.push(product);
             let mut occurrence =
                 Occurrence::new(insert.id.clone(), definition, Some(insert.transform));
             occurrence.name = Some(insert.name.clone());
@@ -4312,8 +4314,6 @@ mod tests {
             crate::ids::neutral_component_insert_occurrence_id(&unresolved)
         );
         assert_eq!(occurrences[0].native_ref, native_record_id(&unresolved.id));
-        // §8.1: a link whose target the source left empty places an
-        // External definition with no identity.
         assert_eq!(definitions.len(), 1);
         assert_eq!(occurrences[0].prototype, definitions[0].id);
         assert_eq!(

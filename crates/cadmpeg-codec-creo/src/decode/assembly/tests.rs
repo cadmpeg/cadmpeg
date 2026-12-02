@@ -22,14 +22,14 @@ fn the_header_kind_token_declares_an_assembly() {
 }
 
 #[test]
-fn rows_name_their_child_model_file() {
+fn rows_identify_generic_child_models() {
     assert_eq!(
         member_document(&member(MemberKind::Assembly, "SUB", "SUB")),
-        Some("SUB.asm".to_owned())
+        Some("asm:SUB".to_owned())
     );
     assert_eq!(
         member_document(&member(MemberKind::Part, "BRACKET", "BRACKET")),
-        Some("BRACKET.prt".to_owned())
+        Some("prt:BRACKET".to_owned())
     );
     assert_eq!(
         member_document(&member(MemberKind::Part, "BRACKET_A", "BRACKET")),

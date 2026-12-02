@@ -18,15 +18,11 @@ const SHAPE_BOUNDS_TOLERANCE: f64 = 1.0e-6;
 const WIRE_LENGTH_TOLERANCE: f64 = 1.0e-6;
 
 fn assert_authored_box_measures(ir: &cadmpeg_ir::document::CadIr, label: &str) {
-    let feature = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Box"))
-        .unwrap();
-    let [body_id] = feature.evaluation.outputs().as_slice() else {
-        panic!("Box feature must produce one body")
+    let state = crate::test_support::state_of(ir, "Box", false).expect("Box state");
+    let [body] = state.geometry.bodies.as_slice() else {
+        panic!("Box must produce one body")
     };
+    let body_id = &body.id;
     let report = cadmpeg_measure::test_support::round_trip::measured(label, ir).unwrap();
     let body = report
         .bodies()
@@ -80,15 +76,11 @@ fn assert_authored_triangle_measure(
     report: &cadmpeg_measure::report::MeasureReport,
     label: &str,
 ) {
-    let feature = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Triangle"))
-        .unwrap_or_else(|| panic!("{label}: missing Triangle feature"));
-    let [body_id] = feature.evaluation.outputs().as_slice() else {
-        panic!("{label}: Triangle feature must produce one body")
+    let state = crate::test_support::state_of(ir, "Triangle", false).expect("Triangle state");
+    let [body] = state.geometry.bodies.as_slice() else {
+        panic!("Triangle must produce one body")
     };
+    let body_id = &body.id;
     let triangle = report
         .bodies()
         .iter()
@@ -132,15 +124,11 @@ fn assert_authored_fixture_shape_measures(
 ) {
     let report = cadmpeg_measure::test_support::round_trip::measured(label, ir).unwrap();
     let body_for_feature = |name: &str| {
-        let feature = ir
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("{label}: missing {name} feature"));
-        let [body_id] = feature.evaluation.outputs().as_slice() else {
-            panic!("{label}: {name} feature must produce one body")
+        let state = crate::test_support::state_of(ir, name, false).expect("feature state");
+        let [body] = state.geometry.bodies.as_slice() else {
+            panic!("{name} must produce one body")
         };
+        let body_id = &body.id;
         report
             .bodies()
             .iter()
@@ -275,7 +263,7 @@ fn shown(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<String> {
         .iter()
         .map(|shown| match &shown.entity {
             cadmpeg_ir::pmi::PmiTarget::Feature { feature } => ir
-                .model
+                .design
                 .features
                 .iter()
                 .find(|record| &record.id == feature)

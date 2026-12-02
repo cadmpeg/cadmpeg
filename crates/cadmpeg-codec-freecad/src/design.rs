@@ -32,7 +32,7 @@ use operation::ReadOperation;
 
 use self::v11::sketches::{
     OperandTarget, StoredAlignment, StoredConstraint, StoredExternal, StoredOperand, StoredSketch,
-    StoredSketches, StoredText,
+    StoredSketches,
 };
 use crate::brep::ShapePayloadRecord;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
@@ -46,7 +46,6 @@ macro_rules! required {
     };
 }
 
-pub(crate) mod arenas;
 mod binder;
 mod body;
 pub(crate) mod cell_content;
@@ -117,7 +116,6 @@ pub(crate) struct Transfer {
     /// The losses of the features, the sketch elements, and the sketch
     /// constraints that are kept native, in that order.
     pub(crate) native_losses: Vec<LossNote>,
-    pub(crate) copies: arenas::Copies,
 }
 
 pub(crate) fn transfer(
@@ -132,7 +130,6 @@ pub(crate) fn transfer(
     let mut stored_sketches = StoredSketches::default();
     let mut reads = Vec::new();
     let mut sheets = Vec::new();
-    let mut copies = arenas::Copies::default();
     let DesignObjects {
         objects,
         extensions,
@@ -274,9 +271,6 @@ pub(crate) fn transfer(
             let decoded = parse_sketch(ctx, object, &owned, &mut losses, &mut sketch_losses)?;
             let sketch_id = decoded.stored.id.clone();
             sketch_ids.insert(object.id().as_str(), sketch_id.clone());
-            if let Some(frame) = decoded.frame {
-                copies.frames.insert(sketch_id.clone(), frame);
-            }
             reads.extend(decoded.parameters);
             stored_sketches.sketches.push(decoded.stored);
             stored_sketches.externals.extend(decoded.externals);
@@ -284,10 +278,8 @@ pub(crate) fn transfer(
         } else {
             read_operation(ctx, object, &owned, &links, &sources)?
         };
-        let mut frame = None;
         if let Some(ReadOperation::Primitive(_)) = &read {
-            frame = primitive_placement::resolve(object, &parent_map, &properties_by_owner)?;
-            if frame.is_none() {
+            if primitive_placement::resolve(object, &parent_map, &properties_by_owner)?.is_none() {
                 losses.push(
                     crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
                         .note(format!("{} has no resolved primitive frame", object.id())),
@@ -303,15 +295,6 @@ pub(crate) fn transfer(
             None if cleanup.is_some() && stored => ReadOperation::Stored,
             None => ReadOperation::Native(native_parameters(ctx, &owned)?),
         };
-        copies.objects.insert(
-            object.id().to_owned(),
-            arenas::ObjectFacts {
-                cyclic,
-                stored,
-                frame,
-                ..arenas::ObjectFacts::default()
-            },
-        );
         let cleanup = cleanup.unwrap_or_default();
         append_operation_parameters(ctx, &mut reads, object, &owned)?;
         let mut shape_payloads = owned
@@ -394,34 +377,12 @@ pub(crate) fn transfer(
             );
         }
     }
-    let mut initial_cycle_affected_features = BTreeSet::new();
-    for object in objects
-        .iter()
-        .filter(|object| cycle_affected.contains(object.id().as_str()))
-    {
-        initial_cycle_affected_features.insert(feature_id(object)?);
-    }
     append_placement_expression_parameters(&mut reads, objects, &properties_by_owner)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
         parameters: reads,
         sheets,
     };
-    let (order, parameter_cycle_features) = bind_parameter_dependencies(
-        &read.parameters,
-        objects,
-        properties,
-        &initial_cycle_affected_features,
-    )?;
-    copies.parameters = order;
-    for object in objects {
-        if !parameter_cycle_features.contains(&feature_id(object)?) {
-            continue;
-        }
-        if let Some(facts) = copies.objects.get_mut(object.id()) {
-            facts.in_parameter_cycle = true;
-        }
-    }
     let mut native_losses = features
         .iter()
         .filter_map(|feature| feature.native_loss(cycle_affected.contains(&feature.object)))
@@ -435,7 +396,6 @@ pub(crate) fn transfer(
         parameters: read,
         features,
         native_losses,
-        copies,
     })
 }
 
@@ -1537,8 +1497,6 @@ fn property_parameter(
 struct SketchTransfer {
     parameters: Vec<StoredParameter>,
     stored: StoredSketch,
-    /// The placement, as the object stores it.
-    frame: Option<ReadFrame>,
     externals: BTreeMap<SketchEntityId, StoredExternal>,
 }
 
@@ -1944,22 +1902,14 @@ fn parse_sketch(
                 StoredExternal {
                     flags: None,
                     link: Some((target_object.to_owned(), reference.subelements().to_vec())),
+                    link_property: None,
                 },
             );
             read_entities.push(ReadEntity {
                 id: entity_id,
-                geometry: ReadGeometry::External {
-                    document: reference.document_name().map(ToOwned::to_owned),
-                    object: cadmpeg_core::text::NonBlankString::new(target_object.to_owned())
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed("object must not be empty")
-                        })?,
-                    subelements: reference.subelements().to_vec(),
-                },
+                geometry: ReadGeometry::External,
                 construction: true,
                 native_ref: Some(references.id.clone()),
-                geometry_ref: Some(references.id.clone()),
-                endpoint_refs: reference.subelements().to_vec(),
                 planar: None,
             });
         }
@@ -2028,7 +1978,6 @@ fn parse_sketch(
             entities: read_entities,
             constraints,
         },
-        frame,
         parameters,
         externals,
     })
@@ -2120,7 +2069,7 @@ fn relates(stored: &StoredConstraint, entities: &[ReadEntity]) -> bool {
             Some(14) => mirrors(&loci, entities),
             Some(15) => stored.alignment.is_some(),
             Some(16) => loci.len() >= 3 && valued,
-            Some(21) => stored.text.is_some(),
+            Some(21) => stored.has_text,
             _ => false,
         }
 }
@@ -2147,24 +2096,16 @@ fn mirrors(loci: &[SketchLocus], entities: &[ReadEntity]) -> bool {
 }
 
 /// The text that the metadata of a text constraint states.
-fn stored_text(ctx: &DecodeContext<'_>, metadata: &str) -> Result<Option<StoredText>, CodecError> {
+fn has_stored_text(ctx: &DecodeContext<'_>, metadata: &str) -> Result<bool, CodecError> {
     let metadata = match ctx.parse_json_value(metadata, "fcstd constraint text metadata parse") {
         Ok(metadata) => metadata,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+        Err(_) => return Ok(false),
     };
-    let stored = |name: &str| metadata.get(name);
-    Ok(stored("text")
+    Ok(metadata
+        .get("text")
         .and_then(serde_json::Value::as_str)
-        .map(|text| StoredText {
-            text: text.to_owned(),
-            font: stored("font")
-                .and_then(serde_json::Value::as_str)
-                .map(ToOwned::to_owned),
-            is_height: stored("isTextHeight")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true),
-        }))
+        .is_some())
 }
 
 /// The placement's origin and axes, as the property stores them.
@@ -2871,17 +2812,16 @@ fn parse_constraints(
         ))
         .map_err(CodecError::malformed)?;
         let metadata = nonempty_attr(node, "MetaData");
-        let text = match metadata.as_deref() {
+        let has_text = match metadata.as_deref() {
             Some(metadata) if type_code == Some(21) && all_resolved && !loci.is_empty() => {
-                stored_text(ctx, metadata)?
+                has_stored_text(ctx, metadata)?
             }
-            _ => None,
+            _ => false,
         };
         stored_constraints.push(StoredConstraint {
             id,
             code: type_code,
             type_malformed,
-            driving: bool_attr(node, "IsDriving"),
             operands: stored_operands,
             parameter,
             value: node
@@ -2893,7 +2833,7 @@ fn parse_constraints(
                 .attribute("Orientation")
                 .and_then(|value| value.parse().ok()),
             metadata,
-            text,
+            has_text,
             visible: bool_attr(node, "IsVisible"),
             virtual_space: bool_attr(node, "IsInVirtualSpace"),
             label_distance: finite_attr(node, "LabelDistance"),
@@ -3154,216 +3094,6 @@ fn placement_component_references(
             .into_iter()
             .find_map(|(axis, suffix)| identifier.strip_suffix(suffix).map(|object| (object, axis)))
         })
-}
-
-/// The copies of `parameters` in the order of their dependencies, and the
-/// features whose parameters depend on each other.
-fn bind_parameter_dependencies(
-    parameters: &[StoredParameter],
-    objects: &[ObjectRecord],
-    properties: &[PropertyRecord],
-    cycle_affected_features: &BTreeSet<FeatureId>,
-) -> Result<(Vec<arenas::ParameterOrder>, BTreeSet<FeatureId>), CodecError> {
-    let mut object_names = HashMap::new();
-    for object in objects {
-        object_names.insert(feature_id(object)?, object.name().as_str());
-    }
-    let constraint_lists = properties
-        .iter()
-        .filter(|property| property.type_name == "Sketcher::PropertyConstraintList")
-        .map(|property| property.id.as_str())
-        .collect::<HashSet<_>>();
-    let mut candidates = Vec::new();
-    for parameter in parameters {
-        let source_name = parameter.properties.get("source_name");
-        let mut names = Vec::new();
-        names.push(parameter.name.clone());
-        // An expression names an aliased cell by its alias or its address.
-        if let Some(address) = parameter
-            .properties
-            .get("address")
-            .filter(|address| **address != parameter.name)
-        {
-            names.push(address.to_owned());
-        }
-        if let Some(source_name) = source_name {
-            if source_name != &parameter.name {
-                names.push(source_name.to_owned());
-            }
-            if parameter
-                .native_ref
-                .as_deref()
-                .is_some_and(|id| constraint_lists.contains(id))
-            {
-                names.push(format!("Constraints.{source_name}"));
-            }
-        }
-        candidates.push((parameter.id.clone(), parameter.owner.clone(), names));
-    }
-    let mut local_candidates = HashMap::<(FeatureId, String), Vec<ParameterId>>::new();
-    let mut qualified_candidates = HashMap::<String, Vec<ParameterId>>::new();
-    for (id, owner, names) in &candidates {
-        let Some(owner) = owner else { continue };
-        for name in names {
-            let key = (owner.clone(), name.to_owned());
-            let bucket = local_candidates.entry(key).or_default();
-            bucket.push(id.clone());
-            if let Some(object) = object_names.get(owner) {
-                let key = format!("{object}.{name}");
-                let bucket = qualified_candidates.entry(key).or_default();
-                bucket.push(id.clone());
-            }
-        }
-    }
-    let mut local = HashMap::new();
-    for (key, ids) in local_candidates {
-        if ids.len() == 1 {
-            local.insert(
-                key,
-                ids.into_iter().next().ok_or_else(|| {
-                    CodecError::malformed("singleton local candidate lost its identity")
-                })?,
-            );
-        }
-    }
-    let mut qualified = HashMap::new();
-    for (key, ids) in qualified_candidates {
-        if ids.len() == 1 {
-            qualified.insert(
-                key,
-                ids.into_iter().next().ok_or_else(|| {
-                    CodecError::malformed("singleton qualified candidate lost its identity")
-                })?,
-            );
-        }
-    }
-    let mut bound = Vec::new();
-    for parameter in parameters {
-        let mut dependencies = Vec::new();
-        // A spreadsheet cell without a leading `=` is a literal and names nothing.
-        let literal_cell = parameter.properties.contains_key("address")
-            && parameter
-                .native_ref
-                .as_deref()
-                .is_some_and(|native| native.ends_with(":cells"))
-            && !parameter.expression.starts_with('=');
-        for identifier in expression_identifiers(&parameter.expression)
-            .into_iter()
-            .filter(|_| !literal_cell)
-        {
-            let dependency = if let Some(qualified) = qualified.get(identifier) {
-                Some(qualified)
-            } else if let Some(owner) = parameter.owner.as_ref() {
-                local.get(&(owner.clone(), identifier.to_owned()))
-            } else {
-                None
-            };
-            if let Some(dependency) = dependency.filter(|id| **id != parameter.id) {
-                if !dependencies.contains(dependency) {
-                    dependencies.push(dependency.clone());
-                }
-            }
-        }
-        bound.push(
-            if parameter
-                .owner
-                .as_ref()
-                .is_some_and(|owner| cycle_affected_features.contains(owner))
-            {
-                // The native property record retains the expression. A neutral
-                // parameter edge would create an invented evaluation order for
-                // a history that FreeCAD itself could not topologically sort.
-                Vec::new()
-            } else {
-                dependencies
-            },
-        );
-    }
-    let (order, cycle_features) = order_parameters_by_dependencies(parameters, &bound);
-    let order = order
-        .into_iter()
-        .map(|index| arenas::ParameterOrder {
-            index,
-            // The native property record retains the expression. A neutral
-            // parameter edge would create an invented evaluation order for
-            // a history that FreeCAD itself could not topologically sort.
-            dependencies: match &parameters[index].owner {
-                Some(owner) if cycle_features.contains(owner) => Vec::new(),
-                _ => std::mem::take(&mut bound[index]),
-            },
-        })
-        .collect();
-    Ok((order, cycle_features))
-}
-
-/// Order parameters so each follows the parameters it depends on.
-///
-/// The earliest ready parameter in the current order is emitted next. A
-/// dependency on an id is met once any parameter with that id is emitted.
-/// When none is ready, the rest keep their order after the emitted ones and
-/// their owners are returned as cycle-affected. `dependencies` holds the
-/// dependencies of the parameter at the same index.
-fn order_parameters_by_dependencies(
-    parameters: &[StoredParameter],
-    dependencies: &[Vec<ParameterId>],
-) -> (Vec<usize>, BTreeSet<FeatureId>) {
-    let mut dependents = BTreeMap::<&ParameterId, Vec<usize>>::new();
-    for parameter in parameters {
-        dependents.entry(&parameter.id).or_default();
-    }
-    for (position, dependencies) in dependencies.iter().enumerate() {
-        for dependency in dependencies {
-            if let Some(waiters) = dependents.get_mut(dependency) {
-                waiters.push(position);
-            }
-        }
-    }
-    let mut waiting = dependencies
-        .iter()
-        .map(|dependencies| {
-            dependencies
-                .iter()
-                .filter(|dependency| dependents.contains_key(dependency))
-                .count()
-        })
-        .collect::<Vec<_>>();
-    let mut ready = BinaryHeap::new();
-    for (position, &count) in waiting.iter().enumerate() {
-        if count == 0 {
-            ready.push(Reverse(position));
-        }
-    }
-    let mut emitted_ids = BTreeSet::new();
-    let mut emitted = Vec::new();
-    emitted.resize(parameters.len(), false);
-    let mut order = Vec::new();
-    while let Some(Reverse(position)) = ready.pop() {
-        emitted[position] = true;
-        order.push(position);
-        let id = &parameters[position].id;
-        if !emitted_ids.insert(id) {
-            continue;
-        }
-        for &dependent in dependents.get(id).into_iter().flatten() {
-            let Some(remaining) = waiting[dependent].checked_sub(1) else {
-                continue;
-            };
-            waiting[dependent] = remaining;
-            if remaining == 0 && !emitted[dependent] {
-                ready.push(Reverse(dependent));
-            }
-        }
-    }
-    let mut cycle_features = BTreeSet::new();
-    for (position, parameter) in parameters.iter().enumerate() {
-        if !emitted[position] {
-            order.push(position);
-            if let Some(owner) = &parameter.owner {
-                cycle_features.insert(owner.clone());
-            }
-        }
-    }
-    (order, cycle_features)
 }
 
 fn expression_identifiers(expression: &str) -> Vec<&str> {
