@@ -1,9 +1,8 @@
 //! Carrier admission tests for shape binders.
 
-use crate::design::tests::definition;
 use crate::test_support::test_archive::archive;
 use crate::{test_support::non_placement_losses, FcstdCodec};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
@@ -125,13 +124,18 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
     }
 
     fn assert_native(result: &cadmpeg_ir::codec::DecodeResult, name: &str, kind: &str) {
-        let actual = definition(result, name).operation();
+        let actual = &result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap()
+            .definition
+            .operation;
         assert!(
-            matches!(
-                actual,
-                FeatureOperation::Native { kind: value, .. } if value.as_str() == kind
-            ),
-            "{name} expected native {kind}, got {actual:?}"
+            matches!(actual, FeatureOperation::Native { kind: value, .. } if value.as_str() == format!("fcstd:{kind}")),
+            "{name}: {actual:?}"
         );
         let losses = result.report().losses.iter();
         let native = losses
@@ -143,15 +147,17 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
     }
 
     let shape_absent = decode(&document(Some(("ShapeBind", "TraceSupport", ""))));
-    assert!(matches!(
-        definition(&shape_absent, "ShapeBind"),
-        FeatureDefinition::Operation(FeatureOperation::Binder {
-            construction: cadmpeg_ir::features::binders::BinderConstruction::Shape {
-                trace_support: false
-            },
-            ..
-        })
-    ));
+    let shape = shape_absent
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("ShapeBind"))
+        .unwrap();
+    let FeatureOperation::Stored { native_options, .. } = &shape.definition.operation else {
+        panic!("shape binder")
+    };
+    assert!(!native_options.contains_key("fcstd:TraceSupport"));
     // The design link has no place for what a binder does to the shapes.
     let of_binder = |loss: &cadmpeg_ir::report::loss::LossNote, name: &str| {
         loss.code.local_code() == "feature.native-value-omitted"
@@ -179,71 +185,58 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
         "Refine",
     ] {
         let result = decode(&document(Some(("SubBind", name, ""))));
-        let operation = definition(&result, "SubBind").operation();
-        let FeatureOperation::Binder { construction, .. } = operation else {
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("SubBind"))
+            .unwrap();
+        let FeatureOperation::Stored {
+            native_options,
+            source_settings,
+            origin,
+            ..
+        } = &feature.definition.operation
+        else {
             panic!("subshape binder")
         };
-        let cadmpeg_ir::features::binders::BinderConstruction::SubShape {
-            lifecycle,
-            placement,
-            copy_on_change,
-            claim_children,
-            fuse,
-            make_face,
-            partial_load,
-            refine,
-            offset,
-            ..
-        } = construction
-        else {
-            panic!("subshape binder construction")
-        };
-        assert_eq!(
-            *lifecycle,
-            if name == "BindMode" {
-                cadmpeg_ir::features::binders::BinderLifecycle::Synchronized
-            } else {
-                cadmpeg_ir::features::binders::BinderLifecycle::Frozen
-            }
-        );
-        assert_eq!(
-            *placement,
-            if name == "Relative" {
-                cadmpeg_ir::features::binders::BinderPlacement::Relative
-            } else {
-                cadmpeg_ir::features::binders::BinderPlacement::Global
-            }
-        );
-        assert_eq!(
-            *copy_on_change,
-            if name == "BindCopyOnChange" {
-                cadmpeg_ir::features::binders::BinderCopyOnChange::Disabled
-            } else {
-                cadmpeg_ir::features::binders::BinderCopyOnChange::Mutated
-            }
-        );
-        assert_eq!(*claim_children, name != "ClaimChildren");
-        assert_eq!(*fuse, name != "Fuse");
-        assert_eq!(*make_face, name == "MakeFace");
-        assert_eq!(*partial_load, name != "PartialLoad");
-        assert_eq!(*refine, name == "Refine");
-        if name == "Offset" {
-            assert!(offset.is_none());
-        } else {
-            let offset = offset.as_ref().expect("selected offset");
-            assert!((offset.distance.get() + 2.5).abs() <= f64::EPSILON);
-            assert_eq!(
-                offset.join,
-                if name == "OffsetJoinType" {
-                    cadmpeg_ir::features::binders::BinderOffsetJoin::Arcs
-                } else {
-                    cadmpeg_ir::features::binders::BinderOffsetJoin::Intersection
-                }
-            );
-            assert_eq!(offset.fill, name != "OffsetFill");
-            assert_eq!(offset.open_result, name != "OffsetOpenResult");
-            assert_eq!(offset.intersection, name != "OffsetIntersection");
+        assert!(matches!(
+            origin,
+            cadmpeg_ir::design::feature::StoredOrigin::Linked(_)
+        ));
+        let key = format!("fcstd:{name}");
+        if [
+            "Fuse",
+            "MakeFace",
+            "Offset",
+            "OffsetJoinType",
+            "OffsetFill",
+            "OffsetOpenResult",
+            "OffsetIntersection",
+            "Relative",
+            "BindCopyOnChange",
+        ]
+        .contains(&name)
+        {
+            assert!(!native_options.contains_key(key.as_str()), "{name}");
         }
+        if ["ClaimChildren", "PartialLoad"].contains(&name) {
+            assert!(!source_settings.contains_key(key.as_str()), "{name}");
+        }
+        if name == "Refine" {
+            assert_eq!(feature.definition.refine, None);
+        }
+        let properties = result
+            .ir()
+            .native
+            .namespace("fcstd")
+            .unwrap()
+            .arena_as::<crate::native::PropertyRecord>("properties")
+            .unwrap();
+        assert!(!properties
+            .iter()
+            .any(|property| property.owner.ends_with("#SubBind") && property.name == name));
         assert!(
             non_placement_losses(result.report())
                 .iter()
@@ -376,73 +369,86 @@ fn transfers_shape_and_subshape_binder_construction() {
             &DecodeOptions::default(),
         )
         .expect("binders");
-    let definition = |name: &str| {
+    let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("feature")
-            .evaluation
-            .definition()
+            .unwrap()
     };
-    assert!(
-        matches!(definition("ShapeBind"), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Binder { sources, construction: cadmpeg_ir::features::binders::BinderConstruction::Shape { trace_support: true } }) if sources.len() == 1 && sources[0].subelements == ["Face1", "Face2"])
-    );
-    let cadmpeg_ir::features::FeatureDefinition::PostProcess {
-        operation,
-        refine: false,
+    let FeatureOperation::Stored {
+        origin: cadmpeg_ir::design::feature::StoredOrigin::Linked(shape),
+        native_options,
         ..
-    } = definition("SubBind")
+    } = &feature("ShapeBind").definition.operation
     else {
-        panic!("subshape binder post-processing");
+        panic!("shape binder")
     };
-    let cadmpeg_ir::features::FeatureOperation::Binder {
-        sources,
-        construction:
-            cadmpeg_ir::features::binders::BinderConstruction::SubShape {
-                lifecycle,
-                placement,
-                copy_on_change,
-                claim_children,
-                fuse,
-                make_face,
-                partial_load,
-                refine,
-                offset: Some(offset),
-                context: Some(context),
-            },
-    } = operation
+    assert!(shape.source.is_some());
+    assert!(native_options.contains_key("fcstd:TraceSupport"));
+    let FeatureOperation::Stored {
+        origin: cadmpeg_ir::design::feature::StoredOrigin::Linked(link),
+        native_options,
+        source_settings,
+        ..
+    } = &feature("SubBind").definition.operation
     else {
-        panic!("subshape binder");
+        panic!("subshape binder")
     };
-    assert_eq!(sources.len(), 2);
-    assert!(
-        matches!(sources[1].target, cadmpeg_ir::features::binders::BinderTarget::External { ref document, ref object } if document == "library.FCStd" && object == "RemotePart")
-    );
+    assert_eq!(link.associative, Some(false));
+    for name in [
+        "Relative",
+        "Fuse",
+        "MakeFace",
+        "Offset",
+        "OffsetJoinType",
+        "OffsetFill",
+        "OffsetOpenResult",
+        "OffsetIntersection",
+        "BindCopyOnChange",
+        "Context",
+    ] {
+        assert!(
+            native_options.contains_key(format!("fcstd:{name}").as_str()),
+            "{name}"
+        );
+    }
+    for name in ["ClaimChildren", "PartialLoad"] {
+        assert!(source_settings.contains_key(format!("fcstd:{name}").as_str()));
+    }
+    assert_eq!(feature("SubBind").definition.refine, Some(false));
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    let support = |owner: &str| {
+        properties
+            .iter()
+            .find(|property| {
+                property.owner.ends_with(&format!("#{owner}")) && property.name == "Support"
+            })
+            .unwrap()
+    };
     assert_eq!(
-        *lifecycle,
-        cadmpeg_ir::features::binders::BinderLifecycle::Frozen
+        support("ShapeBind").links()[0]
+            .as_ref()
+            .unwrap()
+            .subelements(),
+        ["Face1 Face2"]
     );
+    let links = support("SubBind").links();
+    assert_eq!(links.len(), 2);
     assert_eq!(
-        *placement,
-        cadmpeg_ir::features::binders::BinderPlacement::Global
+        links[1].as_ref().unwrap().document_name(),
+        Some("library.FCStd")
     );
-    assert_eq!(
-        *copy_on_change,
-        cadmpeg_ir::features::binders::BinderCopyOnChange::Mutated
-    );
-    assert!(*claim_children && *fuse && !*make_face && *partial_load && !*refine);
-    assert_eq!(offset.distance.get(), -2.5);
-    assert_eq!(
-        offset.join,
-        cadmpeg_ir::features::binders::BinderOffsetJoin::Intersection
-    );
-    assert!(matches!(
-        context,
-        cadmpeg_ir::features::binders::BinderTarget::Feature { .. }
-    ));
+    assert_eq!(links[1].as_ref().unwrap().object(), Some("RemotePart"));
+    assert_eq!(links[1].as_ref().unwrap().subelements(), ["Face3"]);
     let losses = non_placement_losses(result.report());
     let [loss] = losses.as_slice() else {
         panic!("{losses:?}")

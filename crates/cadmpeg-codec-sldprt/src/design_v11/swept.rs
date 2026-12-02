@@ -23,6 +23,9 @@ use crate::history::extrude_direction::Evidence;
 /// What the readers read besides the feature.
 pub(super) struct Context<'a> {
     pub(super) read: &'a Read<'a>,
+    /// Whether Keywords describes this lane's configuration.
+    pub(super) compare_keywords: bool,
+    pub(super) sweep_paths: &'a HashMap<String, crate::design_read::SweepPath>,
     pub(super) entries: &'a Entries<'a>,
     pub(super) names: &'a Names<'a>,
     /// The feature each member's native record became.
@@ -33,6 +36,12 @@ pub(super) struct Context<'a> {
     pub(super) named: RefCell<Vec<(FeatureId, FeatureId)>>,
     /// The sketch of each planar sketch feature.
     pub(super) sketch_of: HashMap<FeatureId, SketchId>,
+    /// Sketch features that repeat a unique earlier sketch.
+    pub(super) sketch_aliases: HashMap<FeatureId, FeatureId>,
+    /// Spatial sketches and their restated entities.
+    pub(super) spatial: &'a [super::sketch::spatial::Restated],
+    /// The profile that each swept feature's decoded node names.
+    pub(super) stated_profiles: HashMap<String, crate::design_read::nodes::Profile>,
     /// The entities of those sketches.
     pub(super) entities: &'a [SketchEntity<Planar>],
     /// What the decoder read of those sketches besides their records.
