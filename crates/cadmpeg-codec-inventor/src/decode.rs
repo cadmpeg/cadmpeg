@@ -1861,6 +1861,14 @@ fn decode_container<'a>(
                 reads,
                 losses,
             )?;
+            if let Some(projected) = &projected {
+                crate::design_v11::corner_options::project(
+                    ctx,
+                    ir,
+                    &projected.corner_options,
+                    losses,
+                )?;
+            }
             crate::design_v11::evaluations::project(
                 ctx,
                 ir,
@@ -1980,6 +1988,8 @@ struct ProjectedDesign {
     operations: crate::feature::operation::Operations,
     nodes: Vec<crate::feature::node::Node>,
     results: Vec<crate::feature::result::FeatureResult>,
+    corner_options:
+        BTreeMap<cadmpeg_ir::features::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
 }
 
 /// Reads the design inventories of a document.
@@ -2062,6 +2072,7 @@ fn project_design(
         operations: features.operations,
         nodes,
         results: features.results,
+        corner_options: features.corner_options,
     })
 }
 

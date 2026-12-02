@@ -454,3 +454,41 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     omissions::charge(&ir, reads, &[result], &bodies, &mut losses);
     assert!(losses.is_empty());
 }
+
+#[test]
+fn resolved_corner_options_are_stated_on_the_design_feature() {
+    use cadmpeg_ir::design::options::NativeOption;
+    let mut node = feature("corner", 1);
+    node.kind = NodeKind::Feature("SheetMetalCorner".to_owned());
+    let mut fixture = part(vec![node.clone()]);
+    project_part(&mut fixture);
+    let key = cadmpeg_ir::codec_name!("inventor:corner_gap_mm");
+    let value = NativeOption::Text(Dimension::Literal(
+        cadmpeg_core::text::NonBlankString::new("2.5".to_owned()).unwrap(),
+    ));
+    let options = std::collections::BTreeMap::from([(
+        node.id.clone(),
+        std::collections::BTreeMap::from([(key.clone(), value.clone())]),
+    )]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let mut losses = Vec::new();
+    corner_options::project(&ctx, &mut fixture.ir, &options, &mut losses).expect("options");
+    assert!(losses.is_empty());
+    let FeatureOperation::Native { native_options, .. } =
+        &fixture.ir.design.features[0].definition.operation
+    else {
+        panic!("native corner")
+    };
+    assert_eq!(native_options.get(&key), Some(&value));
+    fixture.ir.design.features.clear();
+    corner_options::project(&ctx, &mut fixture.ir, &options, &mut losses).expect("missing feature");
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::FeatureDesignOperationNative
+            .note("")
+            .code
+    );
+}

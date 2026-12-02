@@ -230,6 +230,8 @@ pub(crate) struct FeatureInventory {
 }
 
 pub(crate) struct FeatureProjection {
+    /// Resolved corner facts for the corresponding design feature.
+    pub(crate) corner_options: BTreeMap<FeatureId, cadmpeg_ir::design::options::NativeOptions>,
     /// The results that the feature records name, in history order.
     pub(crate) results: Vec<FeatureResult>,
     pub(crate) unresolved_features: usize,
@@ -2191,6 +2193,7 @@ pub(crate) fn project(
     }
     if feature_tokens.len() > 1 {
         return Ok(FeatureProjection {
+            corner_options: BTreeMap::new(),
             results: Vec::new(),
             unresolved_features: total,
             unresolved_states: 0,
@@ -2864,12 +2867,14 @@ pub(crate) fn project(
         }
     }
     let mut corner_losses = Vec::new();
+    let mut corner_options = BTreeMap::new();
     neutral += sheet_metal::corner::project(
         &mut projected,
         &mut operations,
         &index,
         inventory,
         &mut corner_losses,
+        &mut corner_options,
     )?;
     projected.sort_unstable_by_key(|item| item.node.ordinal);
     // A record counts only where its feature is still the one it states.
@@ -2924,6 +2929,7 @@ pub(crate) fn project(
         .filter(|(_, operation)| operation.has_native_section())
         .count();
     Ok(FeatureProjection {
+        corner_options,
         unresolved_features: total
             .checked_sub(neutral)
             .and_then(|unresolved| unresolved.checked_add(unread_chamfers.len()))

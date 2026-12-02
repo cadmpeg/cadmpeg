@@ -396,8 +396,28 @@ fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossN
         .collect();
     let mut losses = Vec::new();
     let mut operations = Operations::new();
-    let added =
-        project(&mut items, &mut operations, &index, &inventory, &mut losses).expect("projection");
+    let mut options = BTreeMap::new();
+    let added = project(
+        &mut items,
+        &mut operations,
+        &index,
+        &inventory,
+        &mut losses,
+        &mut options,
+    )
+    .expect("projection");
+    assert_eq!(options.len(), records.len());
+    for facts in options.values() {
+        assert!(facts.contains_key(&cadmpeg_ir::codec_name!("inventor:corner_owning_flange")));
+        assert!(facts.contains_key(&cadmpeg_ir::codec_name!("inventor:corner_gap_mm")));
+        let encoded = cadmpeg_core::serde_erase::json::to_value(facts).expect("options");
+        assert_eq!(encoded["inventor:corner_gap_mm"]["value"]["value"], "2.5");
+        assert_eq!(
+            encoded["inventor:corner_relief_form"]["value"]["value"],
+            "501:7"
+        );
+        assert!(facts.contains_key(&cadmpeg_ir::codec_name!("inventor:corner_bend")));
+    }
     let ids = items
         .iter()
         .map(|item| item.node.id.as_str().to_owned())
