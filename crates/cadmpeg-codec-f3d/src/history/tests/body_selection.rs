@@ -636,7 +636,7 @@ fn generated_case_in(
         GeneratedHistory::Split => 79,
         GeneratedHistory::Single { seed_state, .. } => seed_state,
     };
-    let (feature, results, losses) = generated_selection_in_state(
+    let (feature, results) = generated_selection_in_state(
         live,
         selector,
         &histories,
@@ -644,7 +644,6 @@ fn generated_case_in(
         seed_state,
         1,
     );
-    assert!(losses.is_empty(), "{losses:?}");
     (feature, results)
 }
 
@@ -697,9 +696,8 @@ fn generated_case_in_histories(
     cadmpeg_ir::features::Feature,
     Vec<cadmpeg_ir::features::evaluation::FeatureResultTopology>,
 ) {
-    let (feature, results, losses) =
+    let (feature, results) =
         generated_case_with_bindings(live, remove, histories, &std::collections::HashMap::new());
-    assert!(losses.is_empty(), "{losses:?}");
     (feature, results)
 }
 
@@ -711,7 +709,6 @@ fn generated_case_with_bindings(
 ) -> (
     cadmpeg_ir::features::Feature,
     Vec<cadmpeg_ir::features::evaluation::FeatureResultTopology>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     generated_selection_with_bindings(
         live,
@@ -733,7 +730,6 @@ fn generated_selection_with_bindings(
 ) -> (
     cadmpeg_ir::features::Feature,
     Vec<cadmpeg_ir::features::evaluation::FeatureResultTopology>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     generated_selection_in_state(live, selector, histories, scope_histories, 79, 0)
 }
@@ -748,7 +744,6 @@ fn generated_selection_in_state(
 ) -> (
     cadmpeg_ir::features::Feature,
     Vec<cadmpeg_ir::features::evaluation::FeatureResultTopology>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     use cadmpeg_ir::features::operation_settings::BodyRetentionMode;
@@ -852,15 +847,13 @@ fn generated_selection_in_state(
         body_tail_nodes: &[],
         body_bindings: &[],
     };
-    let mut losses = Vec::new();
     let results = crate::history::bind_generated_body_selections(
         &mut features,
         &inputs,
         scope_histories,
         None,
-        &mut losses,
     );
-    (features.remove(1), results, losses)
+    (features.remove(1), results)
 }
 
 #[test]
@@ -967,7 +960,7 @@ fn named_history(
 }
 
 #[test]
-fn a_slot_that_only_another_history_inserts_falls_back_with_a_history_loss() {
+fn a_slot_that_only_another_history_inserts_falls_back() {
     use cadmpeg_ir::features::patterns::PatternSeed;
     use cadmpeg_ir::features::selections::BodySelection;
     use cadmpeg_ir::features::FeatureDefinition;
@@ -984,7 +977,7 @@ fn a_slot_that_only_another_history_inserts_falls_back_with_a_history_loss() {
             vec![history_state(77, vec![1]), history_state(2, Vec::new())],
         ),
     ];
-    let (pattern, results, losses) =
+    let (pattern, results) =
         generated_case_with_bindings(&[], false, &histories, &std::collections::HashMap::new());
     assert_eq!(results.len(), 1);
     assert!(matches!(
@@ -997,11 +990,6 @@ fn a_slot_that_only_another_history_inserts_falls_back_with_a_history_loss() {
         .as_slice()
         .iter()
         .any(|dependency| dependency.as_str() == "f3d:test:feature#extrude"));
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureGeneratedBodyHistoryUnresolved.kind()
-    );
 }
 
 #[test]
@@ -1031,9 +1019,7 @@ fn a_colliding_slot_is_generated_in_the_selecting_scopes_own_history() {
         "f3d:Design/BulkStream.dat:design-parameter-scope#5".into(),
         "own".into(),
     )]);
-    let (pattern, results, losses) =
-        generated_case_with_bindings(&[], false, &histories, &bindings);
-    assert!(losses.is_empty(), "{losses:?}");
+    let (pattern, results) = generated_case_with_bindings(&[], false, &histories, &bindings);
     let FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Pattern {
         seeds, ..
     }) = pattern.evaluation.definition()
@@ -1083,7 +1069,7 @@ fn a_shared_state_pair_uses_the_selecting_scopes_bound_history() {
     for indirect in [None, Some("own")] {
         let histories = shared_pair_histories(indirect);
         for remove in [false, true] {
-            let (feature, results, losses) =
+            let (feature, results) =
                 generated_case_with_bindings(&[], remove, &histories, &bindings);
             let selection = match feature.evaluation.definition() {
                 FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) => {
@@ -1107,20 +1093,19 @@ fn a_shared_state_pair_uses_the_selecting_scopes_bound_history() {
             };
             assert_eq!(result.output_of, bodies[0].feature);
             assert_eq!(result.bodies()[0].as_str(), "1");
-            assert!(losses.is_empty(), "{losses:?}");
         }
     }
 }
 
 #[test]
-fn an_unbound_shared_state_pair_binds_the_one_inserting_state_with_a_history_loss() {
+fn an_unbound_shared_state_pair_binds_the_one_inserting_state() {
     use cadmpeg_ir::features::patterns::PatternSeed;
     use cadmpeg_ir::features::selections::BodySelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     let histories = shared_pair_histories(None);
     for remove in [false, true] {
-        let (feature, results, losses) = generated_case_with_bindings(
+        let (feature, results) = generated_case_with_bindings(
             &[],
             remove,
             &histories,
@@ -1147,18 +1132,6 @@ fn an_unbound_shared_state_pair_binds_the_one_inserting_state_with_a_history_los
             panic!("one result state");
         };
         assert_eq!(result.output_of, bodies[0].feature);
-        let [loss] = losses.as_slice() else {
-            panic!("one unresolved history loss: {losses:?}");
-        };
-        assert_eq!(
-            loss.code,
-            crate::loss::F3dLossCode::FeatureGeneratedBodyHistoryUnresolved
-                .note("")
-                .code
-        );
-        assert!(loss.message.contains(feature.id.as_str()));
-        assert!(loss.message.contains("body slots [1]"));
-        assert!(loss.message.contains("taken as its producer"));
     }
 }
 
@@ -1198,7 +1171,7 @@ fn a_partly_stored_state_pair_binds_through_every_history_with_a_loss() {
         ),
         named_history("other", vec![history_state(99, Vec::new())]),
     ];
-    let (pattern, results, losses) =
+    let (pattern, results) =
         generated_case_with_bindings(&[], false, &histories, &std::collections::HashMap::new());
     assert!(matches!(
         pattern.evaluation.definition(),
@@ -1209,10 +1182,6 @@ fn a_partly_stored_state_pair_binds_through_every_history_with_a_loss() {
     ));
     assert_eq!(pattern.dependencies.len(), 1);
     assert_eq!(results.len(), 1);
-    let [loss] = losses.as_slice() else {
-        panic!("one unresolved history loss: {losses:?}");
-    };
-    assert!(loss.message.contains("taken as its producer"));
 }
 
 #[test]
@@ -1398,7 +1367,7 @@ fn a_seed_body_that_an_unscoped_state_updates_is_generated_by_its_inserting_feat
         })
         .collect(),
     )];
-    let (pattern, _, losses) = generated_selection_in_state(
+    let (pattern, _) = generated_selection_in_state(
         std::slice::from_ref(&body),
         GeneratedSelector::Pattern,
         &histories,
@@ -1409,11 +1378,6 @@ fn a_seed_body_that_an_unscoped_state_updates_is_generated_by_its_inserting_feat
     assert_eq!(
         seed_generators(&pattern),
         [("f3d:test:feature#extrude", "1")]
-    );
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.body-operand-writer-assumed"
     );
 }
 
@@ -1579,7 +1543,6 @@ fn assert_seed_with_updated_entity_is_generated(
         &inputs,
         &std::collections::HashMap::new(),
         None,
-        &mut Vec::new(),
     );
     assert_eq!(
         seed_generators(&features[1]),

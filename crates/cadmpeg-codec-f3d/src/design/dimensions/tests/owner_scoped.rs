@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_test_support::edit;
 
 use crate::design::decode::parameters::parse_design_parameter_record;
 use crate::design::dimensions::owner_scoped_angular_dimension_definition;
@@ -12,30 +11,28 @@ use crate::design::dimensions::radial_locus_dimension_definition;
 use crate::design::dimensions::spatial_parallel_line_distance_matches;
 use crate::design::dimensions::spatial_point_distance_matches;
 use crate::design::dimensions::unique_point_class_dimension_definition;
+use crate::design::sketches::SketchConstraintDefinition;
+use crate::design::sketches::SketchEntity;
+use crate::design::sketches::SketchGeometry;
+use crate::design::sketches::SketchLocus;
 use crate::design::test_support::parameter_record;
 use crate::records::sketch_geometry::SketchCurveGeometry;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_geometry::SketchPoint;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
-use cadmpeg_ir::sketches::SketchEntity;
 use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchGeometry;
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
 use cadmpeg_ir::sketches::SketchId;
-use cadmpeg_ir::sketches::SketchLocus;
 use std::collections::HashMap;
 
 #[test]
 fn spatial_dimension_matchers_refuse_infinite_measured_distances() {
-    use cadmpeg_ir::sketches::{
-        SpatialSketchEntity, SpatialSketchEntityId, SpatialSketchGeometry,
-        SpatialSketchGeometryDefinition, SpatialSketchId,
-    };
+    use crate::design::sketches::{SpatialSketchEntity, SpatialSketchGeometry};
+    use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
 
     let sketch = SpatialSketchId::mint("synthetic:test:spatial-sketch#large-lines")
         .expect("valid sketch identity");
@@ -55,8 +52,7 @@ fn spatial_dimension_matchers_refuse_infinite_measured_distances() {
             SpatialSketchEntityId::mint(format!("synthetic:test:spatial-line#{name}"))
                 .expect("valid line identity"),
             sketch.clone(),
-            SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Line { start, end })
-                .expect("finite separated endpoints"),
+            SpatialSketchGeometry::line(start, end).expect("finite separated endpoints"),
         )
     };
     let diagonal = line(
@@ -107,24 +103,17 @@ fn spatial_dimension_matchers_refuse_infinite_measured_distances() {
 
 #[test]
 fn spatial_line_distance_requires_parallel_geometry_and_exact_value() {
-    use cadmpeg_ir::sketches::SpatialSketchGeometry;
-    use cadmpeg_ir::sketches::SpatialSketchGeometryDefinition::Line;
+    use crate::design::sketches::SpatialSketchGeometry;
 
-    let first = SpatialSketchGeometry::try_from(Line {
-        start: Point3::new(0.0, 0.0, 0.0),
-        end: Point3::new(0.0, 10.0, 0.0),
-    })
-    .unwrap();
-    let second = SpatialSketchGeometry::try_from(Line {
-        start: Point3::new(3.0, 0.0, 4.0),
-        end: Point3::new(3.0, -5.0, 4.0),
-    })
-    .unwrap();
-    let crossing = SpatialSketchGeometry::try_from(Line {
-        start: Point3::new(0.0, 0.0, 0.0),
-        end: Point3::new(1.0, 0.0, 0.0),
-    })
-    .unwrap();
+    let first =
+        SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0))
+            .unwrap();
+    let second =
+        SpatialSketchGeometry::line(Point3::new(3.0, 0.0, 4.0), Point3::new(3.0, -5.0, 4.0))
+            .unwrap();
+    let crossing =
+        SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0))
+            .unwrap();
 
     assert!(spatial_parallel_line_distance_matches(&first, &second, 5.0));
     assert!(!spatial_parallel_line_distance_matches(
@@ -137,22 +126,12 @@ fn spatial_line_distance_requires_parallel_geometry_and_exact_value() {
 
 #[test]
 fn spatial_point_distance_requires_point_geometry_and_exact_value() {
-    use cadmpeg_ir::sketches::SpatialSketchGeometry;
-    use cadmpeg_ir::sketches::SpatialSketchGeometryDefinition::{Line, Point};
+    use crate::design::sketches::SpatialSketchGeometry;
 
-    let first = SpatialSketchGeometry::try_from(Point {
-        position: Point3::new(1.0, 2.0, 3.0),
-    })
-    .unwrap();
-    let second = SpatialSketchGeometry::try_from(Point {
-        position: Point3::new(4.0, 6.0, 3.0),
-    })
-    .unwrap();
-    let line = SpatialSketchGeometry::try_from(Line {
-        start: Point3::new(1.0, 2.0, 3.0),
-        end: Point3::new(4.0, 6.0, 3.0),
-    })
-    .unwrap();
+    let first = SpatialSketchGeometry::point(Point3::new(1.0, 2.0, 3.0)).unwrap();
+    let second = SpatialSketchGeometry::point(Point3::new(4.0, 6.0, 3.0)).unwrap();
+    let line = SpatialSketchGeometry::line(Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 6.0, 3.0))
+        .unwrap();
 
     assert!(spatial_point_distance_matches(&first, &second, 5.0));
     assert!(!spatial_point_distance_matches(&first, &second, 4.0));
@@ -161,26 +140,23 @@ fn spatial_point_distance_requires_point_geometry_and_exact_value() {
 
 #[test]
 fn owner_scoped_radial_dimensions_preserve_repeated_measurements() {
+    const RADIUS_PERTURBATION: f64 = 5.0e-7;
     let mut entity = SketchEntity::new(
         SketchEntityId::mint("f3d:model:sketch-entity#circle").unwrap(),
         SketchId::mint("f3d:model:sketch#radial").unwrap(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(2.0, 3.0),
-            radius: Length::new(5.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(2.0, 3.0), Length::new(5.0).unwrap()).unwrap(),
     );
     let radius_parameter =
         cadmpeg_ir::features::ParameterId::mint("synthetic:test:parameter#radius")
             .expect("identity grammar");
     assert!(matches!(
         radial_dimension_definition(&entity, "Radius Dimension-2", 0.5, radius_parameter.clone()),
-        Some(SketchConstraintDefinitionInput::Radius { entity: ref actual, parameter: ref p })
+        Some(SketchConstraintDefinition::Radius { entity: ref actual, parameter: ref p })
             if actual == entity.id() && p == &radius_parameter
     ));
     assert!(matches!(
         radial_dimension_definition(&entity, "Radial Dimension-3", 0.5, radius_parameter.clone()),
-        Some(SketchConstraintDefinitionInput::Radius { entity: ref actual, .. })
+        Some(SketchConstraintDefinition::Radius { entity: ref actual, .. })
             if actual == entity.id()
     ));
     let diameter_parameter =
@@ -188,7 +164,7 @@ fn owner_scoped_radial_dimensions_preserve_repeated_measurements() {
             .expect("identity grammar");
     assert!(matches!(
         radial_dimension_definition(&entity, "Diameter Dimension-2", 1.0, diameter_parameter.clone()),
-        Some(SketchConstraintDefinitionInput::Diameter { entity: ref actual, parameter: ref p })
+        Some(SketchConstraintDefinition::Diameter { entity: ref actual, parameter: ref p })
             if actual == entity.id() && p == &diameter_parameter
     ));
     assert!(radial_dimension_definition(
@@ -209,7 +185,7 @@ fn owner_scoped_radial_dimensions_preserve_repeated_measurements() {
     .expect("diameter parameter");
     assert!(matches!(
         owner_scoped_radial_dimension_definition(std::slice::from_ref(&entity), &entity.sketch, &parameter, &diameter_parameter, 1.0e-6),
-        Some(SketchConstraintDefinitionInput::Diameter {
+        Some(SketchConstraintDefinition::Diameter {
             entity: ref actual,
             ..
         }) if actual == entity.id()
@@ -220,27 +196,17 @@ fn owner_scoped_radial_dimensions_preserve_repeated_measurements() {
         entity.geometry.clone(),
     )
     .with_construction(entity.construction)
-    .with_native_ref(entity.native_ref.clone())
-    .with_geometry_ref(entity.geometry_ref.clone())
-    .with_endpoint_refs(entity.endpoint_refs.clone());
-    edit::replace(&mut duplicate.geometry, |previous| {
-        let mut definition = previous.definition().to_raw();
-        {
-            const RADIUS_PERTURBATION: f64 = 5.0e-7;
-
-            let definition: &mut cadmpeg_ir::sketches::SketchGeometryDefinition = &mut definition;
-
-            let SketchGeometryDefinition::Circle { radius, .. } = definition else {
-                unreachable!("test entity is circular")
-            };
-            *radius = cadmpeg_ir::scalar::Length::new(radius.get() + RADIUS_PERTURBATION).unwrap();
-        };
-        definition.try_into()
-    })
+    .with_native_ref(entity.native_ref.clone());
+    let SketchGeometry::Curve(PlanarCurve::Circle { radius, .. }) = &mut duplicate.geometry else {
+        unreachable!("test entity is circular")
+    };
+    *radius = cadmpeg_ir::scalar::PositiveLength::try_from(
+        cadmpeg_ir::scalar::Length::new(radius.get() + RADIUS_PERTURBATION).unwrap(),
+    )
     .unwrap();
     assert!(matches!(
         owner_scoped_radial_dimension_definition(&[entity.clone(), duplicate.clone()], &entity.sketch, &parameter, &diameter_parameter, 1.0e-6),
-        Some(SketchConstraintDefinitionInput::RepeatedDiameter {
+        Some(SketchConstraintDefinition::RepeatedDiameter {
             entities,
             parameter,
         }) if entities == vec![entity.id().clone(), duplicate.id().clone()]
@@ -258,34 +224,25 @@ fn owner_scoped_radial_dimensions_preserve_repeated_measurements() {
     .expect("radial parameter");
     assert!(matches!(
         owner_scoped_radial_dimension_definition(&[entity.clone(), duplicate.clone()], &entity.sketch, &radial_parameter, &radius_parameter, 1.0e-6),
-        Some(SketchConstraintDefinitionInput::RepeatedRadius {
+        Some(SketchConstraintDefinition::RepeatedRadius {
             entities,
             parameter,
         }) if entities == vec![entity.id().clone(), duplicate.id().clone()]
             && parameter == radius_parameter
     ));
 
-    entity.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(2.0, 3.0),
-        radius: Length::new(5.0).unwrap(),
-        start_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-        end_angle: cadmpeg_ir::scalar::Angle::new(1.0).unwrap(),
-    })
+    entity.geometry = SketchGeometry::arc(
+        Point2::new(2.0, 3.0),
+        Length::new(5.0).unwrap(),
+        cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
+        cadmpeg_ir::scalar::Angle::new(1.0).unwrap(),
+    )
     .unwrap();
     assert!(
         radial_dimension_definition(&entity, "Diameter Dimension", 1.0, diameter_parameter)
             .is_some()
     );
-    entity.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-        center: Point2::new(2.0, 3.0),
-        major_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-        radii: cadmpeg_ir::sketches::EllipseRadii {
-            major_radius: Length::new(5.0).unwrap(),
-            minor_radius: Length::new(3.0).unwrap(),
-        },
-        bounds: None,
-    })
-    .unwrap();
+    entity.geometry = SketchGeometry::point(Point2::new(2.0, 3.0)).unwrap();
     assert!(
         radial_dimension_definition(&entity, "Radius Dimension-2", 0.5, radius_parameter).is_none()
     );
@@ -298,11 +255,7 @@ fn owner_scoped_line_lengths_preserve_repeated_entities() {
         SketchEntity::new(
             SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, v),
-                end: Point2::new(length, v),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(0.0, v), Point2::new(length, v)).unwrap(),
         )
     };
     let first = line("first", 0.0, 4.0);
@@ -322,7 +275,7 @@ fn owner_scoped_line_lengths_preserve_repeated_entities() {
 
     assert!(matches!(
         owner_scoped_line_length_dimension_definition(std::slice::from_ref(&first), &sketch, &parameter, &parameter_id, 1.0e-6),
-        Some(SketchConstraintDefinitionInput::DistanceLoci {
+        Some(SketchConstraintDefinition::DistanceLoci {
             first: SketchLocus::Start(ref entity),
             second: SketchLocus::End(ref other),
             parameter: ref actual_parameter,
@@ -330,7 +283,7 @@ fn owner_scoped_line_lengths_preserve_repeated_entities() {
     ));
     assert!(matches!(
         owner_scoped_line_length_dimension_definition(&[first.clone(), second.clone()], &sketch, &parameter, &parameter_id, 1.0e-6),
-        Some(SketchConstraintDefinitionInput::RepeatedLength {
+        Some(SketchConstraintDefinition::RepeatedLength {
             entities,
             parameter,
         }) if entities == vec![first.id().clone(), second.id().clone()]
@@ -345,11 +298,8 @@ fn owner_scoped_angular_dimension_requires_one_matching_line_pair() {
         SketchEntity::new(
             SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end: Point2::new(angle.cos(), angle.sin()),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(angle.cos(), angle.sin()))
+                .unwrap(),
         )
     };
     let horizontal = line("horizontal", 0.0);
@@ -369,7 +319,7 @@ fn owner_scoped_angular_dimension_requires_one_matching_line_pair() {
 
     assert!(matches!(
         owner_scoped_angular_dimension_definition(&[horizontal.clone(), sloped.clone(), vertical.clone()], &sketch, &parameter, &parameter_id),
-        Some(SketchConstraintDefinitionInput::Angle {
+        Some(SketchConstraintDefinition::Angle {
             first,
             second,
             parameter,
@@ -447,11 +397,8 @@ fn preceding_incident_angular_dimension_excludes_later_symmetric_geometry() {
         SketchEntity::new(
             SketchEntityId::mint(format!("f3d:model:sketch-entity#line-{record_index}")).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end: Point2::new(angle.cos(), angle.sin()),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(angle.cos(), angle.sin()))
+                .unwrap(),
         )
     };
     let entities = [
@@ -483,7 +430,7 @@ fn preceding_incident_angular_dimension_excludes_later_symmetric_geometry() {
 
     assert!(matches!(
         preceding_incident_angular_dimension_definition(stream, &points, &curves, &projected, &sketch, (&parameter, &parameter_id)),
-        Some(SketchConstraintDefinitionInput::Angle {
+        Some(SketchConstraintDefinition::Angle {
             first,
             second,
             parameter,
@@ -498,10 +445,7 @@ fn owner_scoped_point_dimensions_quotient_coincident_identities() {
         SketchEntity::new(
             SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, v),
-            })
-            .unwrap(),
+            SketchGeometry::point(Point2::new(u, v)).unwrap(),
         )
     };
     let lower = point("lower", -53.0, -20.875);
@@ -522,7 +466,7 @@ fn owner_scoped_point_dimensions_quotient_coincident_identities() {
 
     assert!(matches!(
         unique_point_class_dimension_definition(&[lower.clone(), lower_duplicate, upper.clone()], &sketch, &parameter, &parameter_id, 1.0e-6),
-        Some(SketchConstraintDefinitionInput::VerticalDistance {
+        Some(SketchConstraintDefinition::VerticalDistance {
             first: SketchLocus::Entity(first),
             second: SketchLocus::Entity(second),
             parameter,
@@ -547,21 +491,14 @@ fn radial_locus_groups_use_direct_curves_then_unique_center_witnesses() {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, v),
-            })
-            .unwrap(),
+            SketchGeometry::point(Point2::new(u, v)).unwrap(),
         )
     };
     let circle = |id: &str, u, v, radius| {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(u, v),
-                radius: Length::new(radius).unwrap(),
-            })
-            .unwrap(),
+            SketchGeometry::circle(Point2::new(u, v), Length::new(radius).unwrap()).unwrap(),
         )
     };
     let center = point("synthetic:test:id#center", 2.0, 3.0);
@@ -581,17 +518,17 @@ fn radial_locus_groups_use_direct_curves_then_unique_center_witnesses() {
 
     assert!(matches!(
         radial_locus_dimension_definition(&[&measured, &annotation], &all, "Radial Dimension-2", 0.5, &parameter),
-        Some(SketchConstraintDefinitionInput::Radius { entity, .. }) if entity == measured.id().clone()
+        Some(SketchConstraintDefinition::Radius { entity, .. }) if entity == measured.id().clone()
     ));
     let repeated = circle("synthetic:test:id#repeated", 12.0, 3.0, 5.0);
     assert!(matches!(
         radial_locus_dimension_definition(&[&measured, &annotation, &repeated], &all, "Diameter Dimension-3", 1.0, &parameter),
-        Some(SketchConstraintDefinitionInput::RepeatedDiameter { entities, parameter: actual })
+        Some(SketchConstraintDefinition::RepeatedDiameter { entities, parameter: actual })
             if entities == vec![measured.id().clone(), repeated.id().clone()] && actual == parameter
     ));
     assert!(matches!(
         radial_locus_dimension_definition(&[&center], &all, "Diameter Dimension-2", 1.0, &parameter),
-        Some(SketchConstraintDefinitionInput::Diameter { entity, .. }) if entity == measured.id().clone()
+        Some(SketchConstraintDefinition::Diameter { entity, .. }) if entity == measured.id().clone()
     ));
 }
 
@@ -603,25 +540,15 @@ fn radial_extension_annotations_require_a_point_on_the_line_carrier() {
     };
     let line = entity(
         "synthetic:test:id#line",
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(6.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(6.0, 0.0)).unwrap(),
     );
     let extension_point = entity(
         "synthetic:test:id#extension-point",
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(6.5, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(6.5, 0.0)).unwrap(),
     );
     let off_carrier = entity(
         "synthetic:test:id#off-carrier",
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(6.5, 0.25),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(6.5, 0.25)).unwrap(),
     );
     let parameter = parse_design_parameter_record(&parameter_record(
         Some(1),
@@ -662,13 +589,8 @@ fn radial_extension_annotations_require_a_point_on_the_line_carrier() {
 #[test]
 fn geometric_membership_rejects_large_residuals_and_short_line_false_positives() {
     use crate::design::dimensions::point_lies_on_sketch_geometry;
-    use cadmpeg_ir::sketches::{SpatialSketchGeometry, SpatialSketchGeometryDefinition};
-    let point = |x| {
-        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Point {
-            position: Point3::new(x, 0.0, 0.0),
-        })
-        .unwrap()
-    };
+    use crate::design::sketches::SpatialSketchGeometry;
+    let point = |x| SpatialSketchGeometry::point(Point3::new(x, 0.0, 0.0)).unwrap();
     assert!(!spatial_point_distance_matches(
         &point(0.0),
         &point(1e200),
@@ -680,52 +602,24 @@ fn geometric_membership_rejects_large_residuals_and_short_line_false_positives()
         1e200
     ));
     let short_length = 0.000_001;
-    for definition in [
-        SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(short_length, 0.0),
-        },
-        SketchGeometryDefinition::ReferenceLine {
-            origin: Point2::new(0.0, 0.0),
-            direction: Point2::new(short_length, 0.0),
-        },
-    ] {
-        let geometry = SketchGeometry::try_from(definition).unwrap();
-        assert!(!point_lies_on_sketch_geometry(
-            Point2::new(short_length / 2.0, 0.0001),
-            &geometry,
-        ));
-        assert!(point_lies_on_sketch_geometry(
-            Point2::new(short_length / 2.0, 0.0),
-            &geometry,
-        ));
-    }
-    let ellipse = SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-        center: Point2::new(0.0, 0.0),
-        major_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-        radii: cadmpeg_ir::sketches::EllipseRadii {
-            major_radius: Length::new(1.0).unwrap(),
-            minor_radius: Length::new(0.5).unwrap(),
-        },
-        bounds: None,
-    })
-    .unwrap();
+    let geometry =
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(short_length, 0.0)).unwrap();
     assert!(!point_lies_on_sketch_geometry(
-        Point2::new(1e200, 0.0),
-        &ellipse,
+        Point2::new(short_length / 2.0, 0.0001),
+        &geometry,
     ));
     assert!(point_lies_on_sketch_geometry(
-        Point2::new(1.0, 0.0),
-        &ellipse,
+        Point2::new(short_length / 2.0, 0.0),
+        &geometry,
     ));
 }
 
 #[test]
 fn unique_spatial_parallel_line_pair_projects_their_distance() {
-    use cadmpeg_ir::sketches::{
-        SpatialSketchConstraintDefinitionInput, SpatialSketchEntity, SpatialSketchEntityId,
-        SpatialSketchGeometry, SpatialSketchGeometryDefinition, SpatialSketchId,
+    use crate::design::sketches::{
+        SpatialSketchConstraintDefinition, SpatialSketchEntity, SpatialSketchGeometry,
     };
+    use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
 
     let sketch = SpatialSketchId::mint("synthetic:test:spatial-sketch#parallel").unwrap();
     // 0.2 cm is the 2 mm distance between the two parallel lines.
@@ -743,11 +637,7 @@ fn unique_spatial_parallel_line_pair_projects_their_distance() {
         SpatialSketchEntity::new(
             SpatialSketchEntityId::mint(format!("synthetic:test:spatial-line#{index}")).unwrap(),
             sketch.clone(),
-            SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Line {
-                start: Point3::new(x0, y, 0.0),
-                end: Point3::new(x1, y, 0.0),
-            })
-            .unwrap(),
+            SpatialSketchGeometry::line(Point3::new(x0, y, 0.0), Point3::new(x1, y, 0.0)).unwrap(),
         )
     };
     let entities = [line(1, 0.0, 4.0, 0.0), line(2, 0.0, 4.0, 2.0)];
@@ -759,7 +649,7 @@ fn unique_spatial_parallel_line_pair_projects_their_distance() {
             &parameter_id,
         )
         .unwrap(),
-        SpatialSketchConstraintDefinitionInput::ParallelLineDistance {
+        SpatialSketchConstraintDefinition::ParallelLineDistance {
             first: entities[0].id().clone(),
             second: entities[1].id().clone(),
             parameter: parameter_id.clone(),
@@ -769,12 +659,12 @@ fn unique_spatial_parallel_line_pair_projects_their_distance() {
 
 #[test]
 fn repeated_spatial_profile_sides_project_a_repeated_distance() {
-    use cadmpeg_ir::sketches::{
-        SpatialSketch, SpatialSketchConstraintDefinitionInput, SpatialSketchEntity,
-        SpatialSketchEntityId, SpatialSketchEntityPair, SpatialSketchEntityUse,
-        SpatialSketchGeometry, SpatialSketchGeometryDefinition, SpatialSketchId,
+    use crate::design::sketches::{
+        SpatialSketch, SpatialSketchConstraintDefinition, SpatialSketchEntity,
+        SpatialSketchEntityPair, SpatialSketchEntityUse, SpatialSketchGeometry,
         SpatialSketchProfile,
     };
+    use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
 
     let sketch = SpatialSketchId::mint("synthetic:test:spatial-sketch#repeated").unwrap();
     // 0.2 cm is the 2 mm distance between opposite long sides of each profile.
@@ -804,11 +694,7 @@ fn repeated_spatial_profile_sides_project_a_repeated_distance() {
             let entity = SpatialSketchEntity::new(
                 SpatialSketchEntityId::mint(format!("synthetic:test:spatial-edge#{edge}")).unwrap(),
                 sketch.clone(),
-                SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Line {
-                    start: corners[ordinal],
-                    end: corners[(ordinal + 1) % 4],
-                })
-                .unwrap(),
+                SpatialSketchGeometry::line(corners[ordinal], corners[(ordinal + 1) % 4]).unwrap(),
             );
             boundary.push(SpatialSketchEntityUse {
                 entity: entity.id().clone(),
@@ -817,7 +703,7 @@ fn repeated_spatial_profile_sides_project_a_repeated_distance() {
             entities.push(entity);
         }
         profiles.push(
-            SpatialSketchProfile::try_new(
+            SpatialSketchProfile::new(
                 corners[0],
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
@@ -829,7 +715,6 @@ fn repeated_spatial_profile_sides_project_a_repeated_distance() {
     let sketches = [SpatialSketch {
         id: sketch.clone(),
         name: None,
-        configuration: None,
         visible: None,
         profiles,
         native_ref: None,
@@ -847,7 +732,7 @@ fn repeated_spatial_profile_sides_project_a_repeated_distance() {
             &parameter_id,
         )
         .unwrap(),
-        SpatialSketchConstraintDefinitionInput::RepeatedParallelLineDistance {
+        SpatialSketchConstraintDefinition::RepeatedParallelLineDistance {
             pairs: vec![pair(0, 2), pair(4, 6)],
             parameter: parameter_id.clone(),
         }

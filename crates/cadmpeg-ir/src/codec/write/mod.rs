@@ -55,7 +55,6 @@ pub use loss::{
     solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
-pub mod saved;
 pub use partial::{without_faces_and_bodies, without_partial_topology};
 mod scene;
 pub mod subset_lowering;

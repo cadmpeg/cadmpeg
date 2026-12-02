@@ -6,7 +6,6 @@ use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
 use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
 use cadmpeg_ir::features::selections::BodySelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
 
 const ROOT_HISTORY: &str = "f3d:Breps.BlobParts/BREP.root.smbh:asm-history#1";
 const COMPONENT_HISTORY: &str = "f3d:Breps.BlobParts/BREP.component.smbh:asm-history#1";
@@ -48,7 +47,7 @@ impl Default for ReverseCase<'_> {
     }
 }
 
-fn reverse_case(case: &ReverseCase<'_>) -> (Feature, Vec<FeatureResultTopology>, Vec<LossNote>) {
+fn reverse_case(case: &ReverseCase<'_>) -> (Feature, Vec<FeatureResultTopology>) {
     let scope = |index: u32, state: i64, previous: i64| {
         let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
             &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{index}"),
@@ -208,15 +207,13 @@ fn reverse_case(case: &ReverseCase<'_>) -> (Feature, Vec<FeatureResultTopology>,
         body_tail_nodes: &[],
         body_bindings: &[],
     };
-    let mut losses = Vec::new();
     let results = crate::history::bind_generated_body_selections(
         &mut features,
         &inputs,
         &scope_histories,
         None,
-        &mut losses,
     );
-    (features.remove(3), results, losses)
+    (features.remove(3), results)
 }
 
 fn reverse_source(feature: &Feature) -> &BodySelection {
@@ -255,26 +252,19 @@ fn dependencies(feature: &Feature) -> Vec<&str> {
         .collect()
 }
 
-fn producer_unresolved(losses: &[LossNote]) -> bool {
-    losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureReverseNormalBodyProducerUnresolved.kind()
-    })
-}
-
 fn assert_kept(case: &ReverseCase<'_>) {
-    let (reverse, results, losses) = reverse_case(case);
+    let (reverse, results) = reverse_case(case);
     assert!(matches!(
         reverse_source(&reverse),
         BodySelection::Historical { .. }
     ));
     assert!(reverse.dependencies.is_empty());
     assert!(results.is_empty());
-    assert!(producer_unresolved(&losses));
 }
 
 #[test]
 fn a_reversed_body_the_source_keeps_selects_that_model_body() {
-    let (reverse, results, losses) = reverse_case(&ReverseCase {
+    let (reverse, results) = reverse_case(&ReverseCase {
         model_bodies: &["f3d:brep/root.smbh/brep:entity#1"],
         ..ReverseCase::default()
     });
@@ -284,12 +274,11 @@ fn a_reversed_body_the_source_keeps_selects_that_model_body() {
     );
     assert_eq!(dependencies(&reverse), [FIRST]);
     assert!(results.is_empty());
-    assert!(losses.is_empty());
 }
 
 #[test]
 fn every_reversed_body_the_source_keeps_selects_its_model_body() {
-    let (reverse, _, losses) = reverse_case(&ReverseCase {
+    let (reverse, _) = reverse_case(&ReverseCase {
         model_bodies: &["f3d:brep/root.smbh/brep:entity#2", "f3d:brep:entity#1"],
         slots: &[1, 2],
         ..ReverseCase::default()
@@ -301,12 +290,11 @@ fn every_reversed_body_the_source_keeps_selects_its_model_body() {
     let mut dependencies = dependencies(&reverse);
     dependencies.sort_unstable();
     assert_eq!(dependencies, [FIRST, SECOND]);
-    assert!(losses.is_empty());
 }
 
 #[test]
 fn a_reversed_body_without_a_producer_selects_its_model_body() {
-    let (reverse, _, losses) = reverse_case(&ReverseCase {
+    let (reverse, _) = reverse_case(&ReverseCase {
         model_bodies: &["f3d:brep/root.smbh/brep:entity#5"],
         slots: &[5],
         ..ReverseCase::default()
@@ -316,12 +304,11 @@ fn a_reversed_body_without_a_producer_selects_its_model_body() {
         ["f3d:brep/root.smbh/brep:entity#5"]
     );
     assert!(reverse.dependencies.is_empty());
-    assert!(losses.is_empty());
 }
 
 #[test]
 fn a_producer_in_another_history_is_no_dependency() {
-    let (reverse, _, losses) = reverse_case(&ReverseCase {
+    let (reverse, _) = reverse_case(&ReverseCase {
         model_bodies: &["f3d:brep/root.smbh/brep:entity#3"],
         slots: &[3],
         ..ReverseCase::default()
@@ -331,12 +318,11 @@ fn a_producer_in_another_history_is_no_dependency() {
         ["f3d:brep/root.smbh/brep:entity#3"]
     );
     assert!(reverse.dependencies.is_empty());
-    assert!(losses.is_empty());
 }
 
 #[test]
 fn a_later_producer_of_a_model_body_is_no_dependency() {
-    let (reverse, _, losses) = reverse_case(&ReverseCase {
+    let (reverse, _) = reverse_case(&ReverseCase {
         model_bodies: &["f3d:brep/root.smbh/brep:entity#1"],
         first_ordinal: 4,
         ..ReverseCase::default()
@@ -346,38 +332,34 @@ fn a_later_producer_of_a_model_body_is_no_dependency() {
         ["f3d:brep/root.smbh/brep:entity#1"]
     );
     assert!(reverse.dependencies.is_empty());
-    assert!(losses.is_empty());
 }
 
 #[test]
 fn a_reversed_body_the_source_omits_is_generated_by_the_feature_that_inserts_it() {
-    let (reverse, results, losses) = reverse_case(&ReverseCase::default());
+    let (reverse, results) = reverse_case(&ReverseCase::default());
     assert_eq!(generated_bodies(&reverse), [(FIRST, "1")]);
     assert_eq!(dependencies(&reverse), [FIRST]);
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].output_of.as_str(), FIRST);
-    assert!(losses.is_empty());
 }
 
 #[test]
 fn a_model_body_of_another_source_leaves_the_slot_absent() {
-    let (reverse, _, losses) = reverse_case(&ReverseCase {
+    let (reverse, _) = reverse_case(&ReverseCase {
         model_bodies: &["f3d:brep/component.smbh/brep:entity#1"],
         ..ReverseCase::default()
     });
     assert_eq!(generated_bodies(&reverse), [(FIRST, "1")]);
     assert_eq!(dependencies(&reverse), [FIRST]);
-    assert!(losses.is_empty());
 }
 
 #[test]
 fn a_saved_free_edge_body_leaves_the_slot_absent() {
-    let (reverse, _, losses) = reverse_case(&ReverseCase {
+    let (reverse, _) = reverse_case(&ReverseCase {
         model_bodies: &["f3d:brep/root.smbh/brep:saved-edge-body#1"],
         ..ReverseCase::default()
     });
     assert_eq!(generated_bodies(&reverse), [(FIRST, "1")]);
-    assert!(losses.is_empty());
 }
 
 #[test]
@@ -432,7 +414,7 @@ fn an_absent_reversed_slot_of_another_history_stays_in_its_input_state() {
 
 #[test]
 fn a_state_pair_of_several_histories_reads_the_bound_history() {
-    let (reverse, _, losses) = reverse_case(&ReverseCase {
+    let (reverse, _) = reverse_case(&ReverseCase {
         model_bodies: &[
             "f3d:brep/other.smbh/brep:entity#1",
             "f3d:brep/root.smbh/brep:entity#1",
@@ -446,7 +428,6 @@ fn a_state_pair_of_several_histories_reads_the_bound_history() {
         ["f3d:brep/root.smbh/brep:entity#1"]
     );
     assert_eq!(dependencies(&reverse), [FIRST]);
-    assert!(losses.is_empty());
 }
 
 #[test]

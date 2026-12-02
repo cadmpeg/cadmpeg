@@ -114,6 +114,51 @@ fn text_keeps_its_point_in_the_plane() {
 }
 
 #[test]
+fn text_keeps_its_anchor() {
+    let anchored = |horizontal: &str, vertical: &str| {
+        presentation(
+            vertical,
+            &no_targets(),
+            &cadmpeg_core::json!({
+                "text": vertical, "placement": placed(None),
+                "anchor": {"horizontal": horizontal, "vertical": vertical}
+            }),
+        )
+    };
+    let ir = cube(vec![
+        anchored("left", "baseline"),
+        anchored("center", "middle"),
+        anchored("right", "top"),
+        anchored("left", "bottom"),
+    ]);
+    round_trips(&ir);
+    let (text, _) = write(&ir, StepSchema::Ap242Edition3);
+    for alignment in [
+        "'baseline left'",
+        "'middle centre'",
+        "'top right'",
+        "'bottom left'",
+    ] {
+        assert!(text.contains(alignment), "{alignment}: {text}");
+    }
+    let (_, report) = write(
+        &drawn(vec![presentation(
+            "symbol",
+            &no_targets(),
+            &cadmpeg_core::json!({
+                "placement": placed(None), "curves": ["test:pmi:curve#1"],
+                "anchor": {"horizontal": "center", "vertical": "middle"}
+            }),
+        )]),
+        StepSchema::Ap242Edition3,
+    );
+    assert!(charged(&report).iter().any(|(code, message)| {
+        *code == StepLossCode::PmiAnnotationReduced
+            && message.contains("the point that lies at its placement")
+    }));
+}
+
+#[test]
 fn text_keeps_its_rotation_in_the_plane() {
     let turned = |text: Option<&str>, at: Option<[f64; 2]>| {
         let mut placement = placed(at);

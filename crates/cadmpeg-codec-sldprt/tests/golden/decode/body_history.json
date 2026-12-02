@@ -430,8 +430,7 @@
         "active_parasolid_block": "Contents/Config-0-Partition",
         "outer_version": "0x00000004",
         "parasolid_description": "partition body",
-        "parasolid_schema": "SCH_SW_33103_11000",
-        "sldprt_configuration_snapshot_synthesized": "sldprt:model:configuration#247:0"
+        "parasolid_schema": "SCH_SW_33103_11000"
       },
       "identity": {
         "dialects": {
@@ -600,30 +599,6 @@
           }
         },
         "message": "The rollback position of the feature tree is not read (the partition section holds no deltas transmit); the timeline's rollback is not stated.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.unresolved-output-scope",
-            "kind": "feature_history_retained",
-            "namespace": "sldprt"
-          }
-        },
-        "message": "1 feature(s) retain non-empty native output scopes that do not resolve to model bodies.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.typed-operand-incomplete",
-            "kind": "feature_history_retained",
-            "namespace": "sldprt"
-          }
-        },
-        "message": "1 typed feature(s) retain native or unresolved required operation operands.",
         "severity": "warning"
       }
     ],

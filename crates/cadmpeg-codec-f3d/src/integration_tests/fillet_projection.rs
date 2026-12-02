@@ -127,14 +127,6 @@ fn typed_fillet_without_radius_retains_group_and_missing_member() {
     assert_eq!(source["scope"]["record_index"], 226);
     assert_eq!(source["groups"][0], json::to_value(&group).unwrap());
     assert!(source["owners"].as_array().unwrap().is_empty());
-    assert!(projected
-        .projection_losses
-        .iter()
-        .any(|note| note.code.local_code() == "feature.fillet-radius-unresolved"));
-    assert!(projected
-        .projection_losses
-        .iter()
-        .any(|note| note.code.local_code() == "feature.fillet-references-unresolved"));
 }
 
 #[test]
@@ -184,7 +176,7 @@ fn typed_fillet_keeps_missing_parameter_owner_and_source_only_expressions() {
         project_parameter_design_with_edge_identities(
             ctx,
             &ProjectInputs {
-                source_parameters: &parameters,
+                native: &parameters,
                 scopes,
                 owners: std::slice::from_ref(&owner),
                 timelines: &timelines,
@@ -220,13 +212,6 @@ fn typed_fillet_keeps_missing_parameter_owner_and_source_only_expressions() {
         source["parameters"][1],
         json::to_value(&parameters[1]).unwrap()
     );
-    assert!(projected
-        .projection_losses
-        .iter()
-        .any(
-            |note| note.code.local_code() == "feature.fillet-references-unresolved"
-                && note.message.contains("45")
-        ));
 }
 
 #[test]
@@ -241,7 +226,6 @@ fn typed_radius_fillet_keeps_existing_output_without_promotion_properties() {
             ctx,
             &ProjectInputs {
                 native: std::slice::from_ref(&parameter),
-                source_parameters: std::slice::from_ref(&parameter),
                 owners: std::slice::from_ref(&owner),
                 scopes,
                 timelines: &timelines,
@@ -403,9 +387,6 @@ fn typed_fillet_full_round_requires_bounded_face_evidence() {
                 groups[0].side_two_faces(),
                 &FullRoundSideSelection::Automatic
             );
-            assert!(projected.projection_losses.iter().any(
-                |note| note.code.local_code() == "feature.fillet-full-round-center-unresolved"
-            ));
         } else {
             assert!(matches!(
                 feature.evaluation.definition(),

@@ -585,16 +585,18 @@ fn sketch_geometry_without_construction_state_stays_native() {
     let bytes = placed_sketch_catpart();
     let result = decode(bytes);
     assert_valid(&result);
-    let model = &result.ir().model;
-    assert_eq!(model.sketches.len(), 1);
+    let design = &result.ir().design;
+    let [sketch] = design.sketches.as_slice() else {
+        panic!("one sketch")
+    };
     assert!(
-        model.sketch_entities.is_empty(),
+        design.sketch_entities.is_empty(),
         "unknown construction state cannot become standard geometry"
     );
-    assert!(model.sketch_constraints.is_empty());
+    assert!(design.sketch_constraints.is_empty());
     assert!(matches!(
-        model.sketches[0].placement,
-        cadmpeg_ir::sketches::SketchPlacement::Resolved { .. }
+        &sketch.plane,
+        cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) if plane.resolved.is_some()
     ));
     let native = result
         .ir()
@@ -690,7 +692,7 @@ fn operation_schema_buckets_stay_native_without_feature_ownership() {
         );
         assert_eq!(bucket.fields.len(), 2);
         assert!(
-            result.ir().model.features.is_empty(),
+            result.ir().design.features.is_empty(),
             "schema label {label} has no operation closure"
         );
         let records: Vec<crate::native::CatiaObjectRecord> = namespace
@@ -755,9 +757,9 @@ fn scoped_standalone_definition_chains_stay_native() {
         "Real",
     ]));
     let result = decode(outer_container_catpart(&stream).0);
-    assert_eq!(result.ir().model.sketches.len(), 1);
-    assert_eq!(result.ir().model.features.len(), 1);
-    assert!(result.ir().model.parameters.is_empty());
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    assert_eq!(result.ir().design.features.len(), 1);
+    assert!(result.ir().design.parameters.is_empty());
     let namespace = result
         .ir()
         .native

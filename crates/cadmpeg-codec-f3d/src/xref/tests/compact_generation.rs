@@ -104,7 +104,11 @@ fn compact_legacy_placements_keep_owner_key_and_qualified_role() {
                     .occurrences
                     .iter()
                     .find(|occurrence| {
-                        occurrence.native_ref.as_deref() == Some(reference.id.as_str())
+                        occurrence
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
+                            == Some(reference.id.as_str())
                     })
                     .unwrap();
                 let expected = if transform.is_some() {

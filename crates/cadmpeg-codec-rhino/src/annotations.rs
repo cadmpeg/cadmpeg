@@ -1155,7 +1155,8 @@ mod tests {
         let (annotation, shown) = crate::test_support::presentation(result.ir());
         assert!(annotation
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .is_some_and(|record| record.starts_with("rhino:document:annotation#")));
         assert_eq!(shown.text.as_deref(), Some("rich"));
         assert_eq!(
@@ -1226,6 +1227,10 @@ mod tests {
     }
 
     fn legacy_text(value: &str, formula: &str) -> Vec<u8> {
+        justified_legacy_text(value, formula, 0)
+    }
+
+    fn justified_legacy_text(value: &str, formula: &str, justification: i32) -> Vec<u8> {
         let mut fields = 7_i32.to_le_bytes().to_vec();
         fields.extend(0_i32.to_le_bytes());
         fields.extend(plane());
@@ -1234,7 +1239,7 @@ mod tests {
         fields.extend(0_i32.to_le_bytes());
         fields.extend(0_i32.to_le_bytes());
         fields.extend(1.5_f64.to_le_bytes());
-        fields.extend(0_i32.to_le_bytes());
+        fields.extend(justification.to_le_bytes());
         fields.push(0);
         fields.extend(utf16_bytes(formula));
         fields.extend((-1_i32).to_le_bytes());
@@ -1575,6 +1580,34 @@ mod tests {
                     && loss.message.contains("its text")
             });
             assert_eq!(charged, unstated, "{value:?} {formula:?}");
+        }
+    }
+
+    #[test]
+    fn the_justification_of_a_v5_text_is_its_anchor() {
+        use cadmpeg_ir::pmi::HorizontalAnchor::{Center, Left, Right};
+        use cadmpeg_ir::pmi::VerticalAnchor::{Baseline, Middle, Top};
+        for (text, justification, anchor) in [
+            ("one line", 2, Some((Center, Baseline))),
+            ("one line", 1 << 16 | 4, Some((Right, Baseline))),
+            ("one line", 1 << 17, Some((Left, Middle))),
+            // No justification is top left.
+            ("one line", 0, Some((Left, Top))),
+            ("two\nlines", 1 << 18 | 1, Some((Left, Top))),
+            ("two\nlines", 1 << 16 | 1, None),
+        ] {
+            let scan = scan_with_objects(&[object_record_with_payload(
+                ArchiveVersion::V5,
+                0x20,
+                LEGACY_TEXT.to_wire(),
+                &justified_legacy_text(text, "", justification),
+            )]);
+            let result = crate::decode::decode_for_test(&scan);
+            let (_, stated) = crate::test_support::presentation(result.ir());
+            let stated = stated
+                .anchor
+                .map(|anchor| (anchor.horizontal, anchor.vertical));
+            assert_eq!(stated, anchor, "{text:?} {justification:#x}");
         }
     }
 

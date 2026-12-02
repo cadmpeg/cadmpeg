@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface,
     SurfaceGeometry,
@@ -18,10 +19,10 @@ use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex}
 use cadmpeg_ir::transform::Transform;
 
 use super::feature_record::FeatureRecord;
-use super::feature_result::FeatureResult;
 use super::operation::Operation;
 use super::parameter::Parameter;
 use super::section::Section;
+use super::sketch_ids::sketch_feature_id;
 use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
 use super::uniqueness::exactly_one;
 
@@ -36,7 +37,6 @@ pub(super) struct SourceUnitCarriers {
     sections: Vec<Section>,
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
-    results: Vec<FeatureResult>,
 }
 
 impl SourceUnitCarriers {
@@ -51,7 +51,6 @@ impl SourceUnitCarriers {
             sections: Vec::new(),
             parameters: Vec::new(),
             features: Vec::new(),
-            results: Vec::new(),
         }
     }
 
@@ -96,14 +95,6 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
-    /// Copies to the feature arena the features it does not hold.
-    pub(super) fn fill_feature_arena(&self, ir: &mut CadIr) -> Result<(), CodecError> {
-        for feature in &self.features[ir.model.features.len()..] {
-            ir.model.features.push(feature.arena()?);
-        }
-        Ok(())
-    }
-
     /// The features of the file, in their order.
     pub(super) fn features(&self) -> &[FeatureRecord] {
         &self.features
@@ -113,28 +104,42 @@ impl SourceUnitCarriers {
         &mut self.features
     }
 
-    pub(super) fn admit_result(
-        &mut self,
-        ir: &mut CadIr,
-        result: FeatureResult,
-    ) -> Result<(), CodecError> {
-        ir.model.feature_result_topologies.push(result.arena()?);
-        self.results.push(result);
-        Ok(())
+    /// The features of the records, and the sketch feature of each section.
+    pub(super) fn feature_ids(&self) -> BTreeSet<FeatureId> {
+        let sketches = self
+            .sections
+            .iter()
+            .filter_map(|section| sketch_feature_id(&section.id));
+        self.features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .chain(sketches)
+            .collect()
     }
 
-    /// The results of the features, in the order of the features.
-    pub(super) fn results(&self) -> &[FeatureResult] {
-        &self.results
+    /// The identities of the records.
+    pub(super) fn record_ids(&self) -> BTreeSet<String> {
+        let sections = self.sections.iter().flat_map(|section| {
+            std::iter::once(section.id.as_str())
+                .chain(section.curves.iter().map(|curve| curve.stored.id.as_str()))
+                .chain(
+                    section
+                        .relations
+                        .iter()
+                        .map(|relation| relation.id.as_str()),
+                )
+        });
+        self.parameters
+            .iter()
+            .map(|parameter| parameter.id.as_str())
+            .chain(sections)
+            .map(str::to_owned)
+            .chain(self.feature_ids().iter().map(|id| id.as_str().to_owned()))
+            .collect()
     }
 
-    pub(super) fn admit_parameter(
-        &mut self,
-        ir: &mut CadIr,
-        parameter: Parameter,
-    ) -> Result<(), CodecError> {
+    pub(super) fn admit_parameter(&mut self, parameter: Parameter) -> Result<(), CodecError> {
         let parameter = Parameter::read(parameter, self.length_scale_mm)?;
-        ir.model.parameters.push(parameter.arena()?);
         self.parameters.push(parameter);
         Ok(())
     }
@@ -156,15 +161,8 @@ impl SourceUnitCarriers {
         self.length_scale_mm
     }
 
-    pub(super) fn admit_section(
-        &mut self,
-        ir: &mut CadIr,
-        section: Section,
-    ) -> Result<(), CodecError> {
-        ir.model.sketch_entities.extend(section.arena_entities()?);
-        ir.model.sketches.push(section.arena_sketch()?);
+    pub(super) fn admit_section(&mut self, section: Section) {
         self.sections.push(section);
-        Ok(())
     }
 
     /// The sections of the file, in the order of their records.
@@ -178,8 +176,8 @@ impl SourceUnitCarriers {
     }
 
     /// Ends the read of the sections' relations: a relation keeps only a
-    /// parameter the file states, and the constraint arena takes its copy.
-    pub(super) fn admit_relations(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
+    /// parameter the file states.
+    pub(super) fn admit_relations(&mut self) {
         let stated = self
             .parameters
             .iter()
@@ -190,11 +188,7 @@ impl SourceUnitCarriers {
                 reconcile_constraint_parameter_reference(&mut relation.kind, &stated)
                     && relation.kind.is_stated()
             });
-            for relation in &section.relations {
-                ir.model.sketch_constraints.push(relation.arena(section)?);
-            }
         }
-        Ok(())
     }
 
     pub(super) fn mark_topology_bound_plane(&mut self, id: SurfaceId) {
@@ -908,11 +902,8 @@ mod tests {
                 pitch: depth(unit),
             }),
             helix(HelixAxis::Native {
-                record: cadmpeg_core::text::NonBlankString::new("creo:test:axis#1")
-                    .expect("record"),
                 radius: length(unit),
                 rise: cadmpeg_ir::scalar::Length::new(unit).expect("finite"),
-                pitch: cadmpeg_ir::scalar::Length::new(unit).expect("finite"),
             }),
         ]
     }
@@ -951,13 +942,11 @@ mod tests {
 
     #[test]
     fn parameter_length_overflow_refuses_before_admission() {
-        let mut ir = CadIr::empty();
         let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let error = carriers
-            .admit_parameter(&mut ir, dimension(1, DimensionValue::Resolved(f64::MAX)))
+            .admit_parameter(dimension(1, DimensionValue::Resolved(f64::MAX)))
             .expect_err("millimeter parameter cannot be represented");
         assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(ir.model.parameters.is_empty());
         assert!(carriers.parameters().is_empty());
     }
 

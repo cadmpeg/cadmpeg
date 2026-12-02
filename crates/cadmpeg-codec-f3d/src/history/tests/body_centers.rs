@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::feature_outputs::{base_feature, scope_between, state};
-use crate::history::feature_outputs::bind_feature_outputs;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
+use crate::test_support::producers::bind_feature_outputs;
 
 /// A closed body of two triangular faces that share their three edges, with
 /// its vertices at `x`, `x + 2` and `x + 1`.
@@ -114,13 +114,23 @@ fn an_unbound_feature_reads_the_history_of_the_blob_that_holds_its_outputs() {
         let mut feature = base_feature();
         feature.id = crate::ids::neutral_feature_id(scope);
         feature.native_ref = Some(scope.id.clone());
-        feature.evaluation.set_outputs(
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                cadmpeg_ir::ids::BodyId::mint(format!("f3d:brep/{}/brep:entity#1", blob(guid)))
-                    .unwrap(),
-            ])
-            .unwrap(),
-        );
+        feature
+            .evaluation
+            .set_definition(cadmpeg_ir::features::FeatureDefinition::Operation(
+                cadmpeg_ir::features::FeatureOperation::BaseFeature {
+                    bodies: cadmpeg_ir::features::selections::BodySelection::Resolved {
+                        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
+                            cadmpeg_ir::ids::BodyId::mint(format!(
+                                "f3d:brep/{}/brep:entity#1",
+                                blob(guid)
+                            ))
+                            .unwrap(),
+                        ])
+                        .unwrap(),
+                        native: scope.id.clone(),
+                    },
+                },
+            ));
         feature
     };
     let mut features = [
@@ -139,7 +149,7 @@ fn an_unbound_feature_reads_the_history_of_the_blob_that_holds_its_outputs() {
         pillow_history(&history_id("bbbb"), 10.0),
         pillow_history(&history_id("aaaa"), 0.0),
     ];
-    let losses = bind_feature_outputs(
+    bind_feature_outputs(
         &mut features,
         &[first_scope, second_scope],
         &mut histories,
@@ -147,19 +157,7 @@ fn an_unbound_feature_reads_the_history_of_the_blob_that_holds_its_outputs() {
         &std::collections::HashMap::new(),
         None,
     )
-    .unwrap()
-    .losses;
-    // Each feature's history is inferred from its output blob, so each one
-    // reports the inference.
-    assert_eq!(
-        losses
-            .iter()
-            .filter(|note| {
-                note.code == crate::loss::F3dLossCode::HistoricalOutputBlobHistoryInferred.kind()
-            })
-            .count(),
-        2
-    );
+    .unwrap();
     for (feature, expected) in features.iter().zip(["100:1,0,1", "100:11,0,1"]) {
         assert!(!feature
             .source_properties
@@ -259,21 +257,21 @@ fn an_incomplete_sample_box_keeps_its_midpoint_in_the_partial_center() {
         .find(|sample| sample.edge == 1000)
         .unwrap()
         .bounds = None;
-    assert_incomplete_center(topology, Some("100:1,2,1"), "edge 1000");
+    assert_incomplete_center(topology, Some("100:1,2,1"));
 }
 
 #[test]
 fn an_unsampleable_edge_keeps_the_partial_body_center() {
     let mut topology = spline_pillow(true);
     topology.edge_samples.retain(|sample| sample.edge != 1000);
-    assert_incomplete_center(topology, Some("100:1,0,1"), "edge 1000");
+    assert_incomplete_center(topology, Some("100:1,0,1"));
 }
 
 #[test]
 fn a_missing_vertex_keeps_the_partial_body_center() {
     let mut topology = pillow(0.0);
     topology.point_positions.retain(|point| point.point != 11);
-    assert_incomplete_center(topology, Some("100:1,0,1"), "vertex 1");
+    assert_incomplete_center(topology, Some("100:1,0,1"));
 }
 
 #[test]
@@ -281,10 +279,10 @@ fn a_body_without_edge_evidence_has_an_incomplete_center_entry() {
     let mut topology = pillow(0.0);
     topology.point_positions.clear();
     topology.edge_samples.clear();
-    assert_incomplete_center(topology, None, "edge 1000");
+    assert_incomplete_center(topology, None);
 }
 
-fn assert_incomplete_center(topology: AsmHistoricalTopology, expected: Option<&str>, detail: &str) {
+fn assert_incomplete_center(topology: AsmHistoricalTopology, expected: Option<&str>) {
     let scope = scope_between(3, 2);
     let mut feature = base_feature();
     feature.id = crate::ids::neutral_feature_id(&scope);
@@ -299,7 +297,7 @@ fn assert_incomplete_center(topology: AsmHistoricalTopology, expected: Option<&s
             state(2, 2, None, topology),
         ],
     );
-    let losses = bind_feature_outputs(
+    let _ = bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         &[scope],
         &mut [history],
@@ -323,13 +321,4 @@ fn assert_incomplete_center(topology: AsmHistoricalTopology, expected: Option<&s
             .map(String::as_str),
         Some("100")
     );
-    let code = if expected.is_some() {
-        crate::loss::F3dLossCode::HistoricalBodyCenterPartial
-    } else {
-        crate::loss::F3dLossCode::HistoricalBodyBoundsUnresolved
-    };
-    assert!(losses
-        .iter()
-        .any(|note| note.code == code.kind()
-            && (expected.is_none() || note.message.contains(detail))));
 }

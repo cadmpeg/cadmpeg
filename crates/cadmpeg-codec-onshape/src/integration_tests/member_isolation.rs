@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Member isolation and admitted-feature annotation regression tests.
 use crate::loss::OnshapeLossCode;
-use crate::test_support::review::{decode, edit, members, validate, wire};
+use crate::test_support::review::{decode, edit, members, validate};
 use crate::test_support::{fixture, Charge};
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::json;
@@ -66,7 +66,7 @@ fn assert_pinned_refusal(bytes: Vec<u8>, name: &str) {
 fn retained(bytes: &[u8], charge: Charge) {
     let result = decode(bytes);
     assert_eq!(has(&result, OnshapeLossCode::MemberUnreadable, charge), 1);
-    assert_eq!(result.ir().model.features.len(), 3);
+    assert_eq!(result.ir().design.features.len(), 3);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     validate(result);
 }
@@ -273,7 +273,7 @@ fn repeated_name_keeps_first_member() {
         panic!("embedded member")
     };
     assert_eq!(data.as_bytes(), b"first");
-    assert_eq!(result.ir().model.features.len(), 3);
+    assert_eq!(result.ir().design.features.len(), 3);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     validate(result);
 }
@@ -320,7 +320,7 @@ fn two_directory_records_of_one_stored_span_are_one_part() {
         .and_then(|namespace| namespace.arenas().get("unknowns"))
         .map_or(0, Vec::len);
     assert_eq!(stubs, 1);
-    assert_eq!(result.ir().model.features.len(), 3);
+    assert_eq!(result.ir().design.features.len(), 3);
     validate(result);
 }
 
@@ -379,7 +379,7 @@ fn oversized_step_is_omitted_before_or_after_history() {
             0
         );
         assert_eq!(naming(&result, step), 1);
-        assert_eq!(result.ir().model.features.len(), 3);
+        assert_eq!(result.ir().design.features.len(), 3);
         assert!(result.ir().geometry.bodies.is_empty());
         validate(result);
     }
@@ -402,10 +402,12 @@ fn stale_or_malformed_microversion_omits_one_table() {
             ),
             1
         );
-        assert_eq!(
-            wire(&result)["model"]["features"][2]["definition"]["value"]["kind"],
-            "native"
-        );
+        assert!(result
+            .ir()
+            .design
+            .features
+            .iter()
+            .any(|feature| feature.id.as_str() == crate::reader::id("feature", "Corner round")));
         assert_eq!(result.ir().geometry.bodies.len(), 1);
         validate(result);
     }
@@ -435,7 +437,7 @@ fn malformed_features_retain_step() {
         assert_eq!(has(&result, code, Charge::GivenUp(Cause::Unreadable)), 1);
         assert_eq!(naming(&result, history), 1);
         assert_eq!(given_up_entries(&result, history), 1);
-        assert!(result.ir().model.features.is_empty());
+        assert!(result.ir().design.features.is_empty());
         assert_eq!(result.ir().geometry.bodies.len(), 1);
         validate(result);
     }
@@ -449,7 +451,7 @@ fn inconsistent_bundle_retains_readable_records() {
         }
     });
     let result = decode(&bytes);
-    assert_eq!(result.ir().model.features.len(), 3);
+    assert_eq!(result.ir().design.features.len(), 3);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     validate(result);
 }
@@ -599,7 +601,7 @@ fn unreadable_step_member_has_one_typed_loss() {
         ),
         1
     );
-    assert_eq!(result.ir().model.features.len(), 3);
+    assert_eq!(result.ir().design.features.len(), 3);
     assert!(result.ir().geometry.bodies.is_empty());
     validate(result);
 }
@@ -649,7 +651,7 @@ fn invalid_optional_timestamp_omits_one_member_and_keeps_history_and_step() {
             .as_ref()
             .is_none_or(|name| name.as_str() != "notes/time.txt")
     }));
-    assert_eq!(result.ir().model.features.len(), 3);
+    assert_eq!(result.ir().design.features.len(), 3);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     validate(result);
 }

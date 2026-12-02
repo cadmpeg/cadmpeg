@@ -17,7 +17,6 @@ use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
-use std::collections::HashSet;
 
 /// Bind the sketch points that place a sketch-point `Hole` as its profile
 /// after the sketch arenas have been projected. Every location names one
@@ -25,7 +24,7 @@ use std::collections::HashSet;
 pub(crate) fn bind_hole_sketch_point_profiles(
     features: &mut [cadmpeg_ir::features::Feature],
     scopes: &[DesignParameterScope],
-    sketch_entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch_entities: &[crate::design::sketches::SketchEntity],
 ) {
     use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
     use cadmpeg_ir::features::holes::HoleProfileFilter;
@@ -97,37 +96,6 @@ pub(crate) const HOLE_TAP_SIMPLE: u32 = 0;
 
 /// Tap type of a clearance Hole.
 pub(crate) const HOLE_TAP_CLEARANCE: u32 = 1;
-
-/// Tap type of a tapped Hole.
-pub(super) const HOLE_TAP_TAPPED: u32 = 2;
-
-/// Tap type of a taper-tapped Hole.
-pub(super) const HOLE_TAP_TAPER_TAPPED: u32 = 3;
-
-/// The loss a Hole with tap type `tap_type` reports.
-pub(in crate::design) fn hole_tap_type_loss(
-    scope_id: &str,
-    tap_type: u32,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    match tap_type {
-        HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE => None,
-        HOLE_TAP_TAPPED => Some(crate::loss::F3dLossCode::HoleTappedDiameterStored.note(format!(
-            "Tapped Hole {scope_id} keeps its stored HoleDiameter; Fusion models the bore diameter that its thread size gives."
-        ))),
-        HOLE_TAP_TAPER_TAPPED => Some(crate::loss::F3dLossCode::HoleTaperTappedBoreCylindrical.note(format!(
-            "Taper-tapped Hole {scope_id} keeps a cylindrical bore of its stored HoleDiameter; Fusion models the tapered bore that its thread size gives."
-        ))),
-        other => Some(crate::loss::F3dLossCode::HoleExtentLeadingWordAssumed.note(format!(
-            "Hole {scope_id} assumes its scalar geometry is independent of tap type {other} (DR-106)."
-        ))),
-    }
-}
-
-pub(super) fn hole_extent_loss(scope: &DesignParameterScope) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::F3dLossCode::HoleExtentUnproven.note(format!(
-        "Hole {} retains its native extent because its controls, depth or face operands do not define an admitted extent.", scope.id
-    ))
-}
 
 /// The face that ends an Extents To Hole. Its sole
 /// role-`0x0000000500000000` group has one member. When that member is the
@@ -308,7 +276,6 @@ pub(super) fn project_hole(
     parameters: &[(u32, &DesignParameter)],
     groups: &[DesignConstructionOperandGroup],
     face_operands: &[DesignFaceOperand],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
     use cadmpeg_ir::features::extents::LinearTermination;
     use cadmpeg_ir::features::holes::{HoleBottom, HoleForm, HoleKind, PartialPair};
@@ -318,10 +285,8 @@ pub(super) fn project_hole(
     if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Hole {
         return Ok(None);
     }
-    let extent = hole_termination(scope, parameters, groups, face_operands).unwrap_or_else(|| {
-        losses.push(hole_extent_loss(scope));
-        LinearTermination::Unresolved {}
-    });
+    let extent = hole_termination(scope, parameters, groups, face_operands)
+        .unwrap_or(LinearTermination::Unresolved {});
     let parameter = |source_kind: &str| {
         let mut matches = parameters
             .iter()
@@ -362,14 +327,6 @@ pub(super) fn project_hole(
         Some(1) => (true, false),
         Some(2) => (false, true),
         _ => (counterbore_parameters, countersink_parameters),
-    };
-    let type_association = match hole_type {
-        Some(0) => !counterbore_parameters && !countersink_parameters,
-        Some(1) => !countersink_parameters,
-        Some(2) => !counterbore_parameters,
-        _ => scope
-            .hole_extent()
-            .is_none_or(|extent| extent.leading_word.is_none()),
     };
     let kind = match (counterbore, countersink) {
         (false, false) if diameter.is_none() && tip_angle.is_none() && hole_type.is_none() => {
@@ -422,110 +379,12 @@ pub(super) fn project_hole(
         },
         (true, true) => HoleKind::Unresolved(None),
     };
-    if diameter.is_none() || bottom.is_none() || kind.is_unresolved() {
-        losses.push(crate::loss::F3dLossCode::HoleShapePartialAssumed.note(format!(
-            "Hole {} assumes its admitted dimensions can be retained independently while its complete entry or bottom form remains unresolved (DR-470).", scope.id
-        )));
-    }
-    let reference_dimensions = has_role(&["RefDim1", "RefDim2"]);
-    let edge_groups = groups
-        .iter()
-        .filter(|group| {
-            native_stream(&group.id) == native_stream(&scope.id)
-                && group.scope_record_index == scope.record_index
-                && group.role() == DesignOperandRole::ROLE_0X21
-        })
-        .count();
-    let reference_constraints = match (parameter("RefDim1"), parameter("RefDim2")) {
-        (None, None) => !reference_dimensions && edge_groups == 0,
-        (Some(first), None) => edge_groups == 1 && design_positive_length(first).is_some(),
-        (Some(first), Some(second)) => {
-            edge_groups == 2
-                && design_positive_length(first).is_some()
-                && design_positive_length(second).is_some()
-        }
-        (None, Some(_)) => false,
-    };
-    let mut roles = HashSet::new();
-    let mut names = HashSet::new();
-    let independent_parameters = parameters.iter().any(|(_, parameter)| {
-        !matches!(
-            parameter.source_kind_str(),
-            "HoleDepth"
-                | "HoleDiameter"
-                | "TipAngle"
-                | "CBDiameter"
-                | "CBDepth"
-                | "CSDiameter"
-                | "CSAngle"
-                | "RefDim1"
-                | "RefDim2"
-        ) || !roles.insert(parameter.source_kind_str())
-            || !names.insert(parameter.name())
-    });
-    if matches!(&extent, LinearTermination::Unresolved {})
-        || independent_parameters
-        || !reference_constraints
-        || !type_association
-    {
-        losses.push(crate::loss::F3dLossCode::HoleParametersIndependentAssumed.note(format!(
-            "Hole {} projects its admitted dimensions independently of unresolved extent, entry-type or parameter associations; its encoded entry type governs the active treatment and all parameter values and expressions are retained (DR-470).", scope.id
-        )));
-    }
     let specification = hole_clearance_specification(scope);
-    if let Some(extent) = scope.hole_extent() {
-        if let Some(loss) = extent
-            .leading_word
-            .as_ref()
-            .and_then(|word| hole_tap_type_loss(&scope.id, word.value))
-        {
-            losses.push(loss);
-        }
-        if specification.is_some() {
-            losses.push(crate::loss::F3dLossCode::HoleClearanceFieldsAssumed.note(format!(
-                "Hole {} sets the modeled, cosmetic, hand and depth fields of its clearance specification to modeled, cosmetic off, right hand and hole depth, which its sizing block does not store; its stored diameter gives the bore without comparison to the standard size, and its fastener name remains a source property.", scope.id
-            )));
-        } else if extent.standard.is_some() {
-            losses.push(crate::loss::F3dLossCode::HoleStandardSizingAssumed.note(format!(
-                "Hole {} assumes its scalar geometry is independent of its native standard sizing names, which remain source properties (DR-470).", scope.id
-            )));
-        }
-    }
     let face = match resolved_direct_face_selection(scope, face_operands)? {
         Some(face) => face,
         None => FaceSelection::Native(scope.id.clone()),
     };
     let placements = hole_placements(scope);
-    if reference_dimensions {
-        losses.push(crate::loss::F3dLossCode::HoleReferenceDimensionsNative.note(format!(
-            "Hole {} assumes its carrier point gives the reference-edge-distance placement; its source parameters and references retain the distance constraints (DR-254).", scope.id
-        )));
-    }
-    if placements.as_ref().is_some_and(|placements| {
-        placements.iter().any(|placement| {
-            matches!(
-                placement,
-                cadmpeg_ir::features::holes::HolePlacement::Axis { .. }
-            )
-        })
-    }) {
-        losses.push(crate::loss::F3dLossCode::HoleCarrierAxisAssumed.note(format!(
-            "Hole {} reads its carrier normal as an unoriented drill axis because its direction control is unavailable (DR-471).", scope.id
-        )));
-    }
-    if placements.is_none()
-        && scope.hole_construction().is_some_and(
-            crate::records::feature::hole::DesignHoleConstruction::face_point_unselected,
-        )
-    {
-        losses.push(crate::loss::F3dLossCode::HolePlacementPointUnselected.note(format!(
-            "Hole {} retains its native placement because its face-point carrier and its point-data records lie at different points and no admitted rule selects the entry point (DR-1061).", scope.id
-        )));
-    } else if placements.is_none() {
-        losses.push(crate::loss::F3dLossCode::HolePlacementUnproven.note(format!(
-            "Hole {} retains its native placement because its carrier and point-data records do not define an admitted placement.", scope.id
-        )));
-    }
     Ok(Some(FeatureDefinition::Operation(FeatureOperation::Hole {
         profile: None,
         profile_filter: None,

@@ -4,11 +4,11 @@
 use super::{closed_square_inventory, hinted_relation, test_entity, test_line};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
+use crate::sketch::project;
 use crate::sketch::{
     PmDcSketchConstraint, PmDcSketchEntityKind, PmDcSketchEntityPayload, AXIS_LINE_FLAG,
     SKETCH_TYPE,
 };
-use crate::test_support::sketches::project;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 
@@ -32,10 +32,10 @@ fn as_distance(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
 fn distance_definition(axis: &[u32]) -> serde_json::Value {
     let distance = as_distance(&hinted_relation(0));
     let native = |ordinal: u32| format!("inventor:pmdc:sketch-entity#segment-{ordinal}");
-    let first = test_entity(7, test_line()).with_native_ref(Some(native(7)));
-    let second = test_entity(3, test_line()).with_native_ref(Some(native(3)));
-    let first = crate::sketch::read::entity_read(&first);
-    let second = crate::sketch::read::entity_read(&second);
+    let mut first = test_entity(7, test_line());
+    let mut second = test_entity(3, test_line());
+    first.native_ref = Some(native(7));
+    second.native_ref = Some(native(3));
     let entities =
         std::collections::HashMap::from([(("segment", 7), &first), (("segment", 3), &second)]);
     let parameters = std::collections::HashMap::from([(
@@ -50,8 +50,12 @@ fn distance_definition(axis: &[u32]) -> serde_json::Value {
         crate::sketch::project_constraint(&ctx, &distance, &entities, &parameters, &axis_lines)
             .expect("distance operands resolve")
             .expect("distance projection");
-    let copy = crate::sketch::read::arena_constraint(&projected.relation).expect("copy");
-    json::to_value(copy.definition).expect("definition wire")
+    let id = parameters.values().next().unwrap().clone();
+    let kinds =
+        std::collections::BTreeMap::from([(id, cadmpeg_ir::design::units::Quantity::LENGTH)]);
+    let relation =
+        crate::sketch::read::design_constraint(&projected.relation, &[first, second], &kinds);
+    json::to_value(relation.design.relation).expect("definition wire")
 }
 
 #[test]
@@ -105,24 +109,36 @@ fn a_projected_distance_to_an_axis_line_is_counted_native() {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("projection context");
         let projected = project(&ctx, &inventory, &[parameter]).expect("sketch projection");
-        assert_eq!(projected.constraints.len(), 1);
+        assert_eq!(projected.reads.constraints.len(), 1);
         assert_eq!(projected.native_axis_distances, native);
-        let definition = json::to_value(&projected.constraints[0].definition).expect("wire");
+        let definition =
+            json::to_value(&projected.reads.constraints[0].design.relation).expect("wire");
         assert_eq!(
             definition["kind"],
-            if flagged { "native" } else { "distance_loci" }
+            if flagged { "native" } else { "distance" }
         );
     }
 }
 
 #[test]
 fn a_distance_to_an_axis_line_stays_native() {
-    assert_eq!(distance_definition(&[])["kind"], "distance_loci");
+    assert_eq!(distance_definition(&[])["kind"], "distance");
     for axis in [&[7][..], &[3], &[7, 3]] {
         let definition = distance_definition(axis);
         assert_eq!(definition["kind"], "native", "{definition}");
-        assert_eq!(definition["native_kind"], "axis_distance_dimension");
-        assert!(definition["parameter"].is_string());
+        assert_eq!(
+            definition["value"]["kind"],
+            "inventor:axis_distance_dimension"
+        );
+        assert_eq!(definition["value"]["values"][0]["kind"], "length");
+        assert_eq!(
+            definition["value"]["values"][0]["value"]["kind"],
+            "parameter"
+        );
+        assert_eq!(
+            definition["value"]["values"][0]["value"]["value"],
+            "inventor:test:parameter#1"
+        );
     }
 }
 

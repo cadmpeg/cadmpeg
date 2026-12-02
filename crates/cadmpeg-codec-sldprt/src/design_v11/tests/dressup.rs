@@ -12,7 +12,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::Fraction;
 
-use super::{part_with_history, timeline_feature, typed_timeline, typed_timeline_of};
+use super::{noted, part_with_history, timeline_feature, typed_timeline, typed_timeline_of};
 use crate::loss::SldprtLossCode;
 use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputLane, FeatureInputSurfaceSelection,
@@ -105,6 +105,33 @@ fn fillet_edges(
     let (timeline, _, _) = typed_timeline_of(&ir, &native, active);
     let picks = fillet_picks(timeline_feature(&timeline, "Fillet1")).to_vec();
     (picks, timeline)
+}
+
+#[test]
+fn a_fillet_uses_its_edges_once_even_when_the_lane_repeats_them() {
+    let (picks, _) = fillet_edges(
+        |id| {
+            let edge = rim(5, 12, [13, 14]);
+            let producer = id(5);
+            let mut lane = lane(
+                "0",
+                &id(9),
+                &[
+                    (edge.clone(), Some(&producer)),
+                    (edge.clone(), Some(&producer)),
+                    (edge, Some(&producer)),
+                ],
+            );
+            lane.edge_selections[2].mark_reference = true;
+            vec![lane]
+        },
+        Some(0),
+    );
+    assert_eq!(picks.len(), 1);
+    assert!(matches!(
+        &picks[0].target,
+        PickTarget::Entity(TopoName::Bounded { .. })
+    ));
 }
 
 /// The partition stores each hop's face under the same list, so the feature
@@ -288,12 +315,17 @@ pub(super) fn unread(feature: &Feature, typed: &super::super::typed::Typed<'_>) 
         feature.unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
-    let [note] = typed.operations.as_slice() else {
-        panic!("expected one note")
-    };
-    assert_eq!(note.code, SldprtLossCode::DesignOperandUnread.kind());
+    let note = noted(&typed.operations, SldprtLossCode::DesignOperandUnread);
+    let note = note.expect("the operand is named");
     assert!(note.message.contains(feature.id.as_str()));
     note.message.clone()
+}
+
+/// How often the notes of `typed` say that the decoder does not resolve a pick
+/// of `feature`.
+pub(super) fn named_natively(feature: &Feature, typed: &super::super::typed::Typed<'_>) -> usize {
+    let note = noted(&typed.operations, SldprtLossCode::DesignOperandNative);
+    note.map_or(0, |note| note.message.matches(feature.id.as_str()).count())
 }
 
 const FILLET: (&str, &str) = ("Fillet", "Fillet_c");
@@ -336,7 +368,8 @@ fn a_fillet_states_its_one_dimension_as_its_radius() {
                 Some(&ValueKind::Quantity(Quantity::LENGTH))
             );
             assert_eq!(feature.unstated, None);
-            assert!(typed.operations.is_empty());
+            assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+            assert_eq!(named_natively(feature, typed), 1);
         });
     }
 }
@@ -435,7 +468,7 @@ fn a_fillet_with_no_dimension_and_three_faces_is_a_full_round() {
     let faces = |record: &str| {
         let mut lanes = one_edge(record);
         lanes[0].edge_selections.clear();
-        lanes[0].surface_selections = [5, 6, 7]
+        lanes[0].surface_selections = [7, 5, 6]
             .into_iter()
             .map(|local| FeatureInputSurfaceSelection {
                 id: format!("face:{local}"),
@@ -482,8 +515,130 @@ fn a_fillet_with_no_dimension_and_three_faces_is_a_full_round() {
                 NativeNameValue::Text(path) if path.as_str().contains(local)
             ));
         }
-        assert!(typed.operations.is_empty());
+        assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+        assert_eq!(named_natively(feature, typed), 1);
     });
+}
+
+#[test]
+fn full_round_faces_name_their_producer() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Producer" id="5"/><Fillet Name="Fillet1" id="9"/></Keywords>"#,
+        &[("moExtrusion_c", "Producer", 5), ("moFillet_c", "Fillet1", 9)],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = |name: &str| {
+        native.feature_histories[0]
+            .features
+            .iter()
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let producer = record("Producer");
+    let fillet = record("Fillet1");
+    let mut lane = EdgeLane::new().lane();
+    lane.surface_selections = [2_u32, 4, 6]
+        .into_iter()
+        .zip(0_u32..)
+        .map(|(local, ordinal)| FeatureInputSurfaceSelection {
+            id: format!("face:{ordinal}"),
+            parent: "lane".into(),
+            ordinal,
+            offset: u64::from(ordinal),
+            selector: 0,
+            kind: FeatureInputSurfaceSelectionKind::Component,
+            object_name_ref: "name".into(),
+            feature_ref: fillet.clone(),
+            producer_feature_refs: vec![producer.clone()],
+            terminal_feature_ref: Some(producer.clone()),
+            components: vec![FeatureInputComponentPathEntry {
+                instance: Some(1),
+                type_signature: [0; 12].into(),
+                local_id: Some(local),
+            }],
+        })
+        .collect();
+    native.feature_input_lanes = vec![lane];
+    let (timeline, _, typed) = typed_timeline(&ir, &native);
+    let producer = &timeline_feature(&timeline, "Producer").id;
+    let feature = timeline_feature(&timeline, "Fillet1");
+    let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
+        panic!("fillet")
+    };
+    let [FilletSet::FullRound {
+        center,
+        first: RoundSide::Faces(first),
+        second: RoundSide::Faces(second),
+    }] = fillet.sets.as_slice()
+    else {
+        panic!("full round")
+    };
+    for (selection, local) in [(center, "2"), (first, "4"), (second, "6")] {
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("face")
+        };
+        let [pick] = picks.as_slice() else {
+            panic!("one face")
+        };
+        assert_eq!(
+            pick.target,
+            PickTarget::Native {
+                within: Some(NativeOwner::Feature(producer.clone()))
+            }
+        );
+        assert!(
+            matches!(&pick.native.as_ref().unwrap().value, NativeNameValue::Text(path) if path.as_str().ends_with(&format!(":{local}")))
+        );
+    }
+    assert!(typed
+        .named
+        .contains(&(producer.clone(), feature.id.clone())));
+}
+
+#[test]
+fn a_fillet_with_other_face_counts_does_not_state_a_full_round() {
+    for count in [2_u32, 4] {
+        let faces = |record: &str| {
+            let mut lanes = one_edge(record);
+            lanes[0].edge_selections.clear();
+            lanes[0].surface_selections = (0..count)
+                .map(|local| FeatureInputSurfaceSelection {
+                    id: format!("face:{local}"),
+                    parent: "lane".into(),
+                    ordinal: local,
+                    offset: u64::from(local),
+                    selector: 0,
+                    kind: FeatureInputSurfaceSelectionKind::Component,
+                    object_name_ref: "name".into(),
+                    feature_ref: record.into(),
+                    producer_feature_refs: Vec::new(),
+                    terminal_feature_ref: None,
+                    components: vec![FeatureInputComponentPathEntry {
+                        instance: Some(1),
+                        type_signature: [0; 12].into(),
+                        local_id: Some(local),
+                    }],
+                })
+                .collect();
+            lanes
+        };
+        dressed(FILLET, &[], faces, |feature, _, _| {
+            let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
+                panic!("expected fillet");
+            };
+            assert!(fillet
+                .sets
+                .iter()
+                .all(|set| !matches!(set, FilletSet::FullRound { .. })));
+        });
+    }
 }
 
 #[test]

@@ -10,7 +10,6 @@ use cadmpeg_ir::features::selections::BodySelection;
 use cadmpeg_ir::features::{
     CombineOperands, Feature, FeatureDefinition, FeatureId, FeatureOperation,
 };
-use cadmpeg_ir::report::loss::LossNote;
 
 const HISTORY: &str = "f3d:Breps.BlobParts/BREP.root.smbh:asm-history#1";
 const FIRST: &str = "f3d:test:feature#first";
@@ -41,7 +40,6 @@ fn combine_case(
 ) -> (
     Feature,
     Vec<cadmpeg_ir::features::evaluation::FeatureResultTopology>,
-    Vec<LossNote>,
 ) {
     let scope = |index: u32, state: i64, previous: i64| {
         let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
@@ -221,15 +219,13 @@ fn combine_case(
         body_tail_nodes: &[],
         body_bindings: &[],
     };
-    let mut losses = Vec::new();
     let results = crate::history::bind_generated_body_selections(
         &mut features,
         &inputs,
         &Default::default(),
         None,
-        &mut losses,
     );
-    (features.remove(2), results, losses)
+    (features.remove(2), results)
 }
 
 fn operands(feature: &Feature) -> &CombineOperands {
@@ -259,18 +255,9 @@ fn depends_on(feature: &Feature, producer: &str) -> bool {
         .any(|dependency| dependency.as_str() == producer)
 }
 
-fn producer_unresolved(losses: &[LossNote]) -> usize {
-    losses
-        .iter()
-        .filter(|loss| {
-            loss.code == crate::loss::F3dLossCode::FeatureCombineBodyProducerUnresolved.kind()
-        })
-        .count()
-}
-
 #[test]
 fn combine_operands_the_final_model_omits_are_generated_by_their_producers() {
-    let (combine, results, losses) = combine_case(&[], ONE_TOOL, vec![1], false, false, false);
+    let (combine, results) = combine_case(&[], ONE_TOOL, vec![1], false, false, false);
     assert_eq!(generated(operands(&combine).target()), [(FIRST, "1")]);
     assert_eq!(generated(operands(&combine).tools()), [(SECOND, "2")]);
     assert!(depends_on(&combine, FIRST) && depends_on(&combine, SECOND));
@@ -279,12 +266,11 @@ fn combine_operands_the_final_model_omits_are_generated_by_their_producers() {
             .iter()
             .any(|result| result.output_of.as_str() == producer));
     }
-    assert_eq!(producer_unresolved(&losses), 0);
 }
 
 #[test]
 fn a_live_target_names_its_model_body_beside_a_generated_tool() {
-    let (combine, _, losses) = combine_case(
+    let (combine, _) = combine_case(
         &["f3d:brep/root.smbh/brep:entity#1"],
         ONE_TOOL,
         vec![1],
@@ -305,12 +291,11 @@ fn a_live_target_names_its_model_body_beside_a_generated_tool() {
     assert_eq!(native, TARGET_NATIVE);
     assert_eq!(generated(operands(&combine).tools()), [(SECOND, "2")]);
     assert!(depends_on(&combine, FIRST) && depends_on(&combine, SECOND));
-    assert_eq!(producer_unresolved(&losses), 0);
 }
 
 #[test]
 fn a_live_target_that_a_later_transition_updates_names_the_feature_that_inserted_it() {
-    let (combine, results, losses) = combine_case(
+    let (combine, results) = combine_case(
         &["f3d:brep/root.smbh/brep:entity#1"],
         ONE_TOOL,
         vec![1],
@@ -324,20 +309,18 @@ fn a_live_target_that_a_later_transition_updates_names_the_feature_that_inserted
     assert!(results
         .iter()
         .any(|result| result.output_of.as_str() == FIRST));
-    assert_eq!(producer_unresolved(&losses), 0);
 }
 
 #[test]
 fn a_deleted_target_names_the_feature_that_inserted_it() {
-    let (combine, _, losses) = combine_case(&[], ONE_TOOL, vec![1], false, false, true);
+    let (combine, _) = combine_case(&[], ONE_TOOL, vec![1], false, false, true);
     assert_eq!(generated(operands(&combine).target()), [(FIRST, "1")]);
     assert_eq!(generated(operands(&combine).tools()), [(SECOND, "2")]);
-    assert_eq!(producer_unresolved(&losses), 0);
 }
 
 #[test]
 fn a_target_that_an_earlier_feature_updates_names_that_feature() {
-    let (combine, results, losses) = combine_case(
+    let (combine, results) = combine_case(
         &["f3d:brep/root.smbh/brep:entity#1"],
         ONE_TOOL,
         vec![1],
@@ -356,29 +339,18 @@ fn a_target_that_an_earlier_feature_updates_names_that_feature() {
                 .map(cadmpeg_core::text::NonBlankString::as_str)
                 .eq(["1", "2"])
     }));
-    assert_eq!(producer_unresolved(&losses), 0);
 }
 
 #[test]
 fn a_slot_whose_last_update_has_no_scope_names_its_inserting_feature() {
-    let (combine, _, losses) = combine_case(&[], ONE_TOOL, vec![1], false, true, false);
+    let (combine, _) = combine_case(&[], ONE_TOOL, vec![1], false, true, false);
     assert_eq!(generated(operands(&combine).target()), [(FIRST, "1")]);
     assert_eq!(generated(operands(&combine).tools()), [(SECOND, "2")]);
-    assert_eq!(producer_unresolved(&losses), 0);
-    assert_eq!(
-        losses
-            .iter()
-            .filter(|loss| {
-                loss.code == crate::loss::F3dLossCode::FeatureCombineOperandWriterAssumed.kind()
-            })
-            .count(),
-        1
-    );
 }
 
 #[test]
 fn generated_tools_with_distinct_native_members_keep_one_native_per_body() {
-    let (combine, results, losses) = combine_case(
+    let (combine, results) = combine_case(
         &[],
         &[(2, TOOL_NATIVE), (3, SECOND_TOOL_NATIVE)],
         vec![1],
@@ -421,5 +393,4 @@ fn generated_tools_with_distinct_native_members_keep_one_native_per_body() {
                 .map(cadmpeg_core::text::NonBlankString::as_str)
                 .eq(["2", "3"])
     }));
-    assert_eq!(producer_unresolved(&losses), 0);
 }

@@ -386,7 +386,9 @@ pub(super) fn read<'a>(
             "Onshape assembly",
             &mut model.ir,
             &mut report.notes,
-            |ir, _| crate::reader::design::assembly::project(ctx, ir, &root, &mates, &grounded),
+            |ir, notes| {
+                crate::reader::design::assembly::project(ctx, ir, &root, &mates, &grounded, notes)
+            },
         )?;
     }
     Ok(model)

@@ -828,8 +828,6 @@ impl CodecBackend for FcstdCodec {
         });
         let mut source_fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
         let mut geometry_transferred = false;
-        let mut stored_sketches = design::v11::sketches::StoredSketches::default();
-        let mut read_features = Vec::new();
         let mut design_native_losses = Vec::new();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
@@ -1003,6 +1001,8 @@ impl CodecBackend for FcstdCodec {
             )?;
             let intermediate =
                 design::intermediate_payloads(&graph.objects, &graph.properties, &shape_payloads);
+            let mut stored_sketches = design::v11::sketches::StoredSketches::default();
+            let mut read_features = Vec::new();
             let mut read = design::FileParameters {
                 parameters: Vec::new(),
                 sheets: Vec::new(),
@@ -1017,7 +1017,7 @@ impl CodecBackend for FcstdCodec {
                     native_losses,
                 } = design::transfer(
                     ctx,
-                    &mut ir,
+                    &ir,
                     design::DesignObjects {
                         objects: &graph.objects,
                         extensions: &graph.extensions,
@@ -1034,7 +1034,7 @@ impl CodecBackend for FcstdCodec {
                 design_native_losses = native_losses;
                 transfer_losses.extend(design_losses);
                 design::resolve::resolve_operation_selections(
-                    &mut ir,
+                    &ir,
                     &mut read_features,
                     &graph.properties,
                     &topology_occurrences,
@@ -1191,7 +1191,12 @@ impl CodecBackend for FcstdCodec {
                     &mut transfer_losses,
                 )?;
             }
-            drawing::resolve_targets(&mut ir);
+            drawing::resolve_targets(
+                &mut ir,
+                &products.parents,
+                &graph.objects,
+                &mut transfer_losses,
+            );
             design_beyond_depth |=
                 ctx.depth() < DecodeDepth::Design && drawing::targets_feature(&ir, &graph.objects);
             design::v11::states::state(
@@ -1202,6 +1207,9 @@ impl CodecBackend for FcstdCodec {
                 &graph.properties,
                 &mut transfer_losses,
             )?;
+            if ctx.depth() >= DecodeDepth::Design {
+                design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);
+            }
             // A persistent name binds the record of the current model it names;
             // the records of other states are not bound.
             let stated = design::v11::states::record_ids(&ir.geometry)

@@ -54,7 +54,7 @@ fn open_construction(fixture: &ContourFixture) -> SheetMetalContourFlangeConstru
         extent: None,
         thickness: Some(operands.thickness),
         inside_radius: Some(operands.inside_radius),
-        side: Some(operands.side),
+        side: Some(cadmpeg_ir::features::sheet_metal::SheetMetalContourThicknessSide::Right),
         neutral_factor: None,
     }
 }
@@ -67,7 +67,6 @@ fn contour_operands_read_travel_distance_thickness_and_radius() {
     assert_eq!(values.distance.get(), 29.0);
     assert_eq!(values.thickness.get(), 7.0);
     assert_eq!(values.inside_radius.get(), 11.0);
-    assert_eq!(values.side, SheetMetalContourThicknessSide::Right);
 }
 
 #[test]
@@ -80,7 +79,7 @@ fn contour_other_plate_side_keeps_thickness_side_unresolved() {
             value: 1,
         };
     });
-    assert_eq!(thickness_side(fixture.property(reference(3))), None);
+    assert!(!is_right_side(fixture.property(reference(3))));
     assert_eq!(fixture.operands(), Err(ContourRefusal::Side));
 }
 
@@ -541,7 +540,7 @@ fn projected_contours_report_retained_controls_and_style_forms() {
 
 #[test]
 fn the_travel_parameter_is_a_length_or_internal_centimetres() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
+    use crate::design::ParameterValue;
     let length = |value: f64| Length::new(value).expect("length");
     assert_eq!(
         travel_length(&ParameterValue::Length(length(37.0))),
@@ -553,7 +552,10 @@ fn the_travel_parameter_is_a_length_or_internal_centimetres() {
         )),
         Some(length(37.0))
     );
-    assert_eq!(travel_length(&ParameterValue::Integer(4)), None);
+    assert_eq!(
+        travel_length(&ParameterValue::Angle(cadmpeg_ir::scalar::Angle::ZERO)),
+        None
+    );
     let fixture = ContourFixture::new();
     let real = ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("real"));
     let lengths = plate_lengths(
@@ -566,3 +568,29 @@ fn the_travel_parameter_is_a_length_or_internal_centimetres() {
 }
 
 mod attachments;
+
+#[test]
+fn contour_source_options_name_the_flange_bend_and_corner_records() {
+    let fixture = ContourFixture::new();
+    let flange = flange(super::super::flange::CONTOUR_TYPE);
+    let children = Children {
+        plate: &fixture.plate,
+        bend: &fixture.bend,
+        corner: &fixture.corner,
+        attachment_edges: None,
+    };
+    let options = source_options(&flange, children).expect("source options");
+    let encoded = json::to_value(options).expect("options");
+    assert_eq!(
+        encoded["inventor:contour_owning_flange"]["value"]["value"],
+        flange.id()
+    );
+    assert_eq!(
+        encoded["inventor:contour_bend"]["value"]["value"],
+        fixture.bend.id()
+    );
+    assert_eq!(
+        encoded["inventor:contour_corner"]["value"]["value"],
+        fixture.corner.id()
+    );
+}

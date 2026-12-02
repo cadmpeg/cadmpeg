@@ -748,7 +748,10 @@ pub(crate) fn scan_decodes_history_identity_dependencies_and_typed_values() {
     assert!(decoded.ir().model.features.is_empty());
     assert_eq!(decoded.ir().design.features.len(), 1);
     assert_eq!(
-        decoded.ir().design.features[0].native_ref.as_deref(),
+        decoded.ir().design.features[0]
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("rhino:history:record#00000001-0002-0003-0405-060708090a0b")
     );
 }

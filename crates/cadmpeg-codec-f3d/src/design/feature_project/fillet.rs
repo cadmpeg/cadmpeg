@@ -25,7 +25,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::edge_treatments::{
     FilletGroup, FullRoundFilletGroup, FullRoundSideSelection, RadiusSpec,
 };
-use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
+use cadmpeg_ir::features::selections::EdgeSelection;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashSet;
@@ -252,14 +252,6 @@ fn project_partial<'a>(
         }) {
             let center_faces =
                 project_face_selection(scope, group, inputs.face_operands, inputs.histories)?;
-            if matches!(
-                center_faces,
-                FaceSelection::Native(_) | FaceSelection::HistoricalPartial { .. }
-            ) {
-                losses.push(crate::loss::F3dLossCode::FeatureFilletFullRoundCenterUnresolved.note(
-                    format!("Fillet scope {} retains its bounded-face full-round structure with an unresolved center selection {} (DR-321).", scope.id, group.id),
-                ));
-            }
             return Ok(FilletProjection::Promoted {
                 definition: FeatureDefinition::Operation(FeatureOperation::FullRoundFillet {
                     groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
@@ -326,21 +318,6 @@ fn project_partial<'a>(
             tangency_weight: None,
         });
     }
-    losses.push(crate::loss::F3dLossCode::FeatureFilletRadiusUnresolved.note(format!(
-        "Fillet scope {} retains {} selection group(s) with an unresolved radius law and dimension; no decoded radius carrier establishes a value (DR-321).",
-        scope.id, groups.len(),
-    )));
-    if !scope.reference_members().is_empty() || !source.owners.is_empty() {
-        let links = source
-            .owners
-            .iter()
-            .map(|owner| (owner.record_index(), owner.parameter_record_index()))
-            .collect::<Vec<_>>();
-        losses.push(crate::loss::F3dLossCode::FeatureFilletReferencesUnresolved.note(format!(
-            "Fillet scope {} retains ordered references {:?} and owner-to-parameter links {links:?}; missing definitions and unclassified reference contributions do not establish a radius or weight (DR-321).",
-            scope.id, scope.reference_members(),
-        )));
-    }
     Ok(FilletProjection::Promoted {
         definition: FeatureDefinition::Operation(FeatureOperation::Fillet {
             groups: groups.try_into().map_err(CodecError::from)?,
@@ -369,7 +346,7 @@ impl<'a> FilletSource<'a> {
             })
             .collect::<Vec<_>>();
         let parameters = inputs
-            .source_parameters
+            .native
             .iter()
             .filter(|parameter| {
                 in_stream(&parameter.id)

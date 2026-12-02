@@ -13,9 +13,11 @@ use cadmpeg_ir::units::NonzeroVector;
 use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
+use super::drawing::{Placement as DrawingPlacement, Plan};
 use super::Builder;
 use crate::geometry;
 use crate::loss::StepLossCode;
+use crate::pmi_words;
 use crate::writer::{refs, string, Emitter, Ref};
 
 mod aspects;
@@ -25,7 +27,7 @@ mod presentations;
 mod tolerances;
 
 use aspects::{Aspects, Side};
-pub(super) use presentations::Drawn;
+pub(super) use presentations::{literal, occurrence, Drawn};
 
 const SHAPE_ASPECT: &str = "SHAPE_ASPECT";
 const DATUM_FEATURE: &str = "DATUM_FEATURE";
@@ -57,7 +59,7 @@ impl<'a> Charges<'a> {
 }
 
 /// Names each of `ids`.
-fn listed<'i>(ids: impl IntoIterator<Item = &'i str>) -> String {
+pub(super) fn listed<'i>(ids: impl IntoIterator<Item = &'i str>) -> String {
     ids.into_iter().collect::<Vec<_>>().join(", ")
 }
 
@@ -91,14 +93,22 @@ struct Writer<'b, 'a> {
     assumed: HashSet<&'a str>,
     /// The names of the datum systems of each shape.
     systems: HashSet<(Ref, String)>,
+    /// The presentations that are items of a sheet or a view.
+    drawn: Vec<DrawingPlacement<'a>>,
 }
 
-impl Builder<'_> {
-    pub(super) fn emit_pmi(&mut self, context: Ref) {
+impl<'a> Builder<'a> {
+    /// Writes the annotations, and returns the presentations that are items
+    /// of a sheet or a view of `drawings`.
+    pub(super) fn emit_pmi(
+        &mut self,
+        context: Ref,
+        drawings: &Plan<'a>,
+    ) -> Vec<DrawingPlacement<'a>> {
         let ir = self.ir;
         let count = ir.model.pmi.len();
         if count == 0 {
-            return;
+            return Vec::new();
         }
         let all = || ir.model.pmi.iter().map(|annotation| annotation.id.as_str());
         if !self.schema.supports_semantic_pmi() {
@@ -110,7 +120,7 @@ impl Builder<'_> {
                     listed(all())
                 ),
             );
-            return;
+            return Vec::new();
         }
         let Some(shape) = self.default_product_definition_shape else {
             self.loss(
@@ -120,7 +130,7 @@ impl Builder<'_> {
                     listed(all())
                 ),
             );
-            return;
+            return Vec::new();
         };
         let written = ir
             .model
@@ -156,16 +166,21 @@ impl Builder<'_> {
             surfaces,
             assumed: HashSet::new(),
             systems: HashSet::new(),
+            drawn: Vec::new(),
         };
-        writer.annotations(ir);
+        writer.annotations(ir, drawings);
         writer.usages();
         let Writer {
-            charges, records, ..
+            charges,
+            records,
+            drawn,
+            ..
         } = writer;
         for (id, reference) in records {
             self.pmi_step_refs.insert(id.to_owned(), reference);
         }
         self.charge_pmi(&charges);
+        drawn
     }
 
     fn charge_pmi(&mut self, charges: &Charges<'_>) {
@@ -208,7 +223,7 @@ impl Builder<'_> {
 }
 
 impl<'a> Writer<'_, 'a> {
-    fn annotations(&mut self, ir: &'a CadIr) {
+    fn annotations(&mut self, ir: &'a CadIr, drawings: &Plan<'a>) {
         let all = &ir.model.pmi;
         let mut established = HashMap::<&str, Vec<&PmiAnnotation>>::new();
         for annotation in all {
@@ -256,7 +271,7 @@ impl<'a> Writer<'_, 'a> {
         for annotation in all {
             self.composite(annotation);
         }
-        self.presentations(all);
+        self.presentations(all, drawings);
         for annotation in all {
             let id = annotation.id.as_str();
             if !self.records.contains_key(id) {
@@ -421,6 +436,13 @@ impl<'a> Writer<'_, 'a> {
                 "the placed feature of its parameters, which needs an orientation and each size of a standard form",
             );
         }
+        let description = form.as_ref().and_then(form_text);
+        if form.is_some() && description.is_none() {
+            self.charges.reduced(
+                annotation,
+                "the form of a datum target, which STEP has no name for",
+            );
+        }
         let target = self.b.emitter.emit(
             if placed {
                 "PLACED_DATUM_TARGET_FEATURE"
@@ -430,8 +452,7 @@ impl<'a> Writer<'_, 'a> {
             &format!(
                 "{},{},{shape},.T.,{}",
                 string(Self::name(annotation)),
-                form.as_ref()
-                    .map_or_else(|| "$".to_owned(), |form| string(form_text(form))),
+                description.map_or_else(|| "$".to_owned(), string),
                 string(identification.as_ref().map_or("", |text| text.as_str()))
             ),
         );
@@ -530,12 +551,16 @@ impl<'a> Writer<'_, 'a> {
                 let why = "a datum system names a datum that was not written";
                 return self.charges.not_written(annotation, why);
             };
-            let Some(modifiers) = measures::DatumModifier::all(&reference.modifiers) else {
+            if !reference
+                .modifiers
+                .iter()
+                .all(measures::states_datum_modifier)
+            {
                 let why = "STEP has no name for a modifier of a datum reference";
                 return self.charges.not_written(annotation, why);
-            };
+            }
             let group = compartments.entry(reference.precedence.get()).or_default();
-            group.push((datum, modifiers));
+            group.push((datum, reference.modifiers.as_slice()));
         }
         if compartments.is_empty() {
             let why = "a datum system has no datum reference";
@@ -566,7 +591,7 @@ impl<'a> Writer<'_, 'a> {
         for members in compartments.into_values() {
             let mut elements = Vec::new();
             for (datum, modifiers) in members {
-                let modifiers = self.b.emit_datum_modifiers(&modifiers);
+                let modifiers = self.b.emit_datum_modifiers(modifiers);
                 elements.push((datum, modifiers));
             }
             let (base, modifiers) = match &elements[..] {
@@ -639,19 +664,14 @@ fn form_sizes(form: &DatumTargetForm) -> Option<Vec<(&'static str, Option<PmiVal
         DatumTargetForm::Circle { diameter } | DatumTargetForm::CircularCurve { diameter } => {
             vec![("target diameter", size(diameter))]
         }
-        DatumTargetForm::Area | DatumTargetForm::Curve | DatumTargetForm::Other(_) => return None,
+        DatumTargetForm::Area | DatumTargetForm::Curve | DatumTargetForm::Native(_) => return None,
     })
 }
 
-fn form_text(form: &DatumTargetForm) -> &str {
+/// The description that states `form`, where STEP has one.
+fn form_text(form: &DatumTargetForm) -> Option<&str> {
     match form {
-        DatumTargetForm::Point => "point",
-        DatumTargetForm::Line { .. } => "line",
-        DatumTargetForm::Rectangle { .. } => "rectangle",
-        DatumTargetForm::Circle { .. } => "circle",
-        DatumTargetForm::CircularCurve { .. } => "circular curve",
-        DatumTargetForm::Area => "area",
-        DatumTargetForm::Curve => "curve",
-        DatumTargetForm::Other(text) => text.as_str(),
+        DatumTargetForm::Native(name) => pmi_words::free_text(name, pmi_words::is_target_form),
+        form => pmi_words::target_form_name(form),
     }
 }

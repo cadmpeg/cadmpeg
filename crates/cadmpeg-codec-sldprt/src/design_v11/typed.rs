@@ -19,6 +19,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::tessellation::Tessellation;
 
+use super::configurations::definitions::Stated;
 use super::names::{Names, Persistent};
 use super::parameters::Entries;
 use super::profile_check::{Difference, Unchecked};
@@ -55,7 +56,10 @@ pub(super) struct Typed<'a> {
     /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
     /// The features as the lane of each configuration states them.
-    pub(super) configured: Vec<(ConfigurationId, Vec<Feature>)>,
+    pub(super) configured: Vec<Stated>,
+    /// The features as the lane of the active configuration states them and
+    /// the solid settles them.
+    pub(super) active: Vec<Feature>,
     /// Each feature that a record names, with the feature of that record.
     pub(super) named: Vec<(FeatureId, FeatureId)>,
     /// The fields of features whose value no record stores.
@@ -74,6 +78,7 @@ pub(super) struct Scope<'a> {
     pub(super) linear: f64,
     /// The lane of each configuration, and what is read from it.
     pub(super) configured: &'a [(ConfigurationId, Read<'a>)],
+    pub(super) active: Option<&'a ConfigurationId>,
 }
 
 /// Type the sketches, then the other operations, of `timeline`.
@@ -117,13 +122,23 @@ pub(super) fn project<'a>(
         .map(|(index, feature)| (feature.id.clone(), index))
         .collect();
     let no_solid = Topology::default();
+    let active_nodes = scope
+        .active
+        .filter(|active| scope.configured.iter().any(|(id, _)| id == *active))
+        .and_then(|active| stated.configuration_nodes.get(active))
+        .unwrap_or(&stated.nodes);
     let mut context = swept::Context {
         read,
+        compare_keywords: scope.active.is_some(),
+        sweep_paths: &stated.sweep_paths,
         entries,
         names: &names,
         features: &timeline.features_by_record,
         order,
         named: RefCell::default(),
+        stated_profiles: stated_profiles(active_nodes),
+        sketch_aliases: sketch_aliases(active_nodes, &stated.sketches),
+        spatial: &sketches.spatial,
         sketch_of: timeline
             .features
             .iter()
@@ -143,14 +158,50 @@ pub(super) fn project<'a>(
     let operations = ops::project(&mut timeline.features, &context);
     let mut named = context.named.take();
     let mut configured = Vec::new();
+    let mut configured_kinds = Vec::new();
+    let mut active = Vec::new();
+    let mut lanes = scope.configured.iter();
+    if let Some((id, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
+        context.read = read;
+        context.compare_keywords = true;
+        context.sweep_paths = stated
+            .configuration_sweep_paths
+            .get(id)
+            .unwrap_or(&stated.sweep_paths);
+        let nodes = stated.configuration_nodes.get(id).unwrap_or(&stated.nodes);
+        context.stated_profiles = stated_profiles(nodes);
+        context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
+        active.clone_from(&untyped);
+        ops::project(&mut active, &context);
+    }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
     for (configuration, read) in scope.configured {
         context.read = read;
+        context.compare_keywords = scope.active == Some(configuration);
+        context.sweep_paths = stated
+            .configuration_sweep_paths
+            .get(configuration)
+            .unwrap_or(&stated.sweep_paths);
+        let nodes = stated
+            .configuration_nodes
+            .get(configuration)
+            .unwrap_or(&stated.nodes);
+        context.stated_profiles = stated_profiles(nodes);
+        context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
         let mut features = untyped.clone();
-        ops::project(&mut features, &context);
-        configured.push((configuration.clone(), features));
+        let projected = ops::project(&mut features, &context);
+        configured_kinds.extend(projected.bound);
+        let mut unread = read.objects.unread.clone();
+        unread.extend(projected.configuration_conflicts);
+        configured.push(Stated {
+            configuration: configuration.clone(),
+            features,
+            held: read.objects.held.clone(),
+            unread,
+        });
     }
+    named.extend(context.named.take());
     named.extend(
         supports
             .into_iter()
@@ -178,11 +229,69 @@ pub(super) fn project<'a>(
             })
             .or_insert(Some(kind));
     }
+    for (parameter, kind) in configured_kinds {
+        bound.entry(parameter).or_insert(Some(kind));
+    }
     let loss = loss(&sketches.unprojected);
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
-    let notes = operations.notes();
-    let sketch_notes = sketch_notes(&sketches);
+    let mut notes = operations.notes();
+    if scope.configured.is_empty() && !operations.configuration_conflicts.is_empty() {
+        let mut conflicts = operations
+            .configuration_conflicts
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        conflicts.sort_unstable();
+        notes.push(SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
+            "{} feature records have history attributes that disagree with their lane, whose configuration is not identified: {}",
+            conflicts.len(), listed(conflicts.into_iter())
+        )));
+    }
+    let mut sketch_notes = sketch_notes(&sketches);
+    let mut unlinked = Vec::new();
+    for sketch in &sketches.records {
+        let Some(configuration) = sketches
+            .stored
+            .get(&sketch.id)
+            .and_then(|stored| stored.configuration.as_deref())
+        else {
+            continue;
+        };
+        let native = sketch
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str);
+        if !read.lanes.iter().any(|lane| {
+            Some(lane.id.as_str()) == native && lane.configuration.as_deref() == Some(configuration)
+        }) {
+            unlinked.push(format!("{} in {}", sketch.id, configuration));
+        }
+    }
+    for spatial in &sketches.spatial {
+        let Some(configuration) = spatial.configuration.as_deref() else {
+            continue;
+        };
+        let native = spatial
+            .sketch
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str);
+        if !read.lanes.iter().any(|lane| {
+            Some(lane.id.as_str()) == native && lane.configuration.as_deref() == Some(configuration)
+        }) {
+            unlinked.push(format!("{} in {}", spatial.sketch.id, configuration));
+        }
+    }
+    if !unlinked.is_empty() {
+        sketch_notes.push(
+            SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
+                "{} sketches do not name the lane that states their configuration: {}",
+                unlinked.len(),
+                listed(unlinked.into_iter())
+            )),
+        );
+    }
     let measured = std::mem::take(&mut sketches.measured);
     let references = std::mem::take(&mut sketches.references);
     Ok(Typed {
@@ -200,9 +309,54 @@ pub(super) fn project<'a>(
         sketch_notes,
         operations: notes,
         configured,
+        active,
         named,
         inferred: operations.inferred,
     })
+}
+
+/// The uniquely identified sketch that each alias repeats.
+fn sketch_aliases(
+    nodes: &[crate::design_read::nodes::Node],
+    sketches: &[crate::design_read::sketches::Sketch],
+) -> HashMap<FeatureId, FeatureId> {
+    use crate::design_read::nodes::Role;
+    nodes
+        .iter()
+        .filter_map(|node| {
+            if let Some(owner) = &node.repeats {
+                return Some((node.id.clone(), owner.clone()));
+            }
+            let Role::Dissected(owner) = &node.role else {
+                return None;
+            };
+            let sketch = nodes
+                .iter()
+                .find(|candidate| &candidate.id == owner)?
+                .sketch()?;
+            sketches
+                .iter()
+                .find(|candidate| &candidate.id == sketch && candidate.profiles.len() == 1)?;
+            Some((node.id.clone(), owner.clone()))
+        })
+        .collect()
+}
+
+/// The profiles bound to swept features by a decode's node pass.
+fn stated_profiles(
+    nodes: &[crate::design_read::nodes::Node],
+) -> HashMap<String, crate::design_read::nodes::Profile> {
+    nodes
+        .iter()
+        .filter_map(|node| match &node.role {
+            crate::design_read::nodes::Role::Sweep { profile, .. }
+            | crate::design_read::nodes::Role::Extrude(profile)
+            | crate::design_read::nodes::Role::Revolve(profile) => {
+                Some((node.native_ref.clone(), profile.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// One note for each kind of sketch fact the design restates with a loss:
