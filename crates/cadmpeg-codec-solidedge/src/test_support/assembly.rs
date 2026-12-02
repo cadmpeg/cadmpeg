@@ -4,7 +4,7 @@
 use super::{cluster_and_map, document, put_reals, put_words, type_table, Object};
 
 /// The class names of an assembly document, by form.
-const ASSEMBLY_CLASSES: [&str; 10] = [
+const ASSEMBLY_CLASSES: [&str; 13] = [
     "References Collection Object",
     "CLSID_JAsmReference",
     "CLSID_JSite",
@@ -15,6 +15,9 @@ const ASSEMBLY_CLASSES: [&str; 10] = [
     "CLSID_JAsmTangentConstraint",
     "CLSID_JAsmAngularConstraint",
     "CLSID_JMembassy",
+    "CLSID_JAsmPointConstraint",
+    "CLSID_JAsmGearConstraint",
+    "CLSID_JDoubleValue",
 ];
 const COLLECTION_FORM: u16 = 0;
 const REFERENCE_FORM: u16 = 1;
@@ -167,6 +170,20 @@ pub(crate) fn assembly_document_with_structure(
 
 /// One relation object of an assembly.
 pub(crate) enum RelationSpec {
+    Point {
+        id: u32,
+        operands: [u32; 2],
+        picks: [u32; 2],
+        selectors: [u8; 2],
+        flags: u32,
+    },
+    Gear {
+        id: u32,
+        operands: [u32; 2],
+        picks: [u32; 2],
+        values: [f64; 2],
+        flags: u32,
+    },
     Ground {
         id: u32,
         reference: u32,
@@ -218,7 +235,9 @@ impl RelationSpec {
     /// The object identifier.
     pub(crate) fn id(&self) -> u32 {
         match self {
-            Self::Ground { id, .. }
+            Self::Point { id, .. }
+            | Self::Gear { id, .. }
+            | Self::Ground { id, .. }
             | Self::Planar { id, .. }
             | Self::Axial { id, .. }
             | Self::Tangent { id, .. }
@@ -239,6 +258,32 @@ impl RelationSpec {
 
     fn object(&self) -> Object {
         let (form, body) = match self {
+            Self::Point {
+                operands,
+                picks,
+                selectors,
+                flags,
+                ..
+            } => {
+                let mut body = vec![0; 62 - 8];
+                for i in 0..2 {
+                    put_words(&mut body, 8 + i * 9, &[operands[i], picks[i]]);
+                    body[8 + i * 9] = selectors[i];
+                }
+                put_words(&mut body, 30, &[*flags]);
+                (10, body)
+            }
+            Self::Gear {
+                id,
+                operands,
+                picks,
+                flags,
+                ..
+            } => {
+                let mut body = Self::pair_body(41, *operands, *picks);
+                put_words(&mut body, 24, &[*id + 1000, *id + 1001, 1, *flags]);
+                (11, body)
+            }
             Self::Ground {
                 reference,
                 rotation,
@@ -388,6 +433,20 @@ pub(crate) fn assembly_document_with_list(
         })
         .collect();
     extra.extend(relations.iter().map(RelationSpec::object));
+    for relation in relations {
+        if let RelationSpec::Gear { id, values, .. } = relation {
+            for (index, value) in values.iter().enumerate() {
+                let mut body = vec![0; 8];
+                body.copy_from_slice(&value.to_le_bytes());
+                extra.push(Object {
+                    id: *id + 1000 + u32::try_from(index).unwrap(),
+                    form: 12,
+                    flags: 0,
+                    body,
+                });
+            }
+        }
+    }
     extra.extend(picks.iter().map(|id| pick_object(*id)));
     let ids: Vec<u32> = occurrences.iter().map(|spec| spec.id).collect();
     assembly_document_full(&ids, occurrences, sites, None, extra)

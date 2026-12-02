@@ -540,3 +540,55 @@ pub(crate) mod assembly_plane_pick {
     /// Offset of `normal` (`f64[3]`, little-endian). Spec §9.7.
     pub(crate) const NORMAL: usize = 47;
 }
+
+/// Byte offsets for the `assembly_point` record.
+///
+/// Spec §9.9. Record length 62 B.
+pub(crate) mod assembly_point {
+    /// Record length in bytes. Spec §9.9.
+    pub(crate) const LEN: usize = 62;
+    /// Offset of `operand_first` (`u32`, little-endian). Spec §9.9.
+    pub(crate) const OPERAND_FIRST: usize = 8;
+    /// Offset of `pick_first` (`u32`, little-endian). Spec §9.9.
+    pub(crate) const PICK_FIRST: usize = 12;
+    /// Offset of `selector_first` (`u8`). Spec §9.9.
+    pub(crate) const SELECTOR_FIRST: usize = 16;
+    /// Offset of `operand_second` (`u32`, little-endian). Spec §9.9.
+    pub(crate) const OPERAND_SECOND: usize = 17;
+    /// Offset of `pick_second` (`u32`, little-endian). Spec §9.9.
+    pub(crate) const PICK_SECOND: usize = 21;
+    /// Offset of `selector_second` (`u8`). Spec §9.9.
+    pub(crate) const SELECTOR_SECOND: usize = 25;
+    /// Offset of `flags` (`u32`, little-endian). Spec §9.9.
+    pub(crate) const FLAGS: usize = 30;
+}
+
+/// Byte offsets for the `assembly_gear` record.
+///
+/// Spec §9.10. Record length 41 B.
+pub(crate) mod assembly_gear {
+    /// Record length in bytes. Spec §9.10.
+    pub(crate) const LEN: usize = 41;
+    /// Offset of `ratio_first` (`u32`, little-endian). Spec §9.10.
+    pub(crate) const RATIO_FIRST: usize = 24;
+    /// Offset of `ratio_second` (`u32`, little-endian). Spec §9.10.
+    pub(crate) const RATIO_SECOND: usize = 28;
+    /// Offset of `one` (`u32`, little-endian). Spec §9.10.
+    pub(crate) const ONE: usize = 32;
+    /// Offset of `flags` (`u32`, little-endian). Spec §9.10.
+    pub(crate) const FLAGS: usize = 36;
+}
+
+/// Byte offsets for the `assembly_ratio_value` record.
+///
+/// Spec §9.10. Record length 16 B.
+///
+/// ```text
+/// The size ends after the value; the object can be longer.
+/// ```
+pub(crate) mod assembly_ratio_value {
+    /// Record length in bytes. Spec §9.10.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `value` (`f64`, little-endian). Spec §9.10.
+    pub(crate) const VALUE: usize = 8;
+}

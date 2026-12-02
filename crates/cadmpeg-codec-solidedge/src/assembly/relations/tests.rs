@@ -584,3 +584,66 @@ fn plane_pick_requires_its_form_and_finite_fields() {
         .copy_from_slice(&f64::NAN.to_le_bytes());
     assert!(super::plane_pick(&bytes).is_none());
 }
+
+#[test]
+fn point_connect_keeps_operand_selectors() {
+    let result = decode(&[
+        ground_first(),
+        RelationSpec::Point {
+            id: 35,
+            operands: [SECOND, FIRST],
+            picks: PICKS,
+            selectors: [7, 9],
+            flags: 0x1234,
+        },
+    ]);
+    let records = records(&result);
+    assert_eq!(count(&result, "assembly.relation-unread"), 0);
+    assert_eq!(records[1]["kind"], "point");
+    assert_eq!(records[1]["selectors"], cadmpeg_core::json!([7, 9]));
+    assert_eq!(records[1]["operands"][0]["reference"], SECOND);
+    assert_eq!(records[1]["operands"][1]["pick"], PICKS[1]);
+}
+
+#[test]
+fn gear_ratio_values_are_dimensionless_and_independent() {
+    for values in [[7.0, 11.0], [13.0, 17.0]] {
+        let result = decode(&[
+            ground_first(),
+            RelationSpec::Gear {
+                id: 35,
+                operands: [SECOND, FIRST],
+                picks: PICKS,
+                values,
+                flags: 0x4321,
+            },
+        ]);
+        let records = records(&result);
+        assert_eq!(count(&result, "assembly.relation-unread"), 0);
+        assert_eq!(records[1]["kind"], "gear");
+        assert_eq!(records[1]["ratio_values"], cadmpeg_core::json!(values));
+        assert_eq!(
+            records[1]["ratio_objects"],
+            cadmpeg_core::json!([1035, 1036])
+        );
+    }
+}
+
+#[test]
+fn gear_keeps_valid_ratio_when_other_value_is_not_finite() {
+    let result = decode(&[
+        ground_first(),
+        RelationSpec::Gear {
+            id: 35,
+            operands: [SECOND, FIRST],
+            picks: PICKS,
+            values: [f64::NAN, 19.0],
+            flags: 0,
+        },
+    ]);
+    assert_eq!(count(&result, "assembly.ratio-unread"), 1);
+    assert_eq!(
+        records(&result)[1]["ratio_values"],
+        cadmpeg_core::json!([null, 19.0])
+    );
+}

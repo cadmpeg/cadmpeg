@@ -667,3 +667,66 @@ Unstated regions:
 
 - `0..8` (8 B): Object frame.
 - `12..22` (10 B): Unspecified pick header fields.
+
+## `assembly_point`
+
+Spec §9.9 · layout: byte offsets · size: 62 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `operand_first` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
+| 12 | 4 | `pick_first` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
+| 16 | 1 | `selector_first` | `u8` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
+| 17 | 4 | `operand_second` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
+| 21 | 4 | `pick_second` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
+| 25 | 1 | `selector_second` | `u8` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
+| 30 | 4 | `flags` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
+
+Unstated regions:
+
+- `0..8` (8 B): No field is stated in this range.
+- `26..30` (4 B): No field is stated in this range.
+- `34..62` (28 B): No field is stated in this range.
+
+## `assembly_gear`
+
+Spec §9.10 · layout: byte offsets · size: 41 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `operand_first` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+| 12 | 4 | `operand_second` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+| 16 | 4 | `pick_first` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+| 20 | 4 | `pick_second` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+| 24 | 4 | `ratio_first` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+| 28 | 4 | `ratio_second` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+| 32 | 4 | `one` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+| 36 | 4 | `flags` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+
+Unstated regions:
+
+- `0..8` (8 B): No field is stated in this range.
+- `40..41` (1 B): No field is stated in this range.
+
+## `assembly_ratio_value`
+
+Spec §9.10 · layout: byte offsets · size: 16 B
+
+The size ends after the value; the object can be longer.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `value` | `f64` | little | spec | has class `CLSID_JDoubleValue` and stores its dimensionless `f64` value at |
+
+Unstated regions:
+
+- `0..8` (8 B): No field is stated in this range.

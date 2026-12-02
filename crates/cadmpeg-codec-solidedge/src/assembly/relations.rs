@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Assembly relations (`docs/formats/solidedge.md` §9.5 to §9.8): the ground,
-//! planar, axial, tangent and angular relations between occurrences.
+//! Assembly relations (`docs/formats/solidedge.md` §9.5 to §9.10): the ground,
+//! planar, axial, tangent, angular, point and gear relations between occurrences.
 //!
 //! The `Constraints Collection Object` lists the relation objects. Each ground
 //! relation becomes a grounded `AssemblyJoint` whose connector frame is the
@@ -34,8 +34,9 @@ use serde::Serialize;
 
 use crate::extents::MM_PER_M;
 use crate::layout::{
-    assembly_angular, assembly_angular_operand, assembly_axial, assembly_ground, assembly_planar,
-    assembly_plane_pick, assembly_tangent, constraint_entry, constraints_collection,
+    assembly_angular, assembly_angular_operand, assembly_axial, assembly_gear, assembly_ground,
+    assembly_planar, assembly_plane_pick, assembly_point, assembly_ratio_value, assembly_tangent,
+    constraint_entry, constraints_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -48,6 +49,8 @@ const GROUND_CLASS: &str = "CLSID_JAsmGroundConstraint";
 const PLANAR_CLASS: &str = "CLSID_JAsmPlanarConstraint";
 const AXIAL_CLASS: &str = "CLSID_JAsmAxialConstraint";
 const TANGENT_CLASS: &str = "CLSID_JAsmTangentConstraint";
+const POINT_CLASS: &str = "CLSID_JAsmPointConstraint";
+const GEAR_CLASS: &str = "CLSID_JAsmGearConstraint";
 const ANGULAR_CLASS: &str = "CLSID_JAsmAngularConstraint";
 /// The `u32` words of a relation object that the specification states as `1`.
 const ONE: u32 = 1;
@@ -124,7 +127,7 @@ fn plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
 }
 
 /// One relation as the native arena states it.
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 struct RelationRecord {
     id: String,
     kind: &'static str,
@@ -143,6 +146,12 @@ struct RelationRecord {
     flags: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dimension: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selectors: Option<[u32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ratio_objects: Option<[u32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ratio_values: Option<[Option<f64>; 2]>,
 }
 
 /// A relation read from its object.
@@ -363,6 +372,7 @@ fn ground(placements: &Placements, object: &Object<'_>) -> Result<Relation, Stri
             opposed: None,
             flags: None,
             dimension: None,
+            ..RelationRecord::default()
         },
         grounded: Some(reference),
         frame,
@@ -413,8 +423,56 @@ fn placement(
         opposed: None,
         flags: None,
         dimension: None,
+        ..RelationRecord::default()
     };
     match class {
+        POINT_CLASS => {
+            check_len(bytes, assembly_point::LEN, "point relation")?;
+            record.kind = "point";
+            record.operands = [
+                (assembly_point::OPERAND_FIRST, assembly_point::PICK_FIRST),
+                (assembly_point::OPERAND_SECOND, assembly_point::PICK_SECOND),
+            ]
+            .into_iter()
+            .map(|(reference, picked)| {
+                operand_record(
+                    placements,
+                    word(bytes, reference)?,
+                    Some(pick(cluster, types, word(bytes, picked)?)?),
+                )
+            })
+            .collect::<Result<_, String>>()?;
+            record.selectors = Some([
+                u32::from(bytes[assembly_point::SELECTOR_FIRST]),
+                u32::from(bytes[assembly_point::SELECTOR_SECOND]),
+            ]);
+            record.flags = Some(word(bytes, assembly_point::FLAGS)?);
+        }
+        GEAR_CLASS => {
+            check_len(bytes, assembly_gear::LEN, "gear relation")?;
+            record.kind = "gear";
+            record.operands = pair(cluster, types, placements, bytes)?;
+            let ids = [
+                word(bytes, assembly_gear::RATIO_FIRST)?,
+                word(bytes, assembly_gear::RATIO_SECOND)?,
+            ];
+            record.ratio_objects = Some(ids);
+            let values = ids.map(|id| {
+                let value = cluster
+                    .object(id)
+                    .ok_or_else(|| format!("ratio object {id:#x} is absent"))?;
+                if types.class_name(value.form, value.flags) != Some("CLSID_JDoubleValue") {
+                    return Err(format!("ratio object {id:#x} has another class"));
+                }
+                if value.bytes.len() < assembly_ratio_value::LEN {
+                    return Err(format!("ratio object {id:#x} is truncated"));
+                }
+                real(value.bytes, assembly_ratio_value::VALUE)
+            });
+            record.ratio_values = Some(values.map(Result::ok));
+            expect_word(bytes, assembly_gear::ONE, ONE, &mut notes)?;
+            record.flags = Some(word(bytes, assembly_gear::FLAGS)?);
+        }
         PLANAR_CLASS => {
             check_len(bytes, assembly_planar::LEN, "planar relation")?;
             record.operands = pair(cluster, types, placements, bytes)?;
@@ -516,6 +574,7 @@ fn angular(
             opposed: None,
             flags: Some(word(bytes, assembly_angular::FLAGS)?),
             dimension: Some(word(bytes, assembly_angular::DIMENSION)?),
+            ..RelationRecord::default()
         },
         grounded: None,
         frame: None,
@@ -535,7 +594,7 @@ fn read_relation(
         .ok_or_else(|| "the object is not in the cluster".to_owned())?;
     match types.class_name(object.form, object.flags) {
         Some(GROUND_CLASS) => ground(placements, &object),
-        Some(class @ (PLANAR_CLASS | AXIAL_CLASS | TANGENT_CLASS)) => {
+        Some(class @ (PLANAR_CLASS | AXIAL_CLASS | TANGENT_CLASS | POINT_CLASS | GEAR_CLASS)) => {
             placement(cluster, types, placements, &object, class)
         }
         Some(ANGULAR_CLASS) => angular(cluster, types, placements, &object),
@@ -566,6 +625,15 @@ pub(super) fn project(
         }
         match read_relation(cluster, types, placements, id) {
             Ok(relation) => {
+                if relation
+                    .record
+                    .ratio_values
+                    .is_some_and(|values| values.contains(&None))
+                {
+                    losses.push(SolidEdgeLossCode::AssemblyRatioUnread.note(format!(
+                        "gear relation object {id:#x} has an unreadable ratio value; readable values and references are kept"
+                    )));
+                }
                 for note in &relation.notes {
                     losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
                         "relation object {id:#x}: {note}; the relation is kept"

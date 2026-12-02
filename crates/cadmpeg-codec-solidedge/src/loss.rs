@@ -31,6 +31,7 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyReferenceUnread,
     AssemblyVisibilityUnread,
     AssemblyRelationUnread,
+    AssemblyRatioUnread,
     AssemblyRelationNotTyped,
     AssemblyGroundDisagrees,
     PartitionIncomplete,
@@ -114,6 +115,10 @@ impl SolidEdgeLossCode {
             Self::AssemblyRelationUnread => {
                 ("assembly.relation-unread", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::AssemblyRatioUnread => (
+                "assembly.ratio-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::AssemblyRelationNotTyped => {
                 ("assembly.relation-not-typed", LossTaxonomy::RecordNotTyped)
             }

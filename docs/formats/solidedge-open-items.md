@@ -110,10 +110,12 @@
 
 **Need.** One document with a suppressed relation, one with a driven dimension, and a tangent relation and an angular relation each saved twice with one side or sense changed.
 
-### DR-1065. Relation kinds not read
+### DR-1065. Further relation layouts and controls
 
-**Question.** Which classes and layouts store fixed, connect, parallel, perpendicular, distance and other relations between occurrences?
+**Question.** Which layouts store rigid sets, coordinate-system alignment, centre planes, cam and path relations, and which fields select gear modes and point relation states?
 
-**Known.** The relation list holds relations of the five classes in §9.5.
+**Known.** A point connect relation has class `CLSID_JAsmPointConstraint`, length 62, operand groups at offsets 8 and 17, and flags at offset 30. Each group holds a `u32` occurrence identifier, a `u32` pick identifier and a selector byte. A gear relation has class `CLSID_JAsmGearConstraint`, length 41, occurrence identifiers at offsets 8 and 12, pick identifiers at 16 and 20, ratio value references at 24 and 28, `u32` `1` at 32 and flags at 36. Each ratio reference names a `CLSID_JDoubleValue` with a dimensionless `f64` at offset 8. Rigid sets use `CLSID_SEAssemblyRigidSetConstraint`; coordinate-system alignment uses `CLSID_JAsmCoordinateSystemConstraint`; centre planes use `CLSID_SECenterPlaneConstraint`.
 
-**Need.** One document for each further relation kind that Solid Edge offers.
+**Need.** For each rigid set, coordinate-system and centre-plane relation, two saves with different operands. For each gear mode, two saves with a changed ratio or sense. A point connect pair with one changed key point and a pair with one changed range limit. Valid cam, path and axial parallel-offset relations with a changed operand or offset.
+
+**Note.** The automation interface rejects the cam, path, axial parallel-offset and non-rotary gear operand combinations used for these controls. A coordinate-origin point target saves with missing geometry; plane and axis targets solve. The interface has no separate fixed, parallel, perpendicular or distance creation methods.

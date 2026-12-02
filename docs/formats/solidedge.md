@@ -688,6 +688,8 @@ object selects its layout:
 | `CLSID_JAsmAxialConstraint` | axial | 9.7 |
 | `CLSID_JAsmTangentConstraint` | tangent | 9.7 |
 | `CLSID_JAsmAngularConstraint` | angular | 9.8 |
+| `CLSID_JAsmPointConstraint` | point connect | 9.9 |
+| `CLSID_JAsmGearConstraint` | gear | 9.10 |
 
 ### 9.6 Ground relation
 
@@ -777,6 +779,22 @@ again. The groups are followed by:
 | 42 | `u32` `1` |
 | 46 | `u32` flags |
 | 50 | `u32` identifier of the `CLSID_JDim` object of the angle |
+
+### 9.9 Point connect relation
+
+A `CLSID_JAsmPointConstraint` object is 62 bytes long. Two operand groups
+start at offsets 8 and 17. Each group holds a `u32` occurrence identifier,
+a `u32` pick identifier and one key-point selector byte. The selector belongs
+to the operand; a change of target geometry can retain its value. Point,
+plane and axis targets use this class. The `u32` at offset 30 holds flags.
+
+### 9.10 Gear relation
+
+A `CLSID_JAsmGearConstraint` object is 41 bytes long. Its occurrence and pick
+identifiers use the four-word layout of §9.7. The `u32` values at offsets 24
+and 28 identify the first and second ratio value objects. Each value object
+has class `CLSID_JDoubleValue` and stores its dimensionless `f64` value at
+offset 8. The `u32` at offset 32 is `1`; the `u32` at offset 36 holds flags.
 
 ## 10. Kernel stream map
 
