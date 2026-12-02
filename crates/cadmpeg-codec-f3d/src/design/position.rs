@@ -55,11 +55,7 @@ pub(crate) fn project(scope: &DesignParameterScope) -> Option<FeatureDefinition>
     ))
 }
 
-pub(crate) fn bind_occurrences(
-    features: &mut [Feature],
-    scopes: &mut [DesignParameterScope],
-    paths: &LocalOccurrencePaths,
-) {
+pub(crate) fn bind_occurrences(scopes: &mut [DesignParameterScope], paths: &LocalOccurrencePaths) {
     for scope in scopes.iter_mut() {
         let Some(captured) = &mut scope.captured_positions else {
             continue;
@@ -89,6 +85,9 @@ pub(crate) fn bind_occurrences(
                 .flatten();
         }
     }
+}
+
+pub(crate) fn arena(features: &mut [Feature], scopes: &[DesignParameterScope]) {
     let captured_scopes = scopes
         .iter()
         .filter_map(|scope| Some((scope.id.as_str(), scope.captured_positions.as_ref()?)))

@@ -129,7 +129,8 @@ fn position_resolves_unique_complete_paths_despite_ambiguous_prefixes_and_the_co
             !ambiguous_full
         );
         let mut scope = complete_scope.clone();
-        bind_occurrences(&mut roots, std::slice::from_mut(&mut scope), &paths);
+        bind_occurrences(std::slice::from_mut(&mut scope), &paths);
+        arena(&mut roots, std::slice::from_ref(&scope));
         assert_eq!(
             scope.captured_positions.as_ref().unwrap().rows[0].occurrence,
             (!ambiguous_full).then(|| child.id.clone())

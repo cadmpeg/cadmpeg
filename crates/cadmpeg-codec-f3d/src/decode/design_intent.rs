@@ -1634,10 +1634,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_parameter_scopes,
     );
     crate::design::position::bind_occurrences(
-        &mut model.features,
         &mut design.design_parameter_scopes,
         &occurrence_paths,
     );
+    crate::design::position::arena(&mut model.features, &design.design_parameter_scopes);
     crate::design::components::paths::bind_feature_paths(&mut model.features, &occurrence_paths);
     losses.extend(crate::design::components::placed::read(
         &mut design.design_parameter_scopes,
