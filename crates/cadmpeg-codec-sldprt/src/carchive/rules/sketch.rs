@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::feature::{
-    before_named_string, is_handle_block_version, isclass, isver, objat, refblock, ver_or, M12345,
-    SPATIAL_DIM_HANDLE, UCS,
+    before_named_string, is_handle_block_version, isclass, isver, objat, refblock, tail_displays,
+    ver_or, M12345, SPATIAL_DIM_HANDLE, UCS,
 };
 use crate::layout::block_definition_identity as block_identity;
 use crate::layout::sketch_relation_head_before_10000 as relation_head;
@@ -884,6 +884,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
         reader.skip(2);
     }
     reader.ptr(None)?;
+    tail_displays(reader)?;
     let at = reader.p + 10;
     if reader.zeros(reader.p, 8) && reader.eq(reader.p + 8, &[1, 0]) && at + 8 <= reader.len() {
         let class_ = usize::try_from(reader.pu32(at)?)

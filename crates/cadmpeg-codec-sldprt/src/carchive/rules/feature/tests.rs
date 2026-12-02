@@ -1893,6 +1893,7 @@ mod corner_relief;
 mod cut_list;
 mod end_point_handle;
 mod flat_pattern;
+mod helix;
 mod hem;
 mod hem_bend;
 mod plane_geometry;

@@ -2799,6 +2799,20 @@ fn displays(r: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
     Ok(())
 }
 
+/// The display dimensions that follow a sketch's tail object: each is a display object, and a favourite handle can
+/// follow it. Returns how many display objects were read.
+pub(crate) fn tail_displays(r: &mut Reader<'_>) -> Res<usize> {
+    let mut count = 0;
+    while isclass(r, r.p, DISPLAY)? {
+        r.ptr(None)?;
+        if isclass(r, r.p, &["moFavoriteHandle_c"])? {
+            r.ptr(None)?;
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
 /// `hd.get('x') == 1`.
 fn hd_x_is_1(hd: &V) -> bool {
     hd.get("x").as_int() == Some(1)
@@ -3870,6 +3884,64 @@ fn isblob(r: &Reader<'_>, q: usize) -> Res<bool> {
         && i64::from(r.pu32(q + 6)?) == i64::from(r.pu32(q + 1)?) - 5)
 }
 
+/// The values of the u32 word that follows the block after a helix's u32 `6`.
+const HELIX_FLAG_WORDS: [u32; 2] = [0, 1];
+
+/// The bytes that open the table of range records a helix can carry in front of its display objects: a byte `1` and
+/// u32 `2`.
+const HELIX_TABLE_MARK: [u8; 5] = [1, 2, 0, 0, 0];
+
+/// The head of a range record of that table: u32 `8`, u32 `16` and u32 `1`.
+const HELIX_RECORD_HEAD: [u8; 12] = [8, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0];
+
+/// The longest run of zero bytes that a helix writes before its display objects.
+const HELIX_ZERO_RUN: usize = 200;
+
+/// The u32 word that follows the 18-byte block of a helix: `0` or `1`.
+fn helix_flag(reader: &mut Reader<'_>) -> Res<u32> {
+    let word = reader.u32()?;
+    if HELIX_FLAG_WORDS.contains(&word) {
+        Ok(word)
+    } else {
+        Err(bad("helix u32 0 or 1"))
+    }
+}
+
+/// Skips the zero bytes at the read position, up to [`HELIX_ZERO_RUN`].
+fn skip_helix_zeros(reader: &mut Reader<'_>) -> Res<()> {
+    let mut zeros = 0;
+    while reader.byte(reader.p + zeros)? == 0 && zeros < HELIX_ZERO_RUN {
+        zeros += 1;
+    }
+    reader.skip(zeros);
+    Ok(())
+}
+
+/// The table of range records in front of a helix's display objects: [`HELIX_TABLE_MARK`] and records. A record is
+/// [`HELIX_RECORD_HEAD`], a u32 count of `1` or `2` and that many f64. Returns the number of records, `0` where the
+/// table is absent.
+fn helix_table(reader: &mut Reader<'_>) -> Res<usize> {
+    if !reader.eq(reader.p, &HELIX_TABLE_MARK)
+        || !reader.eq(reader.p + HELIX_TABLE_MARK.len(), &HELIX_RECORD_HEAD)
+    {
+        return Ok(0);
+    }
+    reader.skip(HELIX_TABLE_MARK.len());
+    let mut records = 0;
+    while reader.eq(reader.p, &HELIX_RECORD_HEAD) {
+        reader.skip(HELIX_RECORD_HEAD.len());
+        let count = reader.u32()?;
+        if !matches!(count, 1 | 2) {
+            return Err(bad("helix table record"));
+        }
+        for _ in 0..count {
+            reader.f64()?;
+        }
+        records += 1;
+    }
+    Ok(records)
+}
+
 /// `moHelix_c`.
 pub(crate) fn helix(reader: &mut Reader<'_>) -> Res<V> {
     let count = feature(reader, "moHelix_c")?;
@@ -3887,19 +3959,21 @@ pub(crate) fn helix(reader: &mut Reader<'_>) -> Res<V> {
     sketch::blob(reader)?;
     reader.expect_bytes(&[6, 0, 0, 0], "helix u32 6")?;
     reader.skip(18);
-    reader.expect_bytes(&[1, 0, 0, 0], "helix u32 1")?;
+    let flag = helix_flag(reader)?;
     let value = f64s(reader, 5)?;
-    let mut zeros = 0;
-    while reader.byte(reader.p + zeros)? == 0 && zeros < 200 {
-        zeros += 1;
+    skip_helix_zeros(reader)?;
+    let records = helix_table(reader)?;
+    if records != 0 {
+        skip_helix_zeros(reader)?;
     }
-    reader.skip(zeros);
     let mut dims = Vec::new();
     displays(reader, &mut dims)?;
     reader.expect_bytes(&[0], "helix u8 0")?;
     Ok(V::map([
         ("n", count),
         ("values", list(value)),
+        ("flag", V::from(flag)),
+        ("table", len_v(records)?),
         ("dims", len_v(dims.len())?),
     ]))
 }
