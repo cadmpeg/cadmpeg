@@ -306,9 +306,23 @@ impl Reader<'_> {
             [face] if frame.is_none() => self.faces([face]),
             _ => None,
         };
-        let plane = match face {
-            Some(face) => picks::coincident(face),
-            None => self.placed(
+        let datum = one(&operands.plane_sources)
+            .and_then(|record| self.context.features.get(&record.id))
+            .filter(|feature| self.context.precedes(feature, &self.feature.id))
+            .cloned();
+        let plane = match (datum, face) {
+            (Some(datum), _) => {
+                let selection = self.selection(
+                    picks::named([Some(pick(PickTarget::FeatureResult(datum)))])
+                        .expect("one datum pick"),
+                );
+                let mut plane = picks::coincident(selection);
+                plane.resolved =
+                    frame.and_then(|frame| datum::plane_value(frame, self.context.read.angular));
+                plane
+            }
+            (None, Some(face)) => picks::coincident(face),
+            (None, None) => self.placed(
                 "the plane of a mirror",
                 frame.and_then(|frame| datum::plane_value(frame, self.context.read.angular)),
             ),
