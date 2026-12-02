@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::feature_outputs::{base_feature, scope_between, state};
-use crate::history::feature_outputs::bind_feature_outputs;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
+use crate::test_support::producers::bind_feature_outputs;
 
 /// A closed body of two triangular faces that share their three edges, with
 /// its vertices at `x`, `x + 2` and `x + 1`.
@@ -114,13 +114,23 @@ fn an_unbound_feature_reads_the_history_of_the_blob_that_holds_its_outputs() {
         let mut feature = base_feature();
         feature.id = crate::ids::neutral_feature_id(scope);
         feature.native_ref = Some(scope.id.clone());
-        feature.evaluation.set_outputs(
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                cadmpeg_ir::ids::BodyId::mint(format!("f3d:brep/{}/brep:entity#1", blob(guid)))
-                    .unwrap(),
-            ])
-            .unwrap(),
-        );
+        feature
+            .evaluation
+            .set_definition(cadmpeg_ir::features::FeatureDefinition::Operation(
+                cadmpeg_ir::features::FeatureOperation::BaseFeature {
+                    bodies: cadmpeg_ir::features::selections::BodySelection::Resolved {
+                        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
+                            cadmpeg_ir::ids::BodyId::mint(format!(
+                                "f3d:brep/{}/brep:entity#1",
+                                blob(guid)
+                            ))
+                            .unwrap(),
+                        ])
+                        .unwrap(),
+                        native: scope.id.clone(),
+                    },
+                },
+            ));
         feature
     };
     let mut features = [

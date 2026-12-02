@@ -19,6 +19,7 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::loss::SldprtLossCode;
 
+use super::mates::InstanceNames;
 use super::AssemblyProjection;
 
 /// The kind of a component tree section the decode gives up.
@@ -92,6 +93,24 @@ impl NativeAssembly {
 
     pub(super) fn push_loss(&mut self, loss: LossNote) {
         self.losses.push(loss);
+    }
+
+    /// The occurrence of each instance name that the root definition places,
+    /// or `None` where two of its instances share the name.
+    pub(super) fn root_instance_names(&self) -> InstanceNames {
+        let mut names = InstanceNames::new();
+        let Some(root) = self.definitions.iter().find(|definition| definition.root) else {
+            return names;
+        };
+        for placement in &self.placements {
+            if let (true, Some(name)) = (placement.owner == root.id, &placement.name) {
+                names
+                    .entry(name.clone())
+                    .and_modify(|occurrence| *occurrence = None)
+                    .or_insert_with(|| Some(placement.id.clone()));
+            }
+        }
+        names
     }
 
     /// Map the native structure to the neutral product projection. Each
@@ -169,6 +188,7 @@ impl NativeAssembly {
             occurrences,
             losses: self.losses,
             given_up: self.given_up,
+            mates: Vec::new(),
             carries_parasolid: false,
             virtual_sites,
         }

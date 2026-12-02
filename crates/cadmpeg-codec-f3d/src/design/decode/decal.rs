@@ -51,10 +51,12 @@ pub(crate) fn decode_decal_images(
     )
 }
 
+/// The raster assets of the Decal images of `scopes`, the features of the
+/// timelines, and their arena copy as decal features.
 pub(crate) fn project_decal_images(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
-    scopes: &[DesignParameterScope],
+    scopes: &[&DesignParameterScope],
     images: &[DesignDecalImage],
     targets: DecalTargets<'_>,
     features: &mut [Feature],
@@ -76,9 +78,7 @@ pub(crate) fn project_decal_images(
                 && ids::native_stream(&scope.id) == ids::native_stream(&image.id)
         });
         let feature_id = crate::ids::neutral_feature_id(scope);
-        let Some(feature) = features.iter_mut().find(|feature| feature.id == feature_id) else {
-            continue;
-        };
+        let mut feature = features.iter_mut().find(|feature| feature.id == feature_id);
         let (asset, faces) = if let Some(image) = image {
             let asset = match embedded_image_asset(ctx, scan, image.asset.name())? {
                 Some(asset) => asset,
@@ -117,9 +117,11 @@ pub(crate) fn project_decal_images(
                 .into_iter()
                 .chain(target_faces.map(|faces| ("decal:target-faces", faces)))
                 {
-                    feature.source_properties.extend(
-                        cadmpeg_core::text::NonBlankString::new(key).map(|key| (key, value)),
-                    );
+                    if let Some(feature) = &mut feature {
+                        feature.source_properties.extend(
+                            cadmpeg_core::text::NonBlankString::new(key).map(|key| (key, value)),
+                        );
+                    }
                 }
                 assets.push(asset);
                 continue;
@@ -153,22 +155,26 @@ pub(crate) fn project_decal_images(
                         prefix.target_group_record_index.to_string(),
                     ),
                 ] {
-                    feature.source_properties.extend(
-                        cadmpeg_core::text::NonBlankString::new(key).map(|key| (key, value)),
-                    );
+                    if let Some(feature) = &mut feature {
+                        feature.source_properties.extend(
+                            cadmpeg_core::text::NonBlankString::new(key).map(|key| (key, value)),
+                        );
+                    }
                 }
             }
             (unresolved_image_asset(None, &scope.id)?, faces)
         };
         assumed_mappings += 1;
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(FeatureOperation::Decal {
-                asset: asset.id.clone(),
-                faces,
-                mapping: DecalMapping::FitToFaces,
-                opacity: None,
-            }));
+        if let Some(feature) = feature {
+            feature
+                .evaluation
+                .set_definition(FeatureDefinition::Operation(FeatureOperation::Decal {
+                    asset: asset.id.clone(),
+                    faces,
+                    mapping: DecalMapping::FitToFaces,
+                    opacity: None,
+                }));
+        }
         assets.push(asset);
     }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
@@ -915,7 +921,7 @@ mod tests {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                std::slice::from_ref(&scope),
+                &[&scope],
                 std::slice::from_ref(&image),
                 super::DecalTargets {
                     groups: std::slice::from_ref(&group),
@@ -947,7 +953,7 @@ mod tests {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                std::slice::from_ref(&scope),
+                &[&scope],
                 std::slice::from_ref(&image),
                 super::DecalTargets {
                     groups: &[],
@@ -1046,7 +1052,7 @@ mod tests {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                std::slice::from_ref(&scope),
+                &[&scope],
                 std::slice::from_ref(image),
                 super::DecalTargets { groups, operands },
                 &mut features,
@@ -1351,7 +1357,7 @@ mod tests {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                &[scope],
+                &[&scope],
                 &[],
                 super::DecalTargets {
                     groups: &[],
@@ -1398,7 +1404,7 @@ mod tests {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                std::slice::from_ref(&scope),
+                &[&scope],
                 &[],
                 super::DecalTargets {
                     groups: &[],
