@@ -190,6 +190,10 @@ pub(super) fn indexed_operands(
     )
 }
 
+/// Slot count, slots that must be null, and the slots with a required
+/// record type of one revolve form.
+type SlotForm = (usize, &'static [usize], &'static [(usize, [u8; 16])]);
+
 pub(crate) fn operands<'a>(
     source: &PmDcFeature,
     property: impl Fn(usize) -> Option<&'a PmDcFeatureProperty>,
@@ -198,7 +202,7 @@ pub(crate) fn operands<'a>(
 ) -> Result<Operands, NativeReason> {
     let slots = source.properties.references();
     let body_form = is_body_form(source);
-    let (count, null_slots, form_types): (usize, &[usize], &[(usize, [u8; 16])]) = if body_form {
+    let (count, null_slots, form_types): SlotForm = if body_form {
         (
             BODY_FORM_SLOTS,
             &[8],
