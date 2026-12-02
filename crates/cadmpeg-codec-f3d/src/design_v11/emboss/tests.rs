@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
 use crate::records::identity::ReferenceRun;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -67,6 +68,8 @@ fn with_depth(depth: f64) -> Stated {
 #[test]
 fn the_sign_of_the_depth_states_the_effect_of_an_emboss() {
     let stated = with_depth(2.0);
+    assert!(stated.noted(F3dLossCode::EmbossDepthSignAssumed));
+    assert!(stated.noted(F3dLossCode::EmbossScalarOwnerAssumed));
     assert!(stated.marked && stated.lost("the mapping"));
     let raised = emboss(&stated);
     assert_eq!(names(&raised.profile), [44]);

@@ -86,8 +86,15 @@
             }
           },
           "id": "sldprt:model:sketch-entity#348:0:0:0",
-          "native_options": {},
-          "native_ref": "0:sldprt:brep:edge#40",
+          "native_options": {
+            "sldprt:profile_edge": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0:sldprt:brep:edge#40"
+              }
+            }
+          },
           "roles": [],
           "sketch": "sldprt:model:sketch#348:0:0",
           "source_settings": {}
@@ -105,7 +112,6 @@
           },
           "id": "sldprt:model:sketch-entity#348:0:0:0/end-point",
           "native_options": {},
-          "native_ref": "0:sldprt:brep:point#61",
           "roles": [
             {
               "of": "sldprt:model:sketch-entity#348:0:0:0",
@@ -136,7 +142,6 @@
           },
           "id": "sldprt:model:sketch-entity#348:0:0:0/start-point",
           "native_options": {},
-          "native_ref": "0:sldprt:brep:point#60",
           "roles": [
             {
               "of": "sldprt:model:sketch-entity#348:0:0:0",
@@ -172,8 +177,15 @@
             }
           },
           "id": "sldprt:model:sketch-entity#348:0:0:1",
-          "native_options": {},
-          "native_ref": "0:sldprt:brep:edge#41",
+          "native_options": {
+            "sldprt:profile_edge": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0:sldprt:brep:edge#41"
+              }
+            }
+          },
           "roles": [],
           "sketch": "sldprt:model:sketch#348:0:0",
           "source_settings": {}
@@ -191,7 +203,6 @@
           },
           "id": "sldprt:model:sketch-entity#348:0:0:1/end-point",
           "native_options": {},
-          "native_ref": "0:sldprt:brep:point#62",
           "roles": [
             {
               "of": "sldprt:model:sketch-entity#348:0:0:0",
@@ -233,8 +244,15 @@
             }
           },
           "id": "sldprt:model:sketch-entity#348:0:0:2",
-          "native_options": {},
-          "native_ref": "0:sldprt:brep:edge#42",
+          "native_options": {
+            "sldprt:profile_edge": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0:sldprt:brep:edge#42"
+              }
+            }
+          },
           "roles": [],
           "sketch": "sldprt:model:sketch#348:0:0",
           "source_settings": {}
@@ -786,7 +804,6 @@
         "outer_version": "0x00000004",
         "parasolid_description": "partition body",
         "parasolid_schema": "SCH_SW_33103_11000",
-        "sldprt_configuration_snapshot_synthesized": "sldprt:model:configuration#886:0",
         "sw_configuration_0_most_recent": "YES",
         "sw_configuration_name": "Default"
       },

@@ -39,7 +39,6 @@ pub(super) struct RevolveTargetInputs<'a> {
 pub(super) fn bind_revolve_shape_target(
     definition: &mut FeatureDefinition,
     inputs: &RevolveTargetInputs<'_>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let RevolveTargetInputs {
         scope,
@@ -84,15 +83,7 @@ pub(super) fn bind_revolve_shape_target(
         let Some(native) = cadmpeg_core::text::NonBlankString::new(native.clone()) else {
             return;
         };
-        let source = work_plane.map(|work_plane| {
-            losses.push(
-                crate::loss::F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed.note(format!(
-                    "Revolve scope {} reads its target plane from WorkPlane scope {}, the record after its plane selection identity (DR-400).",
-                    scope.id, work_plane.id
-                )),
-            );
-            PlaneTargetSource::WorkPlane
-        });
+        let source = work_plane.map(|_| PlaneTargetSource::WorkPlane);
         *termination = AngularTermination::ToPlane {
             plane,
             native,

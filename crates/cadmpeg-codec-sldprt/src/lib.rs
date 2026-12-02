@@ -100,7 +100,6 @@
 mod annotations;
 mod appearance;
 mod archive;
-mod arenas;
 mod assembly;
 mod brep;
 mod carchive;
@@ -112,7 +111,6 @@ mod design_read;
 mod design_v11;
 mod dialect;
 pub mod exact_ledger;
-mod feature_schema;
 mod framed_string;
 #[doc(hidden)]
 pub mod fuzz;

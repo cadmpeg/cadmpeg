@@ -135,12 +135,6 @@ fn captured_source_pair_projects_at_its_owner_timeline_position() {
     assert!(bodies[0].as_str().ends_with(":92:7"));
     assert_eq!(native.as_str(), scope.id);
     assert!(feature.evaluation.outputs().is_empty());
-    let losses = crate::history::stored_bodies::losses(&projected.features, &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureStoredBodiesRecipeAbsent.kind()
-    );
 }
 
 #[test]

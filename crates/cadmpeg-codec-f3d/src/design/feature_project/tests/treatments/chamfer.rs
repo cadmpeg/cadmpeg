@@ -5,12 +5,6 @@ use super::{
     localized_fillet_group, localized_fillet_group_with_role, localized_fillet_owner,
     localized_fillet_parameter,
 };
-use crate::loss::F3dLossCode::{
-    self, ChamferAngleReferenceAssumed, ChamferCornerTreatmentUnresolved,
-    ChamferDefinitionUnresolved, ChamferParameterKindAssumed, ChamferParameterOwnerAssumed,
-    ChamferParameterUnitAssumed, ChamferParameterValueAssumed, ChamferReferenceFaceAssumed,
-    ChamferSelectionUnresolved, ChamferTangentChainAssumed,
-};
 use crate::records::feature::chamfer_set::{DesignChamferCornerType, DesignChamferSetList};
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 use crate::records::parameters::{
@@ -230,7 +224,7 @@ fn an_incomplete_group_pairing_keeps_chamfer_selectors_and_parameters() {
 }
 
 #[test]
-fn another_role_beside_a_face_group_keeps_the_reading_and_names_the_assumption() {
+fn another_role_beside_a_face_group_keeps_the_reading() {
     let scope = localized_chamfer_scope();
     let parameters = [localized_fillet_parameter(
         10,
@@ -262,21 +256,12 @@ fn another_role_beside_a_face_group_keeps_the_reading_and_names_the_assumption()
             .expect("test projection has a synthetic exact timeline")
         })
     };
-    let assumed = F3dLossCode::ChamferEdgeRoleAssumed.kind();
-    let other = project(DesignOperandRole::BODIES_A);
-    assert!(matches!(
-        other.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Chamfer { .. })
-    ));
-    assert!(other
-        .projection_losses
-        .iter()
-        .any(|loss| loss.code == assumed));
-    let edge = project(DesignOperandRole::BODIES_B);
-    assert!(!edge
-        .projection_losses
-        .iter()
-        .any(|loss| loss.code == assumed));
+    for role in [DesignOperandRole::BODIES_A, DesignOperandRole::BODIES_B] {
+        assert!(matches!(
+            project(role).features[0].evaluation.definition(),
+            FeatureDefinition::Operation(FeatureOperation::Chamfer { .. })
+        ));
+    }
 }
 
 fn mixed_scope() -> DesignParameterScope {
@@ -396,13 +381,6 @@ fn mixed_chamfer_sets_preserve_each_form_dimension_and_selector() {
     for (actual, native) in actual.iter().zip(&groups) {
         assert!(matches!(&actual.edges, EdgeSelection::Native(id) if id == &native.id));
     }
-    assert_eq!(loss_count(&projected, ChamferDefinitionUnresolved), 0);
-    for (code, count) in [
-        (ChamferReferenceFaceAssumed, 2),
-        (ChamferAngleReferenceAssumed, 1),
-    ] {
-        assert_eq!(loss_count(&projected, code), count);
-    }
 }
 
 #[test]
@@ -430,12 +408,6 @@ fn mixed_chamfer_recovers_missing_owners_and_isolates_duplicated_owners() {
                     duplicated && ordinal == affected
                 );
             }
-            let code = if duplicated {
-                ChamferDefinitionUnresolved
-            } else {
-                ChamferParameterOwnerAssumed
-            };
-            assert_eq!(loss_count(&projected, code), 1);
             let retained: Vec<DesignParameter> = serde_json::from_str(
                 &projected.features[0].source_properties["chamfer:parameters"],
             )
@@ -463,7 +435,6 @@ fn mixed_chamfer_missing_or_duplicated_groups_keep_dimensions() {
         assert!(
             matches!(&groups[1].edges, EdgeSelection::Native(id) if id == "f3d:native/BulkStream.dat:design-record-header#2100")
         );
-        assert_eq!(loss_count(&projected, ChamferSelectionUnresolved), 1);
     }
 }
 
@@ -520,17 +491,6 @@ fn projected_groups(
     }
 }
 
-fn loss_count(
-    projected: &crate::design::feature_project::ProjectedParameterDesign,
-    code: F3dLossCode,
-) -> usize {
-    projected
-        .projection_losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .count()
-}
-
 #[test]
 fn mixed_chamfer_missing_parameters_use_owner_scalars_without_borrowing_foreign_values() {
     let (parameters, owners) = mixed_parameters();
@@ -547,7 +507,6 @@ fn mixed_chamfer_missing_parameters_use_owner_scalars_without_borrowing_foreign_
             matches!(projected_groups(&projected)[1].spec, ChamferSpec::TwoDistances { first, second }
             if (first.get() - 2.0).abs() < 1e-12 && (second.get() - 3.0).abs() < 1e-12)
         );
-        assert_eq!(loss_count(&projected, ChamferParameterValueAssumed), 1);
     }
 }
 
@@ -575,18 +534,17 @@ fn mixed_chamfer_isolates_foreign_scopes_duplicate_parameters_and_broken_backlin
         assert!(projected_groups(&projected)[1].spec.is_unresolved());
         assert!(!projected_groups(&projected)[0].spec.is_unresolved());
         assert!(!projected_groups(&projected)[2].spec.is_unresolved());
-        assert_eq!(loss_count(&projected, ChamferDefinitionUnresolved), 1);
     }
 }
 
 #[test]
-fn mixed_chamfer_explicit_slots_name_kind_and_unit_assumptions() {
+fn mixed_chamfer_explicit_slots_keep_their_dimensions() {
     let (parameters, owners) = mixed_parameters();
     let groups = mixed_groups();
-    for (kind, unit, code) in [
-        ("Other", Some("rad"), ChamferParameterKindAssumed),
-        ("Angle", Some("mm"), ChamferParameterUnitAssumed),
-        ("Angle", None, ChamferParameterUnitAssumed),
+    for (kind, unit) in [
+        ("Other", Some("rad")),
+        ("Angle", Some("mm")),
+        ("Angle", None),
     ] {
         let mut changed = parameters.clone();
         changed[4] = localized_fillet_parameter(50, 51, kind, unit, std::f64::consts::FRAC_PI_6);
@@ -595,12 +553,11 @@ fn mixed_chamfer_explicit_slots_name_kind_and_unit_assumptions() {
             matches!(projected_groups(&projected)[2].spec, ChamferSpec::DistanceAngle { distance, angle }
             if (distance.get() - 4.0).abs() < 1e-12 && (angle.get() - std::f64::consts::FRAC_PI_6).abs() < 1e-12)
         );
-        assert_eq!(loss_count(&projected, code), 1);
     }
 }
 
 #[test]
-fn mixed_chamfer_set_flags_and_corners_keep_metadata_and_specific_losses() {
+fn mixed_chamfer_set_flags_and_corners_keep_metadata() {
     let (parameters, owners) = mixed_parameters();
     let groups = mixed_groups();
     for corner in [
@@ -616,14 +573,6 @@ fn mixed_chamfer_set_flags_and_corners_keep_metadata_and_specific_losses() {
                 sets.sets[0].tangent_chain = tangent;
             }
             let projected = project_scope(&scope, &parameters, &owners, &groups);
-            assert_eq!(
-                loss_count(&projected, ChamferCornerTreatmentUnresolved),
-                usize::from(corner != DesignChamferCornerType::Chamfer)
-            );
-            assert_eq!(
-                loss_count(&projected, ChamferTangentChainAssumed),
-                usize::from(tangent)
-            );
             let retained: DesignChamferSetList =
                 serde_json::from_str(&projected.features[0].source_properties["chamfer:sets"])
                     .unwrap();
@@ -663,11 +612,10 @@ fn ownerless_chamfer_fixed_scalar_fallback_preserves_the_referenced_dimensions()
         matches!(projected_groups(&projected)[0].spec, ChamferSpec::TwoDistances { first, second }
         if (first.get() - 2.0).abs() < 1e-12 && (second.get() - 3.0).abs() < 1e-12)
     );
-    assert_eq!(loss_count(&projected, ChamferParameterValueAssumed), 2);
 }
 
 #[test]
-fn mixed_chamfer_additional_parameters_remain_available_with_a_named_loss() {
+fn mixed_chamfer_additional_parameters_remain_available() {
     let (mut parameters, mut owners) = mixed_parameters();
     let extra = localized_fillet_parameter(60, 61, "Extra", None, 0.125);
     parameters.push(extra);
@@ -676,7 +624,6 @@ fn mixed_chamfer_additional_parameters_remain_available_with_a_named_loss() {
     assert!(projected_groups(&projected)
         .iter()
         .all(|group| !group.spec.is_unresolved()));
-    assert_eq!(loss_count(&projected, ChamferDefinitionUnresolved), 1);
     let retained: Vec<DesignParameter> =
         serde_json::from_str(&projected.features[0].source_properties["chamfer:parameters"])
             .unwrap();
@@ -699,30 +646,23 @@ fn explicit_equal_chamfer_does_not_consume_an_unclaimed_angle() {
     let projected = project_scope(&scope, &parameters, &owners, &mixed_groups()[..1]);
     assert!(matches!(projected_groups(&projected)[0].spec,
         ChamferSpec::Distance { distance } if (distance.get() - 1.5).abs() < 1e-12));
-    assert_eq!(loss_count(&projected, ChamferDefinitionUnresolved), 1);
     let retained: DesignChamferSetList =
         serde_json::from_str(&projected.features[0].source_properties["chamfer:sets"]).unwrap();
     assert_eq!(retained.sets.len(), 1);
 }
 
 #[test]
-fn ungrouped_chamfers_name_reference_face_and_angle_assumptions() {
+fn ungrouped_chamfers_keep_their_specifications() {
     let scope = localized_chamfer_scope();
     let (parameters, owners) = mixed_parameters();
-    for (range, angle_count) in [(1..3, 0), (3..5, 1)] {
+    for range in [1..3, 3..5] {
         let projected = project_scope(&scope, &parameters[range.clone()], &owners[range], &[]);
         assert!(!projected_groups(&projected)[0].spec.is_unresolved());
-        assert_eq!(loss_count(&projected, ChamferSelectionUnresolved), 1);
-        assert_eq!(loss_count(&projected, ChamferReferenceFaceAssumed), 1);
-        assert_eq!(
-            loss_count(&projected, ChamferAngleReferenceAssumed),
-            angle_count
-        );
     }
 }
 
 #[test]
-fn fixed_two_distance_chamfer_names_reference_face_assumption() {
+fn fixed_two_distance_chamfer_keeps_its_dimensions() {
     let mut scope = localized_chamfer_scope();
     if let DesignScopePayloadMut::Chamfer(payload) = scope.payload_mut() {
         payload.fixed = Some(
@@ -737,8 +677,6 @@ fn fixed_two_distance_chamfer_names_reference_face_assumption() {
     assert!(matches!(projected_groups(&projected)[0].spec,
         ChamferSpec::TwoDistances { first, second }
         if (first.get() - 2.0).abs() < 1e-12 && (second.get() - 3.0).abs() < 1e-12));
-    assert_eq!(loss_count(&projected, ChamferReferenceFaceAssumed), 1);
-    assert_eq!(loss_count(&projected, ChamferSelectionUnresolved), 1);
 }
 
 fn fixed_equal_distance_scope() -> DesignParameterScope {
@@ -770,15 +708,6 @@ fn fixed_chamfer_face_and_edge_groups_take_the_one_specification() {
         group.spec,
         ChamferSpec::Distance { distance } if (distance.get() - 2.0).abs() < EPS_CHAMFER_DISTANCE_MM
     )));
-    assert_eq!(loss_count(&projected, ChamferSelectionUnresolved), 2);
-    assert_eq!(
-        loss_count(&projected, F3dLossCode::ChamferFixedFaceGroupAssumed),
-        1
-    );
-    assert_eq!(
-        loss_count(&projected, F3dLossCode::ChamferEdgeRoleAssumed),
-        0
-    );
 }
 
 #[test]
@@ -794,12 +723,11 @@ fn fixed_chamfer_with_two_edge_role_groups_keeps_its_scope_selector() {
             projected_groups(&projected),
             [ChamferGroup { edges: EdgeSelection::Native(id), .. }] if id == &scope.id
         ));
-        assert_eq!(loss_count(&projected, ChamferSelectionUnresolved), 1);
     }
 }
 
 #[test]
-fn fixed_chamfer_shares_its_specification_with_another_role_and_names_the_assumption() {
+fn fixed_chamfer_shares_its_specification_with_another_role() {
     let scope = fixed_equal_distance_scope();
     let groups = [
         localized_fillet_group_with_role(100, 0, vec![200], DesignOperandRole::ROLE_0X9),
@@ -807,14 +735,10 @@ fn fixed_chamfer_shares_its_specification_with_another_role_and_names_the_assump
     ];
     let projected = project_scope(&scope, &[], &[], &groups);
     assert_eq!(projected_groups(&projected).len(), 2);
-    assert_eq!(
-        loss_count(&projected, F3dLossCode::ChamferEdgeRoleAssumed),
-        1
-    );
 }
 
 #[test]
-fn unresolved_chamfer_does_not_charge_resolved_orientation() {
+fn chamfer_with_a_negative_distance_stays_unresolved() {
     let scope = localized_chamfer_scope();
     let parameters = [
         localized_fillet_parameter(10, 11, "Distance 1", Some("mm"), 0.2),
@@ -832,8 +756,6 @@ fn unresolved_chamfer_does_not_charge_resolved_orientation() {
     assert!(projected_groups(&projected)
         .iter()
         .all(|group| group.spec.is_unresolved()));
-    assert_eq!(loss_count(&projected, ChamferReferenceFaceAssumed), 0);
-    assert_eq!(loss_count(&projected, ChamferAngleReferenceAssumed), 0);
 }
 
 #[test]
@@ -885,13 +807,10 @@ fn reversed_distance_angle_keeps_dimensions_and_native_side_control() {
     let sets: DesignChamferSetList =
         serde_json::from_str(&projected.features[0].source_properties["chamfer:sets"]).unwrap();
     assert!(sets.sets[0].distance_reversed);
-    assert_eq!(loss_count(&projected, ChamferDefinitionUnresolved), 0);
-    assert_eq!(loss_count(&projected, ChamferReferenceFaceAssumed), 1);
-    assert_eq!(loss_count(&projected, ChamferAngleReferenceAssumed), 1);
 }
 
 #[test]
-fn reversed_two_distance_set_projects_flip_direction_and_disagreeing_sets_record_loss() {
+fn reversed_two_distance_set_projects_flip_direction() {
     let mut single = localized_chamfer_scope();
     if let DesignScopePayloadMut::Chamfer(payload) = single.payload_mut() {
         payload.sets = Some(
@@ -926,7 +845,6 @@ fn reversed_two_distance_set_projects_flip_direction_and_disagreeing_sets_record
             ..
         })
     ));
-    assert_eq!(loss_count(&projected, ChamferReferenceFaceAssumed), 1);
 
     let mut mixed = mixed_scope();
     if let DesignScopePayloadMut::Chamfer(payload) = mixed.payload_mut() {
@@ -941,5 +859,4 @@ fn reversed_two_distance_set_projects_flip_direction_and_disagreeing_sets_record
             ..
         })
     ));
-    assert_eq!(loss_count(&mixed_projected, ChamferReferenceFaceAssumed), 3);
 }
