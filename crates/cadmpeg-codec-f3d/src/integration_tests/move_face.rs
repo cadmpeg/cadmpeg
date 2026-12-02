@@ -617,9 +617,9 @@ fn archive_move_face_keeps_the_selected_header_when_the_table_omits_its_transfor
     assert!(
         crate::design::decode::scopes::direct_face::move_operation_links_hold(scope, Some(header))
     );
-    let FeatureDefinition::Operation(FeatureOperation::MoveFace { faces, motion }) =
-        decoded.ir().model.features[0].evaluation.definition()
-    else {
+    let projected = project(&fixture);
+    assert_eq!(projected.scope.move_operation(), Some(motion));
+    let FeatureOperation::MoveFace { faces, motion } = &projected.operation else {
         panic!("expected complete face motion");
     };
     assert_eq!(faces, &FaceSelection::Native(scope.id.clone()));
