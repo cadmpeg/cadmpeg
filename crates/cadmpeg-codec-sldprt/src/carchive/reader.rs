@@ -317,6 +317,10 @@ const DATA_WORD_FLOOR: u16 = 0x1000;
 /// word from here up to [`DATA_WORD_FLOOR`] names an object only where it is below the map counter.
 const FIELD_WORD_CEILING: u16 = 0x100;
 
+/// The class whose body opens with a u32 mark: the PMARK id that the record names, a number that has no relation to
+/// the map counter.
+const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
+
 /// The bytes that open an MFC `CString`: the marker of a named object's name after the class tag.
 const CSTRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 
@@ -736,7 +740,7 @@ impl<'b> Reader<'b> {
             } else if word & CLASS_TAG_BIT != 0 && at + 2 * TAG_LEN <= to {
                 let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
                 let next = View::u16_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
-                if let Some(class) = class.filter(|_| self.opens_object(at, next)) {
+                if let Some(class) = class.filter(|class| self.opens_object(at, class, next)) {
                     self.count_skipped_object(class, at)?;
                     at += TAG_LEN;
                     continue;
@@ -747,16 +751,19 @@ impl<'b> Reader<'b> {
         Ok(())
     }
 
-    /// Whether the class tag at `at`, followed by the word `next`, opens an object. What follows the tag is the first
-    /// field of the object's body: a null pointer, a back-reference to an object that exists (a number below the map
-    /// counter), a count or a flag (a number below [`FIELD_WORD_CEILING`]), the tag of a class that the map holds (a
-    /// nested object), a class declaration, or the `CString` of a named object. Any other word is data that only
-    /// looks like a tag: a tag word is followed by a class that exists, so a word with bit 15 set that names none, or a
-    /// number that no object index can hold, cannot follow an object's tag.
-    fn opens_object(&self, at: usize, next: u16) -> bool {
+    /// Whether the class tag of `class` at `at`, followed by the word `next`, opens an object. What follows the tag is
+    /// the first field of the object's body: a null pointer, a back-reference to an object that exists (a number below
+    /// the map counter), a count or a flag (a number below [`FIELD_WORD_CEILING`]), the tag of a class that the map
+    /// holds (a nested object), a class declaration, or the `CString` of a named object. A `moPMarkRecord_c` opens
+    /// with its mark, a number of any size, so a number below [`DATA_WORD_FLOOR`] follows its tag whatever the
+    /// counter is. Any other word is data that only looks like a tag: a tag word is followed by a class that exists,
+    /// so a word with bit 15 set that names none, or a number that no object index can hold, cannot follow an
+    /// object's tag.
+    fn opens_object(&self, at: usize, class: &str, next: u16) -> bool {
         if next & CLASS_TAG_BIT == 0 {
             return next < FIELD_WORD_CEILING
-                || (next < DATA_WORD_FLOOR && u32::from(next) < self.counter);
+                || (next < DATA_WORD_FLOOR
+                    && (class == MARK_RECORD_CLASS || u32::from(next) < self.counter));
         }
         if next == NEW_CLASS_WORD {
             return skipped_declaration_end(self.b, at + TAG_LEN, self.b.len()).is_some();

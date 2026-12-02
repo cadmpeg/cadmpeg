@@ -962,13 +962,20 @@ fn declaration_bytes(name: &str) -> Vec<u8> {
 const TAGGED_INDEX: u16 = 9;
 const START_COUNTER: u32 = 31;
 
+/// A reader at 0 of `bytes` that knows one class, `class`, at [`TAGGED_INDEX`], with the map counter at `counter`.
+fn jump_reader_of<'b>(
+    ctx: &'b DecodeContext<'b>,
+    bytes: &'b [u8],
+    counter: u32,
+    class: &str,
+) -> Reader<'b> {
+    let known = HashMap::from([(u32::from(TAGGED_INDEX), std::sync::Arc::<str>::from(class))]);
+    Reader::new(ctx, bytes, 0, known, counter, None)
+}
+
 /// A reader at 0 of `bytes` that knows one class, `mxTagged_c`, at [`TAGGED_INDEX`], with the map counter at `counter`.
 fn jump_reader_at<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8], counter: u32) -> Reader<'b> {
-    let known = HashMap::from([(
-        u32::from(TAGGED_INDEX),
-        std::sync::Arc::<str>::from("mxTagged_c"),
-    )]);
-    Reader::new(ctx, bytes, 0, known, counter, None)
+    jump_reader_of(ctx, bytes, counter, "mxTagged_c")
 }
 
 /// A reader at 0 of `bytes` that knows one class, `mxTagged_c`, at [`TAGGED_INDEX`].
@@ -976,14 +983,20 @@ fn jump_reader<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8]) -> Reader<'b> {
     jump_reader_at(ctx, bytes, START_COUNTER)
 }
 
-/// The map counter after a jump over `bytes` from a reader whose counter starts at `counter`.
-fn counter_after_jump(bytes: &[u8], counter: u32) -> u32 {
+/// The map counter after a jump over `bytes` from a reader whose counter starts at `counter` and whose class at
+/// [`TAGGED_INDEX`] is `class`.
+fn counter_after_jump_of(bytes: &[u8], counter: u32, class: &str) -> u32 {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = jump_reader_at(&ctx, bytes, counter);
+    let mut reader = jump_reader_of(&ctx, bytes, counter, class);
     reader.jump(bytes.len()).expect("the jump counts");
     reader.counter
+}
+
+/// The map counter after a jump over `bytes` from a reader whose counter starts at `counter`.
+fn counter_after_jump(bytes: &[u8], counter: u32) -> u32 {
+    counter_after_jump_of(bytes, counter, "mxTagged_c")
 }
 
 /// A class tag of [`TAGGED_INDEX`], then `after`, then a null word and filler that no rule reads as a tag.
@@ -1161,6 +1174,32 @@ fn a_jump_counts_a_tag_that_a_back_reference_or_a_field_follows_and_not_a_larger
     assert_eq!(counter_after_jump(&word(0x0000), 0x20), 0x21);
     assert_eq!(counter_after_jump(&word(0x00ff), 0x20), 0x21);
     assert_eq!(counter_after_jump(&word(0x0100), 0x20), 0x20);
+}
+
+#[test]
+fn a_jump_counts_the_tag_of_a_mark_record_whatever_number_its_mark_is() {
+    let mark = |value: u16| tag_then(&value.to_le_bytes());
+    let counter = 0x200;
+    // The mark is a partition mark number, not an object index: it can be above the counter.
+    assert_eq!(
+        counter_after_jump_of(&mark(0x0235), counter, "moPMarkRecord_c"),
+        counter + 1
+    );
+    assert_eq!(
+        counter_after_jump_of(&mark(0x0b80), counter, "moPMarkRecord_c"),
+        counter + 1
+    );
+    // A word with bit 15 set that names no class is data after the tag of any class.
+    let unknown = (0x8000_u16 | 0x2000).to_le_bytes();
+    assert_eq!(
+        counter_after_jump_of(&tag_then(&unknown), counter, "moPMarkRecord_c"),
+        counter
+    );
+    // The same word follows the tag of another class only below the counter.
+    assert_eq!(
+        counter_after_jump_of(&mark(0x0235), counter, "mxTagged_c"),
+        counter
+    );
 }
 
 #[test]
