@@ -222,10 +222,6 @@ fn thin_without_a_step_export_keeps_its_design_on_a_stated_root() {
     });
     let result = decode(&bytes);
     let output = wire(&result);
-    assert_eq!(
-        output["model"]["features"][1]["definition"]["value"]["kind"],
-        "native"
-    );
     assert_eq!(plate(&output)["definition"]["operation"]["kind"], "extrude");
     assert_eq!(
         plate(&output)["definition"]["operation"]["value"]["output"]["body"]["kind"],

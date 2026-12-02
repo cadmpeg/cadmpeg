@@ -4,7 +4,7 @@ use cadmpeg_core::json;
 
 use super::projection::stored_thin;
 use crate::reader::id;
-use crate::test_support::review::{decode, design_operation, edit, validate, wire};
+use crate::test_support::review::{decode, design_operation, edit, validate};
 
 #[test]
 fn a_sketch_with_an_unread_plane_falls_back_alone() {
@@ -21,11 +21,6 @@ fn a_sketch_with_an_unread_plane_falls_back_alone() {
         response["rollbackIndex"] = json!(3);
     });
     let result = decode(&bytes);
-    let wire = wire(&result);
-    assert_eq!(
-        wire["model"]["features"][1]["definition"]["value"]["kind"],
-        "native"
-    );
     let bad = design_operation(result.ir(), "bad-sketch");
     assert_eq!(bad["kind"], "unresolved");
     assert_eq!(bad["value"]["family"], "sketch");

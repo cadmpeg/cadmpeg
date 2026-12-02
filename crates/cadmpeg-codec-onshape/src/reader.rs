@@ -3,7 +3,6 @@
 
 use crate::archive;
 use cadmpeg_core::serde_erase::json;
-mod arenas;
 mod assembly;
 mod derived;
 mod design;
@@ -717,7 +716,6 @@ fn studio_in(
     let mut sources = design::Sources::default();
     let mut seen = std::collections::BTreeMap::<&str, &Value>::new();
     let mut history = history::History::default();
-    let mut copies = Vec::new();
     let mut assumed_sides = std::collections::BTreeSet::new();
     for (ordinal, feature) in features.iter().enumerate() {
         let mut thin_design = None;
@@ -770,10 +768,6 @@ fn studio_in(
             }
         };
         let feature_id = id("feature", native);
-        let kind = feature
-            .get("featureType")
-            .and_then(Value::as_str)
-            .unwrap_or("feature");
         let name = text(feature, "name").unwrap_or(native);
         let suppressed = suppression(feature);
         let bindings: Vec<_> =
@@ -800,7 +794,6 @@ fn studio_in(
         let mut result = None;
         let mut plane = None;
         let mut reference = None;
-        let mut dependencies = Vec::new();
         let mapped = if let Err(reason) = &suppressed {
             Err(reason.clone().into())
         } else if suppressed == Ok(true) && derived::is_derived(feature) {
@@ -831,8 +824,7 @@ fn studio_in(
                 &usage,
             )
             .and_then(|operation| {
-                dependencies =
-                    features::dependencies(feature, &operation, ordinal, &inputs, &history)?;
+                features::validate_dependencies(feature, &operation, ordinal, &inputs, &history)?;
                 if features::value(feature, "bodyType") == Some("THIN")
                     && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
                 {
@@ -846,7 +838,7 @@ fn studio_in(
                         );
                     }
                     thin_design = Some(Box::new(thin));
-                    return Ok(Operation::Native("Onshape thin extrusion".to_owned()));
+                    return Ok(Operation::Native);
                 }
                 Ok(operation)
             })
@@ -863,8 +855,8 @@ fn studio_in(
                 (None, _) => design::Read::Stated,
             },
         };
-        let operation = match mapped {
-            Ok(operation) => operation,
+        match mapped {
+            Ok(_) => {}
             Err(refusal::Refusal { reason, cause }) => {
                 let mut tail = report.notes.split_off(note_start);
                 tail.retain(|note| !OnshapeLossCode::SketchPlaneAssumed.matches(note));
@@ -882,9 +874,8 @@ fn studio_in(
                         .pop()
                         .map(|note| design::Legacy { note, cause });
                 }
-                Operation::Native(format!("Onshape {kind}: {reason}"))
             }
-        };
+        }
         if matches!(read, design::Read::Refused) && suppressed != Ok(true) {
             if bindings.is_empty()
                 && feature.get("featureType").and_then(Value::as_str) == Some("assignVariable")
@@ -926,7 +917,6 @@ fn studio_in(
         }
         // Historical bodies can be consumed by a later Boolean and absent from final STEP.
         // Keep their proven rollback identities and names apart from the final geometry.
-        let mut historical = None;
         if has_derived
             && creators.contains(&ordinal)
             && matches!(read, design::Read::Stated)
@@ -940,31 +930,9 @@ fn studio_in(
                     .iter()
                     .filter(|(key, _)| !before.contains_key(*key))
                     .collect();
-                if let [(native, Some(name))] = made.as_slice() {
+                if let [(native, Some(_))] = made.as_slice() {
                     let body = id("body", native);
                     result = Some(vec![body.clone()]);
-                    historical = Some((body, name.clone()));
-                }
-            }
-        }
-        if let (true, Operation::Cut { target, tools, .. }) = (has_derived, &operation) {
-            // Generated body references require direct producer dependencies, even
-            // when the timeline's preceding feature already depends on that producer.
-            for parameter in feature
-                .get("parameters")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let bodies = match parameter.get("parameterId").and_then(Value::as_str) {
-                    Some("targets") => target,
-                    Some("tools") => tools,
-                    _ => continue,
-                };
-                for body in bodies {
-                    if !dependencies.contains(&body.feature) {
-                        dependencies.push(body.feature.clone());
-                    }
                 }
             }
         }
@@ -981,26 +949,10 @@ fn studio_in(
             })
             .cloned()
             .collect();
-        let outputs = match read {
-            design::Read::Stated | design::Read::Thin(_) => source.outputs.clone(),
-            _ => Vec::new(),
-        };
         // A source with neither key does not state suppression (§5.10).
         if let (Ok(suppressed), true) = (suppressed, suppression_stated(feature)) {
             source.suppressed = Some(suppressed);
         }
-        copies.push(arenas::FeatureCopy {
-            native,
-            kind,
-            ordinal,
-            name,
-            suppressed: source.suppressed,
-            dependencies,
-            operation,
-            outputs,
-            result: result.clone(),
-            historical,
-        });
         history
             .results
             .extend(result.map(|bodies| history::ResultBodies {
@@ -1011,12 +963,6 @@ fn studio_in(
         source.read = read;
         sources.features.push(source);
     }
-    arenas::fill(
-        &copies,
-        &history,
-        &inputs.sketches.borrow(),
-        &mut model.ir.model,
-    );
     project_design(
         ctx,
         &mut model.ir,
@@ -1201,9 +1147,6 @@ fn annotate(
     use cadmpeg_ir::Exactness;
     let mut annotations =
         AnnotationBuilder::resume(std::mem::take(&mut model.source_fidelity.annotations));
-    for state in &history.states {
-        annotations.exactness(&state.id, Exactness::Derived);
-    }
     for entity in &model.ir.design.sketch_entities {
         if !matches!(
             entity.definition,

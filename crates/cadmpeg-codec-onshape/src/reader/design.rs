@@ -383,7 +383,7 @@ impl Source<'_> {
 
     pub(super) fn prepare_quantities(&mut self, history: &History) -> Reading<()> {
         let native = super::text(self.record, "featureId")?;
-        let owner = parameter::owner(native)?;
+        parameter::owner(native)?;
         for &(key, role, dimension) in quantity_roles(self.record) {
             if features::parameter(self.record, key).is_err() || !self.quantity_active(key) {
                 continue;
@@ -398,15 +398,9 @@ impl Source<'_> {
                 } else {
                     role
                 };
-            if let Some(parameter) = features::formula(
-                self.record,
-                self.ordinal,
-                key,
-                role,
-                dimension,
-                history,
-                history.owned(Some(&owner)),
-            )? {
+            if let Some(parameter) =
+                features::formula(self.record, self.ordinal, key, role, dimension, history)?
+            {
                 self.parameters.push(parameter);
             }
         }
