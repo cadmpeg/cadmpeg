@@ -179,6 +179,17 @@ of a curved boundary arc is positive and at most one turn. A `TANGENT`
 constraint between two sketch entities states one contact point of their
 carriers, at the single position where the carriers touch.
 
+Sketch `DISTANCE` constraints store their quantity in `length`. The
+`direction` enum selects `MINIMUM`, `HORIZONTAL` or `VERTICAL` separation.
+`alignment` stores `ALIGNED` or `ANTI_ALIGNED` for coordinate separation.
+Sketch `RADIUS` constraints also store their quantity in `length`.
+A `MIDPOINT` constraint with `localMidpoint` binds that point to the midpoint
+of `localEntity1` and `localEntity2`. With two operands, `localEntity1` and
+`localEntity2` identify a point and a line. `HORIZONTAL` and `VERTICAL`
+constraints accept one line or two points. An external origin operand of a
+`COINCIDENT` constraint can occupy either operand position.
+`MAJOR_DIAMETER` and `MINOR_DIAMETER` store an ellipse diameter in `length`.
+
 A `BTMIndividualSketchRegionQuery-140` whose `queryString` is
 `query = qSketchRegion(id + "<featureId>", <filterInnerLoops>);` selects
 the regions of that sketch named by the query string; its
