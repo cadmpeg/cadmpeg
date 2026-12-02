@@ -30,8 +30,7 @@ use super::super::sketch::radii::section_radius_relation_arc;
 use super::super::sketch::skamp::{section_segment_rows, unique_decoded_section_segment};
 use super::super::sketch_ids::{sketch_constraint_id, sketch_entity_id};
 use crate::decode::section::relation::{
-    LocusPair, NativeOperand, OperandField, SameCoordinate, SectionLocus, SectionRelation,
-    SectionRelationKind,
+    LocusPair, SameCoordinate, SectionLocus, SectionRelation, SectionRelationKind,
 };
 use crate::decode::sketch_transfer::identity::{
     opaque_section_segment_identity_suffix, section_entity_external_ids,
@@ -77,57 +76,28 @@ fn equation_constraint(
 pub(in super::super) fn section_segment_verhor_definition(
     segment: &crate::feature::definitions::FeatureSegment,
     entity: SketchEntityId,
-) -> Result<Option<SectionRelationKind>, cadmpeg_core::CodecError> {
-    let Some(verhor) = segment.vertical_horizontal else {
-        return Ok(None);
-    };
-    Ok(Some(match (segment.kind, verhor) {
+) -> Option<SectionRelationKind> {
+    let verhor = segment.vertical_horizontal?;
+    Some(match (segment.kind, verhor) {
         (crate::feature::definitions::FeatureSegmentKind::Line(_), 0) => {
             SectionRelationKind::Vertical { entity }
         }
         (crate::feature::definitions::FeatureSegmentKind::Line(_), 1) => {
             SectionRelationKind::Horizontal { entity }
         }
-        _ => native_section_segment_verhor_definition(entity, segment.external_id, verhor)?,
-    }))
+        _ => native_section_segment_verhor_definition(entity),
+    })
 }
 
 pub(super) fn native_section_segment_verhor_definition(
     entity: SketchEntityId,
-    external_id: u32,
-    verhor: u32,
-) -> Result<SectionRelationKind, cadmpeg_core::CodecError> {
-    let native_kind = "creo:segtab:verhor".to_owned();
-    let native_kind = cadmpeg_core::text::NonBlankString::new(native_kind)
-        .ok_or_else(|| cadmpeg_core::CodecError::malformed("native kind must not be empty"))?;
-    let key = "verhor".to_owned();
-    let value = format!("{verhor}");
-    let mut native_properties = BTreeMap::new();
-    native_properties.insert(key, value);
-    let entities = vec![entity];
-    let operand_kind = "segtab_ptr".to_owned();
-    let field = "ext_id".to_owned();
-    let mut operands = Vec::new();
-    operands.push(NativeOperand {
-        native_kind: cadmpeg_core::text::NonBlankString::new(operand_kind)
-            .ok_or_else(|| cadmpeg_core::CodecError::malformed("operand kind must not be empty"))?,
-        field: Some(OperandField {
-            name: cadmpeg_core::text::NonBlankString::new(field).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("operand field must not be empty")
-            })?,
-            role: None,
-        }),
-        object_index: external_id,
-    });
-    Ok(SectionRelationKind::Native {
-        native_kind,
-        native_state: None,
-        native_flags: None,
-        native_properties,
-        entities,
+) -> SectionRelationKind {
+    SectionRelationKind::Native {
+        native_kind: cadmpeg_core::nonblank_literal!("creo:segtab:verhor"),
+        entities: vec![entity],
         parameter: None,
-        operands,
-    })
+        indexed: true,
+    }
 }
 
 pub(in super::super) fn reconcile_constraint_entity_references(
@@ -170,16 +140,6 @@ pub(in super::super) fn joined_relation_incidence(
     definition: &crate::feature::definitions::FeatureDefinition,
     relation_id: u32,
 ) -> Option<&crate::feature::definitions::FeatureSkamp> {
-    joined_relation_incidence_link(definition, relation_id).map(|(_, incidence)| incidence)
-}
-
-fn joined_relation_incidence_link(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    relation_id: u32,
-) -> Option<(
-    &crate::feature::definitions::FeatureRelationTriple,
-    &crate::feature::definitions::FeatureSkamp,
-)> {
     let Some(relations) = &definition.relations else {
         return None;
     };
@@ -194,20 +154,19 @@ fn joined_relation_incidence_link(
     {
         return None;
     }
-    let (join, incidence_id) = crate::decode::uniqueness::exactly_one(
+    let incidence_id = crate::decode::uniqueness::exactly_one(
         relations
             .triples()
             .iter()
             .filter(|triple| triple.relation_id == Some(relation_id))
-            .filter_map(|triple| triple.skamp_id.map(|incidence_id| (triple, incidence_id))),
+            .filter_map(|triple| triple.skamp_id),
     )?;
-    let incidence = crate::decode::uniqueness::exactly_one(
+    crate::decode::uniqueness::exactly_one(
         relations
             .skamps()
             .iter()
             .filter(|skamp| skamp.id == incidence_id),
-    )?;
-    Some((join, incidence))
+    )
 }
 
 pub(in super::super) fn section_solver_relation_is_disabled(
@@ -368,53 +327,18 @@ fn section_angular_entities(
     Some([first, second])
 }
 
-fn segment_radius_operand(
-    kind: &str,
-    field: &str,
-    object_index: u32,
-) -> Result<NativeOperand, cadmpeg_core::CodecError> {
-    let kind = kind.to_owned();
-    let field = field.to_owned();
-    Ok(NativeOperand {
-        native_kind: cadmpeg_core::text::NonBlankString::new(kind).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("radius operand kind must not be empty")
-        })?,
-        field: Some(OperandField {
-            name: cadmpeg_core::text::NonBlankString::new(field).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("radius operand field must not be empty")
-            })?,
-            role: None,
-        }),
-        object_index,
-    })
-}
-
 fn native_section_segment_radius_definition(
     entity: SketchEntityId,
-    external_id: u32,
     field: &str,
-    dimension_ordinal: u32,
 ) -> Result<SectionRelationKind, cadmpeg_core::CodecError> {
-    let native_kind = format!("creo:segtab:{field}");
-    let native_kind = cadmpeg_core::text::NonBlankString::new(native_kind).ok_or_else(|| {
-        cadmpeg_core::CodecError::malformed("radius native kind must not be empty")
-    })?;
-    let key = "dimension_ordinal".to_owned();
-    let value = format!("{dimension_ordinal}");
-    let mut native_properties = BTreeMap::new();
-    native_properties.insert(key, value);
-    let entities = vec![entity];
-    let first = segment_radius_operand("segtab_ptr", "ext_id", external_id)?;
-    let second = segment_radius_operand("dimension_ordinal", field, dimension_ordinal)?;
-    let operands = vec![first, second];
     Ok(SectionRelationKind::Native {
-        native_kind,
-        native_state: None,
-        native_flags: None,
-        native_properties,
-        entities,
+        native_kind: cadmpeg_core::text::NonBlankString::new(format!("creo:segtab:{field}"))
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("radius native kind must not be empty")
+            })?,
+        entities: vec![entity],
         parameter: None,
-        operands,
+        indexed: true,
     })
 }
 
@@ -435,9 +359,7 @@ impl SegmentRadiusField {
 
 struct SectionSegmentRadiusBinding {
     suffix: String,
-    external_id: u32,
     field: SegmentRadiusField,
-    ordinal: u32,
     offset: usize,
     typed_circle: Option<(u32, ParameterId)>,
 }
@@ -460,14 +382,12 @@ fn section_segment_radius_bindings(
             (SegmentRadiusField::Primary, segment.radius_ref),
             (SegmentRadiusField::Secondary, segment.radius2_ref),
         ] {
-            let Some(ordinal) = ordinal else {
+            if ordinal.is_none() {
                 continue;
-            };
+            }
             bindings.push(SectionSegmentRadiusBinding {
                 suffix: suffix.clone(),
-                external_id: segment.external_id,
                 field,
-                ordinal,
                 offset: segment.offset,
                 typed_circle: None,
             });
@@ -495,9 +415,7 @@ fn section_segment_radius_bindings(
         };
         bindings.push(SectionSegmentRadiusBinding {
             suffix,
-            external_id: segment.external_id,
             field: SegmentRadiusField::Primary,
-            ordinal: segment.radius_ref,
             offset: segment.offset,
             typed_circle,
         });
@@ -511,14 +429,12 @@ fn section_segment_radius_bindings(
             (SegmentRadiusField::Primary, segment.radius_ref),
             (SegmentRadiusField::Secondary, segment.radius2_ref),
         ] {
-            let Some(ordinal) = ordinal else {
+            if ordinal.is_none() {
                 continue;
-            };
+            }
             bindings.push(SectionSegmentRadiusBinding {
                 suffix: suffix.clone(),
-                external_id: segment.external_id,
                 field,
-                ordinal,
                 offset: segment.offset,
                 typed_circle: None,
             });
@@ -544,12 +460,7 @@ fn section_segment_radius_constraint(
             },
         ),
         _ => (
-            native_section_segment_radius_definition(
-                entity,
-                binding.external_id,
-                binding.field.key(),
-                binding.ordinal,
-            )?,
+            native_section_segment_radius_definition(entity, binding.field.key())?,
             if binding.field == SegmentRadiusField::Secondary {
                 "segtab-radius2"
             } else {
@@ -619,12 +530,7 @@ fn reconcile_section_segment_radius_constraint(
     let Some(entity) = sketch_entity_id(sketch, &binding.suffix) else {
         return Ok(false);
     };
-    let native_definition = native_section_segment_radius_definition(
-        entity,
-        binding.external_id,
-        binding.field.key(),
-        binding.ordinal,
-    )?;
+    let native_definition = native_section_segment_radius_definition(entity, binding.field.key())?;
     *constraint_definition = native_definition;
     Ok(
         reconcile_constraint_entity_references(constraint_definition, emitted)
@@ -1083,87 +989,12 @@ pub(in super::super) fn section_equation_polar_distance_constraints(
     )
 }
 
-struct EquationArgumentSlots<'a>(&'a [Option<u32>]);
-
-impl std::fmt::Display for EquationArgumentSlots<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (slot, argument) in self.0.iter().enumerate() {
-            if slot != 0 {
-                f.write_str(",")?;
-            }
-            match argument {
-                Some(argument) => write!(f, "{slot}:{argument}")?,
-                None => write!(f, "{slot}:null")?,
-            }
-        }
-        Ok(())
-    }
-}
-
-struct EquationNullOrdinals<'a>(&'a [Option<u32>]);
-
-impl std::fmt::Display for EquationNullOrdinals<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut first = true;
-        for (slot, argument) in self.0.iter().enumerate() {
-            if argument.is_some() {
-                continue;
-            }
-            if !first {
-                f.write_str(",")?;
-            }
-            write!(f, "{slot}")?;
-            first = false;
-        }
-        Ok(())
-    }
-}
-
-fn insert_native_equation_property(
-    properties: &mut BTreeMap<String, String>,
-    key: &'static str,
-    value: impl std::fmt::Display,
-) {
-    let key = key.to_owned();
-    let value = format!("{value}");
-    properties.insert(key, value);
-}
-
 fn native_equation_nonblank(
     value: std::fmt::Arguments<'_>,
 ) -> Result<cadmpeg_core::text::NonBlankString, cadmpeg_core::CodecError> {
     cadmpeg_core::text::NonBlankString::new(std::fmt::format(value)).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("native equation text must not be blank")
     })
-}
-
-fn native_equation_operands(
-    equation_id: u32,
-    arguments: &[Option<u32>],
-) -> Result<Vec<NativeOperand>, cadmpeg_core::CodecError> {
-    let mut operands = Vec::new();
-    operands.push(NativeOperand {
-        native_kind: native_equation_nonblank(format_args!("eqtn_arr"))?,
-        field: Some(OperandField {
-            name: native_equation_nonblank(format_args!("equation_id"))?,
-            role: None,
-        }),
-        object_index: equation_id,
-    });
-    for (slot, argument) in arguments.iter().enumerate() {
-        let Some(object_index) = *argument else {
-            continue;
-        };
-        operands.push(NativeOperand {
-            native_kind: native_equation_nonblank(format_args!("var_arr"))?,
-            field: Some(OperandField {
-                name: native_equation_nonblank(format_args!("arguments[{slot}]"))?,
-                role: None,
-            }),
-            object_index,
-        });
-    }
-    Ok(operands)
 }
 
 pub(in super::super) fn section_equation_native_constraints(
@@ -1182,48 +1013,6 @@ pub(in super::super) fn section_equation_native_constraints(
             continue;
         }
         let active = !section_solver_equation_is_disabled(definition, equation.equation_id);
-        let mut native_properties = BTreeMap::new();
-        insert_native_equation_property(
-            &mut native_properties,
-            "equation_id",
-            equation.equation_id,
-        );
-        insert_native_equation_property(
-            &mut native_properties,
-            "function_id",
-            equation.function_id,
-        );
-        insert_native_equation_property(&mut native_properties, "offset", equation.offset);
-        insert_native_equation_property(&mut native_properties, "table_offset", table.offset);
-        insert_native_equation_property(
-            &mut native_properties,
-            "table_declared_count",
-            table.declared_count,
-        );
-        insert_native_equation_property(&mut native_properties, "active", active);
-        insert_native_equation_property(
-            &mut native_properties,
-            "argument_slots",
-            EquationArgumentSlots(&equation.arguments),
-        );
-        if let Some(count) = equation.explicit_argument_count {
-            insert_native_equation_property(
-                &mut native_properties,
-                "explicit_argument_count",
-                count,
-            );
-        }
-        if let Some(entity_ref) = table.entity_ref {
-            insert_native_equation_property(&mut native_properties, "table_entity_ref", entity_ref);
-        }
-        if equation.arguments.iter().any(Option::is_none) {
-            insert_native_equation_property(
-                &mut native_properties,
-                "null_argument_ordinals",
-                EquationNullOrdinals(&equation.arguments),
-            );
-        }
-        let operands = native_equation_operands(equation.equation_id, &equation.arguments)?;
         let Some(id) =
             sketch_constraint_id(sketch, format_args!("equation:offset:{}", equation.offset))
         else {
@@ -1236,12 +1025,9 @@ pub(in super::super) fn section_equation_native_constraints(
                     "creo:equation:{}",
                     equation.function_id
                 ))?,
-                native_state: Some(u64::from(active)),
-                native_flags: None,
-                native_properties,
                 entities: Vec::new(),
                 parameter: None,
-                operands,
+                indexed: true,
             },
             Some(active),
         ) else {
@@ -1505,42 +1291,6 @@ fn circular_dimension_constraint(
     }
 }
 
-fn insert_relation_property(
-    properties: &mut BTreeMap<String, String>,
-    key: &'static str,
-    value: impl std::fmt::Display,
-) {
-    let value = format!("{value}");
-    let key = key.to_owned();
-    properties.insert(key, value);
-}
-
-fn push_relation_operand(
-    operands: &mut Vec<NativeOperand>,
-    kind: &'static str,
-    field: Option<String>,
-    object_index: u32,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let kind = kind.to_owned();
-    let field = field
-        .map(|name| {
-            cadmpeg_core::text::NonBlankString::new(name)
-                .map(|name| OperandField { name, role: None })
-                .ok_or_else(|| {
-                    cadmpeg_core::CodecError::malformed("native operand field must not be empty")
-                })
-        })
-        .transpose()?;
-    operands.push(NativeOperand {
-        native_kind: cadmpeg_core::text::NonBlankString::new(kind).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("native operand kind must not be empty")
-        })?,
-        field,
-        object_index,
-    });
-    Ok(())
-}
-
 fn native_section_dimension_constraint_definition(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
@@ -1550,23 +1300,12 @@ fn native_section_dimension_constraint_definition(
     let native_kind = cadmpeg_core::text::NonBlankString::new(native_kind).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("native relation kind must not be empty")
     })?;
-    let mut native_properties = BTreeMap::new();
-    insert_relation_property(
-        &mut native_properties,
-        "dimension_id",
-        relation.dimension_id,
-    );
-    insert_relation_property(&mut native_properties, "sign", relation.sign);
     let Some(relations) = definition.relations.as_ref() else {
-        insert_relation_property(&mut native_properties, "relation_id", relation.relation_id);
         return Ok(Some(SectionRelationKind::Native {
             native_kind,
-            native_state: Some(u64::from(relation.used)),
-            native_flags: None,
-            native_properties,
             entities: Vec::new(),
             parameter: None,
-            operands: Vec::new(),
+            indexed: false,
         }));
     };
     let unique_relation_id = feature_relation_table_complete(relations)
@@ -1576,10 +1315,6 @@ fn native_section_dimension_constraint_definition(
             .filter(|candidate| candidate.relation_id == relation.relation_id)
             .count()
             == 1;
-    let joined_relation_incidence_link = unique_relation_id
-        .then(|| joined_relation_incidence_link(definition, relation.relation_id))
-        .flatten();
-    let joined_incidence = joined_relation_incidence_link.map(|(_, incidence)| incidence);
     let parameter = match definition
         .dimensions
         .as_ref()
@@ -1596,30 +1331,11 @@ fn native_section_dimension_constraint_definition(
     } else {
         Vec::new()
     };
-    if !unique_relation_id {
-        insert_relation_property(&mut native_properties, "relation_id", relation.relation_id);
-    }
-    let mut operands = Vec::new();
-    if unique_relation_id {
-        push_relation_operand(&mut operands, "relat_ptr", None, relation.relation_id)?;
-    }
-    if let Some(incidence) = joined_incidence {
-        let field = "triples_ptr.skamp_id".to_owned();
-        push_relation_operand(&mut operands, "skamp_ptr", Some(field), incidence.id)?;
-    }
-    if let Some(equation_id) = joined_relation_incidence_link.and_then(|(join, _)| join.equation_id)
-    {
-        let field = "equation_id".to_owned();
-        push_relation_operand(&mut operands, "triples_ptr", Some(field), equation_id)?;
-    }
     Ok(Some(SectionRelationKind::Native {
         native_kind,
-        native_state: Some(u64::from(relation.used)),
-        native_flags: None,
-        native_properties,
         entities,
         parameter,
-        operands,
+        indexed: unique_relation_id,
     }))
 }
 
@@ -1872,10 +1588,9 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                     None => None,
                 };
                 let parameter = dimension.as_ref().map(|(_, parameter)| parameter.clone());
-                let joined_incidence_link = unique_relation_id
-                    .then(|| joined_relation_incidence_link(definition, relation.relation_id))
+                let joined_incidence = unique_relation_id
+                    .then(|| joined_relation_incidence(definition, relation.relation_id))
                     .flatten();
-                let joined_incidence = joined_incidence_link.map(|(_, incidence)| incidence);
                 let typed = (|| {
                     unique_relation_id.then_some(())?;
                     let (dimension, _) = dimension.as_ref()?;
@@ -2207,8 +1922,7 @@ pub(in super::super) fn section_linear_distance_vectors(vectors: [[Option<u32>; 
 #[cfg(test)]
 mod tests {
     use super::{
-        insert_native_equation_property, insert_relation_property, native_equation_operands,
-        push_relation_operand, reconcile_section_dimension_constraint,
+        reconcile_section_dimension_constraint,
         section_equation_function_five_scalar_equality_constraints,
         section_equation_function_sixteen_angle_difference_constraints,
     };
@@ -2234,53 +1948,6 @@ mod tests {
             "creo:featdefs:sketch_constraint#5:equation:1"
         );
         assert_eq!(rows[0].1, 7);
-    }
-
-    #[test]
-    fn native_verhor_definition_names_property_entity_and_operand() {
-        let entity =
-            SketchEntityId::mint("creo:featdefs:sketch_entity#5:42").expect("valid entity ID");
-        let admitted = super::native_section_segment_verhor_definition(entity.clone(), 42, 2)
-            .expect("build the native section segment orientation constraint");
-        let SectionRelationKind::Native {
-            native_properties,
-            entities,
-            operands,
-            ..
-        } = admitted
-        else {
-            panic!("native verhor definition");
-        };
-        assert_eq!(native_properties["verhor"], "2");
-        assert_eq!(entities, [entity]);
-        assert_eq!(operands[0].object_index, 42);
-    }
-
-    #[test]
-    fn native_segment_radius_definition_names_property_entity_and_operands() {
-        let entity =
-            SketchEntityId::mint("creo:featdefs:sketch_entity#5:42").expect("valid entity ID");
-        let admitted =
-            super::native_section_segment_radius_definition(entity.clone(), 42, "radius", 2)
-                .expect("build the native section segment radius constraint");
-        let SectionRelationKind::Native {
-            native_properties,
-            entities,
-            operands,
-            ..
-        } = admitted
-        else {
-            panic!("native radius definition");
-        };
-        assert_eq!(native_properties["dimension_ordinal"], "2");
-        assert_eq!(entities, [entity]);
-        assert_eq!(
-            operands
-                .iter()
-                .map(|operand| operand.object_index)
-                .collect::<Vec<_>>(),
-            [42, 2]
-        );
     }
 
     #[test]
@@ -2346,42 +2013,6 @@ mod tests {
             .len(),
             1
         );
-    }
-
-    #[test]
-    fn native_relation_property_stores_value() {
-        let mut properties = std::collections::BTreeMap::new();
-        insert_relation_property(&mut properties, "dimension_id", 7);
-        assert_eq!(properties["dimension_id"], "7");
-    }
-
-    #[test]
-    fn native_relation_operand_stores_index_and_kind() {
-        let mut operands = Vec::new();
-        push_relation_operand(&mut operands, "relat_ptr", None, 7).expect("operand");
-        assert_eq!(operands[0].object_index, 7);
-        assert_eq!(operands[0].native_kind.as_str(), "relat_ptr");
-    }
-
-    #[test]
-    fn native_equation_property_stores_value() {
-        let mut properties = std::collections::BTreeMap::new();
-        insert_native_equation_property(&mut properties, "equation_id", 7);
-        assert_eq!(properties.get("equation_id").map(String::as_str), Some("7"));
-    }
-
-    #[test]
-    fn native_equation_operands_name_each_argument() {
-        let arguments = [None, Some(2), Some(3)];
-        let operands =
-            native_equation_operands(1, &arguments).expect("build the native equation operands");
-        assert_eq!(operands.len(), 3);
-        assert_eq!(operands[0].object_index, 1);
-        assert_eq!(
-            operands[1].field.as_ref().map(|field| field.name.as_str()),
-            Some("arguments[1]")
-        );
-        assert_eq!(operands[2].object_index, 3);
     }
 
     #[test]
@@ -2752,15 +2383,10 @@ mod tests {
             admitted[0].0.id.as_str(),
             "creo:featdefs:sketch_constraint#5:relation:7"
         );
-        let SectionRelationKind::Native { operands, .. } = &admitted[0].0.kind else {
-            panic!("unresolved relation retains its native row");
-        };
-        let [operand] = operands.as_slice() else {
-            panic!("only the typed relation-row reference is an object operand");
-        };
-        assert_eq!(operand.native_kind.as_str(), "relat_ptr");
-        assert_eq!(operand.object_index, 7);
-        assert!(operand.field.is_none());
+        assert!(matches!(
+            &admitted[0].0.kind,
+            SectionRelationKind::Native { indexed: true, .. }
+        ));
     }
 }
 

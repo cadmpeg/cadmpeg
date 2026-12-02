@@ -479,7 +479,7 @@ pub(crate) fn project_native_fixture(
     source: PmDcFeature,
     properties: Vec<PmDcFeatureProperty>,
     chamfer: bool,
-) -> crate::feature::tests::copies::Projected {
+) -> crate::feature::FeatureProjection {
     let inventory = crate::feature::FeatureInventory {
         features: vec![source],
         properties,
@@ -495,7 +495,7 @@ pub(crate) fn project_inventory_fixture(
     mut inventory: crate::feature::FeatureInventory,
     raw_parameters: Vec<crate::design::PmDcParameter>,
     parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
-) -> crate::feature::tests::copies::Projected {
+) -> crate::feature::FeatureProjection {
     let source = inventory.features[0].clone();
     let root = crate::record_identity::Located::new(
         crate::design::scope::PmDcModelRootPayload {
@@ -554,12 +554,12 @@ pub(crate) fn project_inventory_fixture(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("projection context");
-    crate::feature::tests::copies::project(
+    crate::feature::project(
         &ctx,
         &inventory,
         &design,
         &sketch,
-        parameters,
+        &crate::test_support::records::read_parameters(parameters),
         &crate::feature::ProjectedSketches {
             sketches: &[],
             entities: &[],
@@ -580,7 +580,7 @@ fn fillet_projection_emits_the_first_refusal_loss() {
         }
     });
     let projected = project_native_fixture(source, properties, false);
-    assert_eq!(projected.features.len(), 1);
+    assert_eq!(projected.nodes.len(), 1);
     let [loss] = projected.edge_treatment_losses.as_slice() else {
         panic!("one fillet refusal loss")
     };

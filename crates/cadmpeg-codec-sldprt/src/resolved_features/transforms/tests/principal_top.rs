@@ -4,10 +4,7 @@ use crate::resolved_features::transforms::{
     component_sketch_marker_transform, feature_sketch_marker_transform,
     record_component_marker_coordinates,
 };
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::{
-    Feature, FeatureDefinition, FeatureId, FeatureOperation, PrincipalPlane, SketchFeatureBinding,
-};
+use cadmpeg_ir::features::PrincipalPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::sketches::SketchId;
 
@@ -71,27 +68,7 @@ fn custom_top_frame_keeps_ascending_model_axis_projection() {
 #[test]
 fn top_coordinate_provenance_follows_the_sketch_binding() {
     let sketch = sketch();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#top-feature").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        native_ref: None,
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(sketch.id.clone())),
-            },
-        )),
-    };
-    let [mut node] = crate::test_support::design_read::nodes(&[feature])
-        .try_into()
-        .unwrap();
+    let mut node = super::sketch_node(Some(sketch.id.clone()), "");
     record_component_marker_coordinates(&mut node, Some(PrincipalPlane::Top));
     assert_eq!(
         feature_sketch_marker_transform(&sketch, 1.0, &[node])
@@ -271,27 +248,7 @@ fn right_component_markers_are_sketch_coordinates_on_the_right_plane() {
             .apply((2, 3)),
         Some((-3, 2))
     );
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#right-feature").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        native_ref: None,
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(sketch.id.clone())),
-            },
-        )),
-    };
-    let [mut node] = crate::test_support::design_read::nodes(&[feature])
-        .try_into()
-        .unwrap();
+    let mut node = super::sketch_node(Some(sketch.id.clone()), "");
     record_component_marker_coordinates(&mut node, Some(PrincipalPlane::Right));
     assert_eq!(
         feature_sketch_marker_transform(&sketch, 1.0, &[node])

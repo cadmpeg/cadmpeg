@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Names of the current geometry from the NX feature result states, and the
-//! design records that restate each result state.
+//! Names of the current geometry from the NX feature result states.
 //!
 //! The GROUP that a feature's body write names owns the entities the feature
 //! created, and the feature's result state lists the current FACE, EDGE, and
@@ -27,7 +26,7 @@ use crate::native::operation::{BodyOperand, History, ResultState};
 mod tests;
 
 /// The current faces, edges, and vertices of `ir` by kind and id.
-pub(crate) fn current(ir: &CadIr) -> BTreeMap<(NameKind, &str), EntityRef> {
+fn current(ir: &CadIr) -> BTreeMap<(NameKind, &str), EntityRef> {
     let faces = ir.geometry.faces.iter().map(|face| {
         (
             (NameKind::Face, face.id.as_str()),
@@ -50,7 +49,7 @@ pub(crate) fn current(ir: &CadIr) -> BTreeMap<(NameKind, &str), EntityRef> {
 }
 
 /// The face, edge, and vertex members of `result` by kind.
-pub(crate) fn members(result: &ResultState) -> Vec<(NameKind, &str)> {
+fn members(result: &ResultState) -> Vec<(NameKind, &str)> {
     [
         (NameKind::Face, &result.members.faces),
         (NameKind::Edge, &result.members.edges),
@@ -68,16 +67,6 @@ fn generated(kind: NameKind, feature: &FeatureId) -> TopoName {
         role: None,
         generator: None,
         index: None,
-    }
-}
-
-/// Whether `name` states that `feature` generated the entity, directly or as
-/// one of the names a merge joins.
-pub(crate) fn generated_by(name: &TopoName, feature: &FeatureId) -> bool {
-    match name {
-        TopoName::Generated { feature: by, .. } => by == feature,
-        TopoName::Merged { from, .. } => from.iter().any(|name| generated_by(name, feature)),
-        _ => false,
     }
 }
 

@@ -122,7 +122,7 @@ fn fixture(scope_version: u32, input_version: u32) -> (Vec<u8>, Vec<u8>) {
     (stream, meta)
 }
 
-fn project(stream: &[u8], metadata: Option<&[u8]>, scoped: bool) -> (Feature, Vec<String>) {
+fn project(stream: &[u8], metadata: Option<&[u8]>, scoped: bool) -> Feature {
     let scope_id = format!("f3d:{ENTRY}:design-parameter-scope#0");
     let scope = DesignParameterScope::empty(
         &scope_id,
@@ -163,26 +163,13 @@ fn project(stream: &[u8], metadata: Option<&[u8]>, scoped: bool) -> (Feature, Ve
         zip.write_all(metadata).unwrap();
     }
     let archive = zip.finish().unwrap().into_inner();
-    let mut losses = Vec::new();
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
-            bind_features(
-                ctx,
-                scan,
-                std::slice::from_mut(&mut feature),
-                &[scope],
-                &mut losses,
-            )
+            bind_features(ctx, scan, std::slice::from_mut(&mut feature), &[scope])
         })
         .unwrap();
     });
-    (
-        feature,
-        losses
-            .into_iter()
-            .map(|note| note.code.local_code().to_owned())
-            .collect(),
-    )
+    feature
 }
 
 fn sources(feature: &Feature) -> &[MeshSelection] {
@@ -197,7 +184,7 @@ fn sources(feature: &Feature) -> &[MeshSelection] {
 #[test]
 fn conversion_projects_ordered_input_contexts_and_readable_output_identities() {
     let (stream, meta) = fixture(4, 1);
-    let (feature, codes) = project(&stream, Some(&meta), true);
+    let feature = project(&stream, Some(&meta), true);
     assert_eq!(sources(&feature).len(), 2);
     for (index, expected) in ["32", "31"].into_iter().enumerate() {
         let MeshSelection::Native {
@@ -227,15 +214,6 @@ fn conversion_projects_ordered_input_contexts_and_readable_output_identities() {
         feature.source_properties["mesh-conversion-output-guid:1"],
         "11111111-1111-1111-1111-111111111111"
     );
-    assert!(codes.contains(&"feature.mesh-conversion-method-assumed".to_owned()));
-    assert!(codes.contains(&"feature.mesh-conversion-envelope-assumed".to_owned()));
-    assert_eq!(
-        codes
-            .iter()
-            .filter(|code| code.as_str() == "feature.mesh-conversion-output-unresolved")
-            .count(),
-        2
-    );
 }
 
 #[test]
@@ -247,7 +225,7 @@ fn conversion_methods_read_the_named_control_values_and_retain_unknown_values() 
     ] {
         let (mut stream, meta) = fixture(4, 1);
         stream[25..29].copy_from_slice(&value.to_le_bytes());
-        let (feature, codes) = project(&stream, Some(&meta), true);
+        let feature = project(&stream, Some(&meta), true);
         let FeatureDefinition::Operation(FeatureOperation::MeshConvert(conversion)) =
             feature.evaluation.definition()
         else {
@@ -258,12 +236,6 @@ fn conversion_methods_read_the_named_control_values_and_retain_unknown_values() 
             feature.source_properties["mesh-conversion-control"],
             value.to_string()
         );
-        let code = if expected.is_some() {
-            "feature.mesh-conversion-method-assumed"
-        } else {
-            "feature.mesh-conversion-method-unresolved"
-        };
-        assert!(codes.contains(&code.to_owned()));
     }
 }
 
@@ -271,14 +243,13 @@ fn conversion_methods_read_the_named_control_values_and_retain_unknown_values() 
 fn conversion_missing_definition_still_projects_a_typed_operation() {
     let (stream, meta) = fixture(4, 1);
     for (metadata, scoped) in [(None, true), (Some(meta.as_slice()), false)] {
-        let (feature, codes) = project(&stream, metadata, scoped);
+        let feature = project(&stream, metadata, scoped);
         assert_eq!(
             sources(&feature),
             [MeshSelection::Unresolved {
                 feature: feature.id.clone()
             }]
         );
-        assert!(codes.contains(&"feature.mesh-conversion-scope-unparsed".to_owned()));
         assert_eq!(feature.source_properties["parameter:tolerance"], "0.1 mm");
     }
 }
@@ -286,26 +257,24 @@ fn conversion_missing_definition_still_projects_a_typed_operation() {
 #[test]
 fn conversion_wrong_wrapper_version_keeps_both_input_contexts() {
     let (stream, meta) = fixture(4, 2);
-    let (feature, codes) = project(&stream, Some(&meta), true);
+    let feature = project(&stream, Some(&meta), true);
     assert_eq!(sources(&feature).len(), 2);
     assert!(sources(&feature)
         .iter()
         .all(|source| matches!(source, MeshSelection::Native { members: None, .. })));
-    assert!(codes.contains(&"feature.mesh-conversion-source-unresolved".to_owned()));
     let (stream, meta) = fixture(3, 1);
-    let (feature, codes) = project(&stream, Some(&meta), true);
+    let feature = project(&stream, Some(&meta), true);
     assert!(matches!(
         sources(&feature),
         [MeshSelection::Unresolved { .. }]
     ));
-    assert!(codes.contains(&"feature.mesh-conversion-scope-unparsed".to_owned()));
 }
 
 #[test]
 fn conversion_missing_first_input_keeps_the_later_input() {
     let (mut stream, meta) = fixture(4, 1);
     stream[34..38].copy_from_slice(&99u32.to_le_bytes());
-    let (feature, codes) = project(&stream, Some(&meta), true);
+    let feature = project(&stream, Some(&meta), true);
     assert!(matches!(
         sources(&feature)[0],
         MeshSelection::Native { members: None, .. }
@@ -319,14 +288,13 @@ fn conversion_missing_first_input_keeps_the_later_input() {
     };
     assert_eq!(members.as_slice(), ["31"]);
     assert_eq!(feature.source_properties["mesh-conversion-input:0"], "99");
-    assert!(codes.contains(&"feature.mesh-conversion-source-unresolved".to_owned()));
 }
 
 #[test]
 fn conversion_keeps_a_readable_body_reference_with_an_unusable_definition() {
     let (mut stream, meta) = fixture(4, 1);
     stream[405..409].copy_from_slice(&99u32.to_le_bytes());
-    let (feature, codes) = project(&stream, Some(&meta), true);
+    let feature = project(&stream, Some(&meta), true);
     assert_eq!(feature.source_properties["mesh-conversion-body:0:0"], "32");
     assert_eq!(
         feature.source_properties["mesh-conversion-member-count:0"],
@@ -344,14 +312,13 @@ fn conversion_keeps_a_readable_body_reference_with_an_unusable_definition() {
         panic!("later input");
     };
     assert_eq!(members.as_slice(), ["31"]);
-    assert!(codes.contains(&"feature.mesh-conversion-source-unresolved".to_owned()));
 }
 
 #[test]
 fn conversion_keeps_a_member_reference_when_its_definition_is_missing() {
     let (mut stream, meta) = fixture(4, 1);
     stream[362..366].copy_from_slice(&99u32.to_le_bytes());
-    let (feature, codes) = project(&stream, Some(&meta), true);
+    let feature = project(&stream, Some(&meta), true);
     assert!(matches!(
         sources(&feature)[0],
         MeshSelection::Native { members: None, .. }
@@ -371,14 +338,13 @@ fn conversion_keeps_a_member_reference_when_its_definition_is_missing() {
             .map(String::as_str),
         Some("22")
     );
-    assert!(codes.contains(&"feature.mesh-conversion-source-unresolved".to_owned()));
 }
 
 #[test]
 fn conversion_keeps_an_output_prefix_and_later_output_when_its_body_reference_is_missing() {
     let (mut stream, meta) = fixture(4, 1);
     stream.truncate(stream.len() - 11);
-    let (feature, codes) = project(&stream, Some(&meta), true);
+    let feature = project(&stream, Some(&meta), true);
     assert_eq!(
         feature.source_properties["mesh-conversion-output-guid:0"],
         "11111111-1111-1111-1111-111111111111"
@@ -394,5 +360,4 @@ fn conversion_keeps_an_output_prefix_and_later_output_when_its_body_reference_is
         feature.source_properties["mesh-conversion-output-body:1"],
         "51"
     );
-    assert!(codes.contains(&"feature.mesh-conversion-output-unresolved".to_owned()));
 }

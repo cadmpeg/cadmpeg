@@ -202,10 +202,13 @@ fn transferred(
     let (Some(copied), None) = (named.next(), named.next()) else {
         return None;
     };
-    let mut projected = sources
-        .occurrences
-        .iter()
-        .filter(|occurrence| occurrence.native_ref.as_deref() == Some(copied.id.as_str()));
+    let mut projected = sources.occurrences.iter().filter(|occurrence| {
+        occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(copied.id.as_str())
+    });
     let (Some(output), None) = (projected.next(), projected.next()) else {
         return None;
     };

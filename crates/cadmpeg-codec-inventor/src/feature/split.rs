@@ -580,9 +580,9 @@ pub(crate) mod tests {
     }
 
     pub(crate) mod solid {
-        use cadmpeg_ir::features::direct_edit::SplitBodyTool;
-        use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
-        use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+        use crate::feature::maps::BodyForm;
+        use crate::feature::operation::{Operation, SplitTool};
+        use cadmpeg_ir::features::FeatureId;
 
         use crate::feature::split::noted;
         use crate::feature::tests::{reference, test_feature, test_property};
@@ -720,7 +720,7 @@ pub(crate) mod tests {
         fn admit(
             source: &PmDcFeature,
             properties: &[PmDcFeatureProperty],
-        ) -> Result<FeatureDefinition, crate::feature::split::NativeReason> {
+        ) -> Result<Operation, crate::feature::split::NativeReason> {
             noted(
                 source,
                 |index| {
@@ -730,36 +730,38 @@ pub(crate) mod tests {
                 },
                 |ordinal| (ordinal == PLANE).then(plane_id),
             )
-            .map(|operation| operation.definition().expect("definition"))
         }
 
-        fn decode(
-            source: &PmDcFeature,
-            properties: &[PmDcFeatureProperty],
-        ) -> Option<FeatureDefinition> {
+        fn decode(source: &PmDcFeature, properties: &[PmDcFeatureProperty]) -> Option<Operation> {
             admit(source, properties).ok()
         }
 
         #[test]
         fn solid_split_by_a_work_plane_or_a_surface_keeps_every_side() {
             let properties = properties(2);
-            assert_eq!(
-                decode(&plane_split(), &properties),
-                Some(FeatureDefinition::Operation(FeatureOperation::SplitBody {
-                    extend_tool: None,
-                    targets: BodySelection::Native(properties[7].id()),
-                    tool: SplitBodyTool::Plane { plane: plane_id() },
-                }))
-            );
+            let Some(Operation::SplitBody {
+                targets,
+                tool: SplitTool::Plane { plane },
+                extend,
+            }) = decode(&plane_split(), &properties)
+            else {
+                panic!("plane split")
+            };
+            assert!(matches!(targets.form, BodyForm::One(native) if native == properties[7].id()));
+            assert_eq!(plane, plane_id());
+            assert!(extend.is_none());
             let properties = self::properties(3);
-            assert_eq!(
-                decode(&surface_split(), &properties),
-                Some(FeatureDefinition::Operation(FeatureOperation::SplitBody {
-                    extend_tool: None,
-                    targets: BodySelection::Native(properties[7].id()),
-                    tool: SplitBodyTool::Faces(FaceSelection::Native(properties[10].id())),
-                }))
-            );
+            let Some(Operation::SplitBody {
+                targets,
+                tool: SplitTool::Surface { native },
+                extend,
+            }) = decode(&surface_split(), &properties)
+            else {
+                panic!("surface split")
+            };
+            assert!(matches!(targets.form, BodyForm::One(native) if native == properties[7].id()));
+            assert_eq!(native, properties[10].id());
+            assert!(extend.is_none());
             let mut properties = self::properties(2);
             properties[4] = test_property(5, boolean(false));
             assert!(decode(&plane_split(), &properties).is_some());
@@ -796,27 +798,31 @@ pub(crate) mod tests {
             .expect("decode context");
             let properties = properties(3);
             let source = surface_split();
-            let label =
-                crate::feature::tests::test_label(0, 1, crate::feature::split::CLASS_ID, &[]);
             let mut losses = Vec::new();
-            let projected = crate::feature::tests::copies::split(
+            let index = projection_index(&properties);
+            super::super::project(
                 &ctx,
                 &source,
-                &label,
-                &projection_index(&properties),
+                &index,
                 &crate::feature::history::History::default(),
                 &mut losses,
             )
             .expect("admitted Split")
             .expect("projection");
-            assert_eq!(
-                projected.0.evaluation.definition(),
-                &FeatureDefinition::Operation(FeatureOperation::SplitBody {
-                    extend_tool: None,
-                    targets: BodySelection::Native(properties[7].id()),
-                    tool: SplitBodyTool::Faces(FaceSelection::Native(properties[10].id())),
-                }),
+            let operations = index.operations.borrow();
+            let Some(Operation::SplitBody {
+                targets,
+                tool: SplitTool::Surface { native },
+                extend,
+            }) = operations.get(&source.id())
+            else {
+                panic!("surface split")
+            };
+            assert!(
+                matches!(&targets.form, BodyForm::One(native) if *native == properties[7].id())
             );
+            assert_eq!(*native, properties[10].id());
+            assert!(extend.is_none());
             assert!(losses.is_empty());
         }
 
@@ -864,7 +870,9 @@ pub(crate) mod tests {
                         }
                         let source = test_feature(0, 10, &slots);
                         let index = projection_index(&properties);
-                        assert_eq!(admit(&source, &properties), Err(NativeReason::Mode(mode)));
+                        assert!(
+                            matches!(admit(&source, &properties), Err(NativeReason::Mode(actual)) if actual == mode)
+                        );
                         let mut losses = Vec::new();
                         assert!(
                             project(&ctx, &source, &index, &History::default(), &mut losses)
@@ -965,7 +973,9 @@ pub(crate) mod tests {
                 let mut properties = properties(2);
                 let ordinal = properties[position].identity.record_ordinal;
                 properties[position] = test_property(ordinal, kind);
-                let reason = admit(&plane_split(), &properties).expect_err("unsupported operand");
+                let reason = admit(&plane_split(), &properties)
+                    .err()
+                    .expect("unsupported operand");
                 assert_eq!(reason.note().code.local_code(), expected_code, "{position}");
             }
         }
@@ -989,10 +999,9 @@ pub(crate) mod tests {
                     &[(0, 1), (1, 2), (3, 3), (4, 4), (6, 5), (7, 6), (8, 11)],
                 );
                 let mut losses = Vec::new();
-                assert!(crate::feature::tests::copies::split(
+                assert!(super::super::project(
                     &ctx,
                     &source,
-                    &crate::feature::tests::test_label(0, 1, crate::feature::split::CLASS_ID, &[]),
                     &projection_index(&properties),
                     &crate::feature::history::History::default(),
                     &mut losses,

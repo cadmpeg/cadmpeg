@@ -32,7 +32,6 @@ fn combine_operation(bytes: &[u8]) -> (Value, Vec<String>) {
     assert!(combines.next().is_none(), "one Combine scope");
     for code in [
         "feature.combine-operand-list-refused",
-        "feature.combine-definition-unresolved",
         "feature.combine-prologue-assumed",
         "feature.combine-tool-consumption-assumed",
     ] {

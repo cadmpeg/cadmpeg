@@ -96,6 +96,49 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native_and_its_feature_val
 }
 
 #[test]
+fn a_joint_whose_scope_lost_its_first_joint_is_refused() {
+    let member = OccurrenceId::mint("f3d:model:occurrence#member").unwrap();
+    let joint = |key: &str, scope: &str, residual: &[&str]| {
+        ScopeJoint::fixed(
+            &format!("f3d:model:joint#{key}"),
+            &format!("f3d:scope#{scope}"),
+            [
+                Operand::occurrence(
+                    member.clone(),
+                    "member".to_owned(),
+                    residual.iter().map(|key| (*key).to_owned()).collect(),
+                ),
+                Operand::root("root".to_owned(), Vec::new()),
+            ],
+        )
+    };
+    let mut joints = vec![
+        joint("group", "group", &["omitted-child-key"]),
+        joint("group:2", "group", &[]),
+        joint("pair", "pair", &[]),
+        joint("pair:2", "pair", &["omitted-child-key"]),
+        joint("pair:3", "pair", &[]),
+    ];
+    super::super::omit_unbound_member_joints(
+        &mut cadmpeg_ir::document::Model::default(),
+        &mut joints,
+        &std::collections::BTreeSet::from([member.clone()]),
+        &mut Vec::new(),
+    );
+    assert_eq!(
+        joints
+            .iter()
+            .map(|joint| (joint.id.as_str(), joint.refused))
+            .collect::<Vec<_>>(),
+        [
+            ("f3d:model:joint#group:2", true),
+            ("f3d:model:joint#pair", false),
+            ("f3d:model:joint#pair:3", false),
+        ]
+    );
+}
+
+#[test]
 fn a_path_inside_a_placed_member_survives_an_omitted_sibling_reference() {
     let placed = OccurrenceId::mint("f3d:model:occurrence#placed").unwrap();
     let occurrence = cadmpeg_ir::products::Occurrence::new(

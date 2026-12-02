@@ -24,7 +24,6 @@ use crate::loss::SldprtLossCode;
 use crate::resolved_features::compact_reference_planes::PlaneBindings;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
-use crate::test_support::design_read::read_of;
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
@@ -220,15 +219,16 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
         feature_named(&ir, "Boss").suppressed,
         Some(Dimension::Literal(false))
     );
+    let boss = feature_named(&ir, "Boss");
     assert_eq!(
-        feature_named(&ir, "Boss").id.as_str(),
-        ir.model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some("Boss"))
-            .unwrap()
-            .id
-            .as_str()
+        boss.id,
+        crate::history::project::neutral_feature_id(
+            boss.native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .unwrap()
+        )
+        .unwrap()
     );
 
     let [current] = scope.current.as_slice() else {
@@ -320,14 +320,15 @@ fn configurations_mark_the_active_one() {
     assert_eq!(scope.active_configuration.as_ref(), Some(&active.id));
     assert!(active.materials.is_empty());
     assert_eq!(
-        active.id.as_str(),
-        ir.model
-            .configurations
-            .iter()
-            .find(|configuration| configuration.active)
-            .unwrap()
-            .id
-            .as_str()
+        active.id,
+        crate::history::project::neutral_configuration_id(
+            active
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .unwrap()
+        )
+        .unwrap()
     );
     let long = ir
         .design
@@ -395,19 +396,6 @@ fn a_lone_configuration_without_source_index_is_the_active_one() {
     ];
     for keywords in keywords {
         let ir = part_with_history(keywords, &[]);
-        let [configuration] = ir.model.configurations.as_slice() else {
-            panic!("one configuration: {:#?}", ir.model.configurations);
-        };
-        assert!(configuration.active);
-        assert!(configuration.native_ref.is_some());
-        assert_eq!(configuration.source_index, Some(0));
-        assert_eq!(
-            configuration.bodies.as_deref().map(|bodies| bodies
-                .iter()
-                .map(|body| body.as_str().to_owned())
-                .collect::<Vec<_>>()),
-            Some(body_ids(&ir))
-        );
         let [scope] = ir.design.scopes.as_slice() else {
             panic!("one scope");
         };
@@ -415,7 +403,19 @@ fn a_lone_configuration_without_source_index_is_the_active_one() {
             panic!("one design configuration: {:#?}", ir.design.configurations);
         };
         assert!(design.name.as_ref().is_some_and(|name| name == "Default"));
+        assert!(design.native_ref.is_some());
         assert_eq!(scope.active_configuration.as_ref(), Some(&design.id));
+        let [current] = scope.current.as_slice() else {
+            panic!("one current state");
+        };
+        assert_eq!(
+            current
+                .bodies
+                .iter()
+                .map(|body| body.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            body_ids(&ir)
+        );
         assert_no_design_findings(&ir);
     }
 }
@@ -729,158 +729,47 @@ fn a_configuration_flagged_for_rebuild_without_a_partition_is_stale() {
 /// A part with the three built-in planes, a sketch on the Top plane, and an
 /// extrude of it, whose v10 records state a rectangle sketch with a
 /// horizontal and a vertical dimension and a blind extrusion.
-pub(crate) fn sketch_and_extrude() -> (CadIr, crate::native::SldprtNative) {
-    sketch_and_extrude_from(
-        br#"<Keywords Name="Block">
-            <Feature Name="Front" id="2"/>
-            <Feature Name="Top" id="3"/>
-            <Feature Name="Right" id="4"/>
-            <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
-            <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
-                <Dimension Name="D1">50</Dimension>
-                <Dimension Name="D2">30</Dimension>
-                <Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
-            </Sketch>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7">
-                <Dimension Name="D1">10</Dimension>
-            </Extrusion>
-        </Keywords>"#,
-    )
-}
-
-/// A part whose history `keywords` holds the built-in planes, the origin, a
-/// sketch `Sketch1` and its extrude `Boss`, with the v10 records the decoder
-/// types them from.
-fn sketch_and_extrude_from(keywords: &[u8]) -> (CadIr, crate::native::SldprtNative) {
-    sketch_and_extrude_with(keywords, &[])
-}
-
-/// [`sketch_and_extrude_from`] whose history also declares the tree nodes
-/// `nodes`, by class, name and id.
-fn sketch_and_extrude_with(
-    keywords: &[u8],
-    nodes: &[(&str, &str, u32)],
-) -> (CadIr, crate::native::SldprtNative) {
-    let mut classes = vec![
-        ("moRefPlane_c", "Front", 2),
-        ("moRefPlane_c", "Top", 3),
-        ("moRefPlane_c", "Right", 4),
-        ("moOriginProfileFeature_c", "Origin", 106),
-        ("moProfileFeature_c", "Sketch1", 8),
-        ("moExtrusion_c", "Boss", 7),
-    ];
-    classes.extend_from_slice(nodes);
-    let mut ir = part_with_history(keywords, &classes);
+fn sketch_and_extrude() -> (
+    CadIr,
+    crate::native::SldprtNative,
+    crate::design_read::DesignRead,
+) {
+    let (ir, read) = state_zero::read_fixture(10.0);
     let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
     .unwrap();
-    let id = |name: &str| {
-        ir.model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap()
-            .id
-            .clone()
-    };
-    let (sketch_feature, boss) = (id("Sketch1"), id("Boss"));
-    let parameter = |owner: &cadmpeg_ir::features::FeatureId, name: &str| {
-        ir.model
-            .parameters
-            .iter()
-            .find(|parameter| parameter.owner.as_ref() == Some(owner) && parameter.name == name)
-            .unwrap()
-            .id
-            .as_str()
-            .to_owned()
-    };
-    let (width, height) = (
-        parameter(&sketch_feature, "D1"),
-        parameter(&sketch_feature, "D2"),
+    (ir, native, read)
+}
+
+fn sketch_and_extrude_from(
+    keywords: &[u8],
+) -> (
+    CadIr,
+    crate::native::SldprtNative,
+    crate::design_read::DesignRead,
+) {
+    let ir = part_with_history(
+        keywords,
+        &[
+            ("moRefPlane_c", "Front", 2),
+            ("moRefPlane_c", "Top", 3),
+            ("moRefPlane_c", "Right", 4),
+            ("moOriginProfileFeature_c", "Origin", 106),
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moExtrusion_c", "Boss", 7),
+        ],
     );
-    let hole = parameter(&sketch_feature, "D3");
-    let sketch = "sldprt:model:sketch#test";
-    let entity = |key: &str| format!("sldprt:model:sketch-entity#test:{key}");
-    let point = |key: &str, u: f64, v: f64| {
-        cadmpeg_core::json!({"id": entity(key), "sketch": sketch, "construction": false,
-            "native_ref": format!("native:{key}"), "endpoint_refs": [],
-            "geometry": {"kind": "point", "position": {"u": u, "v": v}}})
-    };
-    let line = |key: &str, from: (&str, f64, f64), to: (&str, f64, f64)| {
-        cadmpeg_core::json!({"id": entity(key), "sketch": sketch, "construction": false,
-            "endpoint_refs": [format!("native:{}", from.0), format!("native:{}", to.0)],
-            "geometry": {"kind": "line", "start": {"u": from.1, "v": from.2},
-                "end": {"u": to.1, "v": to.2}}})
-    };
-    let corners = [
-        ("a", 0.0, 0.0),
-        ("b", 50.0, 0.0),
-        ("c", 50.0, 30.0),
-        ("d", 0.0, 30.0),
-    ];
-    let mut entities = corners
-        .iter()
-        .map(|(key, u, v)| point(key, *u, *v))
-        .collect::<Vec<_>>();
-    for (index, from) in corners.iter().enumerate() {
-        let to = corners[(index + 1) % corners.len()];
-        entities.push(line(&format!("l{index}"), *from, to));
-    }
-    entities.push(cadmpeg_core::json!({"id": entity("hole"), "sketch": sketch,
-        "construction": false, "endpoint_refs": [],
-        "geometry": {"kind": "circle", "center": {"u": 25.0, "v": 15.0}, "radius": 5.0}}));
-    ir.model.sketch_entities = json::from_value(serde_json::Value::Array(entities)).unwrap();
-    ir.model.sketches = json::from_value(cadmpeg_core::json!([{
-        "id": sketch, "name": "Sketch1",
-        "placement": {"kind": "resolved", "frame": {"origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "normal": {"x": 0.0, "y": 1.0, "z": 0.0}, "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0}}},
-        "profiles": []
-    }]))
+    let (ir, read) = state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
     .unwrap();
-    ir.model.sketch_constraints = json::from_value(cadmpeg_core::json!([
-        {"id": "sldprt:model:sketch-constraint#test:0", "sketch": sketch,
-            "definition": {"kind": "coincident_loci", "loci": [
-                {"kind": "end", "value": entity("l0")}, {"kind": "start", "value": entity("l1")}]}},
-        {"id": "sldprt:model:sketch-constraint#test:1", "sketch": sketch,
-            "definition": {"kind": "horizontal_distance",
-                "first": {"kind": "start", "value": entity("l1")},
-                "second": {"kind": "start", "value": entity("l0")}, "parameter": width},
-            "driving": true},
-        {"id": "sldprt:model:sketch-constraint#test:2", "sketch": sketch,
-            "definition": {"kind": "native", "native_kind": "sgPntPntVertDist",
-                "native_properties": {}, "entities": [], "parameter": height,
-                "operands": [{"native_kind": "5681", "object_index": 1},
-                    {"native_kind": "5681", "object_index": 2}]},
-            "driving": true},
-        {"id": "sldprt:model:sketch-constraint#test:4", "sketch": sketch,
-            "definition": {"kind": "diameter", "entity": entity("hole"), "parameter": hole},
-            "driving": true},
-        {"id": "sldprt:model:sketch-constraint#test:3", "sketch": sketch,
-            "definition": {"kind": "native", "native_kind": "sldprt:sketch-relation:17",
-                "native_properties": {}, "entities": [entity("l2")], "operands": []}}
-    ]))
-    .unwrap();
-    for feature in &mut ir.model.features {
-        let definition = if feature.id == sketch_feature {
-            cadmpeg_core::json!({"kind": "operation", "value": {"kind": "sketch",
-                "value": {"sketch": {"kind": "planar", "sketch": sketch}}}})
-        } else if feature.id == boss {
-            cadmpeg_core::json!({"kind": "operation", "value": {"kind": "extrude", "value": {
-                "profile": {"kind": "planar", "value": {"kind": "feature",
-                    "value": sketch_feature.as_str()}},
-                "direction": {"kind": "profile_normal"}, "start": {"kind": "profile_plane"},
-                "extent": {"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 10.0}}},
-                "op": "join", "solid": true}}})
-        } else {
-            continue;
-        };
-        let definition = json::from_value(definition).unwrap();
-        feature.evaluation.edit(|current, _| *current = definition);
-    }
-    (ir, native)
+    (ir, native, read)
 }
 
 #[test]
@@ -888,7 +777,7 @@ fn principal_planes_are_datums_on_the_principal_planes() {
     use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 
-    let (ir, _) = sketch_and_extrude();
+    let (ir, _, _) = sketch_and_extrude();
     for (name, entity) in [
         ("Front", PrincipalEntity::XyPlane),
         ("Top", PrincipalEntity::XzPlane),
@@ -925,7 +814,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     use cadmpeg_ir::design::options::Boolean;
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 
-    let (mut ir, native) = sketch_and_extrude();
+    let (mut ir, native, read) = sketch_and_extrude();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     let definition = ir.design.scopes[0].definition.clone();
     let entries = super::parameters::Entries::new(
@@ -936,7 +825,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model.tessellations,
-        &read_of(&ir),
+        &read,
         &super::read::Read::new(
             &native.feature_histories,
             &[],
@@ -1055,7 +944,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
         &definition,
         &super::parameters::Readings {
             decoded: super::parameters::Decoded::new(
-                &read_of(&ir).parameters,
+                &read.parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -1099,17 +988,23 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
 
 #[test]
 fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
+    use crate::design_read::sketches::{
+        SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
+    };
     use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityRole};
 
-    let (mut ir, native) = sketch_and_extrude();
-    let mut entities = json::to_value(&ir.model.sketch_entities).unwrap();
-    entities.as_array_mut().unwrap().push(
-        cadmpeg_core::json!({"id": "sldprt:model:sketch-entity#test:center",
-            "sketch": "sldprt:model:sketch#test", "construction": false,
-            "native_ref": "native:center", "endpoint_refs": [],
-            "geometry": {"kind": "point", "position": {"u": 25.0, "v": 15.0}}}),
-    );
-    ir.model.sketch_entities = json::from_value(entities).unwrap();
+    let (ir, native, mut read) = sketch_and_extrude();
+    let center = SketchEntity::new(
+        cadmpeg_ir::sketches::SketchEntityId::mint("sldprt:model:sketch-entity#test:center")
+            .unwrap(),
+        read.sketches[0].id.clone(),
+        SketchGeometry::try_from(Geometry::Point {
+            position: cadmpeg_ir::math::Point2::new(25.0, 15.0),
+        })
+        .unwrap(),
+    )
+    .with_native_ref(Some("native:center".into()));
+    read.sketch_entities.push(center);
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     let definition = ir.design.scopes[0].definition.clone();
     let entries = super::parameters::Entries::new(
@@ -1120,7 +1015,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model.tessellations,
-        &read_of(&ir),
+        &read,
         &super::read::Read::new(
             &native.feature_histories,
             &[],
@@ -1200,6 +1095,29 @@ fn typed_timeline_with<'a>(
     super::typed::Typed<'static>,
 ) {
     let lanes = native.feature_input_lanes.as_slice();
+    let ctx = service_decode_context();
+    let datums = crate::resolved_features::datums::Datums::default();
+    let read = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
+            .unwrap(),
+        ..Default::default()
+    };
+    typed_timeline_with_read(ir, native, active, objects, &read)
+}
+
+fn typed_timeline_with_read<'a>(
+    ir: &CadIr,
+    native: &'a crate::native::SldprtNative,
+    active: Option<usize>,
+    objects: super::read::objects::Objects<'_>,
+    read: &crate::design_read::DesignRead,
+) -> (
+    super::tree::Timeline,
+    super::parameters::Entries<'a>,
+    super::typed::Typed<'static>,
+) {
+    let lanes = native.feature_input_lanes.as_slice();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     let mut entries = super::parameters::Entries::new(
         &native.feature_histories,
@@ -1209,7 +1127,7 @@ fn typed_timeline_with<'a>(
     .unwrap();
     entries.hold(&super::parameters::Readings::new(
         super::parameters::Decoded::new(
-            &read_of(ir).parameters,
+            &read.parameters,
             lanes,
             &crate::resolved_features::assembly::ConfigurationMaps::new(),
         ),
@@ -1219,7 +1137,7 @@ fn typed_timeline_with<'a>(
     ));
     let typed = super::typed::project(
         &ir.model.tessellations,
-        &read_of(ir),
+        read,
         &super::read::Read::new(
             &native.feature_histories,
             lanes,
@@ -1264,13 +1182,19 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
     use cadmpeg_ir::design::units::UnitSymbol;
     use cadmpeg_ir::scalar::FiniteReal;
 
-    let (mut ir, native) = sketch_and_extrude();
-    for constraint in &mut ir.model.sketch_constraints {
+    let (mut ir, native, mut read) = sketch_and_extrude();
+    for constraint in &mut read.sketch_constraints {
         if constraint.id.as_str().ends_with(":4") {
             constraint.driving = Some(false);
         }
     }
-    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    let (timeline, entries, typed) = typed_timeline_with_read(
+        &ir,
+        &native,
+        None,
+        objects(&native.feature_histories, &native.feature_input_lanes),
+        &read,
+    );
     assert!(typed.loss.is_none(), "{:?}", typed.loss);
     let hole = entries
         .owned(&timeline_feature(&timeline, "Sketch1").id, "D3")
@@ -1284,7 +1208,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
         &ir.design.scopes[0].definition,
         &super::parameters::Readings {
             decoded: super::parameters::Decoded::new(
-                &read_of(&ir).parameters,
+                &read.parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -1324,14 +1248,25 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
     const TEXT: &str = "sldprt:model:sketch-entity#test:text";
     let bind_width = |parameter: &str| {
         let parameter = parameter.to_owned();
-        move |ir: &mut CadIr| {
-            let mut constraints = json::to_value(&ir.model.sketch_constraints).unwrap();
-            for constraint in constraints.as_array_mut().unwrap() {
-                if constraint["id"] == WIDTH {
-                    constraint["definition"]["parameter"] = cadmpeg_core::json!(parameter);
-                }
+        move |read: &mut crate::design_read::DesignRead| {
+            use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
+            let constraint = read
+                .sketch_constraints
+                .iter_mut()
+                .find(|constraint| constraint.id.as_str() == WIDTH)
+                .unwrap();
+            let Kind::HorizontalDistance { first, second, .. } =
+                constraint.definition.kind().clone()
+            else {
+                panic!("horizontal distance")
+            };
+            constraint.definition = Kind::HorizontalDistance {
+                first,
+                second,
+                parameter: cadmpeg_ir::features::ParameterId::mint(parameter).unwrap(),
             }
-            ir.model.sketch_constraints = json::from_value(constraints).unwrap();
+            .try_into()
+            .unwrap();
         }
     };
     let typed = assert_sketch_stated(
@@ -1372,15 +1307,13 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
     );
 
     let typed = assert_sketch_stated(
-        |ir| {
-            ir.model.sketch_entities.push(
-                json::from_value(cadmpeg_core::json!({
-                    "id": TEXT,
-                    "sketch": "sldprt:model:sketch#test",
-                    "construction": false, "endpoint_refs": [],
-                    "geometry": {"kind": "native", "native_kind": "sldprt:sketch-text"}}))
-                .unwrap(),
-            );
+        |read| {
+            use crate::design_read::sketches::{SketchEntity, SketchGeometry};
+            read.sketch_entities.push(SketchEntity::new(
+                cadmpeg_ir::sketches::SketchEntityId::mint(TEXT).unwrap(),
+                read.sketches[0].id.clone(),
+                SketchGeometry::native(cadmpeg_core::nonblank_literal!("sldprt:sketch-text")),
+            ));
         },
         SldprtLossCode::DesignSketchEntityNative,
         TEXT,
@@ -1408,48 +1341,64 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
 /// finding. The fixture holds a parameter record `unlisted` of 50 mm, the
 /// sketch's width, that no tree node lists.
 fn assert_sketch_stated(
-    change: impl FnOnce(&mut CadIr),
+    change: impl FnOnce(&mut crate::design_read::DesignRead),
     code: SldprtLossCode,
     named: &str,
 ) -> super::typed::Typed<'static> {
+    use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
     use cadmpeg_ir::design::parameter::ParameterDefinition;
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 
     const MINTED: &str = "sldprt:model:parameter#reference";
-    let (mut ir, native) = sketch_and_extrude();
-    let mut constraints = json::to_value(&ir.model.sketch_constraints).unwrap();
-    let constraints_list = constraints.as_array_mut().unwrap();
-    let hole_constraint = constraints_list
+    let (mut ir, native, mut read) = sketch_and_extrude();
+    let hole_constraint = read
+        .sketch_constraints
         .iter_mut()
-        .find(|constraint| constraint["id"].as_str().unwrap().ends_with(":4"))
+        .find(|constraint| constraint.id.as_str().ends_with(":4"))
         .unwrap();
-    hole_constraint["driving"] = cadmpeg_core::json!(false);
-    let hole_parameter = hole_constraint["definition"]["parameter"].clone();
+    hole_constraint.driving = Some(false);
+    let Kind::Diameter { entity, parameter } = hole_constraint.definition.kind().clone() else {
+        panic!("diameter")
+    };
     let mut reference = hole_constraint.clone();
-    reference["id"] =
-        cadmpeg_core::json!(format!("{}:reference", reference["id"].as_str().unwrap()));
-    reference["definition"]["parameter"] = cadmpeg_core::json!(MINTED);
-    constraints_list.push(reference);
-    ir.model.sketch_constraints = json::from_value(constraints).unwrap();
-    let mut parameters = json::to_value(&ir.model.parameters).unwrap();
-    let parameters_list = parameters.as_array_mut().unwrap();
-    let hole = parameters_list
+    reference.id = cadmpeg_ir::sketches::SketchConstraintId::mint(format!(
+        "{}:reference",
+        reference.id.as_str()
+    ))
+    .unwrap();
+    reference.definition = Kind::Diameter {
+        entity,
+        parameter: cadmpeg_ir::features::ParameterId::mint(MINTED).unwrap(),
+    }
+    .try_into()
+    .unwrap();
+    read.sketch_constraints.push(reference);
+    let hole = read
+        .parameters
         .iter()
-        .find(|parameter| parameter["id"] == hole_parameter)
+        .find(|candidate| candidate.id == parameter)
         .unwrap()
         .clone();
     let mut minted = hole.clone();
-    minted["id"] = cadmpeg_core::json!(MINTED);
-    minted["name"] = cadmpeg_core::json!("D9");
-    parameters_list.push(minted);
+    minted.id = cadmpeg_ir::features::ParameterId::mint(MINTED).unwrap();
+    minted.name = "D9".into();
+    read.parameters.push(minted);
     let mut unlisted = hole;
-    unlisted["id"] = cadmpeg_core::json!("sldprt:model:parameter#unlisted");
-    unlisted["name"] = cadmpeg_core::json!("D8");
-    unlisted["value"] = cadmpeg_core::json!({"kind": "length", "value": 50.0});
-    parameters_list.push(unlisted);
-    ir.model.parameters = json::from_value(parameters).unwrap();
-    change(&mut ir);
-    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    unlisted.id =
+        cadmpeg_ir::features::ParameterId::mint("sldprt:model:parameter#unlisted").unwrap();
+    unlisted.name = "D8".into();
+    unlisted.value = Some(crate::design_read::parameters::ParameterValue::Length(
+        cadmpeg_ir::scalar::Length::new(50.0).unwrap(),
+    ));
+    read.parameters.push(unlisted);
+    change(&mut read);
+    let (timeline, entries, typed) = typed_timeline_with_read(
+        &ir,
+        &native,
+        None,
+        objects(&native.feature_histories, &native.feature_input_lanes),
+        &read,
+    );
     let sketch = timeline_feature(&timeline, "Sketch1");
     let [record] = typed.sketches.records.as_slice() else {
         panic!("one sketch: {:#?}", typed.sketches.records);
@@ -1484,7 +1433,7 @@ fn assert_sketch_stated(
         &ir.design.scopes[0].definition,
         &super::parameters::Readings {
             decoded: super::parameters::Decoded::new(
-                &read_of(&ir).parameters,
+                &read.parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -1578,7 +1527,7 @@ fn picks(
 
 #[test]
 fn members_follow_the_features_they_pick() {
-    let (ir, native) = sketch_and_extrude_from(
+    let (ir, native, read) = sketch_and_extrude_from(
         br#"<Keywords Name="Block">
             <Feature Name="Front" id="2"/>
             <Feature Name="Top" id="3"/>
@@ -1613,7 +1562,7 @@ fn members_follow_the_features_they_pick() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model.tessellations,
-        &read_of(&ir),
+        &read,
         &super::read::Read::new(
             &native.feature_histories,
             &[],
@@ -1702,14 +1651,6 @@ fn a_folder_keeps_its_run_or_is_dropped_with_a_note() {
             last: 2,
         }]
     );
-    let group = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Group"))
-        .unwrap();
-    assert_eq!(timeline.folder_records, std::slice::from_ref(&group.id));
-
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     let sketch = picks(&timeline, "Sketch1", "Odd");
     let note =
@@ -1739,8 +1680,7 @@ const NESTED_FOLDERS: &[u8] = br#"<Keywords Name="Bracket">
         </Keywords>"#;
 
 /// A folder's run holds the sketch its extrude absorbs and the members of
-/// the folder nested in it, so the `Folder` states the folder node's
-/// children: the timeline restates both folder nodes without `definition`.
+/// the folder nested in it.
 #[test]
 fn a_folder_states_its_nested_folder_and_absorbed_sketch_as_children() {
     let ir = part_with_history(
@@ -1751,27 +1691,24 @@ fn a_folder_states_its_nested_folder_and_absorbed_sketch_as_children() {
             ("moFtrFolder_c", "Inner", 120),
         ],
     );
-    let [Container::Ordered { id, folders, .. }] = ir.design.containers.as_slice() else {
+    let [Container::Ordered { folders, .. }] = ir.design.containers.as_slice() else {
         panic!("one timeline: {:#?}", ir.design.containers);
     };
-    assert_eq!(folders.len(), 2, "{folders:?}");
-    let timeline =
-        cadmpeg_ir::design::projection::restated::Restater::Record(id.as_str().to_owned());
-    for name in ["Group", "Inner"] {
-        let folder = ir
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap();
-        let cut = ir
-            .model
-            .restated()
-            .get(folder.id.as_str())
-            .and_then(|restating| restating.cut_by(|by| by == &timeline))
-            .unwrap_or_else(|| panic!("the timeline restates {name}"));
-        assert!(!cut.contains("definition"), "{name}: {cut:?}");
-    }
+    assert_eq!(
+        folders,
+        &[
+            Folder {
+                name: Some("Inner".into()),
+                first: 3,
+                last: 3
+            },
+            Folder {
+                name: Some("Group".into()),
+                first: 1,
+                last: 3
+            }
+        ]
+    );
 }
 
 #[test]
@@ -1790,7 +1727,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         "Contents/SolidWorks",
         br#"<swSolidWorks><swModel swConfigurationName="Second"/></swSolidWorks>"#,
     ));
-    let mut ir = decode(&source);
+    let ir = decode(&source);
     // The current state as `active_partition_bodies` falls back to it when
     // the active partition is unresolved: every decoded body, so the other
     // configuration's stored bodies are among the current ones.
@@ -1800,8 +1737,14 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         .iter()
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
-    ir.model
-        .configurations
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut stored = crate::design_read::configurations::read(&native.feature_histories).unwrap();
+    stored
         .iter_mut()
         .find(|configuration| configuration.name.as_deref() == Some("First"))
         .unwrap()
@@ -1835,7 +1778,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
             features: &ir.design.features,
             configurations: &ir.design.configurations,
             active: scope.active_configuration.as_ref(),
-            stored: &crate::test_support::design_read::configurations(&ir.model),
+            stored: &stored,
             current: &every_body,
             given_up: &std::collections::BTreeSet::new(),
         },

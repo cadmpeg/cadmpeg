@@ -44,8 +44,6 @@ const MODEL_ROOT_V10_TRAILING_VALUES: usize = 5;
 const MODEL_ROOT_V10_TABLE_VALUE: usize = 4;
 /// Native family tag of the flat-pattern model feature.
 pub(crate) const FLAT_PATTERN_KIND: &str = "FlatPattern";
-/// Source tag of the flat-pattern model feature.
-pub(crate) const FLAT_PATTERN_TAG: &str = "flat_pattern";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PmDcModelRootPayload {
