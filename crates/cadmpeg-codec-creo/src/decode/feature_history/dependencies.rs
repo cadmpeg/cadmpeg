@@ -4,7 +4,7 @@
 use super::super::surfaces::prototypes::unique_surface_prototype_associations;
 use super::knit::surface_transition_dependencies;
 use crate::container::ContainerScan;
-use crate::decode::build::ir_features::{commit_regeneration_edges, refresh_feature_outputs};
+use crate::decode::build::ir_features::refresh_feature_outputs;
 use crate::decode::sketch_transfer::recipe::{
     admitted_feature_recipe, admitted_feature_recipe_parent, current_feature_recipe_parent,
 };
@@ -381,15 +381,9 @@ pub(in super::super) fn reconcile_feature_links(
     ir: &CadIr,
     source_carriers: &mut SourceUnitCarriers,
     prototype_dependencies: &BTreeMap<u32, Vec<u32>>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     refresh_feature_outputs(ctx, scan, ir, source_carriers)?;
-    let emitted = source_carriers
-        .features()
-        .iter()
-        .map(|feature| feature.id.clone())
-        .collect::<BTreeSet<_>>();
-    let mut regeneration_edges = Vec::new();
+    let emitted = source_carriers.feature_ids();
     for feature in source_carriers.features_mut() {
         let Some(feature_id) =
             crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
@@ -416,6 +410,12 @@ pub(in super::super) fn reconcile_feature_links(
                 native_dependencies.push(id);
             }
         }
+        feature.recipe = admitted_feature_recipe(scan, feature_id);
+        feature.recipe_parent = admitted_feature_recipe_parent(scan, feature_id)
+            .map(|parent| IrFeatureId::mint(format!("creo:model:feature#{parent}")))
+            .transpose()
+            .map_err(CodecError::malformed)?
+            .filter(|parent| parent != &feature.id && emitted.contains(parent));
         feature.dependencies = reconciled_dependencies(
             &feature.id,
             &feature.dependencies,
@@ -424,54 +424,6 @@ pub(in super::super) fn reconcile_feature_links(
                 .chain(feature.operation.producers().into_iter().cloned()),
             &emitted,
         )?;
-        if let Some(parent_id) = admitted_feature_recipe_parent(scan, feature_id) {
-            let text = format!("creo:model:feature#{parent_id}");
-            let parent = IrFeatureId::mint(text).map_err(cadmpeg_core::CodecError::malformed)?;
-            if parent == feature.id {
-                losses.push(
-                    crate::loss::CreoLossCode::FeatureRegenerationParentDropped.note(format!(
-                        "feature {} names itself as its recipe parent",
-                        feature.id
-                    )),
-                );
-            } else if emitted.contains(&parent) {
-                let child = IrFeatureId::mint(feature.id.as_str().to_owned())
-                    .map_err(cadmpeg_core::CodecError::malformed)?;
-                regeneration_edges.push((child, parent));
-            }
-        }
-    }
-    let pending_parents: BTreeMap<IrFeatureId, IrFeatureId> =
-        regeneration_edges.iter().cloned().collect();
-    let features = source_carriers.features();
-    let mut remaining = (0..features.len()).collect::<Vec<_>>();
-    let mut ordered = Vec::new();
-    let mut preceding = BTreeSet::new();
-    while let Some(position) = remaining.iter().position(|index| {
-        let feature = &features[*index];
-        feature
-            .dependencies
-            .iter()
-            .chain(pending_parents.get(&feature.id))
-            .all(|required| !emitted.contains(required) || preceding.contains(required))
-    }) {
-        let index = remaining.remove(position);
-        preceding.insert(&features[index].id);
-        ordered.push(index);
-    }
-    ordered.extend(remaining);
-    for (ordinal, index) in ordered.into_iter().enumerate() {
-        source_carriers.features_mut()[index].copy.ordinal =
-            cadmpeg_core::decode::u64_from_index(ordinal);
-    }
-    for (child, parent, reason) in
-        commit_regeneration_edges(source_carriers.features_mut(), regeneration_edges)
-    {
-        losses.push(
-            crate::loss::CreoLossCode::FeatureRegenerationParentDropped.note(format!(
-                "feature {child} keeps no regeneration parent {parent}: {reason}"
-            )),
-        );
     }
     Ok(())
 }
