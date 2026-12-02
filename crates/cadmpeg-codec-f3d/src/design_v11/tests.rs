@@ -527,11 +527,12 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         })
         .collect::<Vec<_>>();
     let mut losses = Vec::new();
+    let unstated = super::unstated_components(&records, &[], &ir.model.product_definitions);
     super::settle_components(
         &mut ir,
         &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
         &owners,
-        &super::unstated_components(&records),
+        &unstated,
         &mut losses,
     );
     assert!(ir.design.features[..3]
@@ -558,7 +559,11 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
 }
 
 #[test]
-fn a_base_feature_storing_only_bodies_of_its_owner_names_the_owner() {
+fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
+    use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+    use crate::records::feature::base_feature::{
+        DesignBaseFeatureConstruction, DesignBaseFeatureEntry,
+    };
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let scope = "f3d:xref/role-1/reference-0/occurrence-0/archive:product-definition#0";
     let owner = "f3d:xref/role-1/reference-0/occurrence-0/model:component#embedded";
@@ -585,44 +590,73 @@ fn a_base_feature_storing_only_bodies_of_its_owner_names_the_owner() {
             ProductDefinitionId::mint(owner).unwrap(),
             None,
         ));
-    let stored = |body: Option<&str>| FeatureOperation::Stored {
-        bodies: body.map(|body| vec![BodyId::mint(body).unwrap()]),
-        tessellations: Vec::new(),
-        origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
-        native_options: std::collections::BTreeMap::default(),
-        source_settings: std::collections::BTreeMap::default(),
+    let binding = |suffix: u64, body: &str| {
+        DesignBodyBinding::try_from(DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: false,
+            consumers: Vec::new(),
+            id: format!("{STREAM}:design-body-binding#{suffix}"),
+            stream: "Design1/BulkStream.dat".to_owned(),
+            pair_count: 1,
+            pair_ordinal: 0,
+            asm_body_key: 7,
+            asm_body_key_offset: 10,
+            entity_suffix: suffix,
+            entity_suffix_offset: 18,
+            blob_name: "BREP.body".to_owned(),
+            blob_name_offset: 30,
+            body: Some(BodyId::mint(body).unwrap()),
+        })
+        .unwrap()
     };
-    for (feature, operation) in ir.design.features.iter_mut().zip([
-        stored(Some("f3d:brep:entity#1")),
-        stored(Some("f3d:brep:entity#2")),
-        stored(None),
-    ]) {
-        feature.definition.operation = operation;
-    }
+    let bindings = [
+        binding(20, "f3d:brep:entity#1"),
+        binding(21, "f3d:brep:entity#2"),
+    ];
     let records = [
-        "Base Feature",
-        "Base Feature",
-        "Base Feature",
-        "Component Insert",
+        ("Base Feature", &[20][..]),
+        ("Base Feature", &[21]),
+        ("Base Feature", &[]),
+        ("Component Insert", &[]),
     ]
     .into_iter()
     .enumerate()
-    .map(|(index, kind)| {
+    .map(|(index, (kind, suffixes))| {
         let id = format!("{STREAM}:design-parameter-scope#{}", 100 + index);
         ir.design.features[index].native_ref = Some(id.clone());
-        DesignParameterScope::empty(
+        let mut record = DesignParameterScope::empty(
             &id,
             DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
             100 + u32::try_from(index).unwrap(),
-        )
+        );
+        if let crate::records::feature::scope::DesignScopePayloadMut::BaseFeature(slot) =
+            record.payload_mut()
+        {
+            let entry = |value: u64| DesignBaseFeatureEntry {
+                value,
+                offset: 0,
+                field: [0; 6],
+            };
+            *slot = Some(DesignBaseFeatureConstruction::TimelineOwnedBodies {
+                parameter_bodies: suffixes.iter().map(|suffix| entry(suffix + 100)).collect(),
+                bodies: suffixes.iter().copied().map(entry).collect(),
+                owner_record: 9,
+                owner_reference_offset: 0,
+                copy_sources: Vec::new(),
+                owner_timeline_name: None,
+            });
+        }
+        record
     })
     .collect::<Vec<_>>();
+    let unstated = super::unstated_components(&records, &bindings, &ir.model.product_definitions);
     let mut losses = Vec::new();
     super::settle_components(
         &mut ir,
         &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
         &owners,
-        &super::unstated_components(&records),
+        &unstated,
         &mut losses,
     );
     let components = ir
