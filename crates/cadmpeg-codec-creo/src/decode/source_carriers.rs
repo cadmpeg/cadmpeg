@@ -1455,6 +1455,7 @@ mod tests {
                 .admit_face(
                     &mut ir,
                     Face {
+                        non_boundary_wires: Default::default(),
                         id: cadmpeg_ir::ids::FaceId::mint("creo:visibgeom:face#1")
                             .expect("identity grammar"),
                         shell: cadmpeg_ir::ids::ShellId::mint("creo:visibgeom:shell#1")

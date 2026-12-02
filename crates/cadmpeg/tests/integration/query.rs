@@ -14,7 +14,7 @@ use crate::query_support::write;
 use crate::support::minimal_rhino_archive;
 
 const CHECK_REPORT: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "command": "check",
   "status": "ok",
   "refusal": null,
@@ -37,14 +37,14 @@ const CHECK_REPORT: &str = r#"{
 }"#;
 
 const CADIR_DOC: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "geometry": {"faces": [{"id": "f1"}, {"id": "f2"}], "edges": []},
   "model": {"features": []},
   "native": {"fcstd": {"objects": [1, 2, 3]}}
 }"#;
 
 const SIDECAR: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "ir_sha256": "abc123",
   "report": {
     "identity": {"kind": "unclassified", "format": "f3d"},
@@ -146,7 +146,7 @@ fn summary_exposes_document_and_decode_dialect_identity() {
         dir.path(),
         "classified.cadir.json",
         r#"{
-          "ir_version": "11",
+          "ir_version": "12",
           "source": {
             "identity": {
               "kind": "classified",
@@ -185,7 +185,7 @@ fn summary_exposes_document_and_decode_dialect_identity() {
         dir.path(),
         "classified.fidelity.json",
         r#"{
-          "ir_version": "11",
+          "ir_version": "12",
           "ir_sha256": "abc123",
           "report": {
             "identity": {
@@ -282,7 +282,7 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
         dir.path(),
         "identity.report.json",
         r#"{
-          "ir_version": "11",
+          "ir_version": "12",
           "command": "convert",
           "status": "refused",
           "refusal": {
@@ -378,7 +378,7 @@ fn summary_projects_structured_target_refusals() {
         dir.path(),
         "target-refusal.json",
         r#"{
-          "ir_version": "11",
+          "ir_version": "12",
           "command": "convert",
           "status": "refused",
           "refusal": {
@@ -776,7 +776,7 @@ fn a_measure_report_states_its_work_or_leaves_it_out() {
     let dir = tempdir().unwrap();
     let report = |work: &str| {
         format!(
-            r#"{{"ir_version": "11", "command": "measure", "status": "ok", "refusal": null,
+            r#"{{"ir_version": "12", "command": "measure", "status": "ok", "refusal": null,
                "decode_report": null, "measure": {{"bodies": [{{}}], "faces": [],
                "edges": [], "surfaces": [], "document": {{"unavailable": {{}}{work}}}}}}}"#
         )
@@ -806,7 +806,7 @@ fn a_measure_report_states_its_work_or_leaves_it_out() {
 // --- query item -------------------------------------------------------------
 
 const ITEM_DOC: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "model": {
     "sketch_entities": [
       {

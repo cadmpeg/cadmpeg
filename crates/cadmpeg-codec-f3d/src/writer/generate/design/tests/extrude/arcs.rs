@@ -938,6 +938,7 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
     }
     for (face, sense, loops) in faces {
         geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: mint(FaceId::mint, "face", &face),
             shell: shell.clone(),
             surface: mint(SurfaceId::mint, "surface", &face),

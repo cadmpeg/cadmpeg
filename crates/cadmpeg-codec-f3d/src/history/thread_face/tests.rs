@@ -119,6 +119,7 @@ impl Fixture {
             native_ref: Some(input.id.clone()),
         };
         let face = Face {
+            non_boundary_wires: Default::default(),
             id: "f3d:brep:entity#10".try_into().unwrap(),
             shell: "f3d:brep:entity#1".try_into().unwrap(),
             surface: "f3d:brep:entity#77".try_into().unwrap(),

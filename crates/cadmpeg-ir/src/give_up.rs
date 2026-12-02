@@ -1345,6 +1345,13 @@ fn unreached(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<BTreeSet<String>, Co
         .iter()
         .map(|vertex| vertex.id.as_str())
         .collect();
+    for face in &geometry.faces {
+        for wire in &face.non_boundary_wires {
+            for use_ in &wire.edges {
+                edges.remove(use_.edge.as_str());
+            }
+        }
+    }
     for coedge in &geometry.coedges {
         edges.remove(coedge.edge.as_str());
     }

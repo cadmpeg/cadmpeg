@@ -2130,6 +2130,7 @@ fn append_legacy_brep(
             cadmpeg_ir::topology::FaceLoops::unspecified(face_loops)
         };
         geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: face_id.clone(),
             shell: shell_id.clone(),
             surface: surface_id,

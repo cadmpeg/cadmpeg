@@ -136,6 +136,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                 ),
             });
             ir.geometry.faces.push(Face {
+                non_boundary_wires: Default::default(),
                 id: faces[index].clone(),
                 shell: ShellId::mint("test:model:entity#nx:test:shell").expect("identity grammar"),
                 surface: surfaces[index].clone(),

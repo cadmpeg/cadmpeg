@@ -197,6 +197,7 @@ fn polygon_sheet(points: &[Point3]) -> CadIr {
         .push(Region::new(region.clone(), body, vec![shell.clone()]));
     ir.geometry.shells.push(Shell::new(shell.clone(), region));
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Default::default(),
         id: face.clone(),
         shell,
         surface: surface.clone(),
@@ -483,6 +484,7 @@ fn adjacent_quad_sheet() -> CadIr {
     ir.geometry.shells.push(Shell::new(shell.clone(), region));
     for index in 0..2 {
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: face_ids[index].clone(),
             shell: shell.clone(),
             surface: surface_ids[index].clone(),
@@ -778,6 +780,7 @@ fn planar_tetrahedron() -> CadIr {
     for face in 0..4 {
         let start = face * 3;
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: face_ids[face].clone(),
             shell: shell.clone(),
             surface: surface_ids[face].clone(),

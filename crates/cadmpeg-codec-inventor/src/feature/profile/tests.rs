@@ -289,6 +289,7 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
         id(2).try_into().expect("synthetic identity"),
     ));
     brep.faces.push(Face {
+        non_boundary_wires: Default::default(),
         id: id(4).try_into().expect("synthetic identity"),
         shell: id(3).try_into().expect("synthetic identity"),
         surface: id(6).try_into().expect("synthetic identity"),

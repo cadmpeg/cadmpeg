@@ -93,6 +93,13 @@ pub(super) fn check_carrier_reachability(
     let mut points = BorrowedIdentities::new();
     for face in &geometry.faces {
         surfaces.insert_unique(face.surface.as_str(), ());
+        for wire in &face.non_boundary_wires {
+            for edge in &wire.edges {
+                for use_ in &edge.pcurves {
+                    pcurves.insert_unique(use_.pcurve.as_str(), ());
+                }
+            }
+        }
     }
     for edge in &geometry.edges {
         if let Some(curve) = edge.curve() {
@@ -1088,7 +1095,20 @@ pub(super) fn check_parameter_domains(
                 Some(_) => {}
             }
         }
-        for use_ in &coedge.pcurves {
+    }
+    let uses = ir
+        .geometry
+        .coedges
+        .iter()
+        .map(|coedge| (coedge.id.as_str(), &coedge.pcurves))
+        .chain(ir.geometry.faces.iter().flat_map(|face| {
+            face.non_boundary_wires
+                .iter()
+                .flat_map(|wire| &wire.edges)
+                .map(move |edge| (face.id.as_str(), &edge.pcurves))
+        }));
+    for (owner, pcurve_uses) in uses {
+        for use_ in pcurve_uses {
             let Some([start, end]) = use_
                 .parameter_range
                 .map(crate::geometry::procedural_curves::DirectedParameterRange::endpoints)
@@ -1121,10 +1141,10 @@ pub(super) fn check_parameter_domains(
                     findings,
                     Check::ParameterDomain,
                     Severity::Error,
-                    Some(coedge.id.as_str()),
+                    Some(owner),
                     crate::rule!(
                         "carriers_parameterization.coedge-pcurve-range-outside-carrier-domain",
-                        "coedge pcurve range is outside its carrier domain"
+                        "edge-use pcurve range is outside its carrier domain"
                     ),
                 );
             }

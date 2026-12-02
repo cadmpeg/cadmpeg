@@ -892,6 +892,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 source_carriers.admit_face(
                     ir,
                     Face {
+                        non_boundary_wires: Default::default(),
                         id: copy_id!(face_id),
                         shell: copy_id!(shell_id),
                         surface: surface_id,
@@ -912,6 +913,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         source_carriers.admit_face(
             ir,
             Face {
+                non_boundary_wires: Default::default(),
                 id: bottom_face,
                 shell: copy_id!(shell_id),
                 surface: bottom_surface,
@@ -930,6 +932,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         source_carriers.admit_face(
             ir,
             Face {
+                non_boundary_wires: Default::default(),
                 id: top_face,
                 shell: copy_id!(shell_id),
                 surface: top_surface,

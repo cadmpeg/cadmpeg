@@ -35,6 +35,7 @@ fn surface(slot: i64, geometry: SolvedSurfaceGeometry) -> Surface {
 
 fn face(slot: i64, surface: i64, sense: Sense) -> Face {
     Face {
+        non_boundary_wires: Default::default(),
         id: FaceId::mint(format!("f3d:test:face#{slot}")).unwrap(),
         shell: ShellId::mint("f3d:test:shell#1").unwrap(),
         surface: SurfaceId::mint(format!("f3d:test:surface#{surface}")).unwrap(),

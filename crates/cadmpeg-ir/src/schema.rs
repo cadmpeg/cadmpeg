@@ -471,7 +471,7 @@ macro_rules! impl_entity_schema {
 
 impl_entity_schema!(crate::topology::Body, Body, id; id, kind, transform, name, color, visible, unstated);
 impl_entity_schema!(crate::topology::Shell, Shell, id; id, region, members, unstated);
-impl_entity_schema!(crate::topology::Face, Face, id; id, shell, surface, sense, loops, name, color, tolerance);
+impl_entity_schema!(crate::topology::Face, Face, id; id, shell, surface, sense, loops, non_boundary_wires, name, color, tolerance);
 impl_entity_schema!(crate::topology::Loop, Loop, id; id, face, boundary);
 impl_entity_schema!(crate::topology::Coedge, Coedge, id; id, owner_loop, edge, radial_next, sense, pcurves, use_curve);
 impl_entity_schema!(crate::topology::Edge, Edge, id; id, carrier, ends, tolerance);

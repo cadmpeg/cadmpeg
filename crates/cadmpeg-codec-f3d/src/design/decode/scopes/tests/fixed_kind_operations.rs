@@ -1648,6 +1648,7 @@ fn fixed_kind_edge_and_revolve_operations(
         &[],
         (
             &[cadmpeg_ir::topology::Face {
+                non_boundary_wires: Default::default(),
                 id: cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#40").expect("identity grammar"),
                 shell: cadmpeg_ir::ids::ShellId::mint("test:model:shell#1")
                     .expect("identity grammar"),
@@ -1690,6 +1691,7 @@ fn fixed_kind_edge_and_revolve_operations(
         &[],
         (
             &[cadmpeg_ir::topology::Face {
+                non_boundary_wires: Default::default(),
                 id: cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#40").expect("identity grammar"),
                 shell: cadmpeg_ir::ids::ShellId::mint("test:model:shell#1")
                     .expect("identity grammar"),
@@ -1798,6 +1800,7 @@ fn fixed_kind_edge_and_revolve_operations(
     };
     let axis_faces = [
         cadmpeg_ir::topology::Face {
+            non_boundary_wires: Default::default(),
             id: cadmpeg_ir::ids::FaceId::mint("test:model:face#axis-a").expect("identity grammar"),
             shell: cadmpeg_ir::ids::ShellId::mint("test:model:shell#axis")
                 .expect("identity grammar"),
@@ -1810,6 +1813,7 @@ fn fixed_kind_edge_and_revolve_operations(
             tolerance: None,
         },
         cadmpeg_ir::topology::Face {
+            non_boundary_wires: Default::default(),
             id: cadmpeg_ir::ids::FaceId::mint("test:model:face#axis-b").expect("identity grammar"),
             shell: cadmpeg_ir::ids::ShellId::mint("test:model:shell#axis")
                 .expect("identity grammar"),

@@ -237,6 +237,7 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
         let mut keys = keys.into_iter();
         let outer = keys.next().expect("a face has a loop");
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: id(FaceId::mint, "face", face),
             shell: id(ShellId::mint, "shell", "solid"),
             surface: id(SurfaceId::mint, "surface", face),
@@ -299,6 +300,7 @@ pub(super) fn faces_only(surfaces: Vec<SolvedSurfaceGeometry>) -> CadIr {
             source_object: None,
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: id(FaceId::mint, "face", &key),
             shell: id(ShellId::mint, "shell", "solid"),
             surface: id(SurfaceId::mint, "surface", &key),

@@ -472,6 +472,7 @@ pub(super) fn emit_faces(
         let face_surface_id = surface_ids[&face.surface].clone();
         admission.charge()?;
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: face_record_id,
             shell: face_shell_id,
             surface: face_surface_id,

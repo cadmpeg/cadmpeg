@@ -1321,6 +1321,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         RegionId::mint(id(2)).expect("identity grammar"),
     ));
     brep.faces.push(Face {
+        non_boundary_wires: Default::default(),
         id: FaceId::mint(id(4)).expect("identity grammar"),
         shell: ShellId::mint(id(3)).expect("identity grammar"),
         surface: SurfaceId::mint(id(20)).expect("identity grammar"),

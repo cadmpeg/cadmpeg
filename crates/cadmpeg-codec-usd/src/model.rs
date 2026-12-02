@@ -1529,6 +1529,7 @@ impl Builder<'_, '_, '_, '_> {
         let region = crate::ids::region(key);
         let shell = crate::ids::shell(key);
         self.ir.geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: face.clone(),
             shell: shell.clone(),
             surface: surface_id,

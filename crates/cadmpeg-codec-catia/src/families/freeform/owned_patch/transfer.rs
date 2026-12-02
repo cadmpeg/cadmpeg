@@ -816,6 +816,7 @@ fn append_component(
             });
         }
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: face.clone(),
             shell: shell.clone(),
             surface,

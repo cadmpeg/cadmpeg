@@ -533,6 +533,7 @@ fn faces(mut sheet: Sheet, loops: FaceLoops, others: Vec<(&str, LoopId)>) -> Cad
         sheet_body.id = body;
         ir.geometry.bodies.push(sheet_body);
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: id(FaceId::mint, "face", key),
             shell,
             surface: id(SurfaceId::mint, "surface", "face"),

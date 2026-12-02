@@ -1925,6 +1925,7 @@ fn build_geometric_set(
                     }
                 };
                 let face = Face {
+                    non_boundary_wires: Default::default(),
                     id: face_id,
                     shell: face_shell,
                     surface,
@@ -3949,6 +3950,7 @@ fn build_one(
                 None => cadmpeg_ir::topology::FaceLoops::unspecified(inner),
             };
             faces.push(Face {
+                non_boundary_wires: Default::default(),
                 id: fid.clone(),
                 shell: sid.clone(),
                 surface: surface_id,

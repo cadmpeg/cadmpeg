@@ -557,6 +557,7 @@ mod consolidated_revolution_binding_tests {
         let loop_id = LoopId::mint("catia:test:loop#wide-torus").expect("identity grammar");
         let coedge_id = CoedgeId::mint("catia:test:coedge#wide-torus").expect("identity grammar");
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: face_id.clone(),
             shell: ShellId::mint("catia:test:shell#wide-torus").expect("identity grammar"),
             surface: surface_id,
@@ -684,6 +685,7 @@ mod consolidated_revolution_binding_tests {
             let coedge = CoedgeId::mint(format!("catia:test:coedge#coedge%23{side}"))
                 .expect("identity grammar");
             ir.geometry.faces.push(Face {
+                non_boundary_wires: Default::default(),
                 id: face.clone(),
                 shell: ShellId::mint("catia:test:shell#shell".to_string())
                     .expect("identity grammar"),
@@ -3954,6 +3956,7 @@ fn attach_standard_faces(
         admission.charge()?;
         let loops = crate::assemble::unspecified_loops_on(ir, surface, Vec::new());
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: face_id,
             shell: shell_id.clone(),
             surface: surface.clone(),

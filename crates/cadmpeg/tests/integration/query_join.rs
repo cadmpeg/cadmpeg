@@ -9,14 +9,14 @@ use crate::binary_support::cadmpeg;
 use crate::query_support::write;
 
 const CHECK_REPORT: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "command": "check",
   "status": "ok",
   "refusal": null
 }"#;
 
 const JOIN_DOC: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "model": {
     "features": [
       {"id": "f1", "native_ref": "n1"},
@@ -34,7 +34,7 @@ const JOIN_DOC: &str = r#"{
 }"#;
 
 const RIGHT_DOC: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "native": {
     "rhino": {
       "unknowns": [

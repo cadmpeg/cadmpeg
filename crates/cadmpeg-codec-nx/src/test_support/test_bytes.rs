@@ -66,6 +66,7 @@ pub(crate) fn attach_test_body_surface(
             .push(Shell::new(shell_id.clone(), region_id));
     }
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Default::default(),
         id: face_id,
         shell: shell_id,
         surface,

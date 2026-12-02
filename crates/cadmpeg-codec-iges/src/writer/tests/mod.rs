@@ -1145,6 +1145,7 @@ fn face_loop_order_places_the_explicit_outer_loop_first() {
     let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
     let outer_id = LoopId::mint("test:model:loop#outer").expect("valid identity");
     let face = Face {
+        non_boundary_wires: Default::default(),
         id: face_id.clone(),
         shell: ShellId::mint("test:model:shell#shell").expect("valid identity"),
         surface: SurfaceId::mint("test:model:surface#surface").expect("valid identity"),
@@ -1199,6 +1200,7 @@ fn face_loop_order_does_not_promote_an_unclassified_loop() {
     let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
     let unclassified_id = LoopId::mint("test:model:loop#unclassified").expect("valid identity");
     let face = Face {
+        non_boundary_wires: Default::default(),
         id: face_id.clone(),
         shell: ShellId::mint("test:model:shell#shell").expect("valid identity"),
         surface: SurfaceId::mint("test:model:surface#surface").expect("valid identity"),

@@ -4752,6 +4752,7 @@ mod tests {
                 procedural_curves: ir.geometry.procedural_curves.len(),
             };
             ir.geometry.faces.push(Face {
+                non_boundary_wires: Default::default(),
                 id: face_id.clone(),
                 shell: ShellId::mint("nx:s1:shell#0").expect("identity grammar"),
                 surface: completed_surface.clone(),

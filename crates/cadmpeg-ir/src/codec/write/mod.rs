@@ -94,6 +94,9 @@ pub trait EncoderBackend {
     /// Whether the wrapper reports stale current states for this target.
     const REPORT_STALE_CURRENT: bool = true;
 
+    /// Whether the target states face-owned non-boundary wire and edge uses.
+    const WRITES_NON_BOUNDARY_FACE_USES: bool = false;
+
     /// Whether the writer writes an instance of a definition that the source
     /// deactivates as it writes a suppressed one (§4, §8.1).
     const APPLIES_DEACTIVATION: bool = false;
@@ -451,6 +454,16 @@ fn plan_output<E: EncoderBackend>(
             "writes the current geometry of these stale or failed states without a stale mark",
             states,
         ));
+    }
+    if !E::WRITES_NON_BOUNDARY_FACE_USES && matches!(write_path, WritePath::Synthesized { .. }) {
+        for face in &input.ir.geometry.faces {
+            if !face.non_boundary_wires.is_empty() {
+                losses.push(loss::ExportLossCode::FaceNonBoundaryUses.note(format!(
+                    "{} does not state the non-boundary wire groups, roles, orientations and pcurve uses of face {}",
+                    E::FORMAT.as_str(), face.id,
+                )));
+            }
+        }
     }
     losses.extend(coverage.omission_losses(input.ir, E::FORMAT.as_str()));
     losses.extend(native.omission_losses(input.ir, E::NAME));
@@ -1606,6 +1619,7 @@ impl EncoderBackend for CadirEncoder {
     const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const REPORT_STALE_CURRENT: bool = false;
+    const WRITES_NON_BOUNDARY_FACE_USES: bool = true;
 
     /// CADIR writes the neutral document. Its version identifies the CADIR
     /// schema. The serialized export report uses the `cadir` identity variant,

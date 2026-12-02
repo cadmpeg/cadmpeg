@@ -230,6 +230,7 @@ pub(super) fn emit(
             None => FaceLoops::unspecified(loop_ids),
         };
         out.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: face_id,
             shell: mesh_id!(ShellId, "shell", key(0)),
             surface: surface_id,

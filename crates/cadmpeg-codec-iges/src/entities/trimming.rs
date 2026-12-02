@@ -3248,6 +3248,7 @@ pub(super) fn project(
         };
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         candidate.geometry_mut().faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: face_id.clone(),
             shell: shell_id.clone(),
             surface: face_surface_id,

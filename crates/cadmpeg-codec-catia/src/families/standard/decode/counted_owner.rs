@@ -296,6 +296,7 @@ mod tests {
             },
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Default::default(),
             id: face_id,
             shell: ShellId::mint("catia:test:shell#pole").expect("shell id"),
             surface: SurfaceId::mint("catia:test:surface#pole").expect("surface id"),

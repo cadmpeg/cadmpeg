@@ -1901,6 +1901,7 @@ fn plane_face_draft(
 
     ctx.charge_entities(1, "iges_geometry_structure")?;
     candidate.geometry_mut().faces.push(Face {
+        non_boundary_wires: Default::default(),
         id: face_id.clone(),
         shell: shell_id.clone(),
         surface: crate::ids::surface(&crate::ids::Stem::directory(surface_sequence)),
