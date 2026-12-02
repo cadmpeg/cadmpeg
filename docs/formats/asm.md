@@ -224,6 +224,12 @@ An analytic surface is untrimmed; its extent is independent of the face's vertex
 body → lump → shell → [subshell] → face → loop → coedge → edge → vertex → point
 ```
 
+An ACIS sheet shell can own faces with no shared edge or vertex. The native
+shell is an ownership container. CADIR represents each connected face component
+as a shell in the same region. Connectivity uses shared edge and vertex
+identities. Coincident positions do not join components. Each face keeps its
+native record identity; the lump and body ownership stay unchanged.
+
 Authoritative binding links:
 
 | Link               | Field              |

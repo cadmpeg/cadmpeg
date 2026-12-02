@@ -159,6 +159,12 @@ pub(crate) fn decode_kernel_carrier(
         cause: Cause::Undecoded,
         error,
     })?;
+    if carrier.segment_version_major == 13
+        && carrier.schema == 29
+        && header.metadata.save_format_major() == Some(214)
+    {
+        brep.split_disconnected_sheet_shells(cadmpeg_asm::asm_format!("inventor"));
+    }
     let withheld = std::mem::take(&mut brep.withheld)
         .into_iter()
         .map(|record| Ok((carrier.stream_offset(record.offset)?, record)))
