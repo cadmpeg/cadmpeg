@@ -30,9 +30,6 @@ pub(super) struct Out {
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
-    /// The circular patterns whose angle is read as the angle between
-    /// neighbours.
-    pattern_pitches: Vec<FeatureId>,
     /// The sweeps of a generated circle that join the bodies, though no
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
@@ -54,15 +51,6 @@ impl Out {
         let mut notes = self.datums.notes();
         notes.extend(self.extrudes.notes());
         notes.extend(self.revolves.notes());
-        if !self.pattern_pitches.is_empty() {
-            let features = self.pattern_pitches.iter();
-            notes.push(SldprtLossCode::DesignPatternAngleAssumed.note(format!(
-                "{} circular patterns read an angle that is no full turn as the angle between \
-                 neighbours: {}",
-                self.pattern_pitches.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
-            )));
-        }
         if !self.sweep_merges.is_empty() {
             let features = self.sweep_merges.iter();
             notes.push(SldprtLossCode::FeatureSweepMergeAssumed.note(format!(
