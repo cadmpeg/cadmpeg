@@ -129,10 +129,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let spec = objects.end_specs.get(&record.id);
     let termination = spec.and_then(|spec| spec.termination.as_ref());
     let source_op = source_boolean(record);
-    let lane_op = objects
-        .operations
-        .get(&record.id)
-        .filter(|_| objects.held.contains(&record.id) || spec.is_some());
+    let lane_op = objects.lane_operations.get(&record.id);
     if let (Some(source), Some(lane)) = (&source_op, lane_op) {
         let agrees = matches!(source, SourceBoolean::Apply(op) if op == lane);
         if !agrees {
@@ -144,8 +141,10 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     {
         let agrees = matches!(
             (condition.as_str(), termination),
-            ("Blind", Termination::Blind { .. })
-                | ("TwoSided", Termination::BlindTwoDirections { .. })
+            (
+                "Blind",
+                Termination::Blind { .. } | Termination::BlindTwoDirections { .. }
+            ) | ("TwoSided", Termination::BlindTwoDirections { .. })
                 | ("Symmetric", Termination::Symmetric)
                 | ("ThroughAllBoth", Termination::ThroughAllBoth)
                 | ("ThroughAll", Termination::ThroughAll)
@@ -197,13 +196,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             reader.configuration_conflict();
         }
     }
-    if spec.is_some() && lane_op.is_none() && source_op.is_some() {
-        reader.configuration_conflict();
-    }
-    let new_body =
-        spec.is_none() && lane_op.is_none() && matches!(source_op, Some(SourceBoolean::NewBody));
-    let explicit = match (spec, source_op) {
-        (None, Some(SourceBoolean::Apply(op))) => Some(op),
+    let new_body = lane_op.is_none() && matches!(source_op, Some(SourceBoolean::NewBody));
+    let explicit = match source_op {
+        Some(SourceBoolean::Apply(op)) => Some(op),
         _ => None,
     };
     let op = if new_body {

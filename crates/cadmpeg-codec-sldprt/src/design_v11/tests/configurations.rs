@@ -1022,6 +1022,38 @@ fn a_configuration_sample_without_a_design_parameter_is_named() {
 }
 
 #[test]
+fn an_unchanged_missing_parameter_does_not_charge_a_configuration_loss() {
+    use super::super::configurations::{values::project, Configurations};
+    let mut ir = with_configured_radius("30mm", &[0.025, 0.050]);
+    let active = ir.design.scopes[0].active_configuration.clone().unwrap();
+    let alternate = named(&ir, "Large").id.clone();
+    let missing = cadmpeg_ir::ParameterId::mint("sldprt:model:parameter#missing").unwrap();
+    let mut configurations = Configurations {
+        records: ir.design.configurations.clone(),
+        active: Some(active.clone()),
+    };
+    let value = std::collections::BTreeMap::from([(missing.clone(), length(42.0))]);
+    let decoded = crate::design_read::ConfigurationValues::from([
+        (active, value.clone()),
+        (alternate.clone(), value),
+    ]);
+    let samples = crate::history::configuration::ConfigurationSamples::from([(
+        alternate,
+        std::collections::HashSet::from([missing.clone()]),
+    )]);
+    let losses = project(
+        &mut configurations,
+        &decoded,
+        &samples,
+        &mut ir.design.parameters,
+        Some(UnitSymbol::Mm),
+    );
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.message.contains(missing.as_str())));
+}
+
+#[test]
 fn an_unobserved_base_equation_does_not_get_a_computed_cache() {
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -1053,7 +1085,7 @@ fn an_unobserved_base_equation_does_not_get_a_computed_cache() {
 }
 
 #[test]
-fn lane_end_conditions_override_the_history_attribute_and_report_disagreement() {
+fn a_nonactive_lane_can_differ_from_the_history_attribute_without_a_conflict() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords>
         <Configuration Name="Default" SourceIndex="0"/><Configuration Name="Long" SourceIndex="1"/>
@@ -1081,12 +1113,45 @@ fn lane_end_conditions_override_the_history_attribute_and_report_disagreement() 
             .unwrap()),
         Limit::ThroughAll
     ));
-    let note = noted(
+    if let Some(note) = noted(
         &losses,
         SldprtLossCode::DesignConfigurationDefinitionUnstated,
-    )
-    .expect("conflict note");
+    ) {
+        assert!(
+            !note.message.contains(alternate.id.as_str()),
+            "{}",
+            note.message
+        );
+    }
+}
+
+#[test]
+fn matching_blind_end_conditions_do_not_conflict_with_the_active_two_direction_lane() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords>
+        <Configuration Name="Default" SourceIndex="0"/>
+        <Extrusion Name="Boss" Type="BossExtrude" id="7" EndCondition="Blind" EndCondition2="Blind"><Dimension Name="Depth">10mm</Dimension><Dimension Name="Depth2">5mm</Dimension></Extrusion>
+    </Keywords>"#));
+    let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 7)]);
+    let mut spec = end_spec(0);
+    spec[4] = 0;
+    payload.extend_from_slice(&spec);
+    payload.resize(payload.len() + 200, 0);
+    source.extend(make_block(
+        0x45,
+        "Contents/Config-0-ResolvedFeatures",
+        &payload,
+    ));
+    source.extend(active_configuration("Default"));
+    let (ir, losses) = decoded(&source);
+    let boss = feature_named(&ir, "Boss");
+    let FeatureOperation::Extrude(extrude) = &boss.definition.operation else {
+        panic!("extrude")
+    };
     assert!(
-        note.message.contains(boss.id.as_str()) && note.message.contains(alternate.id.as_str())
+        matches!(&extrude.span, Some(Span::Between { start, end }) if matches!(**start, Limit::Amount(_)) && matches!(**end, Limit::Amount(_)))
     );
+    assert!(!losses.iter().any(|loss| loss.code
+        == SldprtLossCode::DesignConfigurationDefinitionUnstated.kind()
+        && loss.message.contains(boss.id.as_str())));
 }

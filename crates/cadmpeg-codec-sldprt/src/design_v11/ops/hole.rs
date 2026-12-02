@@ -201,6 +201,9 @@ impl<'a> Reader<'a> {
             }
         }
         for marker in markers {
+            if marker.object_index().is_none() {
+                continue;
+            }
             if points.get(marker.id()) != Some(&1) {
                 return None;
             }

@@ -224,12 +224,50 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     };
     let path = path
         .and_then(|path| {
-            if stored.is_some() && reader.sketch_of(path).is_some() {
-                // The lane may select only part of the sketch; its exact curve roster
-                // is not retained here.
-                Some(reader.unread_picks("the path of a sweep"))
-            } else {
-                reader.chain(path)
+            use crate::design_read::SweepPath;
+            match context.sweep_paths.get(&reader.record.id) {
+                Some(SweepPath::Planar(ids)) => {
+                    let picks = ids.iter().map(|id| {
+                        context
+                            .entities
+                            .iter()
+                            .any(|entity| entity.id == *id)
+                            .then(|| {
+                                super::super::sketch::pick(PickTarget::SketchEntity(id.clone()))
+                            })
+                    });
+                    named(picks)
+                        .map(|picks| reader.selection(picks))
+                        .or_else(|| Some(reader.unread_picks("the path of a sweep")))
+                }
+                Some(SweepPath::Spatial(ids)) => {
+                    let picks = ids.iter().map(|id| {
+                        context
+                            .spatial
+                            .iter()
+                            .flat_map(|sketch| &sketch.entities)
+                            .any(|entity| entity.id == *id)
+                            .then(|| {
+                                super::super::sketch::pick(PickTarget::SpatialSketchEntity(
+                                    id.clone(),
+                                ))
+                            })
+                    });
+                    named(picks)
+                        .map(|picks| reader.selection(picks))
+                        .or_else(|| Some(reader.unread_picks("the path of a sweep")))
+                }
+                Some(SweepPath::Unread) => Some(reader.unread_picks("the path of a sweep")),
+                Some(SweepPath::Direct) => reader.chain(path),
+                None if stored.is_some()
+                    && (reader.sketch_of(path).is_some()
+                        || context.spatial.iter().any(|sketch| {
+                            context.features.get(path) == Some(&sketch.sketch.owner)
+                        })) =>
+                {
+                    Some(reader.unread_picks("the path of a sweep"))
+                }
+                None => reader.chain(path),
             }
         })
         .or_else(|| {

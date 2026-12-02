@@ -8,12 +8,13 @@ use super::scalars::FeatureObjectNames;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{Sketch, SketchEntity};
 use crate::design_read::spatial_sketches::SpatialSketchEntity;
+use crate::design_read::SweepPath;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::sketches::{SketchEntityId, SpatialSketchEntityId};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Geometry<'a> {
     pub(crate) sketches: &'a [Sketch],
@@ -42,7 +43,7 @@ fn bind_path(
     native: &str,
     lane: &FeatureInputLane,
     geometry: &mut Geometry<'_>,
-) -> Option<Vec<paths::Assumption>> {
+) -> Option<(SweepPath, Vec<paths::Assumption>)> {
     match &producer.role {
         Role::Sketch(Some(sketch)) => {
             geometry
@@ -90,7 +91,7 @@ fn bind_path(
                 return None;
             }
             geometry.entities.extend(pending);
-            Some(assumed)
+            Some((SweepPath::Planar(ids), assumed))
         }
         Role::SpatialSketch(Some(sketch)) => {
             let curves = paths::spatial(lane, native)?;
@@ -137,7 +138,7 @@ fn bind_path(
                 return None;
             }
             geometry.spatial_entities.extend(pending);
-            Some(assumed)
+            Some((SweepPath::Spatial(ids), assumed))
         }
         _ => None,
     }
@@ -262,7 +263,8 @@ pub(crate) fn sweeps(
     lanes: &[FeatureInputLane],
     mut geometry: Geometry<'_>,
     losses: &mut Vec<LossNote>,
-) {
+) -> HashMap<String, SweepPath> {
+    let mut result = HashMap::new();
     let records = crate::records::HistoryFeatures::new(histories);
     for node in nodes {
         let Role::Sweep { path: has_path, .. } = node.role else {
@@ -271,6 +273,11 @@ pub(crate) fn sweeps(
         let Some(record) = records.get(node.native_ref.as_str()) else {
             continue;
         };
+        if has_path {
+            result.insert(record.id.clone(), SweepPath::Direct);
+            continue;
+        }
+        result.insert(record.id.clone(), SweepPath::Unread);
         if !matches!(
             record.input_class.as_deref(),
             Some("moSweep_c" | "moSweepCut_c" | "moSweepRefSurface_c")
@@ -301,61 +308,64 @@ pub(crate) fn sweeps(
             .id
             .rsplit_once('#')
             .map_or(lane.id.as_str(), |(_, key)| key);
-        if !has_path {
-            let native = format!(
-                "sldprt:feature-input:sweep-path:{lane_key}:{}",
-                operand.offset
+        let native = format!(
+            "sldprt:feature-input:sweep-path:{lane_key}:{}",
+            operand.offset
+        );
+        let selected = operand
+            .source
+            .and_then(|source| producer(source, record, histories));
+        let selected = selected.and_then(|selected| {
+            let mut matches = nodes.iter().filter(|node| node.native_ref == selected.id);
+            let node = matches.next()?;
+            matches.next().is_none().then_some(node)
+        });
+        let resolved = selected.and_then(|producer| {
+            if !matches!(producer.role, Role::Sketch(_) | Role::SpatialSketch(_)) {
+                return Some((SweepPath::Direct, Vec::new()));
+            }
+            let native = producer.native_ref.as_str();
+            if votes
+                .iter()
+                .skip(1)
+                .any(|(other, _)| !agrees(producer, native, lane, other))
+            {
+                return None;
+            }
+            bind_path(producer, native, lane, &mut geometry)
+        });
+        let (path, assumed) = resolved.unwrap_or_else(|| {
+            losses.push(
+                SldprtLossCode::FeatureSweepPathRetained
+                    .note(format!("{} retains its path record {native}.", node.id)),
             );
-            let selected = operand
-                .source
-                .and_then(|source| producer(source, record, histories));
-            let selected = selected.and_then(|selected| {
-                let mut matches = nodes.iter().filter(|node| node.native_ref == selected.id);
-                let node = matches.next()?;
-                matches.next().is_none().then_some(node)
-            });
-            let resolved = selected.and_then(|producer| {
-                let native = producer.native_ref.as_str();
-                if votes
-                    .iter()
-                    .skip(1)
-                    .any(|(other, _)| !agrees(producer, native, lane, other))
-                {
-                    return None;
+            (SweepPath::Unread, Vec::new())
+        });
+        result.insert(record.id.clone(), path);
+        for assumption in assumed {
+            losses.push(match assumption {
+                paths::Assumption::IndexBasis => {
+                    SldprtLossCode::SketchPointRecordIndexBasisAssumed.note(format!(
+                        "{} reads path curve records on locus 05 00 01 00 by assumed zero-based point-record positions in their sgSketch.",
+                        node.id
+                    ))
                 }
-                bind_path(producer, native, lane, &mut geometry)
+                paths::Assumption::Roster => {
+                    SldprtLossCode::FeatureSweepPathRosterAssumed.note(format!(
+                        "{} reads path-line endpoints as positions in its sketch point roster.",
+                        node.id
+                    ))
+                }
             });
-            let assumed = resolved.unwrap_or_else(|| {
-                losses.push(
-                    SldprtLossCode::FeatureSweepPathRetained
-                        .note(format!("{} retains its path record {native}.", node.id)),
-                );
-                Vec::new()
-            });
-            for assumption in assumed {
-                losses.push(match assumption {
-                    paths::Assumption::IndexBasis => {
-                        SldprtLossCode::SketchPointRecordIndexBasisAssumed.note(format!(
-                            "{} reads path curve records on locus 05 00 01 00 by assumed zero-based point-record positions in their sgSketch.",
-                            node.id
-                        ))
-                    }
-                    paths::Assumption::Roster => {
-                        SldprtLossCode::FeatureSweepPathRosterAssumed.note(format!(
-                            "{} reads path-line endpoints as positions in its sketch point roster.",
-                            node.id
-                        ))
-                    }
-                });
-            }
-            if operand.header_assumed {
-                losses.push(SldprtLossCode::FeatureSweepPathHeaderAssumed.note(format!(
-                    "{} reads its path component source after a u32 header word.",
-                    node.id
-                )));
-            }
+        }
+        if operand.header_assumed {
+            losses.push(SldprtLossCode::FeatureSweepPathHeaderAssumed.note(format!(
+                "{} reads its path component source after a u32 header word.",
+                node.id
+            )));
         }
     }
+    result
 }
 #[cfg(test)]
 mod tests;

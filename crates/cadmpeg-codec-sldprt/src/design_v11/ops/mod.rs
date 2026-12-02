@@ -126,6 +126,9 @@ impl Reader<'_> {
     }
 
     fn configuration_conflict(&mut self) {
+        if !self.context.compare_keywords {
+            return;
+        }
         self.out
             .configuration_conflicts
             .insert(self.record.id.clone());

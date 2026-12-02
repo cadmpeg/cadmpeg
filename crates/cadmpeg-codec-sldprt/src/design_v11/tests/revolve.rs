@@ -814,6 +814,31 @@ fn a_sensed_two_sided_turn_binds_both_angles() {
 }
 
 #[test]
+fn a_symmetric_turn_is_not_stated_one_sided() {
+    let mut part = part(
+        QUARTER,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Stored)],
+    );
+    let record = part
+        .native
+        .feature_histories
+        .iter_mut()
+        .flat_map(|history| &mut history.features)
+        .find(|record| record.name == "Revolve1")
+        .unwrap();
+    record.properties.insert(
+        cadmpeg_core::nonblank_literal!("EndCondition"),
+        "Symmetric".into(),
+    );
+    let (revolve, unread) = part.revolve("Revolve1");
+    assert!(revolve.span.is_none());
+    assert!(unread
+        .iter()
+        .any(|note| note.contains("the symmetric extent of a revolve")));
+}
+
+#[test]
 fn a_reversed_full_turn_is_typed_about_the_reversed_axis_without_a_warning() {
     for (sense, direction, reversed) in [
         (TurnSense::Stored, [0.0, 1.0, 0.0], None),

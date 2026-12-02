@@ -873,3 +873,91 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
     );
     assert_eq!(positions((false, false, false, false)), Picks::Unread);
 }
+
+#[test]
+fn a_planar_hole_position_ignores_an_unindexed_anchor() {
+    use crate::design_read::nodes::Role;
+    use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    let ir = part_with_history(
+        br#"<Keywords><Sketch Name="Position" id="7"/><Feature Name="Hole1" id="9"/></Keywords>"#,
+        &[
+            ("moProfileFeature_c", "Position", 7),
+            ("moHoleWzd_c", "Hole1", 9),
+        ],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let records = &native.feature_histories[0].features;
+    let position_id = records
+        .iter()
+        .find(|record| record.name == "Position")
+        .unwrap()
+        .id
+        .clone();
+    let hole_id = records
+        .iter()
+        .find(|record| record.name == "Hole1")
+        .unwrap()
+        .id
+        .clone();
+    let mut lane = EdgeLane::new().lane();
+    lane.configuration = None;
+    let mut anchor = SketchInputEntity::new(
+        "synthetic:test:marker#anchor",
+        &lane.id,
+        0,
+        0,
+        SketchInputKind::Point,
+    )
+    .with_test_identity(None, None);
+    anchor.feature_ref = Some(position_id.clone());
+    lane.sketch_entities.push(anchor);
+    native.feature_input_lanes = vec![lane];
+    let datums = crate::resolved_features::datums::Datums::default();
+    let mut read = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(
+            &native.feature_histories,
+            &datums,
+            &native.feature_input_lanes,
+        )
+        .unwrap(),
+        ..Default::default()
+    };
+    let id = SketchId::mint("synthetic:test:sketch#position").unwrap();
+    read.nodes
+        .iter_mut()
+        .find(|node| node.native_ref == position_id)
+        .unwrap()
+        .role = Role::Sketch(Some(id.clone()));
+    read.sketches.push(Sketch {
+        id: id.clone(),
+        name: Some("Position".into()),
+        configuration: None,
+        placement: SketchPlacement::Unresolved {},
+        profiles: SketchProfiles::default(),
+        native_ref: None,
+    });
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let position = native.feature_histories[0]
+        .features
+        .iter()
+        .find(|record| record.id == position_id)
+        .unwrap();
+    objects.hole_positions.insert(hole_id, position);
+    let (timeline, _, _) = typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let FeatureOperation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
+    else {
+        panic!("hole")
+    };
+    let HolePositions::Points { points, .. } = &hole.positions else {
+        panic!("positions")
+    };
+    assert!(
+        matches!(&points.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(sketch) if sketch == &id))
+    );
+}

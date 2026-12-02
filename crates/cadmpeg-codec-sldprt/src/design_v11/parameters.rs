@@ -918,26 +918,58 @@ impl<'a> Entries<'a> {
     }
 
     /// Names equation values the source did not cache after configuration samples are applied.
-    pub(super) fn uncached_equations(&self, parameters: &[DesignParameter]) -> Option<LossNote> {
+    pub(super) fn uncached_equations(
+        &self,
+        parameters: &[DesignParameter],
+        readings: &Readings<'_>,
+        values: &crate::design_read::ConfigurationValues,
+    ) -> Vec<LossNote> {
         let aliases = Aliases::new(&self.list);
-        let mut named = NamedCount::default();
+        let mut uncached = NamedCount::default();
+        let mut refused = NamedCount::default();
         let unvalued = parameters
             .iter()
             .filter(|parameter| parameter.value.is_none())
             .map(|parameter| &parameter.id)
             .collect::<HashSet<_>>();
         for entry in &self.list {
-            if unvalued.contains(&entry.id)
-                && source_tokens(entry.text, entry.owner.as_ref(), &aliases)
+            if !unvalued.contains(&entry.id)
+                || !source_tokens(entry.text, entry.owner.as_ref(), &aliases)
                     .iter()
                     .any(|token| matches!(token, ExpressionToken::Reference(_)))
             {
-                named.push(entry.id.as_str());
+                continue;
+            }
+            let cached = readings.manager.contains_key(&entry.id)
+                || readings
+                    .decoded
+                    .named
+                    .get(&(entry.feature.id.as_str(), entry.name.as_str()))
+                    .is_some_and(|scalars| !scalars.is_empty())
+                || readings
+                    .decoded
+                    .parameters
+                    .get(entry.id.as_str())
+                    .is_some_and(|parameter| parameter.value.is_some() && stored(parameter, None))
+                || values.values().any(|state| state.contains_key(&entry.id));
+            if cached {
+                refused.push(entry.id.as_str());
+            } else {
+                uncached.push(entry.id.as_str());
             }
         }
-        (!named.is_empty()).then(|| SldprtLossCode::DesignParameterValueUnread.note(format!(
-            "{} parameters have no value: the value follows from an equation the source does not cache: {named}", named.count()
-        )))
+        let mut losses = Vec::new();
+        if !uncached.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters have no value: the value follows from an equation the source does not cache: {uncached}", uncached.count()
+            )));
+        }
+        if !refused.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} equation parameters have a source value whose kind or cache could not be read: {refused}", refused.count()
+            )));
+        }
+        losses
     }
 
     /// The parameters and their expressions, with notes on unread values.

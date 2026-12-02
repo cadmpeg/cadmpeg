@@ -673,7 +673,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &parameters,
             scoped_cached_lanes,
         )?;
-        crate::resolved_features::sweeps::sweeps(
+        let sweep_paths = crate::resolved_features::sweeps::sweeps(
             &nodes,
             histories,
             scoped_lanes,
@@ -684,6 +684,8 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             },
             &mut losses,
         );
+        read.configuration_sweep_paths
+            .insert(configuration_id.clone(), sweep_paths);
         read.configuration_nodes.insert(configuration_id, nodes);
     }
 

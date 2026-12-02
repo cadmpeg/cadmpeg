@@ -1143,6 +1143,32 @@ fn a_lane_sweep_path_does_not_claim_the_entire_sketch() {
     };
     assert!(is_unread(&sweep.path));
     assert!(unread(feature, &typed).contains("the path of a sweep"));
+
+    let mut read = read.clone();
+    let selected = read.sketch_entities[0].id().clone();
+    read.sweep_paths.insert(
+        target.id.clone(),
+        crate::design_read::SweepPath::Planar(vec![selected.clone()]),
+    );
+    let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.sweeps.insert(
+        target.id.clone(),
+        SweepOperands {
+            path: Some(source.id.clone()),
+            radius: None,
+        },
+    );
+    let (timeline, _, _) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let Operation::Sweep(sweep) = &timeline_feature(&timeline, "Sweep1").definition.operation
+    else {
+        panic!("sweep")
+    };
+    let Picks::Named(picks) = &sweep.path.picks else {
+        panic!("resolved curve")
+    };
+    assert!(
+        matches!(picks.as_slice(), [pick] if pick.target == PickTarget::SketchEntity(selected))
+    );
 }
 
 #[test]

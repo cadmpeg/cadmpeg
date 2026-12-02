@@ -129,6 +129,8 @@ pub(super) fn project<'a>(
         .unwrap_or(&stated.nodes);
     let mut context = swept::Context {
         read,
+        compare_keywords: scope.active.is_some(),
+        sweep_paths: &stated.sweep_paths,
         entries,
         names: &names,
         features: &timeline.features_by_record,
@@ -161,6 +163,11 @@ pub(super) fn project<'a>(
     let mut lanes = scope.configured.iter();
     if let Some((id, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
         context.read = read;
+        context.compare_keywords = true;
+        context.sweep_paths = stated
+            .configuration_sweep_paths
+            .get(id)
+            .unwrap_or(&stated.sweep_paths);
         let nodes = stated.configuration_nodes.get(id).unwrap_or(&stated.nodes);
         context.stated_profiles = stated_profiles(nodes);
         context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
@@ -171,6 +178,11 @@ pub(super) fn project<'a>(
     context.surfaces = &no_solid.surfaces;
     for (configuration, read) in scope.configured {
         context.read = read;
+        context.compare_keywords = scope.active == Some(configuration);
+        context.sweep_paths = stated
+            .configuration_sweep_paths
+            .get(configuration)
+            .unwrap_or(&stated.sweep_paths);
         let nodes = stated
             .configuration_nodes
             .get(configuration)

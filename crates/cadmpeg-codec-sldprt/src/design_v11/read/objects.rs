@@ -18,7 +18,8 @@ use crate::resolved_features::direct_edits::{move_body_translations, move_face_d
 use crate::resolved_features::drafts::{draft_operands_of, DraftOperands};
 use crate::resolved_features::holes::{self, HolePositionSketches};
 use crate::resolved_features::operations::{
-    extrusion_operation_of, revolution_operation_of, split_line_projections, sweep_joins,
+    extrusion_lane_operation_of, extrusion_operation_of, revolution_operation_of,
+    split_line_projections, sweep_joins,
 };
 use crate::resolved_features::patterns::{pattern_operands, PatternOperands};
 use crate::resolved_features::scalars::FeatureObjectNames;
@@ -46,6 +47,8 @@ pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) end_specs: HashMap<String, EndSpec>,
     /// The operation of each extrusion and revolution that states one.
     pub(in crate::design_v11) operations: HashMap<String, BooleanOp>,
+    /// Extrusion operations established by lane records, without history defaults.
+    pub(in crate::design_v11) lane_operations: HashMap<String, BooleanOp>,
     /// The history features whose objects the lanes hold.
     pub(in crate::design_v11) held: HashSet<String>,
     /// The extrusions and the revolutions that the lanes hold with an end or
@@ -88,6 +91,7 @@ impl<'a> Objects<'a> {
         let mut sweeps = HashMap::new();
         let mut joined_sweeps = HashSet::new();
         let mut operations = HashMap::new();
+        let mut lane_operations = HashMap::new();
         let mut held = HashSet::new();
         for (history, record) in histories
             .iter()
@@ -103,6 +107,17 @@ impl<'a> Objects<'a> {
                 _ => None,
             };
             operations.extend(operation.map(|operation| (record.id.clone(), operation)));
+            if classify(record) == Some(FeatureClass::Extrude) {
+                lane_operations.extend(
+                    extrusion_lane_operation_of(
+                        record,
+                        &history.features,
+                        &lane_names,
+                        form_padding,
+                    )
+                    .map(|operation| (record.id.clone(), operation)),
+                );
+            }
             if lane_names
                 .iter()
                 .any(|(_, names)| names.of(record).is_some())
@@ -132,6 +147,7 @@ impl<'a> Objects<'a> {
             patterns: pattern_operands(histories, lanes)?,
             end_specs: extrusion_end_specs(ctx, histories, lanes)?,
             operations,
+            lane_operations,
             held,
             unread: HashSet::new(),
             profiles: adjacent_extrusion_profiles(histories, lanes),
@@ -182,6 +198,7 @@ impl<'a> Objects<'a> {
     pub(in crate::design_v11) fn restate(&mut self, other: &Self) {
         self.end_specs.clone_from(&other.end_specs);
         self.operations.clone_from(&other.operations);
+        self.lane_operations.clone_from(&other.lane_operations);
         self.profiles.clone_from(&other.profiles);
         self.combines.clone_from(&other.combines);
         let inputs = &mut self.revolutions.inputs;

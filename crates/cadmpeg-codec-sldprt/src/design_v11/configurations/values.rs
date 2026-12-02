@@ -165,7 +165,9 @@ pub(in crate::design_v11) fn project(
         }
         for (id, value) in state {
             let Some(&position) = graph.by_id.get(id) else {
-                unread.push(id);
+                if base.get(id) != Some(value) {
+                    unread.push(id);
+                }
                 continue;
             };
             let effective = effective[position].as_ref();

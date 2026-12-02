@@ -173,7 +173,12 @@ pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
 /// A draft: its angle, and the drafted faces, the neutral plane or the
 /// parting element and the pull direction that its lane stores.
 pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
-    if reader.record.properties.contains_key("Outward") {
+    let outward = reader.record.properties.get("Outward");
+    let unread_outward = outward.is_some_and(|value| {
+        let value = value.trim();
+        value != "0" && !value.eq_ignore_ascii_case("false")
+    });
+    if unread_outward {
         reader.unread("the outward direction of a draft");
     }
     let context = reader.context;
@@ -201,7 +206,7 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
         pull.resolved = Some(stored.pull_direction);
         pull
     });
-    let angle = if reader.record.properties.contains_key("Outward") {
+    let angle = if unread_outward {
         None
     } else {
         reader.size(&ANGLE, SlopeAngle::new, "the angle of a draft")

@@ -369,6 +369,31 @@ fn planar_path_reads_its_curves() {
 }
 
 #[test]
+fn resolved_paths_return_exact_curve_ids() {
+    use crate::design_read::SweepPath;
+    for spatial in [false, true] {
+        let mut input = input(spatial, false);
+        let mut losses = Vec::new();
+        let paths = sweeps(
+            &input.nodes,
+            std::slice::from_ref(&input.history),
+            std::slice::from_ref(&input.lane),
+            Geometry {
+                sketches: &input.sketches,
+                entities: &mut input.entities,
+                spatial_entities: &mut input.spatial_entities,
+            },
+            &mut losses,
+        );
+        match paths.get("sweep").unwrap() {
+            SweepPath::Planar(ids) if !spatial => assert_eq!(ids.len(), 3),
+            SweepPath::Spatial(ids) if spatial => assert_eq!(ids.len(), 2),
+            path => panic!("unexpected resolved path: {path:?}"),
+        }
+    }
+}
+
+#[test]
 fn malformed_source_is_a_native_path_loss() {
     let mut input = input(false, false);
     input.lane.native_payload[input.source + 32] = 0;

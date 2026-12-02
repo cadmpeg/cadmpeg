@@ -2743,7 +2743,7 @@ fn build_ir(
             },
         },
     )?;
-    crate::resolved_features::sweeps::sweeps(
+    read.sweep_paths = crate::resolved_features::sweeps::sweeps(
         &read.nodes,
         &histories,
         &all_lanes,

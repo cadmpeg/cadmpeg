@@ -1924,3 +1924,72 @@ fn a_literal_dimension_caches_the_value_its_bound_scalar_stores() {
         "{design:#?}"
     );
 }
+
+#[test]
+fn equation_loss_distinguishes_refused_cache_from_no_cache() {
+    use super::super::parameters::{Decoded, Entries, Readings};
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Width">4mm</Dimension><Dimension Name="Cached">Width * 2</Dimension><Dimension Name="Uncached">Width * 3</Dimension></Feature></Keywords>"#,
+        &[],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let read = parameter_readings(&native);
+    let cached = read
+        .iter()
+        .find(|parameter| parameter.name == "Cached")
+        .unwrap()
+        .id
+        .clone();
+    let uncached = read
+        .iter()
+        .find(|parameter| parameter.name == "Uncached")
+        .unwrap()
+        .id
+        .clone();
+    let timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
+    let entries = Entries::new(
+        &native.feature_histories,
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    let decoded = Decoded::new(
+        &read,
+        &[],
+        &crate::resolved_features::assembly::ConfigurationMaps::new(),
+    );
+    let readings = Readings::new(
+        decoded,
+        None,
+        None,
+        std::collections::HashMap::from([(cached.clone(), 0.008)]),
+    );
+    let (mut parameters, _, _) = entries.parameters(&ir.design.scopes[0].definition, &readings);
+    for parameter in &mut parameters {
+        if parameter.id == cached || parameter.id == uncached {
+            parameter.value = None;
+        }
+    }
+    let losses = entries.uncached_equations(
+        &parameters,
+        &readings,
+        &crate::design_read::ConfigurationValues::default(),
+    );
+    assert!(losses
+        .iter()
+        .any(|loss| loss.message.contains(cached.as_str())
+            && loss.message.contains("source value whose kind")));
+    assert!(losses
+        .iter()
+        .any(|loss| loss.message.contains(uncached.as_str())
+            && loss.message.contains("source does not cache")));
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.message.contains(cached.as_str())
+            && loss.message.contains("source does not cache")));
+}

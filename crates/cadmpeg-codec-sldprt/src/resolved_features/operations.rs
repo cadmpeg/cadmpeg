@@ -408,10 +408,23 @@ pub(crate) fn extrusion_operation_of(
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
 ) -> Option<BooleanOp> {
-    extrude_feature_op(record).or_else(|| {
-        let default_join = joins_by_default(record, records);
-        lane_operation(record, lane_names, form_padding, default_join)
-    })
+    extrude_feature_op(record)
+        .or_else(|| extrusion_lane_operation_of(record, records, lane_names, form_padding))
+}
+
+/// An operation established by a lane, excluding the history type token.
+pub(crate) fn extrusion_lane_operation_of(
+    record: &Feature,
+    records: &[Feature],
+    lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
+    form_padding: Option<usize>,
+) -> Option<BooleanOp> {
+    lane_operation(
+        record,
+        lane_names,
+        form_padding,
+        joins_by_default(record, records),
+    )
 }
 
 /// Establish projected split-line mode and source sketch from each

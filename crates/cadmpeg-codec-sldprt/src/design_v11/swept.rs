@@ -23,6 +23,9 @@ use crate::history::extrude_direction::Evidence;
 /// What the readers read besides the feature.
 pub(super) struct Context<'a> {
     pub(super) read: &'a Read<'a>,
+    /// Whether Keywords describes this lane's configuration.
+    pub(super) compare_keywords: bool,
+    pub(super) sweep_paths: &'a HashMap<String, crate::design_read::SweepPath>,
     pub(super) entries: &'a Entries<'a>,
     pub(super) names: &'a Names<'a>,
     /// The feature each member's native record became.

@@ -163,7 +163,14 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         .is_some_and(|condition| condition.eq_ignore_ascii_case("TwoSided"));
     let has_second =
         record.parameters.contains_key("Angle2") || record.parameters.contains_key("D2");
-    let span = if two_sided && sensed {
+    let symmetric = record
+        .properties
+        .get("EndCondition")
+        .is_some_and(|condition| condition.eq_ignore_ascii_case("Symmetric"));
+    let span = if symmetric {
+        reader.unread("the symmetric extent of a revolve");
+        None
+    } else if two_sided && sensed {
         let second = reader
             .named_size("Angle2", &ANGLE, |value| {
                 PositiveAngle::new(value).map(Angle::from)

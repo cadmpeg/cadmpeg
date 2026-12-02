@@ -1642,7 +1642,7 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
     };
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords>
-        <Extrusion Name="Boss" Type="BossExtrude" id="1" Direction="1,0,0"><Dimension Name="Depth">2mm</Dimension></Extrusion>
+        <Extrusion Name="Boss" Type="BossExtrude" id="1" Direction="1,0,0" Operation="NewBody"><Dimension Name="Depth">2mm</Dimension></Extrusion>
         <Revolution Name="Turn" Type="Revolution" id="2"><Dimension Name="Angle">90deg</Dimension><Dimension Name="Angle2">30deg</Dimension></Revolution>
         <Draft Name="Draft" Type="Draft" id="3" Outward="true"><Dimension Name="Angle">5deg</Dimension></Draft>
         <Feature Name="Move" Type="Body-Move/Copy" id="4" Copies="2"/>
@@ -1651,6 +1651,11 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
         <Feature Name="SheetLoft" Type="Surface-Loft" id="6"/>
         <Rib Name="Rib" Type="Rib" id="7" Operation="Cut"/>
     </Keywords>"#));
+    source.extend(make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 1)]),
+    ));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -1669,6 +1674,8 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
             if matches!(&extrude.direction, Some(cadmpeg_ir::design::ops::swept::ExtrudeDirection::Along { direction, .. })
                 if direction.resolved.is_some())
     ));
+    assert!(matches!(&feature("Boss").definition.operation,
+        FeatureOperation::Extrude(extrude) if matches!(extrude.output.boolean, Some(Boolean::NewBody))));
     assert!(
         matches!(&feature("Turn").definition.operation, FeatureOperation::Revolve(revolve) if revolve.span.is_none())
     );
