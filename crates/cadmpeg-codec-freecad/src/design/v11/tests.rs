@@ -1239,3 +1239,40 @@ fn missing_unreadable_and_empty_tip_have_distinct_rollback() {
         }
     }
 }
+
+#[test]
+fn spreadsheet_formula_reports_the_unstated_dependency_order() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Spreadsheet::Sheet" name="Sheet" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Sheet"><Properties Count="1">
+<Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="2">
+<Cell address="A1" content="=A2+1"/><Cell address="A2" content="2"/>
+</Cells></Property></Properties></Object></ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("spreadsheet");
+    let code = crate::loss::FreecadLossCode::ParameterOrderNotStated
+        .note("")
+        .code;
+    let messages = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(messages.len(), 2);
+    assert!(messages.iter().any(|message| message.contains(":cell:A1")));
+    assert!(messages.iter().any(|message| message.contains(":cell:A2")));
+    let without_reference = document.replace("=A2+1", "=2+1");
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(&without_reference)),
+            &DecodeOptions::default(),
+        )
+        .expect("literal formula");
+    assert!(result.report().losses.iter().all(|loss| loss.code != code));
+}

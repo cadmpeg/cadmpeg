@@ -129,6 +129,14 @@ fn parameter_order(
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect::<HashMap<_, _>>();
+    let all_names = parameters
+        .iter()
+        .flat_map(|parameter| {
+            std::iter::once(parameter.name.as_str())
+                .chain(parameter.properties.get("address").map(String::as_str))
+                .chain(parameter.properties.get("source_name").map(String::as_str))
+        })
+        .collect::<HashSet<_>>();
     let mut groups = BTreeMap::new();
     for parameter in parameters {
         groups
@@ -159,12 +167,41 @@ fn parameter_order(
                     .len()
                     == places.len()
         });
-        if !complete {
+        // A sheet's cell order is the persisted list order, not the
+        // dependency-ordered evaluation sequence of its formulas.
+        let sheet = places
+            .as_ref()
+            .is_some_and(|places| matches!(places[0].1, List::Sheet(_)));
+        let local_names = group
+            .iter()
+            .flat_map(|parameter| {
+                std::iter::once(parameter.name.as_str())
+                    .chain(parameter.properties.get("address").map(String::as_str))
+                    .chain(parameter.properties.get("source_name").map(String::as_str))
+            })
+            .collect::<HashSet<_>>();
+        let formula_references_parameter = sheet
+            && group.iter().any(|parameter| {
+                parameter.properties.contains_key("address")
+                    && parameter.expression.starts_with('=')
+                    && crate::design::expression_identifiers(&parameter.expression)
+                        .into_iter()
+                        .any(|name| {
+                            name.rsplit_once('.').map_or_else(
+                                || local_names.contains(name),
+                                |(_, suffix)| all_names.contains(suffix),
+                            )
+                        })
+            });
+        if !complete || formula_references_parameter {
             for parameter in group {
                 if design.contains_key(&parameter.id) {
-                    losses.push(FreecadLossCode::ParameterOrderNotStated.note(format!(
-                        "Parameter {} belongs to a group whose evaluation order is not stated by the design positions.", parameter.id
-                    )));
+                    let message = if complete {
+                        format!("Parameter {} belongs to a spreadsheet whose dependency-ordered evaluation sequence is not explicitly stated by its design cell order.", parameter.id)
+                    } else {
+                        format!("Parameter {} belongs to a group whose evaluation order is not stated by the design positions.", parameter.id)
+                    };
+                    losses.push(FreecadLossCode::ParameterOrderNotStated.note(message));
                 }
             }
         }
