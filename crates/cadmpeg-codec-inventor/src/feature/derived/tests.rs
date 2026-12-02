@@ -333,3 +333,53 @@ fn segment_major_16_source_has_one_local_reference_and_no_component_reading() {
     )
     .is_none());
 }
+
+#[test]
+fn segment_major_16_component_keeps_variable_lists_native() {
+    let mut bytes = content_at(4, 16, &[]);
+    push_u32(&mut bytes, u32::MAX);
+    for value in [1, 2, 3, 4] {
+        push_u32(&mut bytes, 0x8000_0000 | value);
+    }
+    push_u32(&mut bytes, fields::MARKER_VALUE);
+    push_u32(&mut bytes, fields::COUNT_VALUE);
+    push_u32(&mut bytes, 0);
+    for tail in [vec![], vec![0_u32], vec![2, 0x8000_0007, 0x8000_0008]] {
+        let mut candidate = bytes.clone();
+        for value in tail {
+            push_u32(&mut candidate, value);
+        }
+        assert!(super::parser(super::COMPONENT_TYPE, view(&candidate), 16).is_none());
+        assert!(parsed(&candidate, false, 16).is_err());
+    }
+}
+
+#[test]
+fn segment_major_16_source_loss_names_variable_component_questions() {
+    assert!(super::native_source_loss(&[]).is_none());
+    for version in [16, 19] {
+        let label = json::from_value(cadmpeg_core::json!({
+            "id": "inventor:pmdc:feature-label#generated-0",
+            "segment_token": "generated", "record_ordinal": 0,
+            "type_id": "2ba4482bd2115864600074b79b49ebb0", "save_version_major": version,
+            "header": {"header_value": 0, "header_id": 0, "values": [0, 0],
+                "owner": {"index": 2, "qualified": true},
+                "parent": {"index": 0, "qualified": false},
+                "next": {"index": 0, "qualified": false}},
+            "index": 1, "name": "", "class_id": super::CLASS_ID,
+            "participants": {"marker": 2, "references": []}
+        }))
+        .expect("derived label");
+        let note = super::native_source_loss(&[label]).expect("native source loss");
+        assert_eq!(
+            note.code,
+            crate::loss::InventorLossCode::FeatureDerivedSourceNative
+                .note("native source")
+                .code
+        );
+        assert_eq!(note.message.contains("segment-major-16"), version == 16);
+        if version == 16 {
+            assert!(note.message.ends_with("1 segment-major-16 component(s) retain variable lists with unresolved bounds and roles, source-body selection, and placement."));
+        }
+    }
+}
