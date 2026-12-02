@@ -1014,8 +1014,8 @@ pub(crate) enum F3dLossCode {
     /// inserts it, because the state that last updates the slot before the
     /// feature has no unique earlier scope.
     FeatureBodyOperandWriterAssumed,
-    /// A Combine tool in an inserted design binds to that design's final
-    /// body in the inserting occurrence's frame.
+    /// A Combine tool in an inserted design is read as that design's final
+    /// body in the frame of the inserting occurrence.
     FeatureCombineToolExternalFinalStateAssumed,
     FeatureSilhouetteSplitPrefixUnparsed,
     FeatureSilhouetteSplitModeUnresolved,
@@ -1065,9 +1065,10 @@ pub(crate) enum F3dLossCode {
     /// A tool of an operand-list Combine names a body that another component
     /// builds, and the generating feature is not proven.
     FeatureCombineToolBodyUnbound,
-    /// The legacy cross-document tool selectors of a Combine bind no single
-    /// occurrence and distinct bodies of an archive member, or the operands
-    /// refuse that binding, so the tools stay local.
+    /// The design does not state the body of another design that a tool of a
+    /// Combine names: the cross-document tool selectors name no distinct
+    /// bodies of occurrences of archive members, or no design scope of a
+    /// member holds the body.
     FeatureCombineToolExternalBodyUnbound,
     /// A generated tool body of an operand-list Combine keeps its body-map
     /// pair identity: the generating feature has no one history state, or its

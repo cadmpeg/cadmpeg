@@ -335,6 +335,7 @@ impl Document {
             spanned: &spanned,
             definitions: &definitions,
             places: &places,
+            inserted: None,
         };
         let index = Index::new(
             &self.records,

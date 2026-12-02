@@ -702,6 +702,11 @@ fn omit_unbound_member_joints(
         !unresolved
     });
     omit_unbound_motion_links(joints, &mut omitted, losses);
+    for joint in joints {
+        joint.refused |= bound
+            .get(&joint.scope)
+            .is_some_and(|first| omitted.contains(first));
+    }
     restore_native_joint_features(&mut model.features, &bound, &omitted);
 }
 

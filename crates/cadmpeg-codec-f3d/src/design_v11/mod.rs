@@ -34,6 +34,7 @@ mod bodies;
 mod body;
 mod boundary_fill;
 mod coil;
+mod combine_tools;
 pub(crate) mod configurations;
 mod datum;
 mod draft;
@@ -344,6 +345,19 @@ pub(crate) fn project(
         &ir.model.assets,
         (&ir.geometry.bodies, &ir.geometry.subds),
     );
+    let inserted = sources.is_none().then(|| combine_tools::Inserted {
+        references: &records.xref_references,
+        visibilities: &records.body_visibilities,
+        definitions: &ir.model.product_definitions,
+        occurrences: &ir.model.occurrences,
+        current: scopes
+            .iter()
+            .filter(|(_, (_, projected))| !projected.containers.is_empty())
+            .filter_map(|(prefix, (definition, _))| {
+                Some((definition.clone(), spans.get(prefix)?.bodies.clone()))
+            })
+            .collect(),
+    });
     let mut restated = Vec::new();
     let mut root = None;
     let mut unwalked = Vec::new();
@@ -440,6 +454,7 @@ pub(crate) fn project(
                 spanned: &spanned,
                 definitions: &definitions,
                 places: &component_places,
+                inserted: inserted.as_ref(),
             },
         );
         marks.extend(body::project(
@@ -673,7 +688,6 @@ fn joint_inputs<'a>(
         })
         .collect();
     joint::Inputs::new(
-        &model.features,
         joints,
         sources,
         joint::Places::new(
