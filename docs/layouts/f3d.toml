@@ -23,7 +23,7 @@ Primary indexed-header prefixes use header-relative offsets.
 
 Shared record notes:
 Records `design_decal_scope_prefix`, `design_decal_scope_extended_prefix`, `design_decal_scope_typed_prefix`, `design_decal_scope_typed_extended_prefix`: Offsets are relative to the Decal scope's primary indexed header. The remaining scope payload follows this fixed prefix.
-Records `chamfer_set_equal`, `chamfer_set_two_distances`, `chamfer_set_distance_angle`, `chamfer_set_compact_equal`: Offsets are relative to the primary header of the set record; the frame ends at its paired indexed header.
+Records `chamfer_set_equal`, `chamfer_set_equal_face_group`, `chamfer_set_two_distances`, `chamfer_set_distance_angle`, `chamfer_set_compact_equal`: Offsets are relative to the primary header of the set record; the frame ends at its paired indexed header.
 Records `fillet_set_constant`, `fillet_set_chordal`, `fillet_set_compact_constant`, `fillet_set_asymmetric`, `fillet_set_variable`: Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
 Records `design_draft_scope_class318_shifted`, `design_draft_scope_class372`, `design_draft_scope_class448`: Offsets are relative to the primary Draft indexed header. The paired indexed header begins at offset 340.
 Records `paramesh_flagged_mesh_body_join_prefix`, `paramesh_mesh_body_join_prefix`: Offsets are relative to the mesh-body primary indexed header. Presentation fields occupy the unstated spans, and the primary record can continue after this fixed prefix.
@@ -2277,6 +2277,128 @@ offset = 72
 type = "bytes[11]"
 source = "spec"
 anchor = "`+72: scope reference`"
+
+[[record]]
+name = "chamfer_set_equal_face_group"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/chamfer_set.rs"
+kind = "byte"
+section = "3.1"
+anchor = "`+51: face-group reference`"
+size = 93
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "A chamfer set is one indexed record"
+
+[[record.field]]
+name = "zero_run_10_at_11"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "tangent_chain"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "`+21: u8 tangent chain`"
+
+[[record.field]]
+name = "zero_run_2_at_22"
+offset = 22
+type = "bytes[2]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "distance_owner_reference"
+offset = 24
+type = "bytes[11]"
+source = "spec"
+anchor = "`+24: distance owner reference`"
+
+[[record.field]]
+name = "zero_run_1_at_35"
+offset = 35
+type = "bytes[1]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "spec_kind"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "`+36: u32 spec kind 1`"
+value = 1
+
+[[record.field]]
+name = "edge_group_reference"
+offset = 40
+type = "bytes[11]"
+source = "spec"
+anchor = "`+40: edge-group reference`"
+
+[[record.field]]
+name = "face_group_reference"
+offset = 51
+type = "bytes[11]"
+source = "spec"
+anchor = "`+51: face-group reference`"
+
+[[record.field]]
+name = "zero_run_1_at_62"
+offset = 62
+type = "bytes[1]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "set_number"
+offset = 63
+type = "u32"
+source = "spec"
+anchor = "`+63: u32 set number`"
+
+[[record.field]]
+name = "fixed_byte"
+offset = 67
+type = "u8"
+source = "spec"
+anchor = "`+67: u8 1`"
+value = 1
+
+[[record.field]]
+name = "zero_run_2_at_68"
+offset = 68
+type = "bytes[2]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "auxiliary_reference"
+offset = 70
+type = "bytes[11]"
+source = "spec"
+anchor = "`+70: auxiliary reference`"
+
+[[record.field]]
+name = "zero_run_1_at_81"
+offset = 81
+type = "bytes[1]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "scope_reference"
+offset = 82
+type = "bytes[11]"
+source = "spec"
+anchor = "`+82: scope reference`"
 
 [[record]]
 name = "chamfer_set_two_distances"

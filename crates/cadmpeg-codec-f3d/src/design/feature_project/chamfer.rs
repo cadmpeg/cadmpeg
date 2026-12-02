@@ -8,6 +8,7 @@ use crate::records::feature::chamfer_set::{DesignChamferSet, DesignChamferSetSpe
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferGroup, ChamferSpec};
@@ -68,6 +69,7 @@ pub(super) fn prepare<'p, 'data>(
             sets.sets.first().is_some_and(|first| {
                 sets.sets.iter().all(|set| {
                     !set.distance_reversed
+                        && set.face_group_record_index.is_none()
                         && set_form(set.spec) == set_form(first.spec)
                         && unique_feature_match(inputs.construction_groups.iter().filter(|group| {
                             native_stream(&group.id) == native_stream(&scope.id)
@@ -157,17 +159,36 @@ impl Projection<'_, '_> {
                     spec,
                     losses,
                 );
-                let group =
-                    unique_feature_match(inputs.construction_groups.iter().filter(|group| {
-                        native_stream(&group.id) == native_stream(&scope.id)
-                            && group.scope_record_index == scope.record_index
-                            && group.record_index == set.group_record_index
-                    }));
-                let edges = match group {
-                    Some(group) => selection(scope, group, inputs, ctx, losses)?,
-                    None => unresolved_selection(scope, Some(set), losses),
-                };
-                groups.push(ChamferGroup { edges, spec });
+                let group_roles =
+                    std::iter::once((set.group_record_index, DesignOperandRole::BODIES_B)).chain(
+                        set.face_group_record_index
+                            .map(|record_index| (record_index, DesignOperandRole::ROLE_0X10)),
+                    );
+                for (record_index, role) in group_roles {
+                    let group =
+                        unique_feature_match(inputs.construction_groups.iter().filter(|group| {
+                            native_stream(&group.id) == native_stream(&scope.id)
+                                && group.scope_record_index == scope.record_index
+                                && group.record_index == record_index
+                        }));
+                    let edges = match group {
+                        Some(group) => {
+                            if set.face_group_record_index.is_some() && group.role() != role {
+                                losses.push(F3dLossCode::ChamferEdgeRoleAssumed.note(format!(
+                                    "Chamfer set {} of {} reads group {} as its {} group despite operand role {:?}.",
+                                    set.record_index,
+                                    scope.id,
+                                    record_index,
+                                    if role == DesignOperandRole::ROLE_0X10 { "face" } else { "edge" },
+                                    group.role()
+                                )));
+                            }
+                            selection(scope, group, inputs, ctx, losses)?
+                        }
+                        None => unresolved_selection(scope, Some(set), losses),
+                    };
+                    groups.push(ChamferGroup { edges, spec });
+                }
             }
             if let Ok(groups) = groups.try_into() {
                 let flip_direction = asymmetric_flips.contains(&true);

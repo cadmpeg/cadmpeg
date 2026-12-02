@@ -420,7 +420,10 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
         };
         // The chain byte of the other forms is a flag of unread meaning.
         let equal = matches!(bevel, Bevel::Distance(_))
-            && usize::try_from(set.frame_length) == Ok(crate::layout::chamfer_set_equal::LEN);
+            && usize::try_from(set.frame_length).is_ok_and(|length| {
+                length == crate::layout::chamfer_set_equal::LEN
+                    || length == crate::layout::chamfer_set_equal_face_group::LEN
+            });
         let named = groups
             .iter()
             .copied()
@@ -432,7 +435,18 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             reversed: Some(set.distance_reversed),
         };
         sets.push(named);
-        if let [_] = stored {
+        if let Some(face) = set.face_group_record_index {
+            sets.extend(
+                groups
+                    .iter()
+                    .copied()
+                    .filter(|group| group.record_index == face)
+                    .map(|group| BevelSet {
+                        group: Some(group),
+                        ..named
+                    }),
+            );
+        } else if let [_] = stored {
             for group in groups.iter().filter(|group| {
                 group.role() == DesignOperandRole::ROLE_0X10
                     && group.record_index != set.group_record_index
@@ -445,10 +459,10 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
         }
     }
     for group in groups.iter().filter(|group| {
-        !stored
-            .iter()
-            .any(|set| set.group_record_index == group.record_index)
-            && (stored.len() != 1 || group.role() != DesignOperandRole::ROLE_0X10)
+        !stored.iter().any(|set| {
+            set.group_record_index == group.record_index
+                || set.face_group_record_index == Some(group.record_index)
+        }) && (stored.len() != 1 || group.role() != DesignOperandRole::ROLE_0X10)
     }) {
         sets.push(BevelSet::new(Some(group), Bevel::Unread));
     }

@@ -782,6 +782,7 @@ fn chamfer_sets_round_trip_and_belong_to_chamfer_scopes() {
                 byte_offset: 300,
                 frame_length: 82,
                 group_record_index: 3,
+                face_group_record_index: None,
                 spec: DesignChamferSetSpec::EqualDistance {
                     distance_owner_record_index: 4,
                 },

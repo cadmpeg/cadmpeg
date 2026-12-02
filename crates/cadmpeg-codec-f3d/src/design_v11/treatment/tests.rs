@@ -530,6 +530,43 @@ fn a_face_group_takes_the_size_of_the_one_set() {
     assert_eq!(seeds(&held.sets[1].edges), [111]);
 }
 
+#[test]
+fn each_set_gives_its_size_to_the_face_group_that_it_names() {
+    let set = |record: u32, group: u32, face: u32, owner: u32| {
+        let mut set = bevel(
+            record,
+            group,
+            &cadmpeg_core::json!({
+                "kind": "equal_distance", "distance_owner_record_index": owner
+            }),
+        );
+        set["frame_length"] = 93.into();
+        set["face_group_record_index"] = face.into();
+        set
+    };
+    let scope = chamfer_scope(&cadmpeg_core::json!([
+        set(200, 100, 110, 20),
+        set(201, 120, 130, 24)
+    ]));
+    let stated = Document::new([scope])
+        .groups([
+            group(0, 100, &[101], EDGES),
+            group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
+            group(2, 120, &[121], EDGES),
+            group(3, 130, &[131], DesignOperandRole::ROLE_0X10),
+        ])
+        .owners([(20, 0.1), (24, 0.2)])
+        .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let held = chamfer(&stated);
+    assert_eq!(held.sets.len(), 4);
+    assert_eq!(held.sets[0].size, held.sets[1].size);
+    assert_eq!(held.sets[2].size, held.sets[3].size);
+    assert_ne!(held.sets[0].size, held.sets[2].size);
+    assert_eq!(seeds(&held.sets[1].edges), [111]);
+    assert_eq!(seeds(&held.sets[3].edges), [131]);
+}
+
 /// The one term of `selection`: its rule, and whether it chains its edges.
 fn term<O: MemberOrder>(selection: &Selection<O>) -> (&SelectionRule, bool) {
     let Picks::Rule { terms, .. } = &selection.picks else {

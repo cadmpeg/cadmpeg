@@ -47,6 +47,7 @@ fn chamfer_sets_name_scope_members_and_owners_of_their_namespace() {
                     byte_offset: 500,
                     frame_length: 83,
                     group_record_index: 100,
+                    face_group_record_index: None,
                     spec,
                     auxiliary_record_index: 12,
                     entry_count: 1,
