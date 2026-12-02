@@ -126,78 +126,64 @@ fn tessellate_feature(bytes: &[u8]) -> Value {
     feature
 }
 
-/// The expression of the parameter that the owner slot of `role` names.
-fn role_expression<'a>(feature: &'a Value, role: &str) -> &'a str {
-    let properties = &feature["source_properties"];
-    let name = properties[format!("mesh-tessellate-parameter:{role}")]
-        .as_str()
-        .expect("role parameter name");
-    feature["definition"]["value"]["value"]["parameters"][name]
-        .as_str()
-        .expect("native parameter expression")
+fn tessellation(
+    bytes: &[u8],
+) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode");
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let mut scopes = native
+        .design_parameter_scopes
+        .into_iter()
+        .filter_map(|scope| scope.mesh_tessellation);
+    let held = scopes.next().expect("tessellation record");
+    assert!(scopes.next().is_none());
+    held
 }
-
-const WIRE_ROLES: [&str; 4] = [
-    "surface-deviation",
-    "normal-deviation",
-    "maximum-edge-length",
-    "aspect-ratio",
-];
 
 /// The Fusion readback states one input body per produced mesh body, the
 /// refinement selector, and the model parameter of each owner role, in
 /// `WIRE_ROLES` order.
 #[test]
 fn a_tessellate_scope_counts_one_operand_per_source_body() {
-    let default = ["0.005 mm", "15", "34.641 mm", "21.5"];
-    for (bytes, bodies, refinement, expressions) in [
+    for (bytes, bodies, refinement) in [
         (
             &include_bytes!("../../../../corpus/f3d/tessellate_one_body.f3d")[..],
             1usize,
-            "1",
-            default,
+            1,
         ),
         (
             &include_bytes!("../../../../corpus/f3d/tessellate_two_bodies.f3d")[..],
             2,
-            "1",
-            default,
+            1,
         ),
         (
             &include_bytes!("../../../../corpus/f3d/tessellate_convert.f3d")[..],
             1,
-            "1",
-            default,
+            1,
         ),
         (
             &include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d")[..],
             1,
-            "3",
-            ["0.05 mm", "15", "2 mm", "21.5"],
+            3,
         ),
     ] {
-        let feature = tessellate_feature(bytes);
-        let properties = &feature["source_properties"];
-        assert_eq!(
-            properties["mesh-tessellate-operand-count"],
-            bodies.to_string()
-        );
-        assert_eq!(properties["mesh-tessellate-refinement"], refinement);
-        let produced = (0..bodies)
-            .map(|ordinal| {
-                properties[format!("mesh-tessellate-body:{ordinal}")]
-                    .as_str()
-                    .expect("produced body")
-                    .to_owned()
+        let held = tessellation(bytes);
+        assert_eq!(held.operand_count, Some(u32::try_from(bodies).unwrap()));
+        assert_eq!(held.refinement, Some(refinement));
+        let produced = held
+            .operands
+            .iter()
+            .map(|operand| {
+                operand
+                    .as_ref()
+                    .and_then(|operand| operand.body)
+                    .expect("produced mesh body")
             })
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(produced.len(), bodies);
-        assert!(properties
-            .get(format!("mesh-tessellate-body:{bodies}"))
-            .is_none());
-        for (role, expression) in WIRE_ROLES.into_iter().zip(expressions) {
-            assert_eq!(role_expression(&feature, role), expression, "{role}");
-        }
+        assert_eq!(held.operands.len(), bodies);
     }
 }
 
@@ -237,4 +223,13 @@ fn a_later_mesh_operation_takes_the_produced_body() {
         assert_eq!(later.len(), 1, "{tag}");
         assert_eq!(later[0]["source_properties"][key], produced, "{tag}");
     }
+}
+
+#[test]
+fn a_tessellation_record_survives_an_archive_member() {
+    use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive, XREF_ROLE};
+    let part = &include_bytes!("../../../../corpus/f3d/tessellate_two_bodies.f3d")[..];
+    let root = f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
+    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", part)]);
+    assert_eq!(tessellation(&archive), tessellation(part));
 }

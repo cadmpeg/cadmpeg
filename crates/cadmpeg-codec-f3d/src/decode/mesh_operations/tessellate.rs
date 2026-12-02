@@ -2,6 +2,9 @@ use super::{scope_bytes, Notes};
 use crate::container::ContainerScan;
 use crate::design::decode::mesh_operations::tessellate::OWNER_ROLES;
 use crate::design::decode::mesh_operations::MeshOperationRecords;
+use crate::records::feature::mesh_tessellation::{
+    DesignMeshTessellation, DesignMeshTessellationOperand,
+};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_core::decode::DecodeContext;
@@ -42,8 +45,9 @@ pub(in crate::decode) fn bind_features(
     scan: &ContainerScan<'_>,
     features: &mut [Feature],
     inputs: &TessellateInputs<'_>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<(String, DesignMeshTessellation)>, CodecError> {
     let mut records = HashMap::<String, Option<MeshOperationRecords<'_>>>::new();
+    let mut captured = Vec::new();
     for feature in features {
         if feature.source_tag.as_deref() != Some("MeshTessellate") {
             continue;
@@ -103,20 +107,46 @@ pub(in crate::decode) fn bind_features(
                 notes.property("mesh-tessellate-refinement", refinement);
             }
             let mut deviations = parsed.deviations;
+            let mut operands = ctx.alloc_filled(
+                parsed.operands.len(),
+                None,
+                "retain F3D tessellation operands",
+            )?;
             for (ordinal, operand) in parsed.operands.into_iter().enumerate() {
                 let Some(operand) = operand else {
                     continue;
                 };
                 notes.property(format!("mesh-tessellate-operand:{ordinal}"), operand);
+                let mut held = DesignMeshTessellationOperand {
+                    record_index: operand,
+                    group: None,
+                    body: None,
+                };
                 if let Ok(read) = records.tessellate_operand(operand) {
                     notes.property(format!("mesh-tessellate-group:{ordinal}"), read.group);
                     notes.property(format!("mesh-tessellate-body:{ordinal}"), read.body);
+                    held.group = Some(read.group);
+                    held.body = Some(read.body);
                     deviations.extend(read.deviations);
                 }
+                operands[ordinal] = Some(held);
             }
             for (field, value) in &deviations {
                 notes.property(format!("mesh-field:{field}"), value);
             }
+            captured.push((
+                scope.id.clone(),
+                DesignMeshTessellation {
+                    owners: parsed.owners,
+                    operand_count: parsed.operand_count,
+                    operands,
+                    refinement: parsed.refinement,
+                    deviations: deviations
+                        .into_iter()
+                        .map(|(field, value)| (field.to_owned(), value))
+                        .collect(),
+                },
+            ));
         }
         for (key, value) in notes.properties {
             let key = NonBlankString::new(key)
@@ -124,7 +154,7 @@ pub(in crate::decode) fn bind_features(
             feature.source_properties.insert(key, value);
         }
     }
-    Ok(())
+    Ok(captured)
 }
 
 #[cfg(test)]

@@ -1423,7 +1423,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.features,
         &design.design_parameter_scopes,
     )?;
-    super::mesh_operations::tessellate::bind_features(
+    let tessellations = super::mesh_operations::tessellate::bind_features(
         ctx,
         scan,
         &mut model.features,
@@ -1572,6 +1572,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
     );
+    let mut tessellations = tessellations
+        .into_iter()
+        .collect::<std::collections::HashMap<_, _>>();
+    for scope in &mut design.design_parameter_scopes {
+        scope.mesh_tessellation = tessellations.remove(&scope.id);
+    }
     crate::design::swept_selections::bind_operand_regions(
         &mut design.design_parameter_scopes,
         &crate::design::swept_selections::OperandSources {
