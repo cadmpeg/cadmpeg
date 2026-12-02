@@ -849,7 +849,7 @@ fn an_error_without_an_entity_refuses_a_step_export_under_reject_errors() {
     };
 
     let (document, _) = checked_design_history();
-    let feature_id = document.ir.model.features[0].id.to_string();
+    let feature_id = document.ir.design.features[0].id.to_string();
     for include_design_error in [false, true] {
         let mut conversion = prepared(
             document.ir.clone(),
@@ -905,7 +905,7 @@ fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
     };
 
     let (document, validation) = checked_design_history();
-    let feature_id = document.ir.model.features[0].id.to_string();
+    let feature_id = document.ir.design.features[0].id.to_string();
     for inject_error in [false, true] {
         let target = super::export_target(TargetSelection::new(Format::Fcstd, None));
         let mut conversion = PreparedConversion {

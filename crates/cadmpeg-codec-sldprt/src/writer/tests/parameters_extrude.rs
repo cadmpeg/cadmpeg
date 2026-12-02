@@ -14,6 +14,103 @@ use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap()
+}
+
+fn owned_parameter<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    owner: &str,
+    name: &str,
+) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
+    use cadmpeg_ir::design::parameter::ParameterOwner;
+    let id = &feature(ir, owner).id;
+    ir.design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter.owner.as_ref() == Some(&ParameterOwner::Feature(id.clone()))
+                && parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|stored| stored.as_str() == name)
+        })
+        .unwrap()
+}
+
+fn assert_native(
+    ir: &cadmpeg_ir::CadIr,
+    name: &str,
+    properties: &[(&str, &str)],
+    dimensions: &[(&str, &str)],
+) {
+    let native = sldprt_native(ir);
+    let record = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .find(|record| record.name == name)
+        .unwrap();
+    assert_eq!(
+        feature(ir, name)
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(record.id.as_str())
+    );
+    for &(key, value) in properties {
+        assert_eq!(record.properties.get(key).map(String::as_str), Some(value));
+    }
+    for &(key, value) in dimensions {
+        assert_eq!(record.parameters.get(key).map(String::as_str), Some(value));
+    }
+}
+
+fn parameter<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    name: &str,
+) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
+    ir.design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored.as_str() == name)
+        })
+        .unwrap()
+}
+
+fn source_references(
+    parameter: &cadmpeg_ir::design::parameter::DesignParameter,
+) -> Vec<cadmpeg_ir::features::ParameterId> {
+    use cadmpeg_ir::design::{
+        dimension::RefTarget,
+        expr::{Expression, ExpressionToken},
+        parameter::ParameterDefinition,
+    };
+    let ParameterDefinition::Expression(Expression::Source { tokens, .. }) = &parameter.definition
+    else {
+        panic!("source expression: {parameter:?}")
+    };
+    let mut references = Vec::new();
+    for token in tokens {
+        if let ExpressionToken::Reference(reference) = token {
+            if let RefTarget::Parameter(id) = &reference.target {
+                if !references.contains(id) {
+                    references.push(id.clone());
+                }
+            }
+        }
+    }
+    references
+}
+
 #[test]
 fn decode_reads_parameter_dependencies() {
     let mut source = sldprt_with_body(&triangle_body());
@@ -30,15 +127,11 @@ fn decode_reads_parameter_dependencies() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    assert_eq!(decoded.ir().model.parameters.len(), 4);
+    let ir = decoded.ir();
+    assert_eq!(ir.design.parameters.len(), 4);
     assert_eq!(
-        decoded.ir().model.parameters[3].dependencies.as_slice(),
-        vec![
-            decoded.ir().model.parameters[1].id.clone(),
-            decoded.ir().model.parameters[2].id.clone(),
-            decoded.ir().model.parameters[0].id.clone(),
-        ]
+        source_references(parameter(ir, "Driven")),
+        ["Wall Thickness", "Datum \"A\"", "Base"].map(|name| parameter(ir, name).id.clone())
     );
 }
 
@@ -50,7 +143,6 @@ fn semantic_writer_keeps_the_stored_order_of_a_forward_parameter_dependency() {
     use crate::records::FeatureContent;
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
-    use cadmpeg_ir::features::parameters::ParameterValue;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -67,34 +159,12 @@ fn semantic_writer_keeps_the_stored_order_of_a_forward_parameter_dependency() {
         )
         .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let mut parameter_order = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .map(|parameter| (parameter.ordinal, parameter.name.as_str()))
-        .collect::<Vec<_>>();
-    parameter_order.sort_unstable();
-    assert_eq!(parameter_order, vec![(0, "Input"), (1, "Result")]);
-
-    let input = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "Input")
-        .unwrap()
-        .id
-        .clone();
-    let result = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "Result")
-        .unwrap()
-        .id
-        .clone();
+    let input = parameter(decoded.ir(), "Input").id.clone();
+    let result = parameter(decoded.ir(), "Result").id.clone();
+    assert_eq!(
+        source_references(parameter(decoded.ir(), "Result")),
+        vec![input.clone()]
+    );
     decoded
         .ir_mut()
         .edit(&cadmpeg_ir::report::strictness::Strictness::default())
@@ -127,20 +197,16 @@ fn semantic_writer_keeps_the_stored_order_of_a_forward_parameter_dependency() {
             .collect::<Vec<_>>(),
         vec!["Result", "Input"]
     );
-    let result = regenerated
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "Result")
-        .unwrap();
-    assert_eq!(result.expression, "Input + 2");
-    assert_eq!(result.value, Some(ParameterValue::Integer(4)));
-    assert_eq!(result.dependencies.len(), 1);
+    assert_eq!(feature.parameters["Result"], "Input + 2");
+    assert_eq!(
+        source_references(parameter(regenerated.ir(), "Result")),
+        vec![parameter(regenerated.ir(), "Input").id.clone()]
+    );
 }
 
 #[test]
 fn decode_reads_owner_qualified_parameters() {
+    use cadmpeg_ir::design::parameter::ParameterOwner;
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -155,36 +221,29 @@ fn decode_reads_owner_qualified_parameters() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let sketch1 = decoded
-        .ir()
-        .model
+    let ir = decoded.ir();
+    let sketch = ir
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Sketch1"))
         .unwrap();
-    let sketch1_parameter = decoded
-        .ir()
-        .model
+    let width = ir
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.owner.as_ref() == Some(&sketch1.id) && parameter.name == "D1")
-        .unwrap()
-        .id
-        .clone();
-    {
-        let mut ir_edit = decoded.ir_mut();
-        let result = ir_edit
-            .model
-            .parameters
-            .iter_mut()
-            .find(|parameter| parameter.name == "Result")
-            .unwrap();
-        assert_eq!(
-            result.dependencies.as_slice(),
-            vec![sketch1_parameter.clone()]
-        );
-    }
+        .find(|parameter| {
+            parameter.owner == Some(ParameterOwner::Feature(sketch.id.clone()))
+                && parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "D1")
+        })
+        .unwrap();
+    assert_eq!(
+        source_references(parameter(ir, "Result")),
+        vec![width.id.clone()]
+    );
 }
 
 #[test]
@@ -215,27 +274,30 @@ fn semantic_writer_rewrites_parameter_owners_when_features_are_renamed() {
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     assert!(regenerated
         .ir()
-        .model
+        .design
         .features
         .iter()
         .any(|feature| feature.name.as_deref() == Some("Profile")));
-    let width = regenerated
-        .ir()
-        .model
-        .parameters
+    let native = sldprt_native(regenerated.ir());
+    let width_record = native.feature_histories[0]
+        .features
         .iter()
-        .find(|parameter| parameter.name == "Width")
+        .find(|feature| feature.name == "Profile")
         .unwrap();
-    assert_eq!(width.properties["EquationId"], "D1@Profile");
-    let result = regenerated
-        .ir()
-        .model
-        .parameters
+    assert_eq!(
+        width_record.dimension_properties["Width"]["EquationId"],
+        "D1@Profile"
+    );
+    let equations = native.feature_histories[0]
+        .features
         .iter()
-        .find(|parameter| parameter.name == "Result")
+        .find(|feature| feature.name == "Equations")
         .unwrap();
-    assert_eq!(result.expression, "D1@Profile * 2");
-    assert_eq!(result.dependencies.as_slice(), vec![width.id.clone()]);
+    assert_eq!(equations.parameters["Result"], "D1@Profile * 2");
+    assert_eq!(
+        source_references(parameter(regenerated.ir(), "Result")),
+        vec![parameter(regenerated.ir(), "Width").id.clone()]
+    );
 }
 
 #[test]
@@ -255,14 +317,7 @@ fn semantic_writer_preserves_empty_dimensions() {
         )
         .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let empty = decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "External")
-        .unwrap();
-    assert_eq!(empty.expression, "");
+    let empty = parameter(decoded.ir(), "External");
     assert_eq!(empty.value, None);
     crate::test_support::set_dimension(
         &mut decoded.ir_mut(),
@@ -388,11 +443,11 @@ fn edited_history_write_keeps_the_application_element() {
 
 #[test]
 fn decode_reads_sparse_positional_extrusions() {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::design::{
+        dimension::Dimension,
+        feature::FeatureOperation,
+        ops::shared::{Limit, Span},
+    };
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -407,68 +462,23 @@ fn decode_reads_sparse_positional_extrusions() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let first_definition = decoded.ir().model.features[0].evaluation.definition();
-    assert!(
-        matches!(
-            first_definition,
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                extent: ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: actual_length
-                        },
-                        ..
-                    }
-                },
-                op: BooleanOp::Unresolved,
-                ..
-            }) if actual_length.get() == 200.0
-        ),
-        "{first_definition:?}"
-    );
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length
-                    },
-                    ..
-                }
-            },
-            op: BooleanOp::Unresolved,
-            ..
-        }) if actual_length.get() == 3.0
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length
-                    },
-                    ..
-                }
-            },
-            op: BooleanOp::Unresolved,
-            ..
-        }) if actual_length.get() == 4.0
-    ));
-    assert_eq!(
-        decoded.ir().model.parameters[0].value,
-        Some(ParameterValue::Length(Length::new(200.0).unwrap()))
-    );
-    assert_eq!(
-        decoded.ir().model.parameters[1].value,
-        Some(ParameterValue::Length(Length::new(3.0).unwrap()))
-    );
-    assert_eq!(
-        decoded.ir().model.parameters[2].value,
-        Some(ParameterValue::Length(Length::new(4.0).unwrap()))
-    );
+    let ir = decoded.ir();
+    for (name, source) in [
+        ("Boss-Extrude7", "200"),
+        ("Cortar-Extruir2", "3"),
+        ("Custom operation", "4"),
+    ] {
+        let parameter = owned_parameter(ir, name, "D1");
+        let FeatureOperation::Extrude(extrude) = &feature(ir, name).definition.operation else {
+            panic!("extrude")
+        };
+        assert!(
+            matches!(&extrude.span, Some(Span::Between { end, .. }) if matches!(&**end, Limit::Amount(Dimension::Parameter(id)) if id == &parameter.id))
+        );
+        assert_eq!(parameter.value, None);
+        assert_eq!(extrude.output.boolean, None);
+        assert_native(ir, name, &[], &[("D1", source)]);
+    }
 }
 
 #[test]
@@ -495,31 +505,22 @@ fn decode_reads_feature_output_scope() {
         )
         .as_bytes(),
     ));
-    let _source_partition = crate::test_support::container::scan(&source)
-        .blocks
-        .iter()
-        .find(|block| block.section.name() == Some("Contents/Config-0-Partition"))
-        .unwrap()
-        .payload
-        .clone();
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    assert_eq!(
-        *decoded.ir().model.features[0].evaluation.outputs(),
-        vec![decoded.ir().geometry.bodies[0].id.clone()]
-    );
-    let _output = decoded.ir().geometry.bodies[1].id.clone();
+    assert_native(decoded.ir(), "Scoped", &[("Scope", &scope)], &[]);
+    assert_eq!(decoded.ir().geometry.bodies.len(), 2);
 }
 
 #[test]
 fn decode_reads_all_extrusion_forms() {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::design::{
+        dimension::Dimension,
+        feature::FeatureOperation,
+        ops::shared::{Limit, Span},
+        options::{Boolean, BooleanOp},
+        selection::{NativeOwner, PickTarget, Picks},
+    };
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -530,92 +531,66 @@ fn decode_reads_all_extrusion_forms() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let profile_feature = decoded.ir().model.features[0].id.clone();
+    let ir = decoded.ir();
+    let profile = feature(ir, "Profile");
+    for name in ["Blind", "Symmetric", "Two", "Through"] {
+        let FeatureOperation::Extrude(extrude) = &feature(ir, name).definition.operation else {
+            panic!("extrude")
+        };
+        assert!(
+            matches!(&extrude.profile.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if match &pick.target {
+                PickTarget::Sketch(id) => matches!(&profile.definition.operation, FeatureOperation::Sketch(sketch) if sketch == id),
+                PickTarget::Native { within: Some(NativeOwner::Feature(id)) } => id == &profile.id,
+                _ => false,
+            }))
+        );
+    }
+    let get = |name: &str| match &feature(ir, name).definition.operation {
+        FeatureOperation::Extrude(extrude) => extrude,
+        _ => panic!("extrude"),
+    };
+    let blind = get("Blind");
+    assert!(
+        matches!(&blind.span, Some(Span::Between { end, .. }) if matches!(&**end, Limit::Amount(Dimension::Parameter(id)) if id == &owned_parameter(ir, "Blind", "Depth").id))
+    );
+    assert_eq!(blind.output.boolean, Some(Boolean::NewBody));
+    let symmetric = get("Symmetric");
+    assert!(
+        matches!(&symmetric.span, Some(Span::Symmetric { amount: Some(Dimension::Parameter(id)), .. }) if id == &owned_parameter(ir, "Symmetric", "Depth").id)
+    );
+    assert_eq!(symmetric.output.boolean, Some(Boolean::NewBody));
+    assert_native(
+        ir,
+        "Symmetric",
+        &[("Direction", "0,0,1")],
+        &[("Draft", "5deg")],
+    );
+    let two = get("Two");
+    assert!(
+        matches!(&two.span, Some(Span::Between { start, end }) if matches!(&**start, Limit::Amount(Dimension::Parameter(id)) if id == &owned_parameter(ir, "Two", "Depth2").id) && matches!(&**end, Limit::Amount(Dimension::Parameter(id)) if id == &owned_parameter(ir, "Two", "Depth").id))
+    );
     assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Feature(profile)),
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-            start: cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {},
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind { length: actual_length },
-                    draft: None,
-                    ..
-                }
-            },
-            op: BooleanOp::Join,
-            ..
-        }) if (profile == &profile_feature) && actual_length.get() == 2.0
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: geometry_1,
-                source: None,
-            },
-            extent: ExtrudeExtent::Symmetric {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind { length: actual_length },
-                    draft: Some(value),
-                    ..
-                }
-            },
-            op: BooleanOp::NewBody,
-            ..
-        }) if ( ((value.get() - 5f64.to_radians()).abs() < 1.0e-12) && actual_length.get() == 4.0)
-        && matches!(geometry_1.get(), Vector3 { x: 0.0, y: 0.0, z: 1.0 })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[3].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::TwoSided {
-                first: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length
-                    },
-                    ..
-                },
-                second: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length_2
-                    },
-                    ..
-                },
-            },
+        &two.output.boolean,
+        Some(Boolean::Apply {
             op: BooleanOp::Cut,
             ..
-        }) if actual_length.get() == 3.0 && actual_length_2.get() == 7.0
+        })
     ));
-    assert!(matches!(
-       decoded.ir().model.features[4].evaluation.definition(),
-       FeatureDefinition::Operation(FeatureOperation::Extrude {
-           direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-               vector: geometry_1,
-               source: None,
-           },
-           extent: ExtrudeExtent::OneSided {
-               side: ExtrudeSide {
-                   termination: LinearTermination::ThroughAll {},
-                   ..
-               }
-           },
-           ..
-       })
-    if matches!(geometry_1.get(), Vector3 {
-                   x: 0.0,
-                   y: 1.0,
-                   z: 0.0,
-               })));
+    let through = get("Through");
+    assert!(
+        matches!(&through.span, Some(Span::Between { end, .. }) if matches!(&**end, Limit::ThroughAll))
+    );
+    assert_native(ir, "Through", &[("Direction", "0,1,0")], &[]);
 }
 
 #[test]
 fn decode_reads_extrusion_to_face() {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::{
+        feature::FeatureOperation,
+        names::NativeNameValue,
+        ops::shared::{Limit, Span},
+        selection::{PickTarget, Picks},
+    };
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -626,32 +601,29 @@ fn decode_reads_extrusion_to_face() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { extent, .. }) =
-        decoded.ir().model.features[1].evaluation.definition()
-    else {
-        panic!("typed extrusion");
+    let ir = decoded.ir();
+    let FeatureOperation::Extrude(extrude) = &feature(ir, "UpTo").definition.operation else {
+        panic!("extrude")
     };
-    assert_eq!(
-        extent,
-        &ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::ToFace {
-                    face: FaceSelection::Native("face:12".into()),
-                    offset: None,
-                },
-                draft: None,
-            }
-        }
+    assert!(
+        matches!(&extrude.span, Some(Span::Between { end, .. }) if matches!(&**end, Limit::ToGeometry { target, .. } if matches!(&target.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Native { .. }) && matches!(&pick.native.as_ref().unwrap().value, NativeNameValue::Text(name) if name.as_str() == "face:12")))))
+    );
+    assert_native(
+        ir,
+        "UpTo",
+        &[
+            ("Profile", "30"),
+            ("EndCondition", "ToFace"),
+            ("Face", "face:12"),
+            ("Operation", "Join"),
+        ],
+        &[],
     );
 }
 
 #[test]
 fn semantic_writer_retains_unresolved_native_edge_treatments() {
-    use cadmpeg_ir::features::{
-        edge_treatments::{ChamferSpec, RadiusSpec},
-        FeatureDefinition, FeatureOperation,
-    };
+    use cadmpeg_ir::design::{feature::FeatureOperation, ops::dressup::FilletSet};
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -677,25 +649,30 @@ fn semantic_writer_retains_unresolved_native_edge_treatments() {
         )
         .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Fillet {
-            groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            radius: RadiusSpec::Unresolved { form: Some(cadmpeg_ir::features::edge_treatments::RadiusForm::Constant) },
-            ..
-        }])
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            groups,
-            ..
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-            spec: ChamferSpec::Unresolved { form: Some(cadmpeg_ir::features::edge_treatments::ChamferForm::Distance) },
-            ..
-        }])
-    ));
+    let FeatureOperation::Fillet(fillet) = &feature(decoded.ir(), "Round").definition.operation
+    else {
+        panic!("fillet")
+    };
+    assert!(
+        matches!(fillet.sets.as_slice(), [FilletSet::Edges { section, .. }] if section.size.is_none())
+    );
+    let FeatureOperation::Chamfer(chamfer) = &feature(decoded.ir(), "Bevel").definition.operation
+    else {
+        panic!("chamfer")
+    };
+    assert!(matches!(chamfer.sets.as_slice(), [set] if set.size.is_none()));
+    assert_native(
+        decoded.ir(),
+        "Round",
+        &[("Edges", "edge:1")],
+        &[("Radius", "NaNmm")],
+    );
+    assert_native(
+        decoded.ir(),
+        "Bevel",
+        &[("Edges", "edge:2")],
+        &[("Distance", "NaNmm")],
+    );
 
     decoded.ir_mut().design.features[0].name = Some("Renamed round".into());
     decoded.ir_mut().design.features[1].name = Some("Renamed bevel".into());
@@ -709,6 +686,12 @@ fn semantic_writer_retains_unresolved_native_edge_treatments() {
 
 #[test]
 fn decode_reads_typed_fillet_radius() {
+    use cadmpeg_ir::design::{
+        dimension::Dimension,
+        feature::FeatureOperation,
+        ops::dressup::{FilletSet, FilletSize},
+        parameter::ParameterValue,
+    };
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -718,29 +701,30 @@ fn decode_reads_typed_fillet_radius() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            edges: cadmpeg_ir::features::selections::EdgeSelection::Native(selection),
-            radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Constant {
-                radius: actual_radius,
-            },
-            ..
-        }] if (selection == "edge:1,edge:2") && actual_radius.get() == 2.0)
-    ));
+    let ir = decoded.ir();
+    let FeatureOperation::Fillet(fillet) = &feature(ir, "Round").definition.operation else {
+        panic!("fillet")
+    };
+    let radius = owned_parameter(ir, "Round", "Radius");
+    assert!(
+        matches!(fillet.sets.as_slice(), [FilletSet::Edges { section, .. }] if matches!(&section.size, Some(FilletSize::Radius(Dimension::Parameter(id))) if id == &radius.id))
+    );
+    assert!(matches!(radius.value, Some(ParameterValue::Number(value)) if value.get() == 2.0));
+    assert_native(
+        ir,
+        "Round",
+        &[("Edges", "edge:1,edge:2")],
+        &[("Radius", "2mm")],
+    );
 }
 
 #[test]
 fn decode_reads_positional_fillet_and_localized_chamfer_dimensions() {
-    use cadmpeg_ir::features::edge_treatments::{ChamferSpec, RadiusSpec};
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::features::selections::EdgeSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::Length;
-
+    use cadmpeg_ir::design::{
+        dimension::Dimension,
+        feature::FeatureOperation,
+        ops::dressup::{ChamferSize, FilletSet, FilletSize},
+    };
     let keywords = format!(
         r#"<Keywords>
             <Feature Name="Round" Type="Fillet" id="10"><Dimension Name="D1">R1</Dimension></Feature>
@@ -766,44 +750,29 @@ fn decode_reads_positional_fillet_and_localized_chamfer_dimensions() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Fillet {
-            groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            edges: EdgeSelection::Unresolved,
-            radius: RadiusSpec::Constant {
-                radius: actual_radius
-            }, ..
-        }] if actual_radius.get() == 1.0)
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            groups,
-            ..
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-            edges: EdgeSelection::Unresolved,
-            spec: ChamferSpec::DistanceAngle {
-                distance: actual_distance,
-                angle,
-            },
-        }] if ((angle.get() - std::f64::consts::FRAC_PI_4).abs() < 1.0e-12) && actual_distance.get() == 0.3)
-    ));
-    assert_eq!(
-        decoded.ir().model.parameters[1].value,
-        Some(ParameterValue::Length(Length::new(0.3).unwrap()))
+    let ir = decoded.ir();
+    let FeatureOperation::Fillet(fillet) = &feature(ir, "Round").definition.operation else {
+        panic!("fillet")
+    };
+    let radius = owned_parameter(ir, "Round", "D1");
+    assert!(
+        matches!(fillet.sets.as_slice(), [FilletSet::Edges { section, .. }] if matches!(&section.size, Some(FilletSize::Radius(Dimension::Parameter(id))) if id == &radius.id))
     );
+    let FeatureOperation::Chamfer(chamfer) = &feature(ir, "Bevel").definition.operation else {
+        panic!("chamfer")
+    };
+    let distance = owned_parameter(ir, "Bevel", "D1");
+    let angle = owned_parameter(ir, "Bevel", "D2");
+    assert!(
+        matches!(chamfer.sets.as_slice(), [set] if matches!(&set.size, Some(ChamferSize::DistanceAngle { distance: Some(Dimension::Parameter(d)), angle: Some(Dimension::Parameter(a)) }) if d == &distance.id && a == &angle.id))
+    );
+    assert_native(ir, "Round", &[], &[("D1", "R1")]);
+    assert_native(ir, "Bevel", &[], &[("D1", "0.3"), ("D2", "45.00°")]);
 }
 
 #[test]
 fn decode_reads_variable_radius_fillet() {
-    use cadmpeg_ir::features::edge_treatments::{RadiusSpec, VariableRadius};
-    use cadmpeg_ir::features::selections::EdgeSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::Length;
-
+    use cadmpeg_ir::design::feature::FeatureOperation;
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -813,28 +782,29 @@ fn decode_reads_variable_radius_fillet() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
+    let ir = decoded.ir();
     assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Fillet {
-            groups,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            edges: EdgeSelection::Unresolved,
-            radius: RadiusSpec::Variable { points }, ..
-        }] if points.as_slice().iter().map(VariableRadius::to_raw).collect::<Vec<_>>() == [
-            VariableRadius { parameter: 0.0, radius: Length::new(2.0).unwrap() },
-            VariableRadius { parameter: 0.5, radius: Length::new(4.0).unwrap() },
-            VariableRadius { parameter: 1.0, radius: Length::new(3.0).unwrap() },
-        ])
+        &feature(ir, "Blend").definition.operation,
+        FeatureOperation::Fillet(_)
     ));
+    assert_native(
+        ir,
+        "Blend",
+        &[],
+        &[
+            ("Position0", "0"),
+            ("Radius0", "2mm"),
+            ("Position1", "0.5"),
+            ("Radius1", "4mm"),
+            ("Position2", "1"),
+            ("Radius2", "3mm"),
+        ],
+    );
 }
 
 #[test]
 fn decode_reads_all_typed_chamfer_forms() {
-    use cadmpeg_ir::features::edge_treatments::ChamferSpec;
-    use cadmpeg_ir::features::selections::EdgeSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
+    use cadmpeg_ir::design::{feature::FeatureOperation, ops::dressup::ChamferSize};
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -848,66 +818,38 @@ fn decode_reads_all_typed_chamfer_forms() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
+    let ir = decoded.ir();
+    let size = |name: &str| match &feature(ir, name).definition.operation {
+        FeatureOperation::Chamfer(chamfer) => &chamfer.sets[0].size,
+        _ => panic!("chamfer"),
+    };
+    assert!(matches!(size("Equal"), Some(ChamferSize::Distance(_))));
     assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            groups,
-            ..
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-            edges: EdgeSelection::Native(edges),
-            spec: ChamferSpec::Distance {
-                distance: actual_distance,
-            },
-            ..
-        }] if (edges == "edge:1") && actual_distance.get() == 2.0)
+        size("Unequal"),
+        Some(ChamferSize::Distances { .. })
     ));
     assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            groups,
-            ..
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-            spec: ChamferSpec::TwoDistances {
-                first: actual_first,
-                second: actual_second,
-            },
-            ..
-        }] if actual_first.get() == 3.0 && actual_second.get() == 6.35)
+        size("Angled"),
+        Some(ChamferSize::DistanceAngle { .. })
     ));
-    assert!(matches!(
-        decoded.ir().model.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            groups,
-            ..
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-            spec: ChamferSpec::DistanceAngle {
-                distance: actual_distance,
-                angle,
-            },
-            ..
-        }] if ((angle.get() - std::f64::consts::FRAC_PI_4).abs() < 1.0e-12) && actual_distance.get() == 4.0)
-    ));
-
-    let _replacements = [
-        ChamferSpec::Distance {
-            distance: cadmpeg_ir::scalar::PositiveLength::new(2.5).unwrap(),
-        },
-        ChamferSpec::TwoDistances {
-            first: cadmpeg_ir::scalar::PositiveLength::new(3.5).unwrap(),
-            second: cadmpeg_ir::scalar::PositiveLength::new(7.0).unwrap(),
-        },
-        ChamferSpec::DistanceAngle {
-            distance: cadmpeg_ir::scalar::PositiveLength::new(4.5).unwrap(),
-            angle: cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_6).unwrap(),
-        },
-    ];
+    assert_native(ir, "Equal", &[("Edges", "edge:1")], &[("Distance", "2mm")]);
+    assert_native(
+        ir,
+        "Unequal",
+        &[("Edges", "edge:2")],
+        &[("Distance1", "3mm"), ("Distance2", "0.25in")],
+    );
+    assert_native(
+        ir,
+        "Angled",
+        &[("Edges", "edge:3")],
+        &[("Distance", "4mm"), ("Angle", "45deg")],
+    );
 }
 
 #[test]
 fn semantic_writer_retains_partial_native_wall_operations() {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::{feature::FeatureOperation, options::Thickness};
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -925,22 +867,43 @@ fn semantic_writer_retains_partial_native_wall_operations() {
         )
         .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
+    let FeatureOperation::Shell(shell) =
+        &feature(decoded.ir(), "Unknown shell").definition.operation
+    else {
+        panic!("shell")
+    };
     assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Shell {
-            removed_faces: FaceSelection::Native(faces),
-            thickness: None,
-            outward: None,
-            ..
-        }) if faces == "face:1"
+        &shell.thickness,
+        Some(Thickness::OneSide {
+            value: None,
+            side: None
+        })
     ));
+    let FeatureOperation::Thicken(thicken) = &feature(decoded.ir(), "Unknown thicken")
+        .definition
+        .operation
+    else {
+        panic!("thicken")
+    };
     assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Thicken {
-            faces: FaceSelection::Native(faces),
-            thickness: None,
-            side: None, .. }) if faces == "face:2"
+        &thicken.thickness,
+        Some(Thickness::OneSide {
+            value: None,
+            side: None
+        })
     ));
+    assert_native(
+        decoded.ir(),
+        "Unknown shell",
+        &[("RemovedFaces", "face:1")],
+        &[("Thickness", "NaNmm")],
+    );
+    assert_native(
+        decoded.ir(),
+        "Unknown thicken",
+        &[("Faces", "face:2"), ("BothSides", "invalid")],
+        &[("Thickness", "NaNmm")],
+    );
 
     decoded.ir_mut().design.features[0].name = Some("Renamed shell".into());
     decoded.ir_mut().design.features[1].name = Some("Renamed thicken".into());

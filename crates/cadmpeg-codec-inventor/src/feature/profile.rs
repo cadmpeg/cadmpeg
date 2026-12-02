@@ -610,8 +610,6 @@ impl<'a> ProfileIndex<'a> {
                         .copied()
                         .map(ring)
                         .collect::<Option<_>>()?,
-                    table_outer: region.outer,
-                    table_holes: region.holes.clone(),
                 })
             })
             .collect::<Option<_>>()?;
@@ -756,18 +754,15 @@ impl<'a> ProfileIndex<'a> {
         if !near(frame.uv(edge.start)?, seam) || !near(frame.uv(edge.end)?, seam) {
             return None;
         }
-        let profile = sketch
+        sketch
             .profiles
             .iter()
-            .position(|profile| matches!(profile.as_slice(), [use_] if use_.entity == entity.id))?;
-        let table_outer = u32::try_from(profile).ok()?;
+            .find(|profile| matches!(profile.as_slice(), [use_] if use_.entity == entity.id))?;
         Some(ProfileRead::Regions {
             sketch: sketch.id.clone(),
             regions: vec![RegionRead::Loops {
                 outer: vec![entity.id.clone()],
                 holes: Vec::new(),
-                table_outer,
-                table_holes: Vec::new(),
             }],
         })
     }
@@ -843,11 +838,6 @@ impl<'a> ProfileIndex<'a> {
                 .extend(table.drain(known..));
         }
         Some(read)
-    }
-
-    /// Loops appended to sketch profile tables, by sketch id, in table order.
-    pub(super) fn into_added_profiles(self) -> HashMap<String, Vec<Vec<CurveUse>>> {
-        self.added.into_inner()
     }
 
     /// The pieces of sketch curves a wire runs along, as one closed ring in
