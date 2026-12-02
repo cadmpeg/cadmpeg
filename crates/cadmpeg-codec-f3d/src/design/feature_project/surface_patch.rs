@@ -21,7 +21,6 @@ pub(super) fn project_surface_patch(
     edge_operands: &[DesignEdgeOperand],
     edge_identity_operands: &[DesignEdgeIdentityOperand],
     face_boundaries: &[crate::records::topology::historical_context::AsmFaceBoundary],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
     use cadmpeg_ir::features::selections::{FaceSelection, NonEmptyMembers};
     use cadmpeg_ir::features::surface_inputs::{FilledSurfaceContinuity, SurfaceBoundary};
@@ -38,7 +37,7 @@ pub(super) fn project_surface_patch(
         })
         .collect::<Vec<_>>();
     groups.sort_by_key(|group| group.scope_reference_ordinal);
-    let stored = patch::read(ctx, scope, &groups, losses)?;
+    let stored = patch::read(ctx, scope, &groups, &mut Vec::new())?;
     let reverse_normal = match stored.normal {
         None => None,
         Some(DesignSurfacePatchNormalState::Explicit { reversed }) => Some(reversed.value),

@@ -2098,11 +2098,10 @@ pub(crate) fn project_copy_paste_transfer_features(
     projected: &[Occurrence],
     definitions: &[ProductDefinition],
     component_definitions_by_record: &BTreeMap<(String, u64), ProductDefinitionId>,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+) {
     use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
     use cadmpeg_ir::features::tree::ComponentTransferMode;
     use cadmpeg_ir::features::FeatureOperation;
-    let mut losses = Vec::new();
     for scope in scopes {
         let Some(stream) = crate::ids::native_stream(&scope.id) else {
             continue;
@@ -2177,8 +2176,6 @@ pub(crate) fn project_copy_paste_transfer_features(
             DesignOccurrenceTransferMode::Reparent => None,
         };
         let target_transform = intent.target_transform.and_then(neutral_affine);
-        let placement_unresolved = target_transform.is_none()
-            || (intent.mode == DesignOccurrenceTransferMode::Copy && source_transform.is_none());
         feature
             .evaluation
             .set_definition(FeatureDefinition::Operation(
@@ -2195,47 +2192,7 @@ pub(crate) fn project_copy_paste_transfer_features(
                     target_transform,
                 ),
             ));
-        if occurrence.is_none() {
-            losses.push(
-                crate::loss::F3dLossCode::FeatureOccurrenceTransferOccurrenceUnresolved.note(
-                    format!(
-                        "{} scope {} has no unique projected occurrence for native record {:?}",
-                        scope.kind_name(),
-                        scope.id,
-                        intent.occurrence_record_index
-                    ),
-                ),
-            );
-        }
-        let source_owner_required = intent.mode == DesignOccurrenceTransferMode::Reparent;
-        if component.is_none()
-            || target_owner.is_none()
-            || (source_owner_required && source_owner.is_none())
-        {
-            losses.push(crate::loss::F3dLossCode::FeatureOccurrenceTransferOwnerUnresolved.note(format!(
-                "{} scope {} has no unique projected component definition for one or more owner references",
-                scope.kind_name(), scope.id
-            )));
-        }
-        if intent.mode == DesignOccurrenceTransferMode::Copy {
-            losses.push(crate::loss::F3dLossCode::FeatureOccurrenceTransferSourceUnresolved.note(format!(
-                "CopyPaste scope {} stores a source placement without a unique source occurrence identity",
-                scope.id
-            )));
-        }
-        if placement_unresolved {
-            losses.push(
-                crate::loss::F3dLossCode::FeatureOccurrenceTransferPlacementUnresolved.note(
-                    format!(
-                        "{} scope {} has an unreadable or unsupported placement matrix",
-                        scope.kind_name(),
-                        scope.id
-                    ),
-                ),
-            );
-        }
     }
-    losses
 }
 
 fn component_definition_for_record(

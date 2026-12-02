@@ -394,7 +394,6 @@ struct DesignProjectionGaps {
     unprojected_sketch_pattern_states: usize,
     unprojected_sketch_flags: usize,
     unprojected_dimensions: usize,
-    profile_selections: usize,
     path_selections: usize,
     face_selections: usize,
     unresolved_extrude_start_faces: usize,
@@ -1283,7 +1282,7 @@ fn design_projection_gaps(
     sketches: &crate::design::sketches::Sketches,
 ) -> Result<DesignProjectionGaps, CodecError> {
     use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeStart, LinearTermination};
-    use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
+    use cadmpeg_ir::features::profiles::PathRef;
     use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
     use std::collections::HashSet;
@@ -1813,20 +1812,7 @@ fn design_projection_gaps(
                     gaps.body_selections += native_body_selection_count(targets);
                 }
             }
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile,
-                start,
-                extent,
-                ..
-            }) => {
-                if matches!(
-                    profile,
-                    ProfileRef::Planar(
-                        PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
-                    ) | ProfileRef::SpatialSketchSelection { .. }
-                ) {
-                    gaps.profile_selections += 1;
-                }
+            FeatureDefinition::Operation(FeatureOperation::Extrude { start, extent, .. }) => {
                 match start {
                     ExtrudeStart::FromFace {
                         face: FaceSelection::Unresolved,
@@ -1870,25 +1856,8 @@ fn design_projection_gaps(
                 }
             }
             FeatureDefinition::Operation(FeatureOperation::Sweep {
-                shape,
-
-                path,
-                guide_rail,
-                ..
+                path, guide_rail, ..
             }) => {
-                if shape.any_section_names_an_unresolved_carrier() {
-                    gaps.profile_selections += 1;
-                }
-                for profile in shape.referenced_profiles() {
-                    if matches!(
-                        profile,
-                        PlanarProfileRef::Native(_)
-                            | PlanarProfileRef::Unresolved(_)
-                            | PlanarProfileRef::SketchSelection { .. }
-                    ) {
-                        gaps.profile_selections += 1;
-                    }
-                }
                 if path.as_ref().is_some_and(|path| {
                     matches!(
                         path,
@@ -1963,19 +1932,7 @@ fn design_projection_gaps(
                     .count();
                 face_selection(support_faces);
             }
-            FeatureDefinition::Operation(FeatureOperation::Loft {
-                sections, guidance, ..
-            }) => {
-                gaps.profile_selections += sections
-                    .iter()
-                    .filter(|section| {
-                        matches!(
-                            section,
-                            cadmpeg_ir::features::profiles::LoftSection::Profile(profile)
-                                if !profile_ref_is_resolved(profile)
-                        )
-                    })
-                    .count();
+            FeatureDefinition::Operation(FeatureOperation::Loft { guidance, .. }) => {
                 gaps.path_selections += match guidance {
                     cadmpeg_ir::features::LoftGuidance::Guides(paths) => paths
                         .iter()
@@ -2020,12 +1977,6 @@ fn design_projection_gaps(
                 let replacements = operands.replacements();
                 face_selection(targets);
                 face_selection(replacements);
-            }
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalBaseFlange {
-                profile,
-                ..
-            }) => {
-                gaps.profile_selections += usize::from(!planar_profile_ref_is_resolved(profile));
             }
             FeatureDefinition::Operation(FeatureOperation::SheetMetalEdgeFlange(construction)) => {
                 if let Some(edges) = &construction.edges {
@@ -2779,14 +2730,6 @@ fn report_design_projection_gaps(
         format_args!(
             "{} Design dimension parameter(s) have no parameter-backed neutral or native sketch constraint.",
             gaps.unprojected_dimensions
-        ),
-    )?;
-    push(
-        F3dLossCode::FeatureProfileSelectionNative,
-        gaps.profile_selections,
-        format_args!(
-            "{} feature profile selection(s) retain native selection identities because no unique neutral profile was resolved.",
-            gaps.profile_selections
         ),
     )?;
     push(
