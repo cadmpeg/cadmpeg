@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pad and Pocket sweep-direction unit tests.
 
-use crate::design::tests::definition;
 use crate::test_support::test_archive::archive;
 use crate::FcstdCodec;
-use cadmpeg_ir::features::extents::ExtrudeExtent;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
@@ -33,17 +34,32 @@ fn pocket_sweeps_against_the_sketch_normal() {
                 &DecodeOptions::default(),
             )
             .expect("extrusion");
-        let FeatureDefinition::Operation(FeatureOperation::Extrude {
-            direction, extent, ..
-        }) = definition(&result, "Feature").clone()
-        else {
-            panic!("{kind}: not a neutral extrusion");
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Feature"))
+            .unwrap();
+        let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+            panic!("{kind}: not a neutral extrusion")
         };
-        let cadmpeg_ir::features::extents::ExtrudeDirection::Explicit { vector, .. } = direction
-        else {
-            panic!("{kind}: direction is not explicit");
+        let z = match &extrude.direction {
+            Some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(reversed)),
+            }) => {
+                if *reversed {
+                    -1.0
+                } else {
+                    1.0
+                }
+            }
+            Some(ExtrudeDirection::Along { direction, .. }) => {
+                direction.resolved.as_ref().unwrap().as_raw().z
+            }
+            other => panic!("{kind}: direction {other:?}"),
         };
-        (vector.z, extent)
+        (z, extrude.span.clone())
     };
     let prop = |name: &str, kind: &str, value: &str| {
         format!(r#"<Property name="{name}" type="App::{kind}"><{value}/></Property>"#)
@@ -93,7 +109,9 @@ fn pocket_sweeps_against_the_sketch_normal() {
         &format!("{}{}", side_prop(1), type_prop(0)),
     );
     assert_eq!(z, -1.0);
-    assert!(matches!(two, ExtrudeExtent::TwoSided { .. }));
+    assert!(
+        matches!(two, Some(Span::Between { start, end }) if matches!(*start, Limit::Amount(_)) && matches!(*end, Limit::Amount(_)))
+    );
     // Symmetric: no direction to flip.
     let symmetric = format!("{}{}", side_prop(2), type_prop(0));
     assert_eq!(extent("PartDesign::Pocket", &symmetric).0, 1.0);

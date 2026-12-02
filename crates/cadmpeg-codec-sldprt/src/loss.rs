@@ -78,10 +78,6 @@ pub(crate) enum SldprtLossCode {
     /// The imported-feature body streams of a configuration that is not
     /// active are not taken into its state.
     ConfigStateImportedBodiesNotTransferred,
-    /// A feature output on a body of a state that is not current, whose
-    /// feature no face name of that body in the state's evaluation names, is
-    /// not stated.
-    ConfigStateOutputsUnstated,
     /// Parameter lacks an evaluated scalar or a regenerable finite value.
     ParameterUnevaluated,
     /// Parameter records have empty, duplicate, or colliding names/ordinals.
@@ -469,6 +465,12 @@ pub(crate) enum SldprtLossCode {
     AssemblyStructureNotTransferred,
     /// Assembly mate records are not transferred.
     AssemblyMatesNotTransferred,
+    /// A fact of a mate list is not read: a record, its class, a field, a
+    /// value or the occurrence of a component name.
+    AssemblyMateUnread,
+    /// The dimension flip of a distance or angle mate is read on an assumed
+    /// meaning of its word.
+    AssemblyMateFlipAssumed,
     /// Assembly occurrences reference component documents that the decoder
     /// does not open.
     AssemblyComponentsExternal,
@@ -529,6 +531,9 @@ pub(crate) enum SldprtLossCode {
     /// configuration states it. A part
     /// whose only lane is of such a configuration states its definitions.
     DesignConfigurationDefinitionUnstated,
+    /// A body's last modifying feature (`LAST_BODY_MODIFYING_FEATURE_ID`),
+    /// which no name of the body's faces states, is not stated.
+    DesignBodyModifierUnstated,
     /// A configuration parameter sample lacks a stated expression or identity.
     DesignConfigurationParameterUnread,
     /// Features under a feature-tree node outside the timeline (the
@@ -635,9 +640,6 @@ pub(crate) enum SldprtLossCode {
     /// u-axis of their angular frame; offset planes on them can store
     /// another u-axis for it (open item DI-82).
     DesignDatumPlaneAxisAngled,
-    /// Circular patterns whose angle is no full turn: it is read as the angle
-    /// between neighbours.
-    DesignPatternAngleAssumed,
 }
 }
 
@@ -661,7 +663,6 @@ impl SldprtLossCode {
             Self::ConfigStateImportedBodiesNotTransferred => {
                 "config.state-imported-bodies-not-transferred"
             }
-            Self::ConfigStateOutputsUnstated => "config.state-outputs-unstated",
             Self::ParameterUnevaluated => "parameter.unevaluated",
             Self::ParameterAmbiguousIdentity => "parameter.ambiguous-identity",
             Self::PmiDimensionUnbound => "pmi.dimension-unbound",
@@ -844,6 +845,8 @@ impl SldprtLossCode {
             }
             Self::AssemblyStructureNotTransferred => "assembly.structure-not-transferred",
             Self::AssemblyMatesNotTransferred => "assembly.mates-not-transferred",
+            Self::AssemblyMateUnread => "assembly.mate-unread",
+            Self::AssemblyMateFlipAssumed => "assembly.mate-flip-assumed",
             Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyVirtualComponentsNotTransferred => {
                 "assembly.virtual-components-not-transferred"
@@ -867,6 +870,7 @@ impl SldprtLossCode {
             Self::DesignConfigurationStateUnplaced => "design.configuration-state-unplaced",
             Self::DesignConfigurationSuppressionUnread => "design.configuration-suppression-unread",
             Self::DesignConfigurationParameterUnread => "design.configuration-parameter-unread",
+            Self::DesignBodyModifierUnstated => "design.body-modifier-unstated",
             Self::DesignConfigurationDefinitionUnstated => {
                 "design.configuration-definition-unstated"
             }
@@ -894,7 +898,6 @@ impl SldprtLossCode {
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
-            Self::DesignPatternAngleAssumed => "design.pattern-angle-assumed",
             Self::DesignSketchDimensionCircle => "design.sketch-dimension-circle",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
@@ -968,7 +971,6 @@ impl SldprtLossCode {
             | Self::ConfigStateNotStored
             | Self::ConfigStatePresentationUnstated
             | Self::ConfigStateImportedBodiesNotTransferred
-            | Self::ConfigStateOutputsUnstated
             | Self::ParameterUnevaluated
             | Self::ParameterAmbiguousIdentity
             | Self::PmiDimensionUnbound
@@ -1075,6 +1077,8 @@ impl SldprtLossCode {
             | Self::MetadataDefaultValueUnsupported => Severity::Warning,
             Self::MetadataMassPropertiesNotCompared => Severity::Warning,
             Self::AssemblyMatesNotTransferred
+            | Self::AssemblyMateUnread
+            | Self::AssemblyMateFlipAssumed
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
             | Self::DesignFolderDropped
@@ -1086,6 +1090,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
+            | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
             | Self::DesignParameterReferenceUnbound
@@ -1117,8 +1122,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
-            | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignPatternAngleAssumed => Severity::Warning,
+            | Self::DesignDatumPlaneAxisAngled => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
@@ -1200,6 +1204,8 @@ impl SldprtLossCode {
             }
             Self::AssemblyStructureNotTransferred
             | Self::AssemblyMatesNotTransferred
+            | Self::AssemblyMateUnread
+            | Self::AssemblyMateFlipAssumed
             | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
@@ -1217,6 +1223,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
+            | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
             | Self::DesignNativeValueOmitted
@@ -1249,8 +1256,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
-            | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignPatternAngleAssumed => LossTaxonomy::DecodeDiagnostic,
+            | Self::DesignDatumPlaneAxisAngled => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived => LossTaxonomy::TopologyGaugeSubstituted,
             Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
@@ -1321,7 +1327,6 @@ impl SldprtLossCode {
             | Self::ConfigStateNotStored
             | Self::ConfigStatePresentationUnstated
             | Self::ConfigStateImportedBodiesNotTransferred
-            | Self::ConfigStateOutputsUnstated
             | Self::ParameterUnevaluated
             | Self::ParameterAmbiguousIdentity
             | Self::PmiDimensionUnbound
@@ -1570,7 +1575,6 @@ mod tests {
                 "config.state-not-stored",
                 "config.state-presentation-unstated",
                 "config.state-imported-bodies-not-transferred",
-                "config.state-outputs-unstated",
                 "parameter.unevaluated",
                 "parameter.ambiguous-identity",
                 "pmi.dimension-unbound",
@@ -1719,6 +1723,8 @@ mod tests {
                 "source.property-key-blank",
                 "assembly.structure-not-transferred",
                 "assembly.mates-not-transferred",
+                "assembly.mate-unread",
+                "assembly.mate-flip-assumed",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
                 "assembly.suppressed-components-omitted",
@@ -1738,6 +1744,7 @@ mod tests {
                 "design.configuration-state-unplaced",
                 "design.configuration-suppression-unread",
                 "design.configuration-definition-unstated",
+                "design.body-modifier-unstated",
                 "design.configuration-parameter-unread",
                 "design.feature-outside-timeline",
                 "design.parameter-reference-unbound",
@@ -1770,7 +1777,6 @@ mod tests {
                 "design.revolve-sense-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
-                "design.pattern-angle-assumed",
             ]
         );
     }

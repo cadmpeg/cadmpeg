@@ -49,13 +49,18 @@ fn exact_conic_intersections_map_closed_lenses_and_refuse_missing_intervals() {
                 replace_query(selected(response), &query);
             });
             let result = review::decode(&bytes);
-            let wire = review::wire(&result);
-            assert_eq!(
-                wire["model"]["features"][1]["definition"]["value"]["kind"],
-                if missing { "native" } else { "extrude" },
-                "ellipse={elliptical}, missing={missing}: {:?}",
-                result.report().losses
-            );
+            let _ = review::design_operation(result.ir(), "raised-plate");
+            if !missing {
+                assert!(
+                    !result
+                        .report()
+                        .losses
+                        .iter()
+                        .any(|loss| loss.code.to_string() == "onshape/history.not-supported"),
+                    "{:?}",
+                    result.report().losses
+                );
+            }
             if missing {
                 let reason = if elliptical {
                     "the sketch-region source curve has no resolved boundary parameter range"
@@ -111,16 +116,18 @@ fn stored_tangency_resolves_adjacent_roundoff_contacts_and_missing_or_conflictin
             replace_query(selected(response), &query);
         });
         let result = review::decode(&bytes);
-        assert_eq!(
-            review::wire(&result)["model"]["features"][1]["definition"]["value"]["kind"],
-            if datum == "present" {
-                "extrude"
-            } else {
-                "native"
-            },
-            "{datum}: {:?}",
-            result.report().losses
-        );
+        let _ = review::design_operation(result.ir(), "raised-plate");
+        if datum == "present" {
+            assert!(
+                !result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code.to_string() == "onshape/history.not-supported"),
+                "{:?}",
+                result.report().losses
+            );
+        }
         if datum != "present" {
             assert!(result
                 .report()

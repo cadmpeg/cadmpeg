@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::{
@@ -9,10 +10,7 @@ use cadmpeg_ir::design::ops::{
 };
 use cadmpeg_ir::design::options::{BodyForm, Boolean, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::{Picks, Selection};
-use cadmpeg_ir::features as old;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{FeatureContent, FeatureId};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use std::collections::BTreeMap;
 
@@ -100,7 +98,7 @@ fn admit(operation: &operation::Operation) -> FeatureOperation {
 /// The projection of the part's features over `reads`, whose nodes are the
 /// features with `operations` as their records.
 fn project_over(
-    ir: &mut CadIr,
+    ir: &mut Fixture,
     records: &[crate::feature::PmDcFeature],
     parameters: &[crate::design::PmDcParameter],
     operations: &BTreeMap<String, operation::Operation>,
@@ -110,13 +108,26 @@ fn project_over(
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let reads = super::super::Reads {
-        nodes: crate::test_support::records::read_with(&ir.model.features, operations),
+        nodes: Nodes {
+            nodes: std::slice::from_ref(&ir.node),
+            operations,
+        },
         ..reads
     };
-    super::super::project_history(&ctx, ir, reads, false, &mut Vec::new()).expect("history");
+    super::super::project_history(&ctx, &mut ir.ir, reads, false, &mut Vec::new())
+        .expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
-    project(&ctx, ir, records, parameters, reads, &mut losses).expect("operations");
+    project(
+        &ctx,
+        &mut ir.ir,
+        records,
+        &[],
+        parameters,
+        reads,
+        &mut losses,
+    )
+    .expect("operations");
     assert_eq!(ir.model, original);
     losses
 }
@@ -145,23 +156,23 @@ fn marked(operation: &operation::Operation) -> (FeatureOperation, Option<&'stati
 fn projected(recorded: &operation::Operation) -> (CadIr, Vec<LossNote>) {
     let mut ir = part(recorded);
     let losses = project_noted(&mut ir, recorded.clone());
-    (ir, losses)
+    (ir.ir, losses)
 }
 
 fn validate(ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     super::super::validate_states(ir, &DecodePolicy::service().limits)
 }
 
-fn project_noted(ir: &mut CadIr, recorded: operation::Operation) -> Vec<LossNote> {
+fn project_noted(ir: &mut Fixture, recorded: operation::Operation) -> Vec<LossNote> {
     project_sketched(ir, recorded, Vec::new())
 }
 
 fn project_sketched(
-    ir: &mut CadIr,
+    ir: &mut Fixture,
     recorded: operation::Operation,
     sketches: Vec<crate::sketch::read::ReadSketch>,
 ) -> Vec<LossNote> {
-    let key = ir.model.features[0].native_ref.clone().expect("native ref");
+    let key = ir.node.record.clone();
     let sketches = crate::sketch::read::SketchReads {
         sketches,
         entities: Vec::new(),
@@ -716,25 +727,43 @@ fn wall_record() -> operation::Operation {
     }
 }
 
-/// A part whose one feature holds the arena copy of `recorded`.
-fn part(recorded: &operation::Operation) -> CadIr {
+struct Fixture {
+    ir: CadIr,
+    node: Node,
+}
+
+impl std::ops::Deref for Fixture {
+    type Target = CadIr;
+    fn deref(&self) -> &CadIr {
+        &self.ir
+    }
+}
+
+impl std::ops::DerefMut for Fixture {
+    fn deref_mut(&mut self) -> &mut CadIr {
+        &mut self.ir
+    }
+}
+
+/// A part with one native feature record.
+fn part(_recorded: &operation::Operation) -> Fixture {
     let mut ir = crate::test_support::root_part_ir();
-    ir.model.features.push(old::Feature {
-        product_definition: None,
-        id: feature_id("inventor:design:feature#synthetic"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(recorded.definition().expect("arena copy")),
-        native_ref: Some("inventor:pmdc:feature#synthetic".into()),
-    });
-    crate::test_support::hold_native_record(&mut ir, "inventor:pmdc:feature#synthetic");
-    ir
+    let record = "inventor:pmdc:feature#synthetic".to_owned();
+    crate::test_support::hold_native_record(&mut ir, &record);
+    Fixture {
+        ir,
+        node: Node {
+            id: feature_id("inventor:design:feature#synthetic"),
+            record,
+            ordinal: 0,
+            name: None,
+            suppressed: None,
+            placed: false,
+            below_end: false,
+            flat_pattern: false,
+            kind: NodeKind::Feature("InventorFeature".to_owned()),
+        },
+    }
 }
 
 #[test]
@@ -746,7 +775,7 @@ fn extrusion_sides_bind_their_source_parameter_slots() {
     let (second, second_value) =
         crate::feature::fillet::tests::parameter(71, ParameterValue::Length(length(3.0)));
     let mut ir = part(&extrude_record());
-    ir.model.features[0].native_ref = Some(record.id());
+    ir.node.record = record.id();
     let read =
         crate::test_support::records::read_parameters(&[first_value.clone(), second_value.clone()]);
     let operations = BTreeMap::from([(record.id(), extrude_record())]);
@@ -787,7 +816,7 @@ fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
         })
         .collect();
     let mut ir = part(&hole_record());
-    ir.model.features[0].native_ref = Some(record.id());
+    ir.node.record = record.id();
     let values = pairs.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>();
     let read = crate::test_support::records::read_parameters(&values);
     let mut raw: Vec<_> = pairs.iter().map(|(p, _)| p.clone()).collect();
@@ -906,10 +935,25 @@ fn unsupported_operands_keep_the_family_and_pin_loss() {
             losses[0].code,
             InventorLossCode::FeatureDesignOperationNative.kind()
         );
-        assert_eq!(
+        assert!(matches!(
             ir.design.features[0].definition.operation,
-            FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::SheetMetal)
-        );
+            FeatureOperation::Unresolved {
+                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
+                ..
+            }
+        ));
+        if matches!(recorded, operation::Operation::Corner { .. }) {
+            let FeatureOperation::Unresolved { native_options, .. } =
+                &ir.design.features[0].definition.operation
+            else {
+                unreachable!()
+            };
+            assert!(
+                matches!(native_options.get(&cadmpeg_ir::codec_name!("inventor:paired_bend")),
+                Some(cadmpeg_ir::design::options::NativeOption::Text(cadmpeg_ir::design::dimension::Dimension::Literal(id)))
+                    if id.as_str() == "inventor:design:feature#bend")
+            );
+        }
     }
 }
 
@@ -1407,8 +1451,6 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
         regions: vec![maps::RegionRead::Loops {
             outer: vec![ids[0].clone()],
             holes: vec![vec![ids[1].clone()]],
-            table_outer: 0,
-            table_holes: vec![1],
         }],
     };
     let (value, reason, partial) = recorded::stated(
@@ -1699,3 +1741,87 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
 }
 
 mod review;
+
+#[test]
+fn source_boolean_controls_are_stated_on_the_design_operation() {
+    use crate::feature::PmDcFeaturePropertyKind;
+    use crate::test_support::sheet_metal::{feature, property};
+    use cadmpeg_ir::design::options::NativeOption;
+    let mut slots = vec![0; 10];
+    slots[6] = 1;
+    slots[9] = 2;
+    let record = feature(100, &slots);
+    let boolean = |value| PmDcFeaturePropertyKind::Boolean {
+        name: String::new(),
+        name_value: 0,
+        value,
+    };
+    let properties = [property(1, &boolean(true)), property(2, &boolean(false))];
+    let operation = operation::Operation::Chamfer {
+        edges: edges(SELECTION),
+        size: operands::ChamferSize::Distance(positive(1.0)),
+        flip: false,
+    };
+    let mut fixture = part(&operation);
+    fixture.node.record = record.id();
+    let operations = BTreeMap::from([(record.id(), operation)]);
+    let reads = super::super::Reads {
+        nodes: Nodes {
+            nodes: std::slice::from_ref(&fixture.node),
+            operations: &operations,
+        },
+        ..super::super::Reads::EMPTY
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    super::super::project_history(&ctx, &mut fixture.ir, reads, false, &mut Vec::new())
+        .expect("history");
+    project(
+        &ctx,
+        &mut fixture.ir,
+        &[record],
+        &properties,
+        &[],
+        reads,
+        &mut Vec::new(),
+    )
+    .expect("operation");
+    let FeatureOperation::Chamfer(chamfer) = &fixture.ir.design.features[0].definition.operation
+    else {
+        panic!("chamfer")
+    };
+    assert_eq!(
+        chamfer.native_options.get("inventor:property_6_boolean"),
+        Some(&NativeOption::Bool(Dimension::Literal(true)))
+    );
+    assert_eq!(
+        chamfer.native_options.get("inventor:property_9_boolean"),
+        Some(&NativeOption::Bool(Dimension::Literal(false)))
+    );
+}
+
+#[test]
+fn spotface_form_is_retained_when_the_hole_record_states_it() {
+    use crate::feature::{PmDcFeatureEnumFamily, PmDcFeaturePropertyKind};
+    use crate::test_support::sheet_metal::{feature, property};
+    use cadmpeg_ir::design::options::NativeOption;
+    let record = feature(100, &[1]);
+    let spotface = property(
+        1,
+        &PmDcFeaturePropertyKind::Enumeration {
+            family: PmDcFeatureEnumFamily::Hole,
+            type_value: 0,
+            value: 3,
+        },
+    );
+    let options = crate::feature::source_options::controls(&hole_record(), &record, |ordinal| {
+        (ordinal == spotface.identity.record_ordinal).then_some(&spotface)
+    });
+    assert_eq!(
+        options.get("inventor:hole_form"),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("spotface")
+        )))
+    );
+}

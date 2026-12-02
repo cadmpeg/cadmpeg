@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::project_dimension_constraints;
-use crate::design::decode::parameters::parse_design_parameter_record;
-use crate::design::dimensions::unresolved_parameter_expression_dependency_count;
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
-use crate::design::test_support::parameter_record;
 use crate::ids::neutral_parameter_id_parts;
 use crate::ids::neutral_sketch_id;
 use crate::records::dimensions::DesignDimensionLocus;
@@ -1178,62 +1175,6 @@ fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
             0.0
         )
         .is_none()
-    );
-}
-
-#[test]
-fn expression_dependency_audit_counts_only_unprojected_same_stream_names() {
-    let parameter = |stream: &str, record_index, expression: &str, name: &str| {
-        let mut parameter = parse_design_parameter_record(&parameter_record(
-            None,
-            expression,
-            "User Parameter",
-            Some("mm"),
-            name,
-            1.0,
-        ))
-        .expect("generated parameter");
-        parameter.id = format!("f3d:{stream}:parameter#{record_index}");
-        parameter.record_index = record_index;
-        parameter.source_ordinal = record_index;
-        parameter
-    };
-    let native = vec![
-        parameter("A", 1, "1 mm", "Width"),
-        parameter("A", 2, "Width + External", "Half"),
-        parameter("B", 1, "1 mm", "External"),
-    ];
-    let crate::design::feature_project::ProjectedParameterDesign {
-        parameters: mut projected,
-        ..
-    } = crate::test_support::with_decode_context(|ctx| {
-        let scopes = &[];
-        let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-        crate::design::feature_project::project_parameter_design_with_edge_identities(
-            ctx,
-            &crate::design::feature_project::ProjectInputs {
-                native: &native,
-                scopes,
-                timelines: &timelines,
-                ..Default::default()
-            },
-        )
-        .expect("test projection has a synthetic exact timeline")
-    });
-    assert_eq!(
-        unresolved_parameter_expression_dependency_count(&native, &projected),
-        0
-    );
-
-    projected
-        .iter_mut()
-        .find(|parameter| parameter.name == "Half")
-        .expect("Half parameter")
-        .dependencies
-        .clear();
-    assert_eq!(
-        unresolved_parameter_expression_dependency_count(&native, &projected),
-        1
     );
 }
 

@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn terminator_side(items: &[u32]) -> Option<Feature> {
+fn terminator_side(items: &[u32]) -> Option<Operation> {
     extent_extrusion(
         4,
         false,
@@ -23,12 +23,10 @@ fn to_next_without_a_terminator_projects_as_the_first_face_limit() {
     let one_sided = extent_extrusion(4, false, &[], Vec::new()).expect("to next");
     assert!(matches!(
         extrude_definition(&one_sided).0,
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::ToFirst {},
-                draft: None,
-            }
-        }
+        Extent::One(Side {
+            termination: Termination::ToFirst,
+            draft: None,
+        })
     ));
 }
 
@@ -37,12 +35,10 @@ fn to_next_terminator_on_the_result_body_projects_as_the_first_face_limit() {
     let own = terminator_side(&[9]).expect("terminator on the result body");
     assert!(matches!(
         extrude_definition(&own).0,
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::ToFirst {},
-                ..
-            }
-        }
+        Extent::One(Side {
+            termination: Termination::ToFirst,
+            ..
+        })
     ));
 }
 
@@ -53,12 +49,10 @@ fn to_next_terminator_on_another_body_stays_unresolved() {
         assert!(
             matches!(
                 extrude_definition(&other).0,
-                ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Unresolved {},
-                        ..
-                    }
-                }
+                Extent::One(Side {
+                    termination: Termination::Unread,
+                    ..
+                })
             ),
             "{items:?}"
         );
@@ -76,13 +70,13 @@ fn to_next_second_side_has_no_read_terminator() {
     .expect("to next on the second side");
     assert!(matches!(
         extrude_definition(&two_sided).0,
-        ExtrudeExtent::TwoSided {
-            first: ExtrudeSide {
-                termination: LinearTermination::Blind { .. },
+        Extent::Two {
+            first: Side {
+                termination: Termination::Blind(_),
                 ..
             },
-            second: ExtrudeSide {
-                termination: LinearTermination::Unresolved {},
+            second: Side {
+                termination: Termination::Unread,
                 ..
             },
         }

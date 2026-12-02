@@ -128,10 +128,53 @@ impl Reader<'_> {
     pub(super) fn sketch_of(&self, record: &str) -> Option<SketchId> {
         let context = self.context;
         let feature = context.features.get(record)?;
-        let sketch = context.sketch_of.get(feature)?;
-        context
-            .precedes(feature, &self.feature.id)
-            .then(|| sketch.clone())
+        let owner = context.sketch_aliases.get(feature).unwrap_or(feature);
+        let sketch = context.sketch_of.get(owner)?;
+        if !context.precedes(feature, &self.feature.id) {
+            return None;
+        }
+        if owner != feature && !context.precedes(owner, &self.feature.id) {
+            return None;
+        }
+        Some(sketch.clone())
+    }
+
+    /// The record of this swept feature's profile, where one is known.
+    pub(super) fn profile_record(&self) -> Option<&str> {
+        use crate::design_read::nodes::Profile;
+        match self.context.stated_profiles.get(&self.record.id) {
+            Some(Profile::Record(record)) if self.context.features.contains_key(record) => {
+                Some(record)
+            }
+            Some(Profile::Record(_)) => self.context.read.profile(self.record),
+            Some(Profile::Sketch(_)) => None,
+            Some(Profile::Unread) | None => self.context.read.profile(self.record),
+        }
+    }
+
+    /// The profile sketch stated by its node or its history record.
+    pub(super) fn profile_sketch(&self) -> Option<SketchId> {
+        use crate::design_read::nodes::Profile;
+        match self.context.stated_profiles.get(&self.record.id) {
+            Some(Profile::Sketch(sketch)) => Some(sketch.clone()),
+            _ => self
+                .profile_record()
+                .and_then(|record| self.sketch_of(record)),
+        }
+    }
+
+    /// The source sketch feature when its profile geometry was not read.
+    pub(super) fn profile_feature<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
+        let record = self.profile_record()?;
+        let feature = self.context.features.get(record)?.clone();
+        if feature == self.feature.id {
+            return None;
+        }
+        let name = self.context.read.record_of_id(record)?.name.as_str();
+        let pick = text(name, Some(NativeOwner::Feature(feature.clone())))?;
+        let picks = named(std::iter::once(Some(pick)))?;
+        self.context.name(&feature, &self.feature.id);
+        Some(self.selection(picks))
     }
 
     /// The pick of [`Self::sketch_of`].

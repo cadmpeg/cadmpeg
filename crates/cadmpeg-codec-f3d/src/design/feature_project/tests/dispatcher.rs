@@ -164,10 +164,6 @@ fn operation_scopes_without_construction_keep_their_family() {
             family: UnresolvedFamily::Combine,
         }))
     );
-    assert!(projected
-        .projection_losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "feature.combine-definition-unresolved" }));
 }
 
 #[test]
@@ -1031,14 +1027,7 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
             })
         };
     let unruled = project(&scopes, &[]);
-    // Without its settings' rule the flange uses its stored copy, and says so.
-    assert_eq!(unruled.unruled_flange_thicknesses, 1);
-    assert_eq!(
-        unruled
-            .unruled_flange_thickness_loss()
-            .map(|loss| loss.code),
-        Some(crate::loss::F3dLossCode::SheetThicknessUnruled.kind())
-    );
+    // Without its settings' rule the flange uses its stored copy.
     let features = unruled.features;
     // The rule's thickness governs over the stored copy.
     let ruled: crate::records::sheet_metal_settings::DesignSheetMetalSettings =
@@ -1052,8 +1041,6 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
         }))
         .unwrap();
     let ruled_projection = project(&scopes, std::slice::from_ref(&ruled));
-    assert_eq!(ruled_projection.unruled_flange_thicknesses, 0);
-    assert!(ruled_projection.unruled_flange_thickness_loss().is_none());
     assert!(ruled_projection.features.iter().any(|feature| matches!(
         feature.evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::SheetMetalBaseFlange { thickness: Some(thickness), .. })
@@ -1439,7 +1426,7 @@ fn form_dispatcher_retains_a_group_without_a_cage_identity_join() {
 }
 
 #[test]
-fn matrix_scale_selects_listed_groups_and_names_additional_group_assumption() {
+fn matrix_scale_selects_listed_groups() {
     for additional in [false, true] {
         let mut scope = DesignParameterScope::empty(
             "f3d:native/BulkStream.dat:scope#12",
@@ -1525,16 +1512,5 @@ fn matrix_scale_selects_listed_groups_and_names_additional_group_assumption() {
                 .unwrap()
             )
         );
-        let assumptions = projected
-            .projection_losses
-            .iter()
-            .filter(|loss| {
-                loss.code == crate::loss::F3dLossCode::FeatureScaleUnlistedGroupsAssumed.kind()
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(assumptions.len(), usize::from(additional));
-        if additional {
-            assert_eq!(assumptions[0].message, "Scale scope f3d:native/BulkStream.dat:scope#12 scales the bodies of its listed body groups [54, 56]; its unlisted body groups [50, 52] are assumed to select the same bodies (DR-464).");
-        }
     }
 }

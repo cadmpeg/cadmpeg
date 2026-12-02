@@ -47,7 +47,7 @@ pub(crate) struct ReadFeature {
 }
 
 impl ReadFeature {
-    /// The loss of a feature kept native, or in a cycle.
+    /// The loss of a feature kept native, or in a cycle of dependencies.
     pub(super) fn native_loss(&self, cyclic: bool) -> Option<LossNote> {
         if !cyclic && !matches!(self.operation, ReadOperation::Native(_)) {
             return None;
@@ -55,7 +55,7 @@ impl ReadFeature {
         let (code, suffix) = if cyclic {
             (
                 FreecadLossCode::FeatureCyclicHistory,
-                " is in a cycle of dependencies or parameters, and the feature arena keeps it native with no dependencies",
+                " is in a cycle of dependencies, and its operands in the cycle name their source with no resolved entity",
             )
         } else if super::is_revolution(&self.kind) {
             (
