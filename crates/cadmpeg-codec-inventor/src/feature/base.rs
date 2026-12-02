@@ -392,6 +392,10 @@ fn inspect_source_body(
 #[derive(Default)]
 pub(crate) struct Projection {
     pub(crate) results: Vec<FeatureResult>,
+    pub(crate) options: std::collections::BTreeMap<
+        cadmpeg_ir::features::FeatureId,
+        cadmpeg_ir::design::options::NativeOptions,
+    >,
     pub(crate) losses: Vec<LossNote>,
 }
 
@@ -693,6 +697,23 @@ pub(crate) fn project(
             continue;
         };
         ctx.charge_entities(1, "project Inventor Base result identity")?;
+        let mut records = vec![(
+            cadmpeg_ir::codec_name!("inventor:base_result_body_link"),
+            link.id(),
+        )];
+        if let Some((source, transform)) = &derived {
+            records.push((
+                cadmpeg_ir::codec_name!("inventor:base_derived_source"),
+                source.id(),
+            ));
+            records.push((
+                cadmpeg_ir::codec_name!("inventor:base_derived_transform"),
+                transform.id(),
+            ));
+        }
+        projection
+            .options
+            .insert(node.id.clone(), super::source_options::record_ids(records)?);
         projection.results.push(result);
         operations.insert(
             source.id(),

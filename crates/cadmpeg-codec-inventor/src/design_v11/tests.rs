@@ -495,6 +495,21 @@ fn resolved_feature_options_are_stated_on_the_design_feature() {
         panic!("sheet metal")
     };
     assert_eq!(sheet.native_options.get(&key), Some(&value));
+    fixture.ir.design.features[0].definition.operation = FeatureOperation::Stored {
+        bodies: None,
+        tessellations: Vec::new(),
+        origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
+    };
+    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses)
+        .expect("stored feature options");
+    let FeatureOperation::Stored { native_options, .. } =
+        &fixture.ir.design.features[0].definition.operation
+    else {
+        panic!("stored")
+    };
+    assert_eq!(native_options.get(&key), Some(&value));
     fixture.ir.design.features.clear();
     feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses)
         .expect("missing feature");

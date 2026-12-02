@@ -422,6 +422,10 @@ fn project_records_without_final_body(
     if projection.results.len() == 2 {
         for result in &projection.results {
             assert_eq!(result.bodies.len(), 1);
+            let options = &projection.options[&result.output_of];
+            assert!(
+                options.contains_key(&cadmpeg_ir::codec_name!("inventor:base_result_body_link"))
+            );
             assert!(result.bodies[0].as_str().ends_with("-3"));
             let node = nodes
                 .iter()

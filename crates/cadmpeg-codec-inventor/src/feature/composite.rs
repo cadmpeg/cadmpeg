@@ -46,6 +46,7 @@ pub(crate) struct MemberLink {
 pub(crate) struct Operands<'a> {
     pub(crate) source: &'a PmDcFeatureProperty,
     pub(crate) result: &'a PmDcFeatureProperty,
+    pub(crate) control: &'a PmDcFeatureProperty,
 }
 
 fn local(reference: PmDcReference) -> bool {
@@ -150,6 +151,7 @@ pub(crate) fn operands<'a>(
     Ok(Operands {
         source: source_set,
         result: result_set,
+        control,
     })
 }
 
@@ -409,6 +411,8 @@ pub(crate) fn links(
 /// The result of the composite projection.
 pub(crate) struct Projection {
     pub(crate) results: Vec<FeatureResult>,
+    pub(crate) options:
+        BTreeMap<cadmpeg_ir::features::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
     pub(crate) losses: Vec<LossNote>,
     /// Result link identifiers with the current bodies they join.
     pub(crate) bodies: HashMap<String, BodyId>,
@@ -444,6 +448,7 @@ pub(crate) fn project(
     } = *inputs;
     let mut projection = Projection {
         results: Vec::new(),
+        options: BTreeMap::new(),
         losses: Vec::new(),
         bodies: HashMap::new(),
     };
@@ -574,6 +579,21 @@ pub(crate) fn project(
                 bodies: Vec::new(),
             },
         );
+        let options = super::source_options::record_ids([
+            (
+                cadmpeg_ir::codec_name!("inventor:composite_source_body_set"),
+                operands.source.id(),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:composite_result_body_set"),
+                operands.result.id(),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:composite_control"),
+                operands.control.id(),
+            ),
+        ])?;
+        projection.options.insert(result.output_of.clone(), options);
         projection.results.push(result);
         projection.bodies.extend(bodies);
     }

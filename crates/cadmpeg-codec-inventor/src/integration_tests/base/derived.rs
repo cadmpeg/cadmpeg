@@ -54,10 +54,16 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
                     == Some("inventor:pmdc:feature#dc-1")
             })
             .expect("projected derived body");
-        assert!(matches!(
-            &feature.definition.operation,
-            FeatureOperation::Stored { .. }
-        ));
+        let FeatureOperation::Stored { native_options, .. } = &feature.definition.operation else {
+            panic!("derived body is stored")
+        };
+        for key in [
+            "inventor:base_result_body_link",
+            "inventor:base_derived_source",
+            "inventor:base_derived_transform",
+        ] {
+            assert!(native_options.contains_key(key), "missing {key}");
+        }
         let namespace = ir.native.namespace("inventor").expect("namespace");
         let features: Vec<crate::feature::PmDcFeature> = namespace
             .arena_as("pm_dc_features")
@@ -89,6 +95,12 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
             .find(|record| Some(record.identity.record_ordinal) == component.record_ordinal())
             .expect("component property");
         assert_eq!(component.id(), "inventor:pmdc:feature-property#dc-9");
+        let encoded_options =
+            cadmpeg_core::serde_erase::json::to_value(native_options).expect("options");
+        assert_eq!(
+            encoded_options["inventor:base_derived_source"]["value"]["value"],
+            component.id()
+        );
         let crate::feature::PmDcFeaturePropertyKind::Derived {
             definition: crate::feature::derived::Property::Component { references, .. },
         } = &component.kind
@@ -104,6 +116,10 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
             .expect("namespace")
             .arena_as("pm_dc_transforms")
             .expect("transforms");
+        assert_eq!(
+            encoded_options["inventor:base_derived_transform"]["value"]["value"],
+            transforms[0]["id"]
+        );
         assert_eq!(
             transforms[0]["matrix"][0][0],
             if mirror { -1.0 } else { 1.0 }

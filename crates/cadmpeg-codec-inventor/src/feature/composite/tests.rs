@@ -348,6 +348,20 @@ fn composite_projects_stored_geometry_with_ordered_result_bodies() {
                 Some(fixture.properties[ordinal].identity.record_ordinal)
             );
         }
+        let options =
+            cadmpeg_core::serde_erase::json::to_value(&projection.options[&node.id]).unwrap();
+        assert_eq!(
+            options["inventor:composite_source_body_set"]["value"]["value"],
+            fixture.properties[0].id()
+        );
+        assert_eq!(
+            options["inventor:composite_result_body_set"]["value"]["value"],
+            fixture.properties[1].id()
+        );
+        assert_eq!(
+            options["inventor:composite_control"]["value"]["value"],
+            fixture.properties[2].id()
+        );
         let [result] = projection.results.as_slice() else {
             panic!("one result")
         };

@@ -23,11 +23,13 @@ pub(crate) fn project(
         let feature = ir
             .design
             .features
-            .iter_mut()
-            .find(|feature| &feature.id == id);
+            .binary_search_by(|feature| feature.id.cmp(id))
+            .ok()
+            .map(|index| &mut ir.design.features[index]);
         let target = feature.and_then(|feature| match &mut feature.definition.operation {
             FeatureOperation::Unresolved { native_options, .. }
-            | FeatureOperation::Native { native_options, .. } => Some(native_options),
+            | FeatureOperation::Native { native_options, .. }
+            | FeatureOperation::Stored { native_options, .. } => Some(native_options),
             FeatureOperation::SheetMetal(sheet) => Some(&mut sheet.native_options),
             _ => None,
         });

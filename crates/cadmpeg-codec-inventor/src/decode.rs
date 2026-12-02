@@ -826,6 +826,7 @@ fn decode_container<'a>(
         .as_ref()
         .map_or(&[][..], |projected| projected.nodes.as_slice());
     let mut stored_body_losses = Vec::new();
+    let mut stored_options = BTreeMap::new();
     if delivered >= DecodeDepth::Design && (!body_keys.is_empty() || result_states.is_some()) {
         let projection = crate::feature::base::project(
             ctx,
@@ -847,6 +848,7 @@ fn decode_container<'a>(
             .ok_or_else(|| {
                 CodecError::malformed("Inventor Base projection exceeds unresolved feature count")
             })?;
+        stored_options.extend(projection.options);
         results.extend(projection.results);
         stored_body_losses = projection.losses;
     }
@@ -886,6 +888,7 @@ fn decode_container<'a>(
         .ok_or_else(|| {
             CodecError::malformed("Inventor Composite projection exceeds unresolved feature count")
         })?;
+    stored_options.extend(composite.options);
     results.extend(composite.results);
     let composite_losses = composite.losses;
     if !composite_links.is_empty() {
@@ -1869,6 +1872,7 @@ fn decode_container<'a>(
                     losses,
                 )?;
             }
+            crate::design_v11::feature_options::project(ctx, ir, &stored_options, losses)?;
             crate::design_v11::evaluations::project(
                 ctx,
                 ir,

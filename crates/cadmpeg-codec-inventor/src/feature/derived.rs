@@ -216,7 +216,7 @@ pub(crate) fn operands<'a>(
     mut property: impl FnMut(u32) -> Option<&'a PmDcFeatureProperty>,
     mut record: impl FnMut(u32) -> Option<(String, u64)>,
     transforms: &'a [PmDcTransform],
-) -> Option<()> {
+) -> Option<(&'a PmDcFeatureProperty, &'a PmDcTransform)> {
     let shape = Shape::of(feature.save_version_major)?;
     let (source_len, component_len) = (shape.source_len(), shape.component_len());
     let slots = feature.properties.references();
@@ -289,8 +289,8 @@ pub(crate) fn operands<'a>(
             && transform.save_version_major == feature.save_version_major
             && Some(transform.identity.record_ordinal) == references[2].record_ordinal()
     });
-    matches.next()?;
-    matches.next().is_none().then_some(())
+    let transform = matches.next()?;
+    matches.next().is_none().then_some((source, transform))
 }
 
 pub(crate) fn native_source_loss(
