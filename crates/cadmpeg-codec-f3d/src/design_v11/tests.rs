@@ -597,7 +597,7 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
             history_only: false,
             consumers: Vec::new(),
             id: format!("{STREAM}:design-body-binding#{}", suffix * 100),
-            stream: "Design1/BulkStream.dat".to_owned(),
+            stream: "FusionAssetName[Active]/Design1/BulkStream.dat".to_owned(),
             pair_count: 1,
             pair_ordinal: 0,
             asm_body_key: 7,
