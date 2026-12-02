@@ -27,7 +27,6 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::assembly::{Place, PlaceSet, PlacementBase};
 use cadmpeg_ir::design::ops::body::ScaleFactors;
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
@@ -36,6 +35,7 @@ use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonZeroReal;
@@ -69,8 +69,7 @@ pub(crate) struct Assembly<'a> {
 
 pub(crate) struct Document<'a> {
     pub(crate) graph: &'a crate::persistence::Graph,
-    /// Parameters and sheets read from the document's properties, before
-    /// dependency ordering of the parameter arena.
+    /// Parameters and sheets read from the document's properties.
     pub(crate) read: &'a crate::design::FileParameters,
     /// The design objects as their properties store them.
     pub(crate) features: &'a [ReadFeature],
@@ -80,9 +79,7 @@ pub(crate) struct Document<'a> {
 /// the root definition `definition`. A record the projection cannot state in
 /// full is stated as far as it is read, with a loss in `losses` (§3.3). The
 /// scope's `unproduced` bodies are stated once the root owns its bodies
-/// ([`state_unproduced`]). Each Body container restates the Body's model
-/// feature, and each design feature the model feature of its id, without
-/// the fields it does not hold.
+/// ([`state_unproduced`]).
 ///
 /// # Errors
 ///
@@ -124,12 +121,8 @@ pub(crate) fn project(
     let mut body_objects = HashMap::new();
     let mut roots = Vec::new();
     let mut current = Vec::new();
-    let mut restated = Vec::new();
     for body in &history.bodies {
-        let id = ContainerId::from(
-            Identity::from(body.read.id.clone())
-                .with_kind(&cadmpeg_ir::identity_component!("container")),
-        );
+        let id = body_container(&body.read.id);
         let members = body
             .members
             .iter()
@@ -167,9 +160,8 @@ pub(crate) fn project(
             bodies: body.read.outputs.clone(),
             poses: BTreeMap::default(),
             status: source.status(&body.read.object),
-            native_ref: Some(body.read.object.clone()),
+            native_ref: native_record_id(body.read.object.clone()),
         });
-        restated.push((&body.read.id, id.clone(), body.cut()));
         roots.push(id.clone());
         body_containers.insert(body.read.id.clone(), id.clone());
         body_objects.insert(body.read.object.as_str(), id.clone());
@@ -299,7 +291,7 @@ pub(crate) fn project(
             bodies: read.outputs.clone(),
             poses: BTreeMap::default(),
             status: source.status(&read.object),
-            native_ref: Some(read.object.clone()),
+            native_ref: native_record_id(read.object.clone()),
         });
     }
     ir.design.scopes.push(DesignScope {
@@ -312,13 +304,6 @@ pub(crate) fn project(
         unproduced: BTreeSet::new(),
         unstated: None,
     });
-    for (body, container, cut) in restated {
-        ir.model.restated_mut().record(
-            body.as_str(),
-            Restater::Record(container.as_str().to_owned()),
-            cut,
-        );
-    }
     Ok(())
 }
 
@@ -441,7 +426,7 @@ fn places(
         .iter()
         .filter(|occurrence| owned.contains(&occurrence.id))
     {
-        if let Some(object) = occurrence.native_ref.as_deref() {
+        if let Some(object) = occurrence.native_ref.as_ref().map(Identity::as_str) {
             by_object.entry(object).or_default().push(occurrence);
         }
     }
@@ -449,7 +434,7 @@ fn places(
         .model
         .product_definitions
         .iter()
-        .filter_map(|definition| Some((&definition.id, definition.native_ref.as_deref()?)))
+        .filter_map(|definition| Some((&definition.id, definition.native_ref.as_ref()?.as_str())))
         .collect::<HashMap<_, _>>();
     let names = objects
         .iter()
@@ -516,7 +501,7 @@ fn places(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(link.object.clone()),
+            native_ref: native_record_id(link.object.clone()),
         });
     }
     features
@@ -551,7 +536,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
             placement: link.placement.and_then(fixed).map(Box::new),
             component: None,
             driven_by: None,
-            native_ref: Some(link.object.clone()),
+            native_ref: native_record_id(link.object.clone()),
         });
     }
     features
@@ -662,9 +647,16 @@ fn frame_value(frame: FiniteFrame) -> Option<FrameValue> {
     })
 }
 
+/// The container of the Body `body`.
+pub(super) fn body_container(body: &FeatureId) -> ContainerId {
+    ContainerId::from(
+        Identity::from(body.clone()).with_kind(&cadmpeg_ir::identity_component!("container")),
+    )
+}
+
 /// What the projection reads from the document's object records beside the
 /// decoded features.
-struct Source<'a> {
+pub(super) struct Source<'a> {
     /// The objects `FreeCAD` marks `Touched`, out of date.
     touched: BTreeSet<&'a str>,
     /// The properties each object stores, by object and name.
@@ -674,7 +666,7 @@ struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    fn of(objects: &'a [ObjectRecord], properties: &'a [PropertyRecord]) -> Self {
+    pub(super) fn of(objects: &'a [ObjectRecord], properties: &'a [PropertyRecord]) -> Self {
         let touched = objects
             .iter()
             .filter(|object| object.attributes.get("Touched").map(String::as_str) == Some("1"))
@@ -748,46 +740,22 @@ fn multi_transform_stages<'a>(
 
 /// The design objects of the document and the `PartDesign::Body` objects among
 /// them.
-struct History<'a> {
+pub(super) struct History<'a> {
     features: BTreeMap<&'a FeatureId, &'a ReadFeature>,
-    bodies: Vec<BodyHistory<'a>>,
+    pub(super) bodies: Vec<BodyHistory<'a>>,
     contained: BTreeSet<FeatureId>,
 }
 
 /// A `PartDesign::Body`: its members in `Group` order and its `Tip`.
-struct BodyHistory<'a> {
-    read: &'a ReadFeature,
-    tree: &'a ReadBody,
-    members: Vec<FeatureId>,
-    tip: Option<FeatureId>,
-}
-
-impl BodyHistory<'_> {
-    /// The fields of the Body's model feature that its container does not
-    /// state.
-    fn cut(&self) -> Vec<&'static str> {
-        let mut cut = Vec::new();
-        if self.read.arena_copy.is_some()
-            || self.tree.children != self.members
-            || self.tree.tip != self.tip
-        {
-            cut.push("definition");
-            if !self.read.dependencies.is_empty() {
-                cut.push("dependencies");
-            }
-        }
-        if !self.read.name.trim().is_empty() {
-            cut.push("name");
-        }
-        if self.read.suppressed.is_some() {
-            cut.push("suppressed");
-        }
-        cut
-    }
+pub(super) struct BodyHistory<'a> {
+    pub(super) read: &'a ReadFeature,
+    pub(super) tree: &'a ReadBody,
+    pub(super) members: Vec<FeatureId>,
+    pub(super) tip: Option<FeatureId>,
 }
 
 impl<'a> History<'a> {
-    fn of(read: &'a [ReadFeature], source: &Source<'_>) -> Self {
+    pub(super) fn of(read: &'a [ReadFeature], source: &Source<'_>) -> Self {
         let mut ordered = read.iter().collect::<Vec<_>>();
         ordered.sort_by_key(|feature| (feature.ordinal, &feature.id));
         let mut features = BTreeMap::new();
@@ -894,7 +862,7 @@ fn feature(
         },
         component: None,
         driven_by: None,
-        native_ref: Some(read.object.clone()),
+        native_ref: native_record_id(read.object.clone()),
     }
 }
 

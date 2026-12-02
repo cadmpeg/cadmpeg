@@ -3,9 +3,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::pmi_words;
 use crate::reader::instance_is_lost;
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiQuantity};
@@ -245,13 +245,13 @@ fn zone_form_of(
                 "names TOLERANCE_ZONE_FORM #{form_id}, whose name is not a string"
             ))
         })?;
-    let name = NonBlankString::new(name).ok_or_else(|| {
+    let form = pmi_words::zone_form(&name).ok_or_else(|| {
         Untransferred::GiveUp(
             Cause::Undecoded,
             format!("names TOLERANCE_ZONE_FORM #{form_id}, whose name is blank"),
         )
     })?;
-    Ok((form_id, zone_form(&name)))
+    Ok((form_id, form))
 }
 
 /// Whether `record` is of a type that `TOLERANCE_ZONE.defining_tolerance`
@@ -400,14 +400,4 @@ fn projection(
             offset: offset.flatten(),
         },
     )))
-}
-
-/// A `TOLERANCE_ZONE_FORM` name: ISO 10303's `cylindrical or circular` and
-/// `spherical` are typed, and another name stays the source's.
-fn zone_form(name: &NonBlankString) -> ToleranceZoneForm {
-    match name.as_str().trim().to_ascii_lowercase().as_str() {
-        "cylindrical or circular" => ToleranceZoneForm::CylindricalOrCircular,
-        "spherical" => ToleranceZoneForm::Spherical,
-        _ => ToleranceZoneForm::Other(name.as_str().to_owned()),
-    }
 }

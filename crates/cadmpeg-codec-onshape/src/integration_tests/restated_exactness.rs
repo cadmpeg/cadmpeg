@@ -2,7 +2,6 @@
 //! The exactness of a design feature names its own fields (§10), and claims
 //! no more than the decoder read.
 
-use cadmpeg_ir::design::projection::fields::{FeatureField, Field};
 use cadmpeg_ir::Exactness;
 
 use super::projection::stored_thin;
@@ -48,9 +47,8 @@ fn stored_thin_design_feature_takes_the_exactness_of_its_model_feature() {
     assert_eq!(fields, vec![("definition".to_owned(), Exactness::Derived)]);
     assert!(record.get("suppressed").is_none(), "{record}");
     for (field, _) in &fields {
-        let top = field.split('.').next().unwrap_or_default();
         assert!(
-            FeatureField::parse(top).is_some() && resolves(&record, field),
+            resolves(&record, field),
             "`{field}` names no field of the design feature"
         );
     }

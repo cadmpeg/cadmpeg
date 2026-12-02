@@ -99,51 +99,17 @@ pub(crate) fn source_lookup_key(source: FeatureSource) -> String {
 }
 
 impl FeatureProjection {
-    /// Install every projected feature and every regeneration edge the source
-    /// states. An edge the model refuses is reported as a loss naming both
-    /// features, both ordinals and the model's refusal; nothing is dropped
-    /// silently, and the projection recomputes no condition the model owns.
-    pub(crate) fn install(
-        self,
-        model: &mut cadmpeg_ir::document::Model,
-        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    ) -> Result<(), CodecError> {
+    /// Installs every projected feature, and every regeneration edge the
+    /// source states that the model takes.
+    pub(crate) fn install(self, model: &mut cadmpeg_ir::document::Model) -> Result<(), CodecError> {
         model.features = self.features;
         for (child, parent) in self.regeneration_parents {
-            let error = match model.set_feature_regeneration_parent(&child, &parent) {
-                Ok(()) => continue,
-                Err(CodecError::Malformed(error)) => error,
+            match model.set_feature_regeneration_parent(&child, &parent) {
+                Ok(()) | Err(CodecError::Malformed(_)) => {}
                 Err(error) => return Err(error),
-            };
-            let ordinal = |id: &FeatureId| {
-                model
-                    .features
-                    .iter()
-                    .find(|feature| feature.id == *id)
-                    .map(|feature| feature.ordinal)
-            };
-            let child_ordinal = ordinal(&child);
-            let parent_ordinal = ordinal(&parent);
-            let message = format!(
-                "regeneration edge from child `{child}` (ordinal {}) to parent \
-             `{parent}` (ordinal {}) was not installed: {error}",
-                FeatureOrdinal(child_ordinal),
-                FeatureOrdinal(parent_ordinal),
-            );
-            losses.push(crate::loss::SldprtLossCode::FeatureIncoherentEdges.note(message));
+            }
         }
         Ok(())
-    }
-}
-
-struct FeatureOrdinal(Option<u64>);
-
-impl fmt::Display for FeatureOrdinal {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            Some(value) => value.fmt(formatter),
-            None => formatter.write_str("missing"),
-        }
     }
 }
 
@@ -341,7 +307,7 @@ pub(crate) fn project_notes(
             let mut note =
                 PmiAnnotation::new(id, Vec::new(), PmiDefinition::Presentation(presentation));
             note.name = Some(feature.name.clone()).filter(|name| !name.is_empty());
-            note.native_ref = Some(feature.id.clone());
+            note.native_ref = cadmpeg_ir::native::native_record_id(feature.id.clone());
             Ok(note)
         })
         .collect()

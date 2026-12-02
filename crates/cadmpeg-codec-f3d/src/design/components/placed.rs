@@ -2,7 +2,7 @@
 //! The occurrences that component inserts, pastes and derived instances
 //! place, joined from their stored records, and their arena copy.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use cadmpeg_ir::features::selections::InsertedComponents;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
@@ -42,19 +42,15 @@ impl Sources<'_> {
     }
 }
 
-/// Join the occurrences that each scope of one of `features` places.
+/// Join the occurrences that each scope of `timeline_scopes` places.
 pub(crate) fn read(
     scopes: &mut [DesignParameterScope],
-    features: &[Feature],
+    timeline_scopes: &HashSet<String>,
     sources: &Sources<'_>,
 ) -> Vec<LossNote> {
-    let held = features
-        .iter()
-        .filter_map(|feature| feature.native_ref.as_deref())
-        .collect::<BTreeSet<_>>();
     let mut losses = Vec::new();
     for scope in scopes {
-        if !held.contains(scope.id.as_str()) {
+        if !timeline_scopes.contains(&scope.id) {
             continue;
         }
         let placed = match scope.payload() {
@@ -206,10 +202,13 @@ fn transferred(
     let (Some(copied), None) = (named.next(), named.next()) else {
         return None;
     };
-    let mut projected = sources
-        .occurrences
-        .iter()
-        .filter(|occurrence| occurrence.native_ref.as_deref() == Some(copied.id.as_str()));
+    let mut projected = sources.occurrences.iter().filter(|occurrence| {
+        occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(copied.id.as_str())
+    });
     let (Some(output), None) = (projected.next(), projected.next()) else {
         return None;
     };

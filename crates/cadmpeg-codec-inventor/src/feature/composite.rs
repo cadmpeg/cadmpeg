@@ -18,7 +18,7 @@ use super::{
     ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcKernelEntityLink,
 };
-use crate::arenas::Extras;
+use crate::feature::extra::Extras;
 use crate::loss::InventorLossCode;
 use crate::native::ActiveCarrierRecord;
 use crate::pmdc::{type_id_string, PmDcReference};

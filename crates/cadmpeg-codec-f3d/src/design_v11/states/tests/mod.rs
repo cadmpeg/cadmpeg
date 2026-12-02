@@ -663,8 +663,14 @@ fn a_later_feature_that_changes_an_earlier_body_gives_each_earlier_state_its_own
     };
     assert_eq!(b.of, after("b"));
     assert_eq!(a.of, after("a"));
-    assert_eq!(b.native_ref.as_deref(), Some("f3d:asm:state#2"));
-    assert_eq!(a.native_ref.as_deref(), Some("f3d:asm:state#1"));
+    assert_eq!(
+        b.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#2")
+    );
+    assert_eq!(
+        a.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#1")
+    );
     let (base, delta) = content(b);
     assert_eq!(*base, StateBase::Current(design.scope.at.clone()));
     assert!(delta.records.bodies.is_empty());
@@ -1080,7 +1086,13 @@ fn the_one_item_with_no_scope_tail_between_two_items_whose_states_do_not_meet_ta
         panic!("two evaluations: {:#?}", outcome.evaluations);
     };
     assert_eq!([&holes.of, &a.of], [&after("holes"), &after("a")]);
-    assert_eq!(holes.native_ref.as_deref(), Some("f3d:asm:state#2"));
+    assert_eq!(
+        holes
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#2")
+    );
     assert_eq!(content(holes).1.records.points, [point("p", 2.0)]);
     assert_eq!(content(a).1.records.points, [point("p", 1.0)]);
     let [loss] = outcome.losses.as_slice() else {
@@ -1457,7 +1469,10 @@ fn the_walk_of_a_history_starts_at_the_state_after_its_last_item() {
         [&d.of, &c.of, &b.of, &a.of],
         [&after("d"), &after("c"), &after("b"), &after("a")]
     );
-    assert_eq!(d.native_ref.as_deref(), Some("f3d:asm:state#6"));
+    assert_eq!(
+        d.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#6")
+    );
     let (base, delta) = content(d);
     assert_eq!(*base, StateBase::Current(design.scope.at.clone()));
     assert_eq!(delta.records.points, [point("p", 6.0)]);

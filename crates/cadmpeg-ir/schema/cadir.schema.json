@@ -1717,7 +1717,7 @@
         },
         "native_ref": {
           "description": "The native record this binding was projected from.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -2112,7 +2112,7 @@
         },
         "native_ref": {
           "description": "The arrangement's native record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -2360,9 +2360,9 @@
           "$ref": "#/$defs/AssetContent"
         },
         "native_ref": {
-          "description": "Full-fidelity source record or container-entry identity.",
-          "type": "string",
-          "default": null
+          "description": "Native record the asset projects.",
+          "default": null,
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -8931,7 +8931,7 @@
         },
         "native_ref": {
           "description": "The source's record of the state.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -10454,6 +10454,419 @@
         }
       ]
     },
+    "DatumModifier": {
+      "description": "A modifier of a datum reference, as ISO 5459, ASME Y14.5, and AP242 name\nit.",
+      "oneOf": [
+        {
+          "description": "The datum is established in any cross section.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "any_cross_section"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum is established in any longitudinal section.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "any_longitudinal_section"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The boundary of the datum feature is at the basic size or location.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "basic"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum is established by a contacting feature (ISO 5459 CF).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "contacting_feature"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum constrains the translation along x.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "degree_of_freedom_constraint_x"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum constrains the translation along y.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "degree_of_freedom_constraint_y"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum constrains the translation along z.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "degree_of_freedom_constraint_z"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum constrains the rotation about x.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "degree_of_freedom_constraint_u"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum constrains the rotation about y.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "degree_of_freedom_constraint_v"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum constrains the rotation about z.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "degree_of_freedom_constraint_w"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The distance between the features of a common datum is variable (ISO 5459 DV).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "distance_variable"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum is established in the free state.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "free_state"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The least material requirement or boundary.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "least_material_requirement"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Only the line of the datum is used (ISO 5459 SL).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "line"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum is of the major diameter of a thread.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "major_diameter"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The maximum material requirement or boundary.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "maximum_material_requirement"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum is of the minor diameter of a thread.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "minor_diameter"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum constrains orientation only (ISO 5459).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "orientation"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum is of the pitch diameter of a thread.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pitch_diameter"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Only the plane of the datum is used (ISO 5459 PL).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "plane"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Only the point of the datum is used (ISO 5459 PT).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "point"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The datum may translate (ASME Y14.5 translation).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "translation"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The boundary of the datum feature is a circle or a cylinder of this\ndiameter.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "circular_or_cylindrical"
+            },
+            "diameter": {
+              "description": "The diameter.",
+              "$ref": "#/$defs/PositiveLength"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "diameter"
+          ]
+        },
+        {
+          "description": "The boundary of the datum feature is at this distance.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "distance"
+            },
+            "distance": {
+              "description": "The distance.",
+              "$ref": "#/$defs/Length"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "distance"
+          ]
+        },
+        {
+          "description": "The datum is established on the feature projected by this length.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "projected"
+            },
+            "length": {
+              "description": "The length of the projection.",
+              "$ref": "#/$defs/PositiveLength"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "length"
+          ]
+        },
+        {
+          "description": "The boundary of the datum feature is a sphere of this diameter.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "spherical"
+            },
+            "diameter": {
+              "description": "The diameter.",
+              "$ref": "#/$defs/PositiveLength"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "diameter"
+          ]
+        },
+        {
+          "description": "The source's own name of another modifier.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "codec": {
+              "description": "The codec whose source states the name.",
+              "$ref": "#/$defs/CodecId"
+            },
+            "value": {
+              "description": "The name as the source stores it.",
+              "$ref": "#/$defs/NativeNameValue"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "codec",
+            "value"
+          ]
+        }
+      ]
+    },
     "DatumPart": {
       "description": "A part of a datum feature.",
       "oneOf": [
@@ -10512,10 +10925,10 @@
           "minimum": 1
         },
         "modifiers": {
-          "description": "Datum-reference modifiers: AP242 names, `name:value`, or `codec:name`.",
+          "description": "The modifiers of the reference, in source order.",
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/DatumModifier"
           }
         }
       },
@@ -10551,22 +10964,15 @@
               "type": "string",
               "const": "line"
             },
-            "value": {
-              "type": "object",
-              "properties": {
-                "length": {
-                  "description": "Its length along the x axis of the placement.",
-                  "$ref": "#/$defs/PositiveLength"
-                }
-              },
-              "additionalProperties": false
+            "length": {
+              "description": "Its length along the x axis of the placement.",
+              "$ref": "#/$defs/PositiveLength"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
+            "kind"
+          ]
         },
         {
           "description": "Rectangular target.",
@@ -10576,26 +10982,19 @@
               "type": "string",
               "const": "rectangle"
             },
-            "value": {
-              "type": "object",
-              "properties": {
-                "length": {
-                  "description": "Its length along the x axis of the placement.",
-                  "$ref": "#/$defs/PositiveLength"
-                },
-                "width": {
-                  "description": "Its width along the y axis of the placement.",
-                  "$ref": "#/$defs/PositiveLength"
-                }
-              },
-              "additionalProperties": false
+            "length": {
+              "description": "Its length along the x axis of the placement.",
+              "$ref": "#/$defs/PositiveLength"
+            },
+            "width": {
+              "description": "Its width along the y axis of the placement.",
+              "$ref": "#/$defs/PositiveLength"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
+            "kind"
+          ]
         },
         {
           "description": "Circular target, the area in a circle.",
@@ -10605,22 +11004,15 @@
               "type": "string",
               "const": "circle"
             },
-            "value": {
-              "type": "object",
-              "properties": {
-                "diameter": {
-                  "description": "The diameter of the circle.",
-                  "$ref": "#/$defs/PositiveLength"
-                }
-              },
-              "additionalProperties": false
+            "diameter": {
+              "description": "The diameter of the circle.",
+              "$ref": "#/$defs/PositiveLength"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
+            "kind"
+          ]
         },
         {
           "description": "Circular-curve target, the circle without its area.",
@@ -10630,22 +11022,15 @@
               "type": "string",
               "const": "circular_curve"
             },
-            "value": {
-              "type": "object",
-              "properties": {
-                "diameter": {
-                  "description": "The diameter of the circle.",
-                  "$ref": "#/$defs/PositiveLength"
-                }
-              },
-              "additionalProperties": false
+            "diameter": {
+              "description": "The diameter of the circle.",
+              "$ref": "#/$defs/PositiveLength"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
+            "kind"
+          ]
         },
         {
           "description": "A region given explicitly by the faces `basis` names.",
@@ -10676,22 +11061,28 @@
           "additionalProperties": false
         },
         {
-          "description": "Source-defined target form.",
+          "description": "The source's own name of another form.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
-              "const": "other"
+              "const": "native"
+            },
+            "codec": {
+              "description": "The codec whose source states the name.",
+              "$ref": "#/$defs/CodecId"
             },
             "value": {
-              "$ref": "#/$defs/NonBlankString"
+              "description": "The name as the source stores it.",
+              "$ref": "#/$defs/NativeNameValue"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
+            "codec",
             "value"
-          ],
-          "additionalProperties": false
+          ]
         }
       ]
     },
@@ -10804,7 +11195,7 @@
         },
         "native_ref": {
           "description": "Format-native record supplying the quantity.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -11017,6 +11408,105 @@
             "kind"
           ],
           "additionalProperties": false
+        }
+      ]
+    },
+    "DefinedAreaUnit": {
+      "description": "The shape of the area, taken anywhere on the feature, to which a geometric\ntolerance applies.",
+      "oneOf": [
+        {
+          "description": "A circle of the diameter that `defined_unit` states.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "circular"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A part of a cylinder.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cylindrical"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A rectangle of the two lengths that the two units state.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "rectangular"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A part of a sphere.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "spherical"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A square of the side that `defined_unit` states.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "square"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The source's own name of another shape.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "codec": {
+              "description": "The codec whose source states the name.",
+              "$ref": "#/$defs/CodecId"
+            },
+            "value": {
+              "description": "The name as the source stores it.",
+              "$ref": "#/$defs/NativeNameValue"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "codec",
+            "value"
+          ]
         }
       ]
     },
@@ -12555,7 +13045,7 @@
         },
         "native_ref": {
           "description": "The configuration's native record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -12650,7 +13140,7 @@
         },
         "native_ref": {
           "description": "The record that gives the parameter its identity.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -12894,22 +13384,42 @@
           "additionalProperties": false
         },
         {
-          "description": "The source's text of another modifier.",
+          "description": "The dimension is theoretically exact and also states a tolerance. One\nthat states no other tolerance states `Tolerance::Basic` instead.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
-              "const": "other"
-            },
-            "value": {
-              "$ref": "#/$defs/NonBlankString"
+              "const": "theoretically_exact"
             }
           },
           "required": [
-            "kind",
-            "value"
+            "kind"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "The source's own name of another modifier.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "codec": {
+              "description": "The codec whose source states the name.",
+              "$ref": "#/$defs/CodecId"
+            },
+            "value": {
+              "description": "The name as the source stores it.",
+              "$ref": "#/$defs/NativeNameValue"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "codec",
+            "value"
+          ]
         }
       ]
     },
@@ -16273,8 +16783,8 @@
           "$ref": "#/$defs/StateContent"
         },
         "native_ref": {
-          "description": "The source's record of the state, so a writer to the same codec\nre-emits the chain from it.",
-          "type": "string"
+          "description": "The source's record of the state.",
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -17553,7 +18063,7 @@
         },
         "native_ref": {
           "description": "The feature's native record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -19634,22 +20144,28 @@
           "additionalProperties": false
         },
         {
-          "description": "Any other standard's name, as the source spells it.",
+          "description": "The source's own name of another standard.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "native"
             },
+            "codec": {
+              "description": "The codec whose source states the name.",
+              "$ref": "#/$defs/CodecId"
+            },
             "value": {
-              "$ref": "#/$defs/NonBlankString"
+              "description": "The name as the source stores it.",
+              "$ref": "#/$defs/NativeNameValue"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
+            "codec",
             "value"
-          ],
-          "additionalProperties": false
+          ]
         }
       ]
     },
@@ -20507,7 +21023,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -21204,22 +21720,28 @@
           "additionalProperties": false
         },
         {
-          "description": "Source-defined tolerance subtype.",
+          "description": "The source's own name of another characteristic.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
-              "const": "other"
+              "const": "native"
+            },
+            "codec": {
+              "description": "The codec whose source states the name.",
+              "$ref": "#/$defs/CodecId"
             },
             "value": {
-              "$ref": "#/$defs/NonBlankString"
+              "description": "The name as the source stores it.",
+              "$ref": "#/$defs/NativeNameValue"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
+            "codec",
             "value"
-          ],
-          "additionalProperties": false
+          ]
         }
       ]
     },
@@ -28463,7 +28985,7 @@
         },
         "native_ref": {
           "description": "The native record that holds the link.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false
@@ -33681,7 +34203,7 @@
         },
         "native_ref": {
           "description": "Format-native object supplying this occurrence.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -34196,7 +34718,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -38772,7 +39294,7 @@
         },
         "native_ref": {
           "description": "The native record of the constraint.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -38841,7 +39363,7 @@
         },
         "native_ref": {
           "description": "The native record of the entity.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -40661,7 +41183,7 @@
         },
         "native_ref": {
           "description": "The native record that supplies the annotation.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         },
         "native_options": {
           "description": "Source facts whose meaning is not established, and typed facts whose\ncarrier is unread.",
@@ -40799,8 +41321,8 @@
               "$ref": "#/$defs/PmiValue"
             },
             "defined_area_unit": {
-              "description": "AP242 area-unit shape name, or `codec:name` for another source value.",
-              "type": "string"
+              "description": "The shape of the unit area. Absent where the source states none.",
+              "$ref": "#/$defs/DefinedAreaUnit"
             },
             "defined_area_second_unit": {
               "description": "Second unit for rectangular, cylindrical, or spherical zones.",
@@ -40811,10 +41333,10 @@
               "$ref": "#/$defs/PmiId"
             },
             "modifiers": {
-              "description": "AP242 tolerance modifier names, `all_around`, or `codec:name`.",
+              "description": "The modifiers of the tolerance, in source order.",
               "type": "array",
               "items": {
-                "type": "string"
+                "$ref": "#/$defs/ToleranceModifier"
               }
             },
             "displacement": {
@@ -41159,28 +41681,19 @@
               "type": "string",
               "const": "curve_length"
             },
-            "value": {
-              "type": "object",
-              "properties": {
-                "path": {
-                  "description": "The curve the length follows.",
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/$defs/PmiTargetInstanceTarget"
-                  }
-                }
-              },
-              "additionalProperties": false,
-              "required": [
-                "path"
-              ]
+            "path": {
+              "description": "The curve the length follows.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PmiTargetInstanceTarget"
+              }
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
-            "value"
-          ],
-          "additionalProperties": false
+            "path"
+          ]
         },
         {
           "description": "An area. `holes_excluded` states whether holes are left out of it.",
@@ -41190,40 +41703,39 @@
               "type": "string",
               "const": "area"
             },
-            "value": {
-              "type": "object",
-              "properties": {
-                "holes_excluded": {
-                  "description": "Whether holes are left out of the area.",
-                  "type": "boolean"
-                }
-              },
-              "additionalProperties": false
+            "holes_excluded": {
+              "description": "Whether holes are left out of the area.",
+              "type": "boolean"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
+            "kind"
+          ]
         },
         {
-          "description": "Source-defined dimensional subtype: a bare lower-case name, or `codec:name`.",
+          "description": "The source's own name of another kind.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
-              "const": "other"
+              "const": "native"
+            },
+            "codec": {
+              "description": "The codec whose source states the name.",
+              "$ref": "#/$defs/CodecId"
             },
             "value": {
-              "$ref": "#/$defs/NonBlankString"
+              "description": "The name as the source stores it.",
+              "$ref": "#/$defs/NativeNameValue"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
+            "codec",
             "value"
-          ],
-          "additionalProperties": false
+          ]
         }
       ]
     },
@@ -41786,10 +42298,6 @@
           "items": {
             "$ref": "#/$defs/PointChannel"
           }
-        },
-        "native_ref": {
-          "description": "Identifier of the full-fidelity source record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -42774,7 +43282,7 @@
         },
         "native_ref": {
           "description": "Identifier of the full-fidelity source record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -42814,7 +43322,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -46358,7 +46866,7 @@
         },
         "native_ref": {
           "description": "Format-native object supplying this definition.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -46557,7 +47065,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -52233,7 +52741,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -53017,7 +53525,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to the rule record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -53322,7 +53830,7 @@
         },
         "native_ref": {
           "description": "The native record of the sketch.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -55418,7 +55926,7 @@
         },
         "native_ref": {
           "description": "The native record of the sketch.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -55476,7 +55984,7 @@
         },
         "native_ref": {
           "description": "The native record of the constraint.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -55549,7 +56057,7 @@
         },
         "native_ref": {
           "description": "The native record of the entity.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -57776,7 +58284,7 @@
         },
         "native_ref": {
           "description": "The sheet's native record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -59342,7 +59850,7 @@
             },
             "native_ref": {
               "description": "The native record that holds the link.",
-              "type": "string"
+              "$ref": "#/$defs/Identity"
             }
           },
           "additionalProperties": false,
@@ -63612,6 +64120,683 @@
         }
       ]
     },
+    "ToleranceModifier": {
+      "description": "A modifier of a geometric tolerance, as ISO 1101, ASME Y14.5, and AP242\nname it.",
+      "oneOf": [
+        {
+          "description": "The zone applies in any cross section (ISO 1101 ACS).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "any_cross_section"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The toleranced feature is the least-squares associated feature.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "associated_least_square_feature"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The toleranced feature is the maximum inscribed associated feature.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "associated_maximum_inscribed_feature"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The toleranced feature is the associated feature that AP242 names minimum inscribed.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "associated_minimum_inscribed_feature"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The toleranced feature is the minimax associated feature.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "associated_minmax_feature"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The toleranced feature is the tangent associated feature.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "associated_tangent_feature"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The letter A in a circle.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "circle_a"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "One zone applies to several features (ISO 1101 CZ).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "common_zone"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Several features are one continuous feature (ASME Y14.5 CF).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "continuous_features"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The toleranced feature is the derived feature.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "derived_feature"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The tolerance applies to each element.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "each_element"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The tolerance applies to each radial element.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "each_radial_element"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The tolerance applies in the free state.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "free_state"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The tolerance applies to each feature individually.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "individually"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The least material requirement or condition.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "least_material_requirement"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The tolerance applies to line elements (ISO 1101 LE).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "line_element"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The tolerance applies to the major diameter of a thread.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "major_diameter"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The maximum material requirement or condition.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "maximum_material_requirement"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The tolerance applies to the minor diameter of a thread.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "minor_diameter"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The feature is not convex (NC).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "not_convex"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The AP242 modifier `offset_zone`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "offset_zone"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The toleranced value is the peak height.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "peak_height"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The tolerance applies to the pitch diameter of a thread.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pitch_diameter"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The reciprocity requirement (ISO 2692).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reciprocity_requirement"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The reference feature is the least-squares feature outside the material.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reference_least_square_feature_with_external_material_constraint"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The reference feature is the least-squares feature inside the material.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reference_least_square_feature_with_internal_material_constraint"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The reference feature is the least-squares feature.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reference_least_square_feature_without_constraint"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The reference feature is the maximum inscribed feature.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reference_maximum_inscribed_feature"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The reference feature is the minimax feature outside the material.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reference_minimax_feature_with_external_material_constraint"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The reference feature is the minimax feature inside the material.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reference_minimax_feature_with_internal_material_constraint"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The reference feature is the minimax feature.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reference_minimax_feature_without_constraint"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The reference feature is the minimum circumscribed feature.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reference_minimum_circumscribed_feature"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The tolerance is a requirement of its own (ASME Y14.5 SEP REQT).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "separate_requirement"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Each feature has a zone of its own (ISO 1101 SZ).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "separate_zones"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The toleranced value is the standard deviation.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "standard_deviation"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A tolerance applied by statistical process control.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "statistical_tolerance"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The AP242 modifier `stock`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "stock"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The tolerance applies to the tangent plane.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tangent_plane"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The toleranced value is the total range of deviations.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "total_range_deviations"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Several features are one united feature (ISO 1101 UF).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "united_feature"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The zone may rotate by an angle that is not specified.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unspecified_angular_tolerance_zone_offset"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The zone may move by an offset that is not specified (ISO 1101 OZ).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unspecified_linear_tolerance_zone_offset"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The toleranced value is the valley depth.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "valley_depth"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The angle of the zone is variable (ISO 1101 VA).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "variable_angle"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The tolerance applies all around the profile.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "all_around"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The zone is projected from the feature, where `zones` states no\nprojection.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "projected_zone"
+            },
+            "length": {
+              "description": "The length of the projection. Absent where the source states none.",
+              "$ref": "#/$defs/PositiveLength"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The source's own name of another modifier.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "codec": {
+              "description": "The codec whose source states the name.",
+              "$ref": "#/$defs/CodecId"
+            },
+            "value": {
+              "description": "The name as the source stores it.",
+              "$ref": "#/$defs/NativeNameValue"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "codec",
+            "value"
+          ]
+        }
+      ]
+    },
     "ToleranceProjection": {
       "description": "A projected tolerance zone and its terminating feature.",
       "type": "object",
@@ -63700,22 +64885,28 @@
           "additionalProperties": false
         },
         {
-          "description": "The source's name of another form.",
+          "description": "The source's own name of another form.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
-              "const": "other"
+              "const": "native"
+            },
+            "codec": {
+              "description": "The codec whose source states the name.",
+              "$ref": "#/$defs/CodecId"
             },
             "value": {
-              "type": "string"
+              "description": "The name as the source stores it.",
+              "$ref": "#/$defs/NativeNameValue"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
+            "codec",
             "value"
-          ],
-          "additionalProperties": false
+          ]
         }
       ]
     },
@@ -63865,7 +65056,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,

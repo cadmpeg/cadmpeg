@@ -7,26 +7,29 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_ir::assets::Asset;
+use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, NativeOwner, OrderedSelection, PickContext, PickTarget, Picked, Picks,
-    PrincipalEntity, RuleTerm, Selection, SelectionRule, Witness,
+    DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
+    PickContext, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
+    Witness,
 };
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
+use super::combine_tools::{self, Inserted};
 use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
@@ -35,6 +38,8 @@ use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
+use crate::records::entity_header::SegmentType;
+use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{derived_base_groups, derived_base_owner};
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -76,6 +81,8 @@ pub(super) struct Index<'a> {
     faces: HashMap<OperandKey<'a>, Option<&'a DesignFaceOperand>>,
     direct_faces: HashMap<(&'a str, u32), Vec<&'a DesignFaceOperand>>,
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
+    body_recipes: BTreeSet<OperandKey<'a>>,
+    pub(super) design_types: &'a [SegmentType],
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     edge_records: BTreeSet<OperandKey<'a>>,
@@ -120,6 +127,8 @@ pub(super) struct Scope<'a> {
     /// The definition of the scope that holds each document.
     pub(super) definitions: &'a BTreeMap<String, ProductDefinitionId>,
     pub(super) places: &'a Places<'a>,
+    /// The designs that the archive of the scope inserts, where it is one.
+    pub(super) inserted: Option<&'a Inserted<'a>>,
 }
 
 impl<'a> Index<'a> {
@@ -271,6 +280,15 @@ impl<'a> Index<'a> {
             assets,
             threads,
             face_operands: &records.design_face_operands,
+            design_types: &records.design_types,
+            body_recipes: records
+                .design_body_recipe_operands
+                .iter()
+                .filter_map(|operand| {
+                    let stream = native_stream(&operand.id)?;
+                    Some((stream, operand.scope_record_index, operand.record_index()))
+                })
+                .collect(),
             scopes: unique(records.design_parameter_scopes.iter().filter_map(|scope| {
                 Some(((native_stream(&scope.id)?, scope.record_index), scope))
             })),
@@ -403,13 +421,19 @@ impl<'a> Read<'a> {
     ) -> Self {
         let planar = sketches.entities.iter().filter_map(|entity| {
             Some((
-                entity.native_ref.as_deref()?,
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
                 PickTarget::SketchEntity(entity.id.clone()),
             ))
         });
         let spatial = sketches.spatial_entities.iter().filter_map(|entity| {
             Some((
-                entity.native_ref.as_deref()?,
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)?,
                 PickTarget::SpatialSketchEntity(entity.id.clone()),
             ))
         });
@@ -492,13 +516,8 @@ impl<'a> Read<'a> {
     pub(super) fn image(&self, record: &str, name: &str) -> Option<&'a Asset> {
         let document = crate::ids::document_prefix(native_stream(record)?);
         let mut embedded = self.index.assets.iter().filter(|asset| {
-            asset
-                .native_ref
-                .as_deref()
-                .and_then(|native| native.rsplit_once(':'))
-                .is_some_and(|(stream, key)| {
-                    key.starts_with("image#") && crate::ids::document_prefix(stream) == document
-                })
+            matches!(asset.content, AssetContent::Embedded { .. })
+                && crate::ids::document_prefix(asset.id.as_str()) == document
                 && asset
                     .name
                     .as_ref()
@@ -506,11 +525,13 @@ impl<'a> Read<'a> {
         });
         match (embedded.next(), embedded.next()) {
             (Some(image), None) => Some(image),
-            _ => self
-                .index
-                .assets
-                .iter()
-                .find(|asset| asset.native_ref.as_deref() == Some(record)),
+            _ => self.index.assets.iter().find(|asset| {
+                asset
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(record)
+            }),
         }
     }
 
@@ -568,6 +589,16 @@ impl<'a> Read<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The group of `scope` at `record`.
+    pub(super) fn group_at(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignConstructionOperandGroup> {
+        let mut groups = self.groups(scope).iter();
+        groups.find(|group| group.record_index == record).copied()
+    }
+
     /// The one group of `scope` that has members and `role`.
     pub(super) fn group(
         &self,
@@ -590,6 +621,17 @@ impl<'a> Read<'a> {
     ) -> Option<&'a DesignEntitySelectionOperand> {
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         *self.index.entities.get(&key)?
+    }
+
+    /// Whether the operand record of `scope` at `record` is read, as a face, a
+    /// body recipe or an entity selection.
+    pub(super) fn is_typed(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        self.entity(scope, record).is_some()
+            || self.face(scope, record).is_some()
+            || native_stream(&scope.id).is_some_and(|stream| {
+                let key = (stream, scope.record_index, record);
+                self.index.body_recipes.contains(&key)
+            })
     }
 
     /// The settings record of `scope` at `record`, else the one that names
@@ -824,6 +866,66 @@ impl<'a> Read<'a> {
             .is_some_and(|owner| self.scope.spanned.contains(*owner))
     }
 
+    /// The path to `occurrence` from `component`, or from the definition of
+    /// the scope.
+    fn path(
+        &self,
+        occurrence: &OccurrenceId,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<OccurrencePath> {
+        self.scope
+            .places
+            .path(occurrence, component.unwrap_or(self.scope.definition))
+    }
+
+    /// The context of a pick in `occurrence` by a feature of `component`, or
+    /// of the definition of the scope: in the assembly of that definition
+    /// where `component` has no path to `occurrence`.
+    fn context(
+        &self,
+        occurrence: &OccurrenceId,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<PickContext> {
+        if let Some(path) = self.path(occurrence, component) {
+            return Some(PickContext::Occurrence(path));
+        }
+        let Scope {
+            definition, places, ..
+        } = self.scope;
+        let target = places.path(occurrence, definition)?;
+        Some(PickContext::InContext {
+            assembly: DefinitionRef {
+                definition: definition.clone(),
+                configuration: None,
+            },
+            own: component
+                .and_then(|component| places.placement(component, definition).ok().flatten()),
+            target: Some(target),
+        })
+    }
+
+    /// The picks of the tools of the Combine `scope`, a feature of
+    /// `component`, or of the definition of the scope.
+    pub(super) fn combine_tools(
+        &self,
+        (feature, scope): (&FeatureId, &'a DesignParameterScope),
+        operation: &DesignCombineOperation,
+        component: Option<&ProductDefinitionId>,
+        losses: &mut Vec<LossNote>,
+    ) -> Vec<Picked> {
+        let mut picks = operation
+            .tools
+            .iter()
+            .map(|tool| self.pick(scope, tool.record_index))
+            .collect::<Vec<_>>();
+        let context = |occurrence: &OccurrenceId| self.context(occurrence, component);
+        losses.extend(combine_tools::refusal(feature, operation).or_else(|| {
+            let inserted = self.scope.inserted?;
+            inserted.state((feature, scope), operation, context, &mut picks)
+        }));
+        picks
+    }
+
     /// The pick of `occurrence` in a feature of `component`, or of the
     /// definition of the scope.
     pub(super) fn component(
@@ -831,13 +933,9 @@ impl<'a> Read<'a> {
         occurrence: &OccurrenceId,
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
-        let path = self
-            .scope
-            .places
-            .path(occurrence, component.unwrap_or(self.scope.definition))?;
         Some(Picked {
             target: PickTarget::Component,
-            context: Some(PickContext::Occurrence(path)),
+            context: Some(PickContext::Occurrence(self.path(occurrence, component)?)),
             native: None,
             domain: None,
             witness: None,
@@ -946,6 +1044,17 @@ impl<'a> Read<'a> {
             .get(native_stream(&scope.id)?)?
             .get(&selection.primary_identity)
             .copied()
+    }
+
+    /// The work plane that the operand at `record` names.
+    pub(super) fn named_work_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignParameterScope> {
+        self.entity(scope, record)
+            .filter(|selection| selection.secondary().is_none())
+            .and_then(|selection| self.work_plane(scope, selection))
     }
 
     /// The plane that the operand at `record` names: a work plane, or an

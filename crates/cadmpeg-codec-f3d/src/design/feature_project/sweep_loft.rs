@@ -220,7 +220,6 @@ pub(in crate::design) fn project_fixed_loft(
     scope: &DesignParameterScope,
     inputs: &ProjectInputs<'_>,
     ctx: &DecodeContext<'_>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
     use cadmpeg_ir::features::profiles::{
         LoftPointSection, LoftSection, PlanarProfileRef, ProfileRef,
@@ -251,17 +250,8 @@ pub(in crate::design) fn project_fixed_loft(
                 && group.scope_record_index == scope.record_index
         })
         .collect::<Vec<_>>();
-    let assigned = match loft_groups(construction, &groups) {
-        Ok(assigned) => assigned,
-        Err(reason) => {
-            losses.push(
-                crate::loss::F3dLossCode::FeatureLoftGroupsUnassigned.note(format!(
-                    "Loft scope {}: {reason}, and the scope stays native.",
-                    scope.id
-                )),
-            );
-            return Ok(None);
-        }
+    let Ok(assigned) = loft_groups(construction, &groups) else {
+        return Ok(None);
     };
     let feature = crate::ids::neutral_feature_id(scope);
     let mut sections = Vec::new();
@@ -306,12 +296,6 @@ pub(in crate::design) fn project_fixed_loft(
             if rail.role() == DesignOperandRole::ROLE_0X7
                 && construction.reference_target.is_none() =>
         {
-            losses.push(
-                crate::loss::F3dLossCode::FeatureLoftCenterlineAssumed.note(format!(
-                    "Loft scope {} projects the one role-0x7 group {} of its rail list as a centerline (DR-332).",
-                    scope.id, rail.id
-                )),
-            );
             LoftGuidance::Centerline(path)
         }
         (_, path) => {

@@ -88,18 +88,6 @@ pub(super) struct Staged {
 }
 
 impl Staged {
-    pub(super) fn parameter(&mut self, parameter: Parameter) -> Mapping<()> {
-        parameter.arena()?;
-        self.parameters.push(parameter);
-        Ok(())
-    }
-
-    pub(super) fn state(&mut self, state: &InputState) -> Mapping<()> {
-        state.arena()?;
-        self.state = Some(state.clone());
-        Ok(())
-    }
-
     /// Joins the records to the history, and gives the plane the feature makes.
     pub(super) fn commit(self, history: &mut History, inputs: &Inputs<'_>) -> Option<OffsetPlane> {
         history.parameters.extend(self.parameters);

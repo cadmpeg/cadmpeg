@@ -3,7 +3,6 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::surfaces::UntrimLoops;
 
 use crate::design::feature_project::surface_untrim::project_surface_untrim;
-use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -13,7 +12,6 @@ use crate::records::feature::surface_ops::{
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
 
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:scope#40";
 
@@ -63,34 +61,21 @@ fn operation(loops: DesignSurfaceUntrimLoops, loop_groups: &[u32]) -> DesignSurf
 fn project(
     operation: Option<DesignSurfaceUntrimOperation>,
     groups: &[DesignConstructionOperandGroup],
-) -> (FaceSelection, UntrimLoops, Option<f64>, Vec<LossNote>) {
-    let mut losses = Vec::new();
+) -> (FaceSelection, UntrimLoops, Option<f64>) {
     let FeatureDefinition::Operation(FeatureOperation::UntrimSurface {
         faces,
         loops,
         extension,
-    }) = project_surface_untrim(&scope(operation), groups, &[], &[], &mut losses)
+    }) = project_surface_untrim(&scope(operation), groups, &[], &[])
     else {
         panic!("expected an untrim");
     };
-    (
-        faces,
-        loops,
-        extension.map(cadmpeg_ir::scalar::Length::get),
-        losses,
-    )
-}
-
-fn count(losses: &[LossNote], code: F3dLossCode) -> usize {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .count()
+    (faces, loops, extension.map(cadmpeg_ir::scalar::Length::get))
 }
 
 #[test]
 fn an_all_loops_untrim_projects_its_face_group_and_extension_in_millimetres() {
-    let (faces, loops, extension, losses) = project(
+    let (faces, loops, extension) = project(
         Some(operation(DesignSurfaceUntrimLoops::All, &[])),
         &[group(44, 47)],
     );
@@ -100,7 +85,6 @@ fn an_all_loops_untrim_projects_its_face_group_and_extension_in_millimetres() {
     );
     assert_eq!(loops, UntrimLoops::All {});
     assert!((extension.unwrap() - 3.0).abs() < 1e-12);
-    assert!(losses.is_empty());
 }
 
 #[test]
@@ -109,28 +93,23 @@ fn interior_and_exterior_loop_types_keep_the_settled_choice() {
         (DesignSurfaceUntrimLoops::Internal, UntrimLoops::Internal {}),
         (DesignSurfaceUntrimLoops::External, UntrimLoops::External {}),
     ] {
-        let (_, loops, _, losses) = project(Some(operation(stored, &[])), &[group(44, 47)]);
+        let (_, loops, _) = project(Some(operation(stored, &[])), &[group(44, 47)]);
         assert_eq!(loops, expected);
-        assert!(losses.is_empty());
     }
 }
 
 #[test]
-fn an_all_loops_untrim_with_a_stored_loop_group_charges_the_loop_type_assumption() {
-    let (_, loops, _, losses) = project(
+fn an_all_loops_untrim_with_a_stored_loop_group_selects_all_loops() {
+    let (_, loops, _) = project(
         Some(operation(DesignSurfaceUntrimLoops::All, &[50])),
         &[group(44, 47), group(50, 53)],
     );
     assert_eq!(loops, UntrimLoops::All {});
-    assert_eq!(
-        count(&losses, F3dLossCode::SurfaceUntrimStoredLoopGroupsAssumed),
-        1
-    );
 }
 
 #[test]
 fn manual_loops_select_the_loop_group() {
-    let (faces, loops, _, losses) = project(
+    let (faces, loops, _) = project(
         Some(operation(DesignSurfaceUntrimLoops::Manual, &[50])),
         &[group(44, 47), group(50, 53)],
     );
@@ -144,12 +123,11 @@ fn manual_loops_select_the_loop_group() {
             edges: EdgeSelection::Native("f3d:Design/BulkStream.dat:group#50".into()),
         }
     );
-    assert!(losses.is_empty());
 }
 
 #[test]
-fn missing_groups_keep_the_untrim_and_charge_the_group_assumption() {
-    let (faces, loops, _, losses) = project(
+fn missing_groups_keep_the_untrim() {
+    let (faces, loops, _) = project(
         Some(operation(DesignSurfaceUntrimLoops::Manual, &[50])),
         &[],
     );
@@ -160,10 +138,6 @@ fn missing_groups_keep_the_untrim_and_charge_the_group_assumption() {
             edges: EdgeSelection::Native(SCOPE_ID.into()),
         }
     );
-    assert_eq!(
-        count(&losses, F3dLossCode::SurfaceUntrimGroupSelectionAssumed),
-        2
-    );
 }
 
 #[test]
@@ -173,7 +147,7 @@ fn manual_loop_groups_are_retained_as_a_scope_aggregate() {
         if !missing {
             groups.push(group(60, 63));
         }
-        let (_, loops, _, losses) = project(
+        let (_, loops, _) = project(
             Some(operation(DesignSurfaceUntrimLoops::Manual, &[50, 60])),
             &groups,
         );
@@ -182,17 +156,6 @@ fn manual_loop_groups_are_retained_as_a_scope_aggregate() {
             UntrimLoops::Selected {
                 edges: EdgeSelection::Native(SCOPE_ID.into())
             }
-        );
-        assert_eq!(
-            count(
-                &losses,
-                F3dLossCode::SurfaceUntrimLoopGroupsAggregatedAssumed
-            ),
-            1
-        );
-        assert_eq!(
-            count(&losses, F3dLossCode::SurfaceUntrimGroupSelectionAssumed),
-            usize::from(missing)
         );
     }
 }
@@ -205,37 +168,24 @@ fn duplicate_and_wrong_role_groups_preserve_the_scope_selection() {
         vec![group(44, 47), group(44, 47)],
         vec![json::from_value(wrong).unwrap()],
     ] {
-        let (faces, loops, _, losses) =
+        let (faces, loops, _) =
             project(Some(operation(DesignSurfaceUntrimLoops::All, &[])), &groups);
         assert_eq!(faces, FaceSelection::Native(SCOPE_ID.into()));
         assert_eq!(loops, UntrimLoops::All {});
-        assert_eq!(
-            count(&losses, F3dLossCode::SurfaceUntrimGroupSelectionAssumed),
-            1
-        );
     }
 }
 
 #[test]
 fn signed_missing_and_overflowing_extensions_keep_the_other_settings() {
-    for (value, expected, loss) in [
-        (
-            Some(-0.3),
-            Some(-3.0),
-            Some(F3dLossCode::SurfaceUntrimNegativeExtensionAssumed),
-        ),
-        (
-            Some(f64::MAX),
-            None,
-            Some(F3dLossCode::SurfaceUntrimExtensionUnrepresentable),
-        ),
-        (None, None, None),
+    for (value, expected) in [
+        (Some(-0.3), Some(-3.0)),
+        (Some(f64::MAX), None),
+        (None, None),
     ] {
         let mut operation = operation(DesignSurfaceUntrimLoops::Manual, &[50]);
         operation.extension = value.map(crate::test_support::real);
         operation.extension_offset = value.map(|_| 400);
-        let (faces, loops, extension, losses) =
-            project(Some(operation), &[group(44, 47), group(50, 53)]);
+        let (faces, loops, extension) = project(Some(operation), &[group(44, 47), group(50, 53)]);
         assert_eq!(
             faces,
             FaceSelection::Native("f3d:Design/BulkStream.dat:group#44".into())
@@ -247,18 +197,13 @@ fn signed_missing_and_overflowing_extensions_keep_the_other_settings() {
             }
         );
         assert_eq!(extension, expected);
-        assert_eq!(losses.len(), usize::from(loss.is_some()));
-        if let Some(loss) = loss {
-            assert_eq!(count(&losses, loss), 1);
-        }
     }
 }
 
 #[test]
 fn an_unread_frame_keeps_the_untrim_with_unresolved_loops_and_extension() {
-    let (faces, loops, extension, losses) = project(None, &[group(44, 47)]);
+    let (faces, loops, extension) = project(None, &[group(44, 47)]);
     assert_eq!(faces, FaceSelection::Native(SCOPE_ID.into()));
     assert_eq!(loops, UntrimLoops::Unresolved {});
     assert_eq!(extension, None);
-    assert_eq!(count(&losses, F3dLossCode::SurfaceUntrimFrameAssumed), 1);
 }

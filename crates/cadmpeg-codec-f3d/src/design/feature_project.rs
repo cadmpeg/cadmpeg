@@ -75,10 +75,10 @@ use axis_bindings::{AxisBinding, AxisBindings};
 
 mod mesh_face_groups;
 mod mirror;
-mod move_owners;
+pub(crate) mod move_owners;
 pub(crate) mod paste_copy;
 mod path_pattern;
-mod pattern_seeds;
+pub(crate) mod pattern_seeds;
 pub(crate) mod reverse_normal;
 mod revolve_target;
 pub(crate) mod shell_fallback;
@@ -91,9 +91,8 @@ mod surface_untrim;
 pub(crate) mod sweep_fallback;
 pub(crate) mod thicken;
 mod thread_companions;
-mod thread_detail;
 mod thread_units;
-mod unstitch;
+pub(crate) mod unstitch;
 
 /// Millimetres per Design length unit (the Design stream stores centimetres).
 pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
@@ -119,7 +118,7 @@ mod bend_lines;
 mod chamfer;
 mod coil;
 mod contour;
-mod delete_face;
+pub(crate) mod delete_face;
 mod draft;
 mod edge_flange;
 pub(crate) mod extrude;
@@ -192,25 +191,7 @@ pub(crate) enum ComponentHistoryNamespace {
 pub(crate) struct ProjectedParameterDesign {
     pub(crate) features: Vec<cadmpeg_ir::features::Feature>,
     pub(crate) parameters: Vec<cadmpeg_ir::features::parameters::DesignParameter>,
-    /// `BaseFlange` scopes projected with their stored thickness copy because
-    /// their sheet-metal rule states no thickness.
-    pub(crate) unruled_flange_thicknesses: usize,
     pub(crate) projection_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-}
-
-impl ProjectedParameterDesign {
-    /// The loss note for base flanges projected with their stored thickness
-    /// copy, when there are any.
-    pub(crate) fn unruled_flange_thickness_loss(
-        &self,
-    ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-        (self.unruled_flange_thicknesses != 0).then(|| {
-            crate::loss::F3dLossCode::SheetThicknessUnruled.note(format!(
-                "{} sheet-metal base flange(s) use the thickness copy their scope stores: their sheet-metal rule states no readable thickness, and the copy can differ from it.",
-                self.unruled_flange_thicknesses,
-            ))
-        })
-    }
 }
 
 /// Project Design parameters and feature scopes, including fixed edge identities.
@@ -251,7 +232,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
     let no_foot_origin = std::collections::BTreeSet::new();
     let foot_origin = inputs.foot_origin.unwrap_or(&no_foot_origin);
     let mut projection_losses = Vec::new();
-    let unruled_flange_thicknesses = std::cell::Cell::new(0_usize);
 
     let source_ordinals = authored_scope_ordinals(scopes, timelines)?;
 
@@ -425,23 +405,17 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     }, Ok)?
                 }
                 Some(DesignFeatureFamily::Combine) => project_combine(scope, native_scope)
-                    .unwrap_or_else(|| {
-                        projection_losses.push(crate::loss::F3dLossCode::FeatureCombineDefinitionUnresolved.note(
-                            format!("{}: the Combine operation or its operand construction is unresolved; the feature family is retained without a fabricated Boolean operation", scope.id),
-                        ));
-                        FeatureDefinition::Operation(FeatureOperation::Unresolved {
-                            family: UnresolvedFamily::Combine,
-                        })
-                    }),
+                    .unwrap_or(FeatureDefinition::Operation(FeatureOperation::Unresolved {
+                        family: UnresolvedFamily::Combine,
+                    })),
                 Some(DesignFeatureFamily::Draft) => {
-                    draft::project(scope, inputs, &mut projection_losses)?
+                    draft::project(scope, inputs)?
                 }
                 Some(DesignFeatureFamily::ReplaceFace) => replace_face::project_replace_face(
                     scope,
                     construction_groups,
                     face_operands,
                     body_recipe_operands,
-                    &mut projection_losses,
                 )?,
                 Some(DesignFeatureFamily::Revolve) => {
                     let mut definition = project_fixed_revolve_with_entities(
@@ -469,12 +443,11 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             design_types,
                             component_naming_spaces,
                         },
-                        &mut projection_losses,
                     );
                     definition
                 }
                 Some(DesignFeatureFamily::Loft) => {
-                    project_fixed_loft(scope, inputs, ctx, &mut projection_losses)?.unwrap_or_else(
+                    project_fixed_loft(scope, inputs, ctx)?.unwrap_or_else(
                         || {
                             FeatureDefinition::Operation(FeatureOperation::Native {
                                 kind: scope.kind_name().into(),
@@ -506,7 +479,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     edge_operands,
                     edge_identity_operands,
                     face_boundaries,
-                    &mut projection_losses,
                 )?
                 .unwrap_or_else(|| {
                     FeatureDefinition::Operation(FeatureOperation::Native {
@@ -561,7 +533,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     body_recipe_operands,
                     entity_selection_operands,
                     face_operands,
-                    &mut projection_losses,
                 )
                 .unwrap_or_else(|| {
                     FeatureDefinition::Operation(FeatureOperation::Native {
@@ -570,11 +541,11 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     })
                 }),
                 Some(DesignFeatureFamily::SilhouetteSplit) => {
-                    silhouette_split::project(scope, construction_groups, &mut projection_losses)
+                    silhouette_split::project(scope, construction_groups)
                         .map_or_else(|| native_scope_definition(scope, &parameters), Ok)?
                 }
                 Some(DesignFeatureFamily::BoundaryFill) => {
-                    boundary_fill::project(scope, construction_groups, ctx, &mut projection_losses)?.unwrap_or_else(|| {
+                    boundary_fill::project(scope, construction_groups, ctx)?.unwrap_or_else(|| {
                         FeatureDefinition::Operation(FeatureOperation::Native {
                             kind: scope.kind_name().into(),
                             parameters: BTreeMap::new(),
@@ -586,16 +557,13 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     &parameters,
                     construction_groups,
                     face_operands,
-                    &mut projection_losses,
                 )?
                 .map_or_else(|| native_scope_definition(scope, &parameters), Ok)?,
                 Some(DesignFeatureFamily::Emboss) => project_emboss(
                     scope,
                     &parameters,
-                    owners,
                     construction_groups,
                     face_operands,
-                    &mut projection_losses,
                 )?,
                 Some(DesignFeatureFamily::Split) => project_split(
                     scope,
@@ -604,7 +572,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     entity_selection_operands,
                     face_operands,
                     body_recipe_operands,
-                    &mut projection_losses,
                 )?
                 .unwrap_or_else(|| {
                     FeatureDefinition::Operation(FeatureOperation::Native {
@@ -619,7 +586,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     entity_selection_operands,
                     scopes,
                     &source_ordinals,
-                    &mut projection_losses,
                 )
                 .unwrap_or_else(|| {
                     FeatureDefinition::Operation(FeatureOperation::Pattern {
@@ -630,7 +596,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             entity_selection_operands,
                             scopes,
                             &source_ordinals,
-                            &mut projection_losses,
                         ),
                         pattern: PatternKind::UNRESOLVED_CIRCULAR,
                     })
@@ -643,7 +608,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                         entity_selection_operands,
                         scopes,
                         &source_ordinals,
-                        &mut projection_losses,
                     )
                     .unwrap_or_else(|| {
                         FeatureDefinition::Operation(FeatureOperation::Pattern {
@@ -654,7 +618,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                                 entity_selection_operands,
                                 scopes,
                                 &source_ordinals,
-                                &mut projection_losses,
                             ),
                             pattern: PatternKind::UNRESOLVED_LINEAR,
                         })
@@ -667,7 +630,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     entity_selection_operands,
                     scopes,
                     &source_ordinals,
-                    &mut projection_losses,
                 )
                 .unwrap_or_else(|| {
                     FeatureDefinition::Operation(FeatureOperation::Pattern {
@@ -678,7 +640,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             entity_selection_operands,
                             scopes,
                             &source_ordinals,
-                            &mut projection_losses,
                         ),
                         pattern: PatternKind::UNRESOLVED_MIRROR,
                     })
@@ -688,29 +649,21 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                         .map_or_else(|| native_scope_definition(scope, &parameters), Ok)?
                 }
                 Some(DesignFeatureFamily::Move) => {
-                    project_move(scope, construction_groups, owners, &mut projection_losses)
+                    project_move(scope, construction_groups)
                         .map_or_else(|| native_scope_definition(scope, &parameters), Ok)?
                 }
                 Some(DesignFeatureFamily::Shell) => {
-                    projection_losses.extend(shell_table_member_loss(scope, construction_groups));
                     let projected = project_shell(scope, face_operands, construction_groups)?;
-                    if projected.is_some() && shell_has_independent_walls(scope) {
-                        projection_losses.push(crate::loss::F3dLossCode::FeatureShellIndependentWallsNative.note(format!(
-                            "Shell scope {} retains unequal inside and outside wall offsets in its native construction and source properties; the neutral Shell states both sides with unresolved total thickness (DR-223).",
-                            scope.id
-                        )));
-                    }
                     projected.map_or_else(|| native_scope_definition(scope, &parameters), Ok)?
                 }
                 Some(DesignFeatureFamily::Thicken) => {
-                    thicken::project_thicken(scope, face_operands, construction_groups, &mut projection_losses)
+                    thicken::project_thicken(scope, face_operands, construction_groups)
                         .map_or_else(|| native_scope_definition(scope, &parameters), Ok)?
                 }
                 Some(DesignFeatureFamily::Coil) => coil::project(
                     scope,
                     &parameters,
                     construction_groups,
-                    &mut projection_losses,
                 )?
                 .map_or_else(|| native_scope_definition(scope, &parameters), Ok)?,
                 Some(DesignFeatureFamily::Scale) => {
@@ -758,27 +711,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             ),
                             _ => cadmpeg_ir::features::selections::BodySelection::Unresolved,
                         };
-                        if operation.matrix_offset.is_some() {
-                            let unlisted = construction_groups
-                                .iter()
-                                .filter(|group| {
-                                    native_stream(&group.id) == Some(native_scope)
-                                        && group.scope_record_index == scope.record_index
-                                        && group.role() == DesignOperandRole::BODIES_A
-                                        && !listed.contains(&group.record_index)
-                                })
-                                .map(|group| group.record_index)
-                                .collect::<Vec<_>>();
-                            if !unlisted.is_empty() {
-                                projection_losses.push(
-                                    crate::loss::F3dLossCode::FeatureScaleUnlistedGroupsAssumed
-                                        .note(format!(
-                                            "Scale scope {} scales the bodies of its listed body groups {listed:?}; its unlisted body groups {unlisted:?} are assumed to select the same bodies (DR-464).",
-                                            scope.id
-                                        )),
-                                );
-                            }
-                        }
                         let center = match operation.center_position.and_then(|center| {
                             cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
                                 center.value[0].get() * 10.0,
@@ -807,18 +739,10 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     }
                 }
                 Some(DesignFeatureFamily::Thread) => {
-                    let resolved = scope.thread_construction().map(|construction| {
-                        projection_losses.push(thread_detail::loss(&scope.id, construction));
-                        (construction, thread_nominal_diameter(&scope.id, construction, &mut projection_losses))
+                    let resolved = scope.thread_construction().and_then(|construction| {
+                        thread_nominal_diameter(&scope.id, construction, &mut projection_losses)
+                            .map(|size| (construction, size))
                     });
-                    if resolved.is_none() {
-                        projection_losses.push(
-                            crate::loss::F3dLossCode::ThreadConstructionUnresolved.note(format!(
-                                "Thread {} has no admitted Thread construction; it stays an unresolved Thread.",
-                                scope.id
-                            )),
-                        );
-                    }
                     resolved.map_or_else(
                         || {
                             Ok::<_, CodecError>(FeatureDefinition::Operation(
@@ -838,19 +762,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                                 native_stream(owner.id()) == Some(native_scope)
                                     && owner.scope_record_index() == scope.record_index
                             });
-                            if matches!(construction.form, crate::records::feature::thread::DesignThreadForm::CompactExtended(_))
-                                && owners.iter().any(|owner| {
-                                    native_stream(owner.id()) == Some(native_scope)
-                                        && owner.scope_record_index() == scope.record_index
-                                        && owner.local_ordinal() == 0
-                                        && owner.evaluated_value().get() > 0.0
-                                })
-                            {
-                                projection_losses.push(crate::loss::F3dLossCode::ThreadOffsetNative.note(format!(
-                                    "Thread {} retains its positive start offset in its native owner.",
-                                    scope.id
-                                )));
-                            }
                             let face_reference_count =
                                 construction.face_group_record_indices.len().checked_mul(2);
                             let full_face_extent = !has_parameter_owners
@@ -917,31 +828,30 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     )?
                 }
                 Some(DesignFeatureFamily::SheetMetalBaseFace) => {
-                    base_face::project(scope, inputs, &mut projection_losses)
+                    base_face::project(scope, inputs)
                         .map_or_else(|| native_scope_definition(scope, &parameters), Ok)?
                 }
                 Some(DesignFeatureFamily::SheetMetalEdgeFlange) => {
-                    edge_flange::project(scope, inputs, ctx, &mut projection_losses)?
+                    edge_flange::project(scope, inputs, ctx)?
                 }
                 Some(DesignFeatureFamily::SheetMetalHem) => project_hem(scope, inputs, ctx)?
                     .map_or_else(|| native_scope_definition(scope, &parameters), Ok)?,
-                Some(DesignFeatureFamily::SheetMetalContourFlange) => contour::project(scope, &parameters, inputs, &mut projection_losses),
-                Some(DesignFeatureFamily::SheetMetalUnfold) => fold::unfold(scope, inputs, &mut projection_losses)?,
-                Some(DesignFeatureFamily::SheetMetalRefold) => fold::refold(scope, inputs, &scope_ids, &source_ordinals, &mut projection_losses),
+                Some(DesignFeatureFamily::SheetMetalContourFlange) => contour::project(scope, &parameters, inputs),
+                Some(DesignFeatureFamily::SheetMetalUnfold) => fold::unfold(scope, inputs)?,
+                Some(DesignFeatureFamily::SheetMetalRefold) => fold::refold(scope, inputs, &scope_ids, &source_ordinals),
                 Some(DesignFeatureFamily::SheetMetalBend) => {
-                    bend_lines::project(scope, &parameters, inputs, &mut projection_losses)?
+                    bend_lines::project(scope, &parameters, inputs)?
                 }
                 None => {
-                    if let Some(definition) = super::position::project(scope, &mut projection_losses) {
+                    if let Some(definition) = super::position::project(scope) {
                         definition
                     } else if let Some(primitive) = project_solid_primitive(
                         scope,
                         inputs.placement_constructions,
-                        &mut projection_losses,
                     ) {
                         primitive
                     } else if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Align {
-                        project_align(scope, construction_groups, &mut projection_losses)
+                        project_align(scope, construction_groups)
                             .map_or_else(|| native_scope_definition(scope, &parameters), Ok)?
                     } else if let Some(datum) = crate::design::datum::arena::definition(
                         ctx,
@@ -951,7 +861,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             edges: edge_operands,
                             scopes: &scope_ids,
                         },
-                        &mut projection_losses,
                     )? {
                         datum
                     } else if scope.kind()
@@ -962,7 +871,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             construction_groups,
                             placements,
                             sheet_metal_settings,
-                            &mut projection_losses,
                         )
                         .map_or_else(
                             || {
@@ -971,18 +879,12 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                                     parameters: BTreeMap::new(),
                                 })
                             },
-                            |(definition, stored_thickness)| {
-                                if stored_thickness {
-                                    unruled_flange_thicknesses
-                                        .set(unruled_flange_thicknesses.get() + 1);
-                                }
-                                definition
-                            },
+                            |(definition, _)| definition,
                         )
                     } else if scope.kind()
                         == crate::records::feature::scope::DesignFeatureKind::Modify
                     {
-                        project_modify(scope, construction_groups, &mut projection_losses)
+                        project_modify(scope, construction_groups)
                             .unwrap_or_else(|| {
                                 FeatureDefinition::Operation(FeatureOperation::Native {
                                     kind: scope.kind_name().into(),
@@ -1001,12 +903,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     } else if scope.kind()
                         == crate::records::feature::scope::DesignFeatureKind::ReverseNormal
                     {
-                        reverse_normal::project_reverse_normal(
-                            scope,
-                            construction_groups,
-                            design_types,
-                            &mut projection_losses,
-                        )
+                        reverse_normal::project_reverse_normal(scope, construction_groups)
                         .unwrap_or_else(|| {
                             FeatureDefinition::Operation(FeatureOperation::Native {
                                 kind: scope.kind_name().into(),
@@ -1025,7 +922,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     } else if scope.kind()
                         == crate::records::feature::scope::DesignFeatureKind::SplitFace
                     {
-                        let projected = split_face::project_split_face(
+                        split_face::project_split_face(
                             scope,
                             scopes,
                             construction_groups,
@@ -1033,11 +930,9 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             face_operands,
                             histories,
                             design_types,
-                        );
-                        projection_losses.extend(projected.losses);
-                        projected.definition
+                        )
     } else if matches!(scope.kind(), crate::records::feature::scope::DesignFeatureKind::GenerateFaceGroups | crate::records::feature::scope::DesignFeatureKind::CombineFaceGroups) {
-        mesh_face_groups::project(scope, &parameters, design_types, &mut projection_losses)
+        mesh_face_groups::project(scope, &parameters)
                     } else if scope.kind()
                         == crate::records::feature::scope::DesignFeatureKind::PathPattern
                     {
@@ -1046,12 +941,11 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             inputs,
                             &parameters,
                             &source_ordinals,
-                            &mut projection_losses,
                         )?
                     } else if scope.kind()
                         == crate::records::feature::scope::DesignFeatureKind::MoveFace
                     {
-                        project_move_face(scope, construction_groups, &mut projection_losses)?.unwrap_or_else(|| {
+                        project_move_face(scope, construction_groups)?.unwrap_or_else(|| {
                             FeatureDefinition::Operation(FeatureOperation::Native {
                                 kind: scope.kind_name().into(),
                                 parameters: BTreeMap::new(),
@@ -1066,7 +960,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             scope,
                             construction_groups,
                             face_operands,
-                            &mut projection_losses,
                         )?
                         .unwrap_or_else(|| {
                             FeatureDefinition::Operation(FeatureOperation::Native {
@@ -1082,7 +975,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             construction_groups,
                             face_operands,
                             body_recipe_operands,
-                            &mut projection_losses,
                         )
                     } else if scope.kind()
                         == crate::records::feature::scope::DesignFeatureKind::UnStitch
@@ -1091,7 +983,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             scope,
                             construction_groups,
                             face_operands,
-                            &mut projection_losses,
                         )
                     } else if scope.kind()
                         == crate::records::feature::scope::DesignFeatureKind::CopyPasteBodies
@@ -1150,23 +1041,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                             inserted_bodies.extend(copies);
                             definition
                         } else if let Some(construction) = scope.base_feature_construction() {
-                            if let Some(offset) = construction.null_reference_flag_offset() {
-                                projection_losses.push(crate::loss::F3dLossCode::FeatureBaseFeatureNullFlagAssumed.note(format!(
-                                    "Base Feature {} stores flag 1 at Design offset {offset} in its marked null reference; its result runs are read as the ordinary result set (DR-241).",
-                                    scope.id
-                                )));
-                            }
-                            if matches!(
-                                construction,
-                                crate::records::feature::base_feature::DesignBaseFeatureConstruction::SuffixResultBodies { .. }
-                            ) && construction.body_entity_suffixes().len() > 1
-                            {
-                                projection_losses.push(crate::loss::F3dLossCode::FeatureBaseFeatureSuffixRunOrderAssumed.note(format!(
-                                    "Base Feature {} stores {} bodies in a suffix result-body frame; its body, repeated, and result entries are read as three consecutive runs (DR-646).",
-                                    scope.id,
-                                    construction.body_entity_suffixes().len()
-                                )));
-                            }
                             FeatureDefinition::Operation(FeatureOperation::BaseFeature {
                                 bodies: design_body_selection(
                                     scope,
@@ -1336,12 +1210,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
         };
         if let Some(results) =
             crate::records::feature::derived_base::feature_derived_base_scopes(feature, scopes)
-                .and_then(|group| {
-                    group
-                        .into_iter()
-                        .map(|scope| Some(u64::from(scope.derived_base_owner?.result_body?.value)))
-                        .collect::<Option<Vec<_>>>()
-                })
+                .and_then(|group| crate::design::stored_results::derived_results(&group))
         {
             let bodies = design_body_selection(scope, results.into_iter(), body_bindings);
             if matches!(
@@ -1564,7 +1433,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
             .iter()
             .map(crate::design::parameters::Parameter::arena)
             .collect(),
-        unruled_flange_thicknesses: unruled_flange_thicknesses.get(),
         projection_losses,
     })
 }
@@ -1715,35 +1583,20 @@ fn full_round_fillet_source<'a>(
 
 fn design_body_selection(
     scope: &DesignParameterScope,
-    entity_suffixes: impl ExactSizeIterator<Item = u64>,
+    entity_suffixes: impl Iterator<Item = u64>,
     body_bindings: &[DesignBodyBinding],
 ) -> cadmpeg_ir::features::selections::BodySelection {
     use cadmpeg_ir::features::selections::BodySelection;
 
-    let stream = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);
-    let expected_count = entity_suffixes.len();
-    let mut bodies = Vec::new();
-    for suffix in entity_suffixes {
-        let mut matches = body_bindings.iter().filter(|binding| {
-            native_stream(binding.id()) == Some(stream) && binding.entity_suffix == suffix
-        });
-        let Some(body) = matches.next().and_then(|binding| binding.body.as_ref()) else {
-            return BodySelection::Native(scope.id.clone());
-        };
-        if matches.any(|candidate| candidate.body.as_ref() != Some(body)) {
-            return BodySelection::Native(scope.id.clone());
-        }
-        bodies.push(body.clone());
-    }
-    if bodies.len() == expected_count {
-        if let Ok(bodies) = cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies) {
-            return BodySelection::Resolved {
+    crate::design::stored_results::bound_bodies(scope, entity_suffixes, body_bindings)
+        .and_then(|bodies| cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies).ok())
+        .map_or_else(
+            || BodySelection::Native(scope.id.clone()),
+            |bodies| BodySelection::Resolved {
                 bodies,
                 native: scope.id.clone(),
-            };
-        }
-    }
-    BodySelection::Native(scope.id.clone())
+            },
+        )
 }
 
 /// Native and neutral records that solve a Loft point section.
@@ -1922,41 +1775,6 @@ fn single_operand_group<'a>(
     });
     let group = matching.next()?;
     matching.next().is_none().then_some(group)
-}
-
-pub(super) fn shell_table_member_loss(
-    scope: &DesignParameterScope,
-    groups: &[DesignConstructionOperandGroup],
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let crate::records::feature::scope::DesignScopePayload::Shell(Some(operation)) =
-        &scope.payload()
-    else {
-        return None;
-    };
-    if operation.wall_slots.is_some() {
-        return None;
-    }
-    let group = single_operand_group(groups, scope, DesignOperandRole::ROLE_0X10)
-        .or_else(|| single_operand_group(groups, scope, DesignOperandRole::BODIES_A))?;
-    let remaining = scope
-        .reference_members()
-        .values()
-        .copied()
-        .filter(|record| {
-            *record != group.record_index && *record != operation.thickness_record_index
-        })
-        .collect::<Vec<_>>();
-    let members = group
-        .members()
-        .iter()
-        .map(|member| member.value)
-        .collect::<Vec<_>>();
-    (remaining != members).then(|| {
-        crate::loss::F3dLossCode::FeatureShellTableMembersAssumed.note(format!(
-            "Shell scope {} stores ordered references {remaining:?} besides face group {} and wall scalar {}, and the face group has members {members:?}; the Shell is projected from its wall slot and face group, assuming the other references leave the walls unchanged (DR-330).",
-            scope.id, group.record_index, operation.thickness_record_index
-        ))
-    })
 }
 
 fn shell_has_independent_walls(scope: &DesignParameterScope) -> bool {
@@ -2357,48 +2175,38 @@ fn loft_path_from_edge_selection(
     }
 }
 
-/// The nominal diameter of a Thread construction in millimetres, with the
-/// losses of the values the neutral thread does not carry.
+/// The nominal diameter of a Thread construction in millimetres.
+///
+/// A decimal nominal size resolves to millimetres only when its designation
+/// and profile agree; otherwise the size stays unresolved and the loss is
+/// charged.
 fn thread_nominal_diameter(
     scope_id: &str,
     construction: &crate::records::feature::thread::DesignThreadConstruction,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<cadmpeg_ir::scalar::PositiveLength> {
-    if !construction.angle.is_sixty() {
-        losses.push(crate::loss::F3dLossCode::ThreadAngleNative.note(format!(
-            "Thread {scope_id} retains its {}-degree profile angle in its native construction.",
-            construction.angle.degrees()
-        )));
-    }
-    let size = if let Some(inches) = construction.nominal_size.numbered_inches() {
-        cadmpeg_ir::scalar::PositiveLength::new(inches * 25.4)?
+    if let Some(inches) = construction.nominal_size.numbered_inches() {
+        cadmpeg_ir::scalar::PositiveLength::new(inches * 25.4)
     } else if construction.nominal_size.is_decimal() {
-        if let Some(mm) = thread_units::decimal_millimetres(
+        let resolved = thread_units::decimal_millimetres(
             construction.designation.as_str(),
             construction.profile.as_str(),
             construction.nominal_size.value()?,
-        ) {
-            return cadmpeg_ir::scalar::PositiveLength::new(mm);
-        }
-        losses.push(
-            crate::loss::F3dLossCode::ThreadNominalUnitUnresolved.note(format!(
-                "Thread {scope_id} retains its nominal size with an unresolved profile unit."
-            )),
         );
-        return None;
+        let Some(mm) = resolved else {
+            losses.push(
+                crate::loss::F3dLossCode::ThreadNominalUnitUnresolved.note(format!(
+                    "Thread {scope_id} retains its nominal size with an unresolved profile unit."
+                )),
+            );
+            return None;
+        };
+        cadmpeg_ir::scalar::PositiveLength::new(mm)
     } else {
-        let size = cadmpeg_ir::scalar::PositiveLength::new(
+        cadmpeg_ir::scalar::PositiveLength::new(
             construction.diameters.major() * DESIGN_LENGTH_TO_MILLIMETRE,
-        )?;
-        losses.push(
-            crate::loss::F3dLossCode::ThreadFractionalSizeDiameterAssumed.note(format!(
-                "Thread {scope_id} reads the diameter of its fractional nominal size as its stored major diameter, {} mm.",
-                size.get()
-            )),
-        );
-        size
-    };
-    Some(size)
+        )
+    }
 }
 
 /// Bind the exact removed-cell set retained by a decoded `SurfaceTrim`.
@@ -2410,9 +2218,7 @@ pub(crate) fn bind_surface_trim_cell_selections(
     features: &mut [cadmpeg_ir::features::Feature],
     scopes: &[DesignParameterScope],
     operations: &[DesignSurfaceTrimOperation],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let mut native_tables = 0usize;
     for feature in features {
         if !matches!(
             feature.evaluation.definition(),
@@ -2448,7 +2254,6 @@ pub(crate) fn bind_surface_trim_cell_selections(
             .then(|| cadmpeg_ir::features::surface_inputs::TrimCellSelection::new(removed, total))
             .flatten();
         let Some(selection) = selection else {
-            native_tables += 1;
             continue;
         };
         feature.evaluation.edit(|definition, _| {
@@ -2460,25 +2265,13 @@ pub(crate) fn bind_surface_trim_cell_selections(
             }
         });
     }
-    if native_tables != 0 {
-        losses.push(crate::loss::F3dLossCode::FeatureTrimCellTableNative.note(format!(
-            "{native_tables} SurfaceTrim cell table(s) keep native entries because their entry count reaches the trailing value or their entry values repeat."
-        )));
-    }
 }
 
 fn assumed_split_face_tool(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
     operands: &[&DesignFaceOperand],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> cadmpeg_ir::features::selections::FaceSelection {
-    losses.push(
-        crate::loss::F3dLossCode::FeatureSplitBodyFaceToolGroupAssumed.note(format!(
-            "Split scope {} reads face recipes in group {} as its splitting surfaces (DR-878).",
-            scope.id, group.id
-        )),
-    );
     let historical = (|| {
         let previous = scope.previous_history_state_id()?;
         let mut faces = Vec::new();

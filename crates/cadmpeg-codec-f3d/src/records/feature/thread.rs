@@ -443,10 +443,6 @@ impl DesignThreadAngle {
     pub(crate) fn degrees(self) -> f64 {
         self.0
     }
-
-    pub(crate) fn is_sixty(self) -> bool {
-        self.0.to_bits() == Self::SIXTY.0.to_bits()
-    }
 }
 
 impl Serialize for DesignThreadConstruction {

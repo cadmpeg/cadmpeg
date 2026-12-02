@@ -139,7 +139,11 @@ fn member_placements<'a>(
     for reference in &table.references {
         for occurrence in model.occurrences.iter().filter(|occurrence| {
             crate::xref::is_document_definition(&occurrence.prototype)
-                && occurrence.native_ref.as_deref() == Some(reference.id.as_str())
+                && occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(reference.id.as_str())
         }) {
             let key = occurrence_key(reference);
             let mut scope = containing_scope
@@ -698,6 +702,11 @@ fn omit_unbound_member_joints(
         !unresolved
     });
     omit_unbound_motion_links(joints, &mut omitted, losses);
+    for joint in joints {
+        joint.refused |= bound
+            .get(&joint.scope)
+            .is_some_and(|first| omitted.contains(first));
+    }
     restore_native_joint_features(&mut model.features, &bound, &omitted);
 }
 
@@ -972,7 +981,12 @@ fn joint_children<'o>(
     let parents = crate::tree::parent_ids(definitions, occurrences);
     let mut children = base.unwrap_or_default();
     for occurrence in occurrences {
-        let Some(key) = occurrence.native_ref.as_deref().and_then(|id| keys.get(id)) else {
+        let Some(key) = occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .and_then(|id| keys.get(id))
+        else {
             continue;
         };
         let Some(parent) = parents.get(&occurrence.id) else {
@@ -1606,7 +1620,8 @@ fn place_contained_poses_in_members(
             let Some(record) = ir.model.occurrences.get(position).and_then(|occurrence| {
                 occurrence
                     .native_ref
-                    .as_deref()
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
                     .filter(|id| {
                         source_scope.map_or_else(
                             || local_root(id),
@@ -1655,7 +1670,11 @@ fn place_contained_poses_in_members(
             .enumerate()
             .filter(|(position, occurrence)| {
                 in_scope(*position)
-                    && occurrence.native_ref.as_deref() == Some(reference.id.as_str())
+                    && occurrence
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        == Some(reference.id.as_str())
             })
             .map(|(position, _)| position)
             .collect::<Vec<_>>();
@@ -1722,19 +1741,24 @@ fn place_contained_poses_in_members(
                         })?;
                     // Only the referenced design's own records: a member nested
                     // inside it has its own record indices.
-                    let own = occurrence.native_ref.as_deref().filter(|id| {
-                        if independent {
-                            member_scope.is_some()
-                                && occurrence
-                                    .id
-                                    .as_str()
-                                    .split_once("@model:")
-                                    .map(|(scope, _)| scope)
-                                    == member_scope
-                        } else {
-                            !crate::ids::member_key(id).is_some_and(|key| key.contains("/xref/"))
-                        }
-                    });
+                    let own = occurrence
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        .filter(|id| {
+                            if independent {
+                                member_scope.is_some()
+                                    && occurrence
+                                        .id
+                                        .as_str()
+                                        .split_once("@model:")
+                                        .map(|(scope, _)| scope)
+                                        == member_scope
+                            } else {
+                                !crate::ids::member_key(id)
+                                    .is_some_and(|key| key.contains("/xref/"))
+                            }
+                        });
                     if let Some(record) = own.and_then(|id| records.get(id)) {
                         inside.entry(*record).or_default().push((child, local));
                     }

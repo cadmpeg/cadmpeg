@@ -15,7 +15,7 @@ use cadmpeg_ir::units::{FiniteVector, HypotDirection2, UnitVector2};
 use crate::parse::{Exchange, RawRecord, Value};
 
 use super::super::geometry::nurbs_curve_definition;
-use super::super::{RecordExt, ValueExt};
+use super::super::{named_parameter, RecordExt, ValueExt};
 use super::{area, placement2, Placement2};
 
 /// A trim point that lies on its circle or ellipse within this fraction of the
@@ -36,8 +36,9 @@ pub(super) fn stroke(
     angle: f64,
     losses: &mut Vec<LossNote>,
 ) -> Option<(DrawingCurve, Vec<u64>)> {
-    let curve = drawn(exchange.records().get(&id)?)?;
+    let (curve, set) = drawn(exchange, exchange.records().get(&id)?)?;
     let mut sources = vec![curve];
+    sources.extend(set);
     let geometry = curve_geometry(exchange, curve, unit, angle, &mut sources, losses)?;
     Some((
         DrawingCurve {
@@ -50,14 +51,22 @@ pub(super) fn stroke(
     ))
 }
 
-/// The curve of an `ANNOTATION_CURVE_OCCURRENCE`. A simple instance states
-/// name, styles, and item.
-fn drawn(record: &RawRecord) -> Option<u64> {
+/// The curve of an `ANNOTATION_CURVE_OCCURRENCE`, and the set that holds it
+/// alone. A simple instance states name, styles, and item.
+fn drawn(exchange: &Exchange, record: &RawRecord) -> Option<(u64, Option<u64>)> {
     let parameters = match record.simple_name() {
         Some(_) => record.parameters(),
         None => record.partial("STYLED_ITEM")?.parameters.as_slice(),
     };
-    parameters.last()?.reference()
+    let item = parameters.last()?.reference()?;
+    let set = exchange.records().get(&item);
+    match set.and_then(|set| named_parameter(set, "GEOMETRIC_CURVE_SET", 1)) {
+        Some(members) => match members.list()? {
+            [member] => Some((member.reference()?, Some(item))),
+            _ => None,
+        },
+        None => Some((item, None)),
+    }
 }
 
 /// The curves that views draw, and the basis of each trimmed one. They lie in
@@ -71,8 +80,8 @@ pub(in crate::reader) fn plane_curves(exchange: &Exchange) -> BTreeSet<u64> {
                 .reference()
                 .and_then(|item| exchange.records().get(&item))
                 .filter(|item| item.partial("ANNOTATION_CURVE_OCCURRENCE").is_some())
-                .and_then(drawn);
-            let Some(curve) = curve else {
+                .and_then(|item| drawn(exchange, item));
+            let Some((curve, _)) = curve else {
                 continue;
             };
             curves.insert(curve);

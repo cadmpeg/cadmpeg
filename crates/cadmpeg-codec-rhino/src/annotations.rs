@@ -1155,7 +1155,8 @@ mod tests {
         let (annotation, shown) = crate::test_support::presentation(result.ir());
         assert!(annotation
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .is_some_and(|record| record.starts_with("rhino:document:annotation#")));
         assert_eq!(shown.text.as_deref(), Some("rich"));
         assert_eq!(

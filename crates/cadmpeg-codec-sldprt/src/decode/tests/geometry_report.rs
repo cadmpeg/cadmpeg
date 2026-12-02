@@ -7,6 +7,7 @@ use crate::decode::multiply_projected_sketch_relation_records;
 use crate::decode::unbound_feature_input_operation_objects;
 use crate::decode::unprojected_sketch_relation_records;
 use crate::decode::Brep;
+use crate::design_read::DesignRead;
 use crate::native::SldprtNative;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -16,15 +17,13 @@ use crate::records::{
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind, SketchInputLink,
     SketchRelationKind,
 };
+use crate::test_support::design_read::read_of;
 use cadmpeg_ir::features::parameters::{
     DesignParameter, ParameterPmi, ParameterValue, PmiDimensionSubtype,
 };
 use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchId, SpatialSketchEntity,
-    SpatialSketchEntityId, SpatialSketchGeometry, SpatialSketchGeometryDefinition, SpatialSketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometry, SketchId};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -55,47 +54,6 @@ fn conflicting_display_reference_retains_exact_text() {
     let text =
         super::super::conflicting_display_reference("SyntheticDisplayStream", 7, &candidates);
     assert_eq!(text, expected);
-}
-
-#[test]
-fn native_planar_and_spatial_sketch_geometry_is_reported() {
-    let mut ir = CadIr::empty();
-    ir.model.sketch_entities.push(
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#planar-entity").unwrap(),
-            SketchId::mint("synthetic:test:id#planar-sketch").unwrap(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("SplineHandle")
-                    .expect("nonempty source identity"),
-            ),
-        )
-        .with_native_ref(Some("native:planar".into())),
-    );
-    ir.model.spatial_sketch_entities.push(
-        SpatialSketchEntity::new(
-            SpatialSketchEntityId::mint("synthetic:test:id#spatial-entity").unwrap(),
-            SpatialSketchId::mint("synthetic:test:id#spatial-sketch").unwrap(),
-            SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("ReferenceCurve")
-                    .expect("nonempty source identity"),
-            })
-            .unwrap(),
-        )
-        .with_native_ref(Some("native:spatial".into())),
-    );
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &mut report,
-    )
-    .unwrap();
-
-    assert!(report.losses.iter().any(|loss| {
-        loss.message
-            == "2 sketch entity geometry record(s) retain native kinds without solved neutral geometry."
-    }));
 }
 
 #[test]
@@ -223,7 +181,10 @@ fn only_sketch_owned_relation_records_without_constraints_are_counted() {
         ..SldprtNative::default()
     };
 
-    assert_eq!(unprojected_sketch_relation_records(&ir, &native), 3);
+    assert_eq!(
+        unprojected_sketch_relation_records(&read_of(&ir), &native),
+        3
+    );
 
     ir.model.features[0]
         .evaluation
@@ -231,7 +192,10 @@ fn only_sketch_owned_relation_records_without_constraints_are_counted() {
             role: FeatureTreeNodeRole::History,
             children: cadmpeg_ir::features::tree::TreeChildren::default(),
         }));
-    assert_eq!(unprojected_sketch_relation_records(&ir, &native), 0);
+    assert_eq!(
+        unprojected_sketch_relation_records(&read_of(&ir), &native),
+        0
+    );
 }
 
 #[test]
@@ -313,7 +277,10 @@ fn native_relation_records_have_at_most_one_neutral_owner() {
         ..SldprtNative::default()
     };
 
-    assert_eq!(multiply_projected_sketch_relation_records(&ir, &native), 1);
+    assert_eq!(
+        multiply_projected_sketch_relation_records(&read_of(&ir), &native),
+        1
+    );
 }
 
 #[test]
@@ -465,6 +432,7 @@ fn native_dimension_subtypes_are_reported() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &read_of(&ir),
         &mut report,
     )
     .unwrap();
@@ -623,7 +591,7 @@ fn a_relation_row_without_a_constraint_raises_the_unprojected_count() {
         ..SldprtNative::default()
     };
     assert_eq!(
-        unprojected_sketch_relation_records(&CadIr::empty(), &native),
+        unprojected_sketch_relation_records(&DesignRead::default(), &native),
         1
     );
 }

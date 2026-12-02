@@ -203,3 +203,35 @@ fn metric_pitch_stays_in_millimetres() {
         PositiveLength::new(1.0).map(Dimension::Literal)
     );
 }
+
+#[test]
+fn a_thread_notes_its_native_detail_and_its_start() {
+    let mut stored = construction();
+    let detail = |stated: &Stated| {
+        let code = F3dLossCode::ThreadDetailNative.kind();
+        let mut notes = stated.losses.iter().filter(|loss| loss.code == code);
+        let (Some(note), None) = (notes.next(), notes.next()) else {
+            panic!("one note of the detail")
+        };
+        note.message.clone()
+    };
+    let stated = document(&stored).stated();
+    let note = detail(&stated);
+    assert!(note.contains("60 degrees") && note.contains("groove profile"));
+    assert!(!note.contains("side is unread") && !note.contains("hand is unread"));
+    assert!(stated.native("f3d:external"));
+    stored.extended = None;
+    let note = detail(&document(&stored).stated());
+    assert!(note.contains("hand is unread"));
+
+    let mut hole_thread = construction();
+    hole_thread.form = DesignThreadForm::CompactExtended(crate::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
+    let hole = Document::new([
+        scope(DesignFeatureKind::Hole),
+        scope_at(DesignScopePayload::Thread(Some(hole_thread)), 40),
+    ]);
+    assert!(detail(&hole.stated()).contains("40"));
+}

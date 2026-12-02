@@ -448,7 +448,7 @@ fn two_points_at_the_center_of_a_circle_leave_the_center_to_a_minted_point_with_
         entities.as_array_mut().unwrap().push(
             cadmpeg_core::json!({"id": format!("sldprt:model:sketch-entity#test:{key}"),
                 "sketch": SKETCH, "construction": false,
-                "native_ref": format!("native:{key}"), "endpoint_refs": [],
+                "native_ref": format!("synthetic:test:record#{key}"), "endpoint_refs": [],
                 "geometry": {"kind": "point", "position": {"u": 25.0, "v": 15.0}}}),
         );
     }
@@ -489,7 +489,7 @@ fn a_circle_that_names_its_center_record_gives_the_center_to_that_point() {
         list.push(
             cadmpeg_core::json!({"id": format!("sldprt:model:sketch-entity#test:{key}"),
                 "sketch": SKETCH, "construction": false,
-                "native_ref": format!("native:{key}"), "endpoint_refs": [],
+                "native_ref": format!("synthetic:test:record#{key}"), "endpoint_refs": [],
                 "geometry": {"kind": "point", "position": {"u": 25.0, "v": 15.0}}}),
         );
     }
@@ -497,7 +497,7 @@ fn a_circle_that_names_its_center_record_gives_the_center_to_that_point() {
         .iter_mut()
         .find(|entity| entity["id"] == "sldprt:model:sketch-entity#test:hole")
         .unwrap();
-    hole["center_ref"] = cadmpeg_core::json!("native:center1");
+    hole["center_ref"] = cadmpeg_core::json!("synthetic:test:record#center1");
     ir.model.sketch_entities = json::from_value(entities).unwrap();
     let losses = project(
         &mut ir,
@@ -544,9 +544,9 @@ fn a_native_relation_states_each_operand_of_its_record() {
                 "native_properties": {}, "entities": ["sldprt:model:sketch-entity#test:a"],
                 "operands": [
                     {"native_kind": "sldprt:relation-operand:point", "object_index": 0,
-                        "native_ref": "native:a"},
+                        "native_ref": "synthetic:test:record#a"},
                     {"native_kind": "sldprt:relation-operand:point:unresolved",
-                        "object_index": 7, "native_ref": "native:gone"},
+                        "object_index": 7, "native_ref": "synthetic:test:record#gone"},
                     {"native_kind": "sldprt:relation-operand:unknown:unresolved",
                         "object_index": 2}]}}));
     ir.model.sketch_constraints = json::from_value(constraints).unwrap();
@@ -593,7 +593,7 @@ fn a_native_relation_states_each_operand_of_its_record() {
     assert_eq!(
         picked(gone),
         Some(NativeNameValue::Text(
-            cadmpeg_core::text::NonBlankString::new("native:gone").unwrap()
+            cadmpeg_core::text::NonBlankString::new("synthetic:test:record#gone").unwrap()
         ))
     );
     assert_eq!(picked(unknown), Some(NativeNameValue::Integers(vec![2])));

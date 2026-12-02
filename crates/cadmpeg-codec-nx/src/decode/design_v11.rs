@@ -17,12 +17,12 @@ use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
@@ -36,7 +36,7 @@ use operation::Operands;
 mod native_values;
 mod operation;
 mod parameters;
-mod results;
+pub(crate) mod results;
 mod sketches;
 pub(super) mod states;
 mod unread;
@@ -61,34 +61,12 @@ pub(super) fn project(
         Ok(()) => {
             ir.design = design;
             losses.append(&mut raised);
-            restate(ir, history);
+            crate::native::arenas::restate(ir, history);
         }
         Err(error) => losses
             .push(Cause::Undecoded.note(format!("nx v11 design layer is not stated: {error}"))),
     }
     Ok(())
-}
-
-/// Names the records of `history` that the stated design holds to the writers
-/// of the model arenas.
-fn restate(ir: &mut CadIr, history: &History) {
-    if !ir.design.features.is_empty() {
-        results::restate(ir, &history.results);
-    }
-    for arrangement in &history.arrangements {
-        let id = arrangement.id.as_str();
-        let cut = [
-            ("name", arrangement.name.trim().is_empty()),
-            ("properties", arrangement.active_use.is_some()),
-            ("ordinal", history.arrangements.len() > 1),
-        ];
-        ir.model.restated_mut().record(
-            id,
-            Restater::Record(id.to_owned()),
-            cut.into_iter()
-                .filter_map(|(field, cut)| cut.then_some(field)),
-        );
-    }
 }
 
 fn state(
@@ -114,7 +92,7 @@ fn state(
     let mut unread = unread::Unread::default();
     let mut features = Vec::with_capacity(history.operations.len());
     for operation in &history.operations {
-        let mut stated = operation::state(operation, &lengths)?;
+        let mut stated = operation::state(operation, &lengths, &ir.tolerances)?;
         let mut sketch = match &operation.definition {
             Definition::Sketch(record) => {
                 let (sketch, entities) = sketches::state(&operation.id, record)?;
@@ -161,7 +139,7 @@ fn state(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(operation.native_ref.clone()),
+            native_ref: native_record_id(operation.native_ref.clone()),
         });
     }
     unread.charge(history, &parameters, losses);
@@ -209,7 +187,7 @@ fn state(
                 appearances: Vec::new(),
                 moves: Vec::new(),
                 nested: Vec::new(),
-                native_ref: Some(arrangement.native_ref.clone()),
+                native_ref: native_record_id(arrangement.native_ref.clone()),
                 // The arrangement in force is the stored default, which states no
                 // overrides (§5.11).
                 unstated: arrangement

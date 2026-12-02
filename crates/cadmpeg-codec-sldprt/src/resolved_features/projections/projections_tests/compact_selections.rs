@@ -368,7 +368,7 @@ fn compact_generated_edges_match_the_linear_repeat_check() {
                 ordinal,
                 offset: u64::from(ordinal),
                 object_name_ref: "name".into(),
-                feature_ref: "fillet".into(),
+                feature_ref: "synthetic:test:record#fillet".into(),
                 local_edge_ids: (0..next(3)).map(|_| next(4)).collect(),
                 components: Vec::new(),
                 references: Vec::new(),
@@ -408,7 +408,7 @@ fn compact_edge_projection_feature() -> cadmpeg_ir::features::Feature {
                 family: UnresolvedFamily::Fillet,
             }),
         ),
-        native_ref: Some("fillet".into()),
+        native_ref: Some("synthetic:test:record#fillet".into()),
     }
 }
 
@@ -435,7 +435,7 @@ fn compact_body_projection_fixture() -> (cadmpeg_ir::features::Feature, FeatureI
             ordinal: 0,
             offset: 0,
             object_name_ref: "name".into(),
-            feature_ref: "fillet".into(),
+            feature_ref: "synthetic:test:record#fillet".into(),
             local_body_ids: vec![3, 4],
             body_state_ids: Vec::new(),
             mode: Some(crate::records::BodyRetention::KeepSelected),
@@ -483,7 +483,7 @@ fn full_round_selection() -> FeatureInputSurfaceSelection {
         selector: 0,
         kind: FeatureInputSurfaceSelectionKind::Component,
         object_name_ref: "name".into(),
-        feature_ref: "fillet".into(),
+        feature_ref: "synthetic:test:record#fillet".into(),
         producer_feature_refs: Vec::new(),
         terminal_feature_ref: None,
         components: Vec::new(),
@@ -550,7 +550,7 @@ fn blend_edge_vector(
         ordinal,
         offset: u64::from(ordinal) * 100,
         object_name_ref: "name".into(),
-        feature_ref: "fillet".into(),
+        feature_ref: "synthetic:test:record#fillet".into(),
         local_edge_ids: path.to_vec(),
         components: path
             .iter()
@@ -590,6 +590,24 @@ fn blend_edge_fixture(
     let mut lane = compact_body_projection_fixture().1;
     lane.edge_selections = vectors;
     (vec![fillet, extrude], lane)
+}
+
+/// The design's fillet, with edges that it names or leaves unread.
+fn design_fillet(names: bool) -> cadmpeg_ir::design::feature::Feature {
+    let picks = if names {
+        cadmpeg_core::json!({"kind": "named", "value": [{"target": {"kind": "native", "value": {}}}]})
+    } else {
+        cadmpeg_core::json!({"kind": "unread"})
+    };
+    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "id": "synthetic:test:id#fillet", "native_ref": "synthetic:test:record#fillet",
+        "definition": {"operation": {"kind": "fillet", "value": {
+            "sets": [{"kind": "edges", "edges": {"at": {"kind": "input"}, "picks": picks},
+                "section": {}, "hold": [null, null]}],
+            "controls": {"corners": [], "limits": [], "transitions": []},
+            "native_options": {}, "source_settings": {}}}}
+    }))
+    .unwrap()
 }
 
 fn blend_generated_paths(feature: &cadmpeg_ir::features::Feature) -> Vec<String> {
@@ -636,7 +654,7 @@ fn a_blend_with_no_edge_outside_its_mark_record_keeps_the_record_edges() {
     assert_eq!(blend_generated_paths(&features[0]), ["1,4,2,3", "4,2,1,0"]);
     let mut losses = Vec::new();
     super::super::note_blend_edge_generators(
-        &features,
+        &[design_fillet(true)],
         std::slice::from_ref(&lane),
         &[],
         &crate::resolved_features::side_generators::SideGenerators::default(),
@@ -652,15 +670,13 @@ fn a_blend_with_no_edge_outside_its_mark_record_keeps_the_record_edges() {
 
 #[test]
 fn a_blend_with_an_edge_outside_its_mark_record_assumes_no_references() {
-    let (mut features, lane) = blend_edge_fixture(vec![
+    let (_, lane) = blend_edge_fixture(vec![
         blend_edge_vector(0, [1, 4, 2, 3], true),
         blend_edge_vector(1, [4, 2, 1, 0], false),
     ]);
-    super::super::project_compact_edge_selections(&mut features, &[], std::slice::from_ref(&lane))
-        .unwrap();
     let mut losses = Vec::new();
     super::super::note_blend_edge_generators(
-        &features,
+        &[design_fillet(true)],
         std::slice::from_ref(&lane),
         &[],
         &crate::resolved_features::side_generators::SideGenerators::default(),
@@ -673,24 +689,22 @@ fn a_blend_with_an_edge_outside_its_mark_record_assumes_no_references() {
 
 #[test]
 fn a_blend_naming_edges_by_paths_charges_the_unstated_generator() {
-    let (mut features, lane) = blend_edge_fixture(vec![blend_edge_vector(0, [4, 2, 1, 0], false)]);
-    let mut losses = Vec::new();
-    super::super::note_blend_edge_generators(
-        &features,
-        &[],
-        &[],
-        &crate::resolved_features::side_generators::SideGenerators::default(),
-        &mut losses,
+    let noted = |fillet| {
+        let mut losses = Vec::new();
+        super::super::note_blend_edge_generators(
+            &[fillet],
+            &[],
+            &[],
+            &crate::resolved_features::side_generators::SideGenerators::default(),
+            &mut losses,
+        );
+        losses
+    };
+    assert!(
+        noted(design_fillet(false)).is_empty(),
+        "an unresolved selection names no path"
     );
-    assert!(losses.is_empty(), "an unresolved selection names no path");
-    super::super::project_compact_edge_selections(&mut features, &[], &[lane]).unwrap();
-    super::super::note_blend_edge_generators(
-        &features,
-        &[],
-        &[],
-        &crate::resolved_features::side_generators::SideGenerators::default(),
-        &mut losses,
-    );
+    let losses = noted(design_fillet(true));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -777,15 +791,13 @@ fn a_blend_whose_path_faces_all_have_generators_charges_no_loss() {
     {
         component.instance = Some(instance);
     }
-    let (mut features, lane) = blend_edge_fixture(vec![vector]);
+    let (_, lane) = blend_edge_fixture(vec![vector]);
     let lane = surface_class_lane(lane);
-    super::super::project_compact_edge_selections(&mut features, &[], std::slice::from_ref(&lane))
-        .unwrap();
     let histories = [extrusion_history()];
     let settled = |generators: &SideGenerators| {
         let mut losses = Vec::new();
         super::super::note_blend_edge_generators(
-            &features,
+            &[design_fillet(true)],
             std::slice::from_ref(&lane),
             &histories,
             generators,

@@ -120,21 +120,19 @@ fn parameters() -> (Vec<DesignParameter>, Vec<DesignParameterOwner>) {
 fn project_definition(
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
-) -> (FeatureDefinition, Vec<LossNote>) {
-    let mut losses = Vec::new();
+) -> FeatureDefinition {
     let parameters = parameters
         .iter()
         .map(|parameter| (99, parameter))
         .collect::<Vec<_>>();
-    let definition = project(scope, &parameters, &[registration(scope)], &mut losses);
-    (definition, losses)
+    project(scope, &parameters)
 }
 
 #[test]
 fn settings_survive_unknown_method_without_a_mesh_graph() {
     let scope = scope(false);
     let (parameters, _) = parameters();
-    let (definition, losses) = project_definition(&scope, &parameters);
+    let definition = project_definition(&scope, &parameters);
     let FeatureOperation::MeshGenerateFaceGroups { source, settings } = definition.operation()
     else {
         panic!("Generate");
@@ -147,13 +145,7 @@ fn settings_survive_unknown_method_without_a_mesh_graph() {
     assert!((settings.angle_threshold.unwrap().get() - 0.73).abs() < 1e-12);
     assert!((settings.boundary_tolerance.unwrap().get() - 0.047).abs() < 1e-12);
     assert!((settings.minimum_area_fraction.unwrap().get() - 0.17).abs() < 1e-12);
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureFaceGroupsMethodUnmapped.kind()));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureFaceGroupsBoundaryDistanceAssumed.kind()));
-    let (partial, _) = project_definition(&scope, &parameters[1..2]);
+    let partial = project_definition(&scope, &parameters[1..2]);
     let FeatureOperation::MeshGenerateFaceGroups { settings, .. } = partial.operation() else {
         panic!("Generate");
     };
@@ -171,7 +163,7 @@ fn settings_survive_unknown_method_without_a_mesh_graph() {
         {
             value.method_code.as_mut().unwrap().value = code;
         }
-        let (definition, _) = project_definition(&known, &parameters);
+        let definition = project_definition(&known, &parameters);
         let FeatureOperation::MeshGenerateFaceGroups { settings, .. } = definition.operation()
         else {
             panic!("Generate");
@@ -185,7 +177,7 @@ fn settings_survive_unknown_method_without_a_mesh_graph() {
     }
     let mut missing = scope.clone();
     missing.id.clear();
-    let (definition, _) = project_definition(&missing, &parameters);
+    let definition = project_definition(&missing, &parameters);
     let FeatureOperation::MeshGenerateFaceGroups { source, settings } = definition.operation()
     else {
         panic!("Generate");
@@ -203,16 +195,13 @@ fn invalid_or_competing_setting_roles_preserve_valid_siblings() {
     let scope = scope(false);
     let (mut parameters, _) = parameters();
     parameters[2].try_set_evaluated_value(1.7).unwrap();
-    let (definition, losses) = project_definition(&scope, &parameters);
+    let definition = project_definition(&scope, &parameters);
     let FeatureOperation::MeshGenerateFaceGroups { settings, .. } = definition.operation() else {
         panic!("Generate");
     };
     assert!(settings.angle_threshold.is_some());
     assert!(settings.boundary_tolerance.is_some());
     assert!(settings.minimum_area_fraction.is_none());
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureFaceGroupsSettingUnassigned.kind()));
     for (owner, angle_present) in [(899, true), (888, false)] {
         let mut competing = parse_design_parameter_record(&parameter_record(
             Some(owner),
@@ -227,7 +216,7 @@ fn invalid_or_competing_setting_roles_preserve_valid_siblings() {
         competing.id = format!("f3d:native/BulkStream.dat:design-parameter#{}", owner + 1);
         let mut candidates = parameters.clone();
         candidates.push(competing);
-        let (definition, _) = project_definition(&scope, &candidates);
+        let definition = project_definition(&scope, &candidates);
         let FeatureOperation::MeshGenerateFaceGroups { settings, .. } = definition.operation()
         else {
             panic!("Generate");
@@ -295,120 +284,6 @@ fn related_mesh_and_leading_group_hint_survive_typed_projection() {
                 .map(String::as_str),
             Some("0")
         );
-        let (_, losses) = project_definition(&scope, &[]);
-        assert_eq!(
-            losses
-                .iter()
-                .any(|loss| loss.code
-                    == F3dLossCode::FeatureFaceGroupsRelatedMeshRoleUnassigned.kind()),
-            has_related
-        );
-        assert_eq!(
-            losses.iter().any(|loss| loss.code
-                == F3dLossCode::FeatureFaceGroupsRelatedMeshTargetUnverified.kind()),
-            has_related
-        );
-        assert_eq!(
-            losses
-                .iter()
-                .any(|loss| loss.code
-                    == F3dLossCode::FeatureFaceGroupsGroupHintRoleUnassigned.kind()),
-            combine
-        );
-    }
-}
-
-#[test]
-fn related_mesh_registration_requires_one_matching_local_mesh_guid_type() {
-    for case in [
-        "valid",
-        "missing",
-        "type",
-        "base",
-        "version",
-        "module",
-        "foreign",
-        "ambiguous",
-    ] {
-        let mut scope = scope(false);
-        if let crate::records::feature::scope::DesignScopePayloadMut::GenerateFaceGroups(Some(
-            value,
-        )) = scope.payload_mut()
-        {
-            value.related_mesh = Some(Located {
-                value: 88,
-                offset: 59,
-            });
-        }
-        let mesh_type = |target, key, stream, guid, base, version, module| {
-            let mut data = design_type(guid, Some(base), version, module, vec![target]);
-            data.byte_offset = key;
-            SegmentType::try_new(
-                format!("f3d:{stream}/MetaStream.dat:design-type#{key}"),
-                data,
-            )
-            .unwrap()
-        };
-        let mut types = vec![
-            registration(&scope),
-            mesh_type(
-                89,
-                1,
-                "native",
-                "A8338A26-5436-433C-8BAC-C3CF024AD595",
-                "98542EB9-A4F2-4137-A808-DBB5B3CD6159",
-                1,
-                "ParaMesh",
-            ),
-        ];
-        if case != "missing" {
-            types.push(mesh_type(
-                88,
-                2,
-                if case == "foreign" { "other" } else { "native" },
-                if case == "type" {
-                    "CA2AE956-FD81-4EBD-A601-F93A0F335722"
-                } else {
-                    "A8338A26-5436-433C-8BAC-C3CF024AD595"
-                },
-                if case == "base" {
-                    "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF"
-                } else {
-                    "98542EB9-A4F2-4137-A808-DBB5B3CD6159"
-                },
-                u32::from(case != "version"),
-                if case == "module" {
-                    "Fusion"
-                } else {
-                    "ParaMesh"
-                },
-            ));
-        }
-        if case == "ambiguous" {
-            types.push(mesh_type(
-                88,
-                3,
-                "native",
-                "A8338A26-5436-433C-8BAC-C3CF024AD595",
-                "98542EB9-A4F2-4137-A808-DBB5B3CD6159",
-                1,
-                "ParaMesh",
-            ));
-        }
-        let mut losses = Vec::new();
-        let _ = project(&scope, &[], &types, &mut losses);
-        assert_eq!(
-            losses.iter().any(|loss| loss.code
-                == F3dLossCode::FeatureFaceGroupsRelatedMeshTargetUnverified.kind()),
-            case != "valid",
-            "{case}"
-        );
-        assert!(!losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::FeatureFaceGroupsSourceTargetUnverified.kind()));
-        assert!(losses.iter().any(
-            |loss| loss.code == F3dLossCode::FeatureFaceGroupsRelatedMeshRoleUnassigned.kind()
-        ));
     }
 }
 
@@ -481,7 +356,7 @@ fn typed_projection_preserves_all_parameters_and_scope_reference_slots() {
 }
 
 #[test]
-fn combine_retains_order_and_reports_unrepresentable_runs() {
+fn combine_retains_order_and_drops_unrepresentable_runs() {
     for groups in [
         vec!["second", "first"],
         vec!["repeat", "repeat"],
@@ -505,7 +380,7 @@ fn combine_retains_order_and_reports_unrepresentable_runs() {
                 })
                 .collect();
         }
-        let (definition, losses) = project_definition(&scope, &[]);
+        let definition = project_definition(&scope, &[]);
         let FeatureOperation::MeshCombineFaceGroups {
             source: MeshSelection::Native { members, .. },
         } = definition.operation()
@@ -516,31 +391,19 @@ fn combine_retains_order_and_reports_unrepresentable_runs() {
             assert_eq!(members.as_ref().unwrap().as_slice(), groups);
         } else {
             assert!(members.is_none());
-            if !groups.is_empty() {
-                assert!(losses.iter().any(|loss| loss.code
-                    == F3dLossCode::FeatureFaceGroupsMemberRunUnrepresentable.kind()));
-            }
         }
     }
     let scope = scope(true);
-    let mut losses = Vec::new();
     assert!(matches!(
-        project(&scope, &[], &[], &mut losses).operation(),
+        project(&scope, &[]).operation(),
         FeatureOperation::MeshCombineFaceGroups { .. }
     ));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureFaceGroupsTypeUnverified.kind()));
     let mut missing = scope;
     missing.id.clear();
-    let mut losses = Vec::new();
     assert!(matches!(
-        project(&missing, &[], &[], &mut losses).operation(),
+        project(&missing, &[]).operation(),
         FeatureOperation::MeshCombineFaceGroups {
             source: MeshSelection::Unresolved { .. }
         }
     ));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureFaceGroupsSourceUnavailable.kind()));
 }

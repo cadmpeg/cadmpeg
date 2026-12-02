@@ -88,12 +88,12 @@ fn reads_of(
             .iter()
             .map(|sketch| crate::sketch::read::ReadSketch {
                 owner: owner.clone(),
-                ..crate::sketch::read::sketch_read(sketch)
+                ..crate::test_support::sketches::sketch_read(sketch)
             })
             .collect(),
         entities: entities
             .iter()
-            .map(crate::sketch::read::entity_read)
+            .map(crate::test_support::sketches::entity_read)
             .collect(),
         constraints,
     }
@@ -120,7 +120,7 @@ fn project_reads(
         nodes: crate::test_support::records::read(&model.features),
         ..crate::design_v11::Reads::EMPTY
     };
-    crate::design_v11::project_history(&ctx, ir, reads, false).expect("history");
+    crate::design_v11::project_history(&ctx, ir, reads, false, &mut Vec::new()).expect("history");
     project(&ctx, ir, reads).expect("sketches");
     cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");
     assert_eq!(ir.model, model);
@@ -137,7 +137,10 @@ fn project_reads(
     assert_eq!(ir.design.sketches[0].owner, model.features[0].id);
     assert_eq!(
         ir.design.sketches[0].native_ref,
-        model.sketches[0].native_ref
+        model.sketches[0]
+            .native_ref
+            .clone()
+            .and_then(cadmpeg_ir::native::native_record_id)
     );
 }
 
@@ -485,7 +488,7 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
         .collect::<Vec<_>>();
     let reads = entities
         .iter()
-        .map(crate::sketch::read::entity_read)
+        .map(crate::test_support::sketches::entity_read)
         .collect::<Vec<_>>();
     let roles = endpoint_roles(&reads);
     for (index, sketch) in sketches.iter().enumerate() {
@@ -573,7 +576,13 @@ fn endpoint_records_without_point_entities_are_stated_as_points() {
         .design
         .sketch_entities
         .iter()
-        .filter(|entity| entity.native_ref.as_deref() == Some("inventor:pmdc:point#corner"))
+        .filter(|entity| {
+            entity
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("inventor:pmdc:point#corner")
+        })
         .collect::<Vec<_>>();
     let [corner] = corner.as_slice() else {
         panic!("one point carries the shared record: {corner:#?}");
@@ -640,7 +649,13 @@ fn decoded_open_spline_carries_both_endpoint_records() {
             .design
             .sketch_entities
             .iter()
-            .find(|entity| entity.native_ref.as_ref() == Some(reference))
+            .find(|entity| {
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(reference.as_str())
+            })
             .expect("point for the decoded record");
         assert_eq!(
             point.definition,
@@ -688,7 +703,13 @@ fn conflicting_endpoint_positions_keep_the_unstated_role_charged() {
         .design
         .sketch_entities
         .iter()
-        .find(|point| point.native_ref.as_deref() == Some("inventor:pmdc:point#shared"))
+        .find(|point| {
+            point
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("inventor:pmdc:point#shared")
+        })
         .expect("shared point");
     assert_eq!(
         shared.roles,
@@ -737,7 +758,13 @@ fn repeated_block_placements_restate_both_pairs_of_ends() {
                 })
                 .expect("placed endpoint");
             assert_eq!(point.roles.len(), 1);
-            assert_eq!(point.native_ref.as_ref(), Some(record));
+            assert_eq!(
+                point
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
+                Some(record.as_str())
+            );
             assert!(
                 matches!(&point.definition, EntityDefinition::Free(PlanarCurve::Point(at)) if at.u == u && at.v == 0.0)
             );

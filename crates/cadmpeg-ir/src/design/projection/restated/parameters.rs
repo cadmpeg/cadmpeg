@@ -19,7 +19,7 @@ use crate::features::parameters::{
 };
 use crate::features::tree::FeatureTreeNodeRole;
 use crate::features::FeatureOperation as ModelOperation;
-use crate::ids::ProductDefinitionId;
+use crate::ids::{Identity, ProductDefinitionId};
 use crate::scalar::FiniteReal;
 use crate::schema::ArenaRecord;
 
@@ -399,7 +399,8 @@ pub(super) fn parameter_cut(
     leave(ModelParameterField::Pmi, model.pmi.is_none());
     leave(
         ModelParameterField::NativeRef,
-        model.native_ref.is_none() || model.native_ref == design.native_ref,
+        model.native_ref.is_none()
+            || model.native_ref.as_deref() == design.native_ref.as_ref().map(Identity::as_str),
     );
     cut
 }
@@ -439,7 +440,7 @@ fn scalar_carried(model: &ModelParameter, value: &ModelValue, design: &DesignPar
         return false;
     };
     if !native.starts_with("sldprt:feature-input:scalar#")
-        || design.native_ref.as_ref() != Some(native)
+        || design.native_ref.as_ref().map(Identity::as_str) != Some(native)
     {
         return false;
     }
