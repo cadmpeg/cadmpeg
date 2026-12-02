@@ -2,7 +2,6 @@
 //! Transfer of exact CATIA reference history nodes.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::sketches::SketchId;
 
@@ -65,56 +64,6 @@ impl DesignFeatureTransfer {
             .collect()
     }
 
-    /// Write the copies the feature and sketch arenas carry.
-    pub(crate) fn write_arenas(&self, ir: &mut CadIr) -> Result<(), CodecError> {
-        ir.model
-            .sketches
-            .extend(self.sketches().map(SketchRecord::arena));
-        ir.model
-            .sketch_constraints
-            .extend(self.constraints.iter().map(ConstraintRecord::arena));
-        ir.model
-            .features
-            .extend(self.operations.iter().filter_map(OperationRecord::arena));
-        for record in &self.operations {
-            if let Some(owner) = &record.owner {
-                ir.model
-                    .set_feature_regeneration_parent(&record.id, owner)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// The structural parent of each feature, as the object graph states it.
-    ///
-    /// The object graph records an exact owner-design-object chain. The
-    /// nearest transferred feature on a complete chain is a feature parent;
-    /// intermediate non-feature groups do not change that identity. Do not use
-    /// a field relation here: those relations are typed incidences, but their
-    /// operation roles remain unresolved. A malformed owner cycle or a parent
-    /// that does not precede its child is omitted rather than creating an
-    /// invalid history.
-    fn owners(&self, native: &CatiaNative) -> HashMap<FeatureId, FeatureId> {
-        let design_objects = design_objects_by_id(native);
-        let by_object = self.by_design_object();
-        let mut nearest = nearest_features(&design_objects, &by_object);
-        let mut owners = HashMap::new();
-        for record in &self.operations {
-            let owner = design_objects
-                .get(record.native_ref.as_str())
-                .and_then(|object| object.owner_design_object.as_deref())
-                .and_then(|owner| nearest.of(owner))
-                .filter(|owner| owner.id != record.id && owner.ordinal < record.ordinal);
-            if let Some(owner) = owner {
-                owners.insert(record.id.clone(), owner.id.clone());
-            }
-        }
-        for feature in cyclic_feature_parents(&owners) {
-            owners.remove(&feature);
-        }
-        owners
-    }
-
     /// The earlier transferred features each exact payload reference selects. A
     /// target may resolve through its complete owner-design-object chain.
     /// Storage selectors, unresolved targets, self-links, and forward targets
@@ -156,10 +105,8 @@ impl DesignFeatureTransfer {
     }
 
     fn assign_dependencies(&mut self, native: &CatiaNative) {
-        let mut owners = self.owners(native);
         let mut parents = self.parents(native);
         for record in &mut self.operations {
-            record.owner = owners.remove(&record.id);
             record.parents = parents.remove(&record.id).unwrap_or_default();
         }
     }
@@ -171,22 +118,6 @@ fn design_objects_by_id(native: &CatiaNative) -> HashMap<&str, &CatiaDesignObjec
         .iter()
         .map(|object| (object.id.as_str(), object))
         .collect()
-}
-
-/// Features whose parent chain reaches a cycle.
-fn cyclic_feature_parents(parents: &HashMap<FeatureId, FeatureId>) -> Vec<FeatureId> {
-    let mut chain_ends = ChainStops::new(|feature: &FeatureId| {
-        parents
-            .get(feature)
-            .map_or(ChainStep::Stop, ChainStep::Next)
-    });
-    let mut cyclic = Vec::new();
-    for feature in parents.keys() {
-        if chain_ends.stop(feature).is_none() {
-            cyclic.push(feature.clone());
-        }
-    }
-    cyclic
 }
 
 /// Walk one exact owner-design-object chain to the first object that
@@ -305,7 +236,6 @@ pub(crate) fn transfer_design_features(
 fn record(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     object: &CatiaDesignObject,
-    class: &str,
     operation: impl FnOnce(&FeatureId) -> Operation,
 ) -> Result<OperationRecord, CodecError> {
     let id = FeatureId::from(neutral_history_id(
@@ -318,9 +248,7 @@ fn record(
         id,
         native_ref: object.id.clone(),
         ordinal: object.first_field_byte_offset,
-        class: class.to_owned(),
         operation,
-        owner: None,
         parents: Vec::new(),
     })
 }
@@ -331,12 +259,11 @@ fn transfer_principal_plane(
     candidate: &PrincipalPlaneCandidate<'_>,
 ) -> Result<(), CodecError> {
     let plane = candidate.plane;
-    transfer.operations.push(record(
-        ctx,
-        candidate.object,
-        candidate.declaration_class,
-        |_| Operation::Origin { plane },
-    )?);
+    transfer
+        .operations
+        .push(record(ctx, candidate.object, |_| Operation::Origin {
+            plane,
+        })?);
     transfer.principal_plane_records.extend(
         candidate
             .declarations
@@ -353,9 +280,7 @@ fn transfer_reference_plane(
 ) -> Result<(), CodecError> {
     transfer
         .operations
-        .push(record(ctx, candidate.object, candidate.kind, |_| {
-            Operation::Plane
-        })?);
+        .push(record(ctx, candidate.object, |_| Operation::Plane)?);
     transfer
         .reference_plane_records
         .insert(candidate.owner_record.id.clone());
@@ -374,16 +299,14 @@ fn transfer_sketch(
         Err(error) => return Err(error),
     };
     ctx.charge_entities(1, "admit CATIA design sketch")?;
-    transfer
-        .operations
-        .push(record(ctx, object, "Sketch", |feature| {
-            Operation::Sketch(Box::new(SketchRecord {
-                id,
-                feature: feature.clone(),
-                native_ref: object.id.clone(),
-                frame: None,
-            }))
-        })?);
+    transfer.operations.push(record(ctx, object, |feature| {
+        Operation::Sketch(Box::new(SketchRecord {
+            id,
+            feature: feature.clone(),
+            native_ref: object.id.clone(),
+            frame: None,
+        }))
+    })?);
     transfer
         .sketch_owner_records
         .insert(owner_record.id.clone());
@@ -393,7 +316,6 @@ fn transfer_sketch(
 struct ReferencePlaneCandidate<'a> {
     object: &'a CatiaDesignObject,
     owner_record: &'a CatiaObjectRecord,
-    kind: &'a str,
 }
 
 fn reference_plane_candidate<'a>(
@@ -411,7 +333,6 @@ fn reference_plane_candidate<'a>(
     .then_some(ReferencePlaneCandidate {
         object,
         owner_record,
-        kind: owner_class.name.as_str(),
     })
 }
 
@@ -423,7 +344,6 @@ struct PrincipalPlaneCandidate<'a> {
     object: &'a CatiaDesignObject,
     declarations: Vec<&'a CatiaObjectRecord>,
     plane: PrincipalPlane,
-    declaration_class: &'a str,
 }
 fn principal_plane_candidate<'a>(
     object: &'a CatiaDesignObject,
@@ -450,7 +370,6 @@ fn principal_plane_candidate<'a>(
             object,
             declarations,
             plane,
-            declaration_class: class_name,
         })
 }
 

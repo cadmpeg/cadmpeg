@@ -8,19 +8,20 @@ use cadmpeg_test_support::{wire, EditableDecodeResult};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
+use crate::formula::record::Value;
 use crate::test_support::test_formula::{
     standard_catpart_with_formula_chain, standard_catpart_with_formula_relation,
     standard_catpart_with_typed_formula_inputs,
     standard_catpart_with_typed_formula_inputs_and_object_payload,
     standard_catpart_with_typed_formula_relation, FormulaChainCase,
 };
+use crate::test_support::test_parameters::{inputs, name, stored, text};
 use crate::CatiaCodec;
 
 #[test]
 fn decode_transfers_a_complete_typed_input_when_the_formula_output_is_unresolved() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
     use cadmpeg_ir::scalar::Length;
 
     let decoded = CatiaCodec
@@ -29,18 +30,18 @@ fn decode_transfers_a_complete_typed_input_when_the_formula_output_is_unresolved
             &DecodeOptions::default(),
         )
         .expect("decode formula with unresolved output");
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("independently typed formula input")
     };
 
-    assert_eq!(input.name, "Thickness");
-    assert_eq!(input.ordinal, 0);
-    assert_eq!(input.expression, "35 mm");
+    assert_eq!(name(input), "Thickness");
+    assert_eq!(input.position, Some(0));
+    assert_eq!(text(input), "35[mm]");
     assert_eq!(
-        input.value,
-        Some(ParameterValue::Length(Length::new(35.0).unwrap()))
+        stored(input),
+        Some(Value::Length(Length::new(35.0).unwrap()))
     );
-    assert!(input.dependencies.is_empty());
+    assert!(inputs(input).is_empty());
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -89,7 +90,7 @@ fn formula_input_with_additional_object_payload_remains_unresolved() {
         )
         .expect("decode formula input with additional object payload");
 
-    assert_eq!(decoded.ir().model.parameters.len(), 1);
+    assert_eq!(decoded.ir().design.parameters.len(), 1);
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -108,7 +109,6 @@ fn formula_input_with_additional_object_payload_remains_unresolved() {
 
 #[test]
 fn decode_transfers_a_closed_length_formula_and_its_input() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
     use cadmpeg_ir::scalar::Length;
 
     let bytes = standard_catpart_with_formula_relation(4, false);
@@ -135,32 +135,27 @@ fn decode_transfers_a_closed_length_formula_and_its_input() {
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode closed length formula"),
     );
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("closed formula parameters")
     };
 
-    assert_eq!(input.name, "Thickness");
-    assert_eq!(input.expression, "35 mm");
+    assert_eq!(name(input), "Thickness");
+    assert_eq!(text(input), "35[mm]");
     assert_eq!(
-        input.value,
-        Some(ParameterValue::Length(Length::new(35.0).unwrap()))
+        stored(input),
+        Some(Value::Length(Length::new(35.0).unwrap()))
     );
-    assert_eq!(input.properties["value_type"], "LENGTH");
-    assert_eq!(input.properties["catia_binding"], "#1_ /2");
-    assert!(input.dependencies.is_empty());
-    assert_eq!(output.name, "Result");
-    assert_eq!(output.ordinal, 1);
-    assert_eq!(output.expression, "#1_ /2-2mm");
+    assert_eq!(input.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+    assert!(inputs(input).is_empty());
+    assert_eq!(name(output), "Result");
+    assert_eq!(output.position, Some(1));
+    assert_eq!(text(output), "$0 - 2[mm]");
     assert_eq!(
-        output.value,
-        Some(ParameterValue::Length(Length::new(33.0).unwrap()))
+        stored(output),
+        Some(Value::Length(Length::new(33.0).unwrap()))
     );
-    assert_eq!(output.properties["value_type"], "LENGTH");
-    assert_eq!(output.properties["catia_binding"], "#result_ /1");
-    assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
+    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -326,11 +321,11 @@ fn decode_keeps_a_mismatched_formula_result_unresolved() {
         )
         .expect("decode formula with mismatched stored result");
 
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
     };
-    assert_eq!(input.name, "Width");
-    assert!(input.dependencies.is_empty());
+    assert_eq!(name(input), "Width");
+    assert!(inputs(input).is_empty());
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -365,15 +360,15 @@ fn decode_transfers_a_closed_constant_formula() {
             .expect("decode constant formula"),
     );
 
-    let [output] = decoded.ir().model.parameters.as_slice() else {
+    let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("constant formula output")
     };
-    assert_eq!(output.name, "Result");
-    assert_eq!(output.expression, "10mm+2mm");
-    assert!(output.dependencies.is_empty());
+    assert_eq!(name(output), "Result");
+    assert_eq!(text(output), "10[mm] + 2[mm]");
+    assert!(inputs(output).is_empty());
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        stored(output),
+        Some(Value::Length(
             cadmpeg_ir::scalar::Length::new(12.0).unwrap()
         ))
     );
@@ -405,35 +400,35 @@ fn decode_transfers_linear_interpolation_formula() {
         )
         .expect("decode linear interpolation formula");
 
-    let [start, end, fraction, output] = decoded.ir().model.parameters.as_slice() else {
+    let [start, end, fraction, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("linear interpolation parameters")
     };
     assert_eq!(
-        start.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(start),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap()
         ))
     );
     assert_eq!(
-        end.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(end),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap()
         ))
     );
     assert_eq!(
-        fraction.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(fraction),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(0.25).unwrap()
         ))
     );
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(4.0).unwrap()
         ))
     );
     assert_eq!(
-        output.dependencies.as_slice(),
+        inputs(output).as_slice(),
         vec![start.id.clone(), end.id.clone(), fraction.id.clone()]
     );
 }
@@ -458,35 +453,35 @@ fn decode_transfers_cubic_interpolation_formula() {
         )
         .expect("decode cubic interpolation formula");
 
-    let [start, end, fraction, output] = decoded.ir().model.parameters.as_slice() else {
+    let [start, end, fraction, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("cubic interpolation parameters")
     };
     assert_eq!(
-        start.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(start),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap()
         ))
     );
     assert_eq!(
-        end.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(end),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap()
         ))
     );
     assert_eq!(
-        fraction.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(fraction),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(0.25).unwrap()
         ))
     );
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(3.25).unwrap()
         ))
     );
     assert_eq!(
-        output.dependencies.as_slice(),
+        inputs(output).as_slice(),
         vec![start.id.clone(), end.id.clone(), fraction.id.clone()]
     );
 }
@@ -511,42 +506,37 @@ fn decode_transfers_dimensioned_linear_interpolation_formula() {
         )
         .expect("decode dimensioned linear interpolation formula");
 
-    let [start, end, fraction, output] = decoded.ir().model.parameters.as_slice() else {
+    let [start, end, fraction, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("dimensioned linear interpolation parameters")
     };
     assert_eq!(
-        start.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(2.0).unwrap()
-        ))
+        stored(start),
+        Some(Value::Length(cadmpeg_ir::scalar::Length::new(2.0).unwrap()))
     );
     assert_eq!(
-        end.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        stored(end),
+        Some(Value::Length(
             cadmpeg_ir::scalar::Length::new(10.0).unwrap()
         ))
     );
     assert_eq!(
-        fraction.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(fraction),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(0.25).unwrap()
         ))
     );
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(4.0).unwrap()
-        ))
+        stored(output),
+        Some(Value::Length(cadmpeg_ir::scalar::Length::new(4.0).unwrap()))
     );
     assert_eq!(
-        output.dependencies.as_slice(),
+        inputs(output).as_slice(),
         vec![start.id.clone(), end.id.clone(), fraction.id.clone()]
     );
 }
 
 #[test]
 fn decode_transfers_typed_integer_to_angle_formula() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
     use cadmpeg_ir::scalar::Angle;
 
     let decoded = CatiaCodec
@@ -563,20 +553,14 @@ fn decode_transfers_typed_integer_to_angle_formula() {
             &DecodeOptions::default(),
         )
         .expect("decode typed formula");
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("typed formula parameters")
     };
 
-    assert_eq!(input.expression, "2");
-    assert_eq!(input.value, Some(ParameterValue::Integer(2)));
-    assert_eq!(
-        output.value,
-        Some(ParameterValue::Angle(Angle::new(0.5).unwrap()))
-    );
-    assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
+    assert_eq!(text(input), "2");
+    assert_eq!(stored(input), Some(Value::Integer(2)));
+    assert_eq!(stored(output), Some(Value::Angle(Angle::new(0.5).unwrap())));
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
     assert!(
         cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
             .expect("validate the neutral model")
@@ -587,8 +571,6 @@ fn decode_transfers_typed_integer_to_angle_formula() {
 
 #[test]
 fn decode_transfers_dimensionless_real_formula() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-
     let decoded = EditableDecodeResult::from(
         CatiaCodec
             .decode(
@@ -599,29 +581,26 @@ fn decode_transfers_dimensionless_real_formula() {
             )
             .expect("decode real formula"),
     );
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("real formula parameters")
     };
 
-    assert_eq!(input.expression, "2.5");
+    assert_eq!(text(input), "2.5");
     assert_eq!(
-        input.value,
-        Some(ParameterValue::Real(
+        stored(input),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(2.5).unwrap()
         ))
     );
-    assert_eq!(input.properties["value_type"], "Real");
+    assert_eq!(input.kind, Some(ValueKind::Quantity(Quantity::REAL)));
     assert_eq!(
-        output.value,
-        Some(ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(1.25).unwrap()
         ))
     );
-    assert_eq!(output.properties["value_type"], "Real");
-    assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
+    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::REAL)));
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
     for parameter in [input, output] {
         assert_eq!(
             decoded.source_fidelity().annotations.exactness()[parameter.id.as_str()].fields()
@@ -646,17 +625,14 @@ fn decode_transfers_an_unset_typed_formula_result() {
             &DecodeOptions::default(),
         )
         .expect("decode unset formula result");
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("unset formula parameters")
     };
 
-    assert_eq!(output.value, None);
-    assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
-    assert_eq!(output.expression, "#1_ /2+1mm");
-    assert_eq!(output.properties["value_type"], "LENGTH");
+    assert_eq!(stored(output), None);
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
+    assert_eq!(text(output), "$0 + 1[mm]");
+    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
 }
 
 #[test]
@@ -677,14 +653,14 @@ fn decode_transfers_a_typed_boolean_predicate_formula() {
             &DecodeOptions::default(),
         )
         .expect("decode Boolean predicate formula");
-    let [x, y, output] = decoded.ir().model.parameters.as_slice() else {
+    let [x, y, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("predicate formula parameters")
     };
 
-    assert_eq!(output.value, None);
-    assert_eq!(output.properties["value_type"], "Boolean");
-    assert_eq!(output.expression, "(#1_ /2>#2_ /2) and (#1_ /2>=0)");
-    assert_eq!(output.dependencies.as_slice(), [x.id.clone(), y.id.clone()]);
+    assert_eq!(stored(output), None);
+    assert_eq!(output.kind, Some(ValueKind::Boolean));
+    assert_eq!(text(output), "($0>$1) and ($0>=0)");
+    assert_eq!(inputs(output).as_slice(), [x.id.clone(), y.id.clone()]);
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -717,33 +693,24 @@ fn decode_transfers_a_unit_literal_formula_input_and_keeps_the_output_driven() {
             &DecodeOptions::default(),
         )
         .expect("decode unset formula input");
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("unset formula parameters")
     };
 
-    assert_eq!(input.name, "Width");
+    assert_eq!(name(input), "Width");
     assert_eq!(
-        input.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(1.0).unwrap()
-        ))
+        stored(input),
+        Some(Value::Length(cadmpeg_ir::scalar::Length::new(1.0).unwrap()))
     );
-    assert!(input.dependencies.is_empty());
-    assert_eq!(input.properties["value_type"], "LENGTH");
-    assert_eq!(input.properties["catia_binding"], "#1_ /2");
+    assert!(inputs(input).is_empty());
+    assert_eq!(input.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
-        output.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(1.0).unwrap()
-        ))
+        stored(output),
+        Some(Value::Length(cadmpeg_ir::scalar::Length::new(1.0).unwrap()))
     );
-    assert_eq!(output.expression, "#1_ /2+1mm");
-    assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
-    assert_eq!(output.properties["value_type"], "LENGTH");
-    assert_eq!(output.properties["catia_binding"], "#result_ /1");
+    assert_eq!(text(output), "$0+1mm");
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
+    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code == crate::loss::CatiaLossCode::HistoryParameterLiteralAssumed.kind()
             && loss.message.contains("2 design parameter(s)")
@@ -768,28 +735,25 @@ fn a_literal_input_keeps_an_unevaluable_formula_output_driven() {
             &DecodeOptions::default(),
         )
         .expect("decode literal formula input");
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!(
             "literal formula parameters: {:?}",
             decoded
                 .ir()
-                .model
+                .design
                 .parameters
                 .iter()
-                .map(|p| (&p.name, &p.expression, &p.value))
+                .map(|p| (name(p), text(p), stored(p)))
                 .collect::<Vec<_>>()
         )
     };
-    assert_eq!(output.expression, "1mm*1mm/(#1_ /2-1mm)");
-    assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
+    assert_eq!(text(output), "1mm*1mm/($0-1mm)");
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
 }
 
 #[test]
 fn decode_transfers_unset_non_numeric_formula_inputs_without_deriving_the_output() {
-    for parameter_type in ["Boolean", "String"] {
+    for (parameter_type, kind) in [("Boolean", ValueKind::Boolean), ("String", ValueKind::Text)] {
         let decoded = CatiaCodec
             .decode(
                 &mut Cursor::new(
@@ -806,16 +770,15 @@ fn decode_transfers_unset_non_numeric_formula_inputs_without_deriving_the_output
                 &DecodeOptions::default(),
             )
             .expect("decode unset non-numeric formula input");
-        let [input] = decoded.ir().model.parameters.as_slice() else {
+        let [input] = decoded.ir().design.parameters.as_slice() else {
             panic!("only the independently typed unset input")
         };
 
-        assert_eq!(input.name, "Value");
-        assert_eq!(input.value, None);
-        assert!(input.expression.is_empty());
-        assert!(input.dependencies.is_empty());
-        assert_eq!(input.properties["value_type"], parameter_type);
-        assert_eq!(input.properties["catia_binding"], "#1_ /2");
+        assert_eq!(name(input), "Value");
+        assert_eq!(stored(input), None);
+        assert!(text(input).is_empty());
+        assert!(inputs(input).is_empty());
+        assert_eq!(input.kind, Some(kind));
         assert!(
             cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
                 .expect("validate the neutral model")
@@ -842,19 +805,16 @@ fn decode_transfers_an_unset_string_formula_result_without_evaluation() {
             &DecodeOptions::default(),
         )
         .expect("decode unset String formula result");
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("unset String formula parameters")
     };
 
-    assert_eq!(input.value, None);
-    assert_eq!(input.properties["value_type"], "String");
-    assert_eq!(output.value, None);
-    assert_eq!(output.expression, "#1_");
-    assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
-    assert_eq!(output.properties["value_type"], "String");
+    assert_eq!(stored(input), None);
+    assert_eq!(input.kind, Some(ValueKind::Text));
+    assert_eq!(stored(output), None);
+    assert_eq!(text(output), "$0");
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
+    assert_eq!(output.kind, Some(ValueKind::Text));
     assert!(
         cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
             .expect("validate the neutral model")
@@ -879,7 +839,7 @@ fn decode_does_not_treat_numeric_packets_as_non_numeric_formula_values() {
             )
             .expect("decode non-numeric formula input with numeric packet");
 
-        assert!(decoded.ir().model.parameters.is_empty());
+        assert!(decoded.ir().design.parameters.is_empty());
     }
 }
 
@@ -900,7 +860,7 @@ fn decode_rejects_nonintegral_integer_formula_input() {
         )
         .expect("decode invalid integer formula");
 
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
 }
 
 #[test]
@@ -919,21 +879,16 @@ fn decode_deduplicates_repeated_single_input_formula_symbols() {
             &DecodeOptions::default(),
         )
         .expect("decode repeated formula input");
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("repeated formula input parameters")
     };
 
-    assert_eq!(input.expression, "0.25 rad");
-    assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
+    assert_eq!(text(input), "0.25[rad]");
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
 }
 
 #[test]
 fn decode_transfers_ordered_multi_input_formula_dependencies() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-
     let decoded = CatiaCodec
         .decode(
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
@@ -950,25 +905,28 @@ fn decode_transfers_ordered_multi_input_formula_dependencies() {
             &DecodeOptions::default(),
         )
         .expect("decode multi-input formula");
-    let [width, count, output] = decoded.ir().model.parameters.as_slice() else {
+    let [width, count, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("multi-input formula parameters")
     };
 
     assert_eq!(
-        width.value,
-        Some(ParameterValue::Real(
+        stored(width),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(12.0).unwrap()
         ))
     );
-    assert_eq!([width.ordinal, count.ordinal, output.ordinal], [0, 1, 2]);
-    assert_eq!(count.value, Some(ParameterValue::Integer(3)));
     assert_eq!(
-        output.dependencies.as_slice(),
+        [width.position, count.position, output.position],
+        [Some(0), Some(1), Some(2)]
+    );
+    assert_eq!(stored(count), Some(Value::Integer(3)));
+    assert_eq!(
+        inputs(output).as_slice(),
         [width.id.clone(), count.id.clone()].as_slice()
     );
     assert_eq!(
-        output.value,
-        Some(ParameterValue::Real(
+        stored(output),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(15.0).unwrap()
         ))
     );
@@ -982,7 +940,6 @@ fn decode_transfers_ordered_multi_input_formula_dependencies() {
 
 #[test]
 fn decode_transfers_a_closed_formula_with_bare_symbols() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
     use cadmpeg_ir::scalar::Length;
 
     let bytes = standard_catpart_with_typed_formula_inputs(
@@ -996,36 +953,31 @@ fn decode_transfers_a_closed_formula_with_bare_symbols() {
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
         .expect("decode bare-symbol formula");
-    let [input, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("closed bare-symbol formula parameters")
     };
 
     assert_eq!(
-        input.value,
-        Some(ParameterValue::Length(Length::new(35.0).unwrap()))
+        stored(input),
+        Some(Value::Length(Length::new(35.0).unwrap()))
     );
-    assert_eq!(output.expression, "#1_-2mm");
+    assert_eq!(text(output), "$0 - 2[mm]");
     assert_eq!(
-        output.value,
-        Some(ParameterValue::Length(Length::new(33.0).unwrap()))
+        stored(output),
+        Some(Value::Length(Length::new(33.0).unwrap()))
     );
-    assert_eq!(
-        output.dependencies.as_slice(),
-        std::slice::from_ref(&input.id)
-    );
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
 
     let native = crate::native::CatiaNative::decode(&bytes);
-    let mut excluded_ir = CadIr::empty();
     let excluded = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
-            &mut excluded_ir,
             &native,
             &crate::decode::ModelingGraphScope::Unresolved,
         )
     })
     .expect("valid exactness fields");
-    assert!(excluded_ir.model.parameters.is_empty());
+    assert!(excluded.parameters.is_empty());
     assert!(excluded.consumed_object_records.is_empty());
 }
 
@@ -1045,10 +997,8 @@ fn formula_parameter_entity_limit_refuses_before_model_extend() {
     policy.limits.max_entities = 1;
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
         .expect("formula input fits service input limit");
-    let mut ir = CadIr::empty();
     let Err(error) = crate::formula::transfer_parameters(
         &ctx,
-        &mut ir,
         &native,
         &crate::decode::ModelingGraphScope::Unscoped,
     ) else {
@@ -1059,7 +1009,6 @@ fn formula_parameter_entity_limit_refuses_before_model_extend() {
         if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
             && limit.operation == "admit CATIA formula candidate")
     );
-    assert!(ir.model.parameters.is_empty());
 }
 
 #[test]
@@ -1078,10 +1027,8 @@ fn formula_candidate_entity_limit_refuses_before_first_candidate() {
     policy.limits.max_entities = 0;
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
         .expect("formula input fits service input limit");
-    let mut ir = CadIr::empty();
     let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = crate::formula::transfer_parameters(
         &ctx,
-        &mut ir,
         &native,
         &crate::decode::ModelingGraphScope::Unscoped,
     ) else {
@@ -1093,7 +1040,6 @@ fn formula_candidate_entity_limit_refuses_before_first_candidate() {
     );
     assert_eq!(limit.used, 0);
     assert_eq!(limit.operation, "admit CATIA formula candidate");
-    assert!(ir.model.parameters.is_empty());
 }
 
 #[test]
@@ -1112,15 +1058,13 @@ fn standalone_definition_chain_does_not_charge_a_parameter_entity() {
     policy.limits.max_entities = 0;
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
         .expect("definition-chain input fits service input limit");
-    let mut ir = CadIr::empty();
-    crate::formula::transfer_parameters(
+    let transfer = crate::formula::transfer_parameters(
         &ctx,
-        &mut ir,
         &native,
         &crate::decode::ModelingGraphScope::Unscoped,
     )
     .expect("an unowned scalar chain creates no parameter or entity charge");
-    assert!(ir.model.parameters.is_empty());
+    assert!(transfer.parameters.is_empty());
 }
 
 #[test]
@@ -1162,10 +1106,8 @@ fn formula_relation_program_output_limit_refuses_before_candidate_creation() {
     policy.limits.max_entities = 2;
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
         .expect("relation-program input fits service input limit");
-    let mut ir = CadIr::empty();
     let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = crate::formula::transfer_parameters(
         &ctx,
-        &mut ir,
         &native,
         &crate::decode::ModelingGraphScope::Unscoped,
     ) else {
@@ -1177,7 +1119,6 @@ fn formula_relation_program_output_limit_refuses_before_candidate_creation() {
     );
     assert_eq!(limit.used, 2);
     assert_eq!(limit.operation, "admit CATIA formula candidate");
-    assert!(ir.model.parameters.is_empty());
 }
 
 #[test]
@@ -1200,25 +1141,25 @@ fn decode_transfers_each_supported_formula_input_independently() {
         )
         .expect("decode incomplete multi-input formula");
 
-    let [width, depth] = decoded.ir().model.parameters.as_slice() else {
+    let [width, depth] = decoded.ir().design.parameters.as_slice() else {
         panic!("independently bound formula inputs")
     };
-    assert_eq!(width.name, "Width");
+    assert_eq!(name(width), "Width");
     assert_eq!(
-        width.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        stored(width),
+        Some(Value::Length(
             cadmpeg_ir::scalar::Length::new(12.0).unwrap()
         ))
     );
-    assert!(width.dependencies.is_empty());
-    assert_eq!(depth.name, "Depth");
+    assert!(inputs(width).is_empty());
+    assert_eq!(name(depth), "Depth");
     assert_eq!(
-        depth.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(depth),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(6.5).unwrap()
         ))
     );
-    assert!(depth.dependencies.is_empty());
+    assert!(inputs(depth).is_empty());
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -1250,18 +1191,18 @@ fn decode_transfers_a_chained_formula_definition_once() {
             &DecodeOptions::default(),
         )
         .expect("decode formula chain");
-    let [input, intermediate, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, intermediate, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("formula chain parameters")
     };
 
-    assert_eq!(intermediate.expression, "#1_ /2+1mm");
+    assert_eq!(text(intermediate), "$0 + 1[mm]");
     assert_eq!(
-        intermediate.dependencies.as_slice(),
+        inputs(intermediate).as_slice(),
         std::slice::from_ref(&input.id)
     );
-    assert_eq!(output.expression, "#2_ /3+1mm");
+    assert_eq!(text(output), "$0 + 1[mm]");
     assert_eq!(
-        output.dependencies.as_slice(),
+        inputs(output).as_slice(),
         std::slice::from_ref(&intermediate.id)
     );
     assert!(
@@ -1282,19 +1223,19 @@ fn a_contradicted_literal_output_keeps_its_downstream_formula() {
             &DecodeOptions::default(),
         )
         .expect("decode literal formula chain");
-    let [input, intermediate, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, intermediate, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("literal formula chain parameters")
     };
 
-    assert_eq!(intermediate.expression, "#1_ /2+1mm");
-    assert_eq!(intermediate.value, None);
+    assert_eq!(text(intermediate), "$0 + 1[mm]");
+    assert_eq!(stored(intermediate), None);
     assert_eq!(
-        intermediate.dependencies.as_slice(),
+        inputs(intermediate).as_slice(),
         std::slice::from_ref(&input.id)
     );
-    assert_eq!(output.expression, "#2_ /3+1mm");
+    assert_eq!(text(output), "$0 + 1[mm]");
     assert_eq!(
-        output.dependencies.as_slice(),
+        inputs(output).as_slice(),
         std::slice::from_ref(&intermediate.id)
     );
     assert!(decoded.report().losses.iter().any(|loss| {
@@ -1314,11 +1255,11 @@ fn decode_rejects_multiple_formula_definitions_for_one_output() {
         )
         .expect("decode duplicate formula output");
 
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed formula input")
     };
-    assert_eq!(input.name, "Input");
-    assert!(input.dependencies.is_empty());
+    assert_eq!(name(input), "Input");
+    assert!(inputs(input).is_empty());
 }
 
 #[test]
@@ -1331,23 +1272,21 @@ fn decode_retains_a_typed_input_with_ambiguous_formula_definitions() {
             &DecodeOptions::default(),
         )
         .expect("decode ambiguous intermediate formula output");
-    let [input, intermediate, output] = decoded.ir().model.parameters.as_slice() else {
+    let [input, intermediate, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("scalar fallback and downstream formula parameters")
     };
 
-    assert_eq!(input.name, "Input");
-    assert_eq!(intermediate.name, "Intermediate");
-    assert_eq!(intermediate.expression, "2 mm");
+    assert_eq!(name(input), "Input");
+    assert_eq!(name(intermediate), "Intermediate");
+    assert_eq!(text(intermediate), "2[mm]");
     assert_eq!(
-        intermediate.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(2.0).unwrap()
-        ))
+        stored(intermediate),
+        Some(Value::Length(cadmpeg_ir::scalar::Length::new(2.0).unwrap()))
     );
-    assert!(intermediate.dependencies.is_empty());
-    assert_eq!(output.expression, "#2_ /3+1mm");
+    assert!(inputs(intermediate).is_empty());
+    assert_eq!(text(output), "$0 + 1[mm]");
     assert_eq!(
-        output.dependencies.as_slice(),
+        inputs(output).as_slice(),
         std::slice::from_ref(&intermediate.id)
     );
     assert!(
@@ -1368,15 +1307,15 @@ fn decode_rejects_an_incompatible_downstream_formula_without_erasing_its_input()
             &DecodeOptions::default(),
         )
         .expect("decode incompatible downstream formula");
-    let [input, intermediate] = decoded.ir().model.parameters.as_slice() else {
+    let [input, intermediate] = decoded.ir().design.parameters.as_slice() else {
         panic!("upstream formula parameters")
     };
 
-    assert_eq!(input.name, "Input");
-    assert_eq!(intermediate.name, "Intermediate");
-    assert_eq!(intermediate.expression, "#1_ /2+1mm");
+    assert_eq!(name(input), "Input");
+    assert_eq!(name(intermediate), "Intermediate");
+    assert_eq!(text(intermediate), "$0 + 1[mm]");
     assert_eq!(
-        intermediate.dependencies.as_slice(),
+        inputs(intermediate).as_slice(),
         std::slice::from_ref(&input.id)
     );
     assert!(
@@ -1397,12 +1336,12 @@ fn decode_does_not_infer_a_fallback_from_conflicting_formula_input_types() {
             &DecodeOptions::default(),
         )
         .expect("decode conflicting formula input types");
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the unambiguous scalar root")
     };
 
-    assert_eq!(input.name, "Input");
-    assert!(input.dependencies.is_empty());
+    assert_eq!(name(input), "Input");
+    assert!(inputs(input).is_empty());
     assert!(
         cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
             .expect("validate the neutral model")
@@ -1422,7 +1361,7 @@ fn decode_rejects_a_cyclic_formula_component() {
         )
         .expect("decode cyclic formula component");
 
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
 }
 
 #[test]
@@ -1442,7 +1381,7 @@ fn decode_rejects_a_formula_exceeding_the_expression_depth_limit() {
             &DecodeOptions::default(),
         )
         .expect("decode formula at depth limit");
-    assert_eq!(boundary.ir().model.parameters.len(), 2);
+    assert_eq!(boundary.ir().design.parameters.len(), 2);
 
     let expression = format!("{}#1_ /2", "+".repeat(129));
     let decoded = CatiaCodec
@@ -1460,11 +1399,11 @@ fn decode_rejects_a_formula_exceeding_the_expression_depth_limit() {
         )
         .expect("decode depth-limited formula");
 
-    let [input] = decoded.ir().model.parameters.as_slice() else {
+    let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
     };
-    assert_eq!(input.name, "Thickness");
-    assert!(input.dependencies.is_empty());
+    assert_eq!(name(input), "Thickness");
+    assert!(inputs(input).is_empty());
 }
 
 #[test]
@@ -1476,7 +1415,7 @@ fn decode_rejects_a_formula_with_ambiguous_input_binding() {
         )
         .expect("decode ambiguous formula");
 
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -1518,18 +1457,16 @@ fn unresolved_graph_scope_transfers_no_formula_parameters() {
         "#1_-2mm",
     );
     let native = crate::native::CatiaNative::decode(&bytes);
-    let mut ir = CadIr::empty();
     let admitted = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
-            &mut ir,
             &native,
             &crate::decode::ModelingGraphScope::Unresolved,
         )
     })
     .expect("transfer parameters");
     assert!(admitted.consumed_object_records.is_empty());
-    assert!(ir.model.parameters.is_empty());
+    assert!(admitted.parameters.is_empty());
 }
 
 #[test]
@@ -1623,29 +1560,22 @@ fn formula_output_expression_charges_its_retained_text() {
     );
     let native = crate::native::CatiaNative::decode(&bytes);
     let transfer = |limit: u64| {
-        let mut ir = CadIr::empty();
-        let transferred = crate::test_support::with_retained_limit(limit, |ctx| {
+        crate::test_support::with_retained_limit(limit, |ctx| {
             crate::formula::transfer_parameters(
                 ctx,
-                &mut ir,
                 &native,
                 &crate::decode::ModelingGraphScope::Unscoped,
             )
         })
-        .map(|_| ());
-        (transferred, ir)
     };
     let length = u64::try_from(expression.len()).unwrap();
 
-    let (fits, ir) = transfer(length);
-    fits.expect("the output expression fits its retained text");
-    assert!(ir
-        .model
+    let fits = transfer(length).expect("the output expression fits its retained text");
+    assert!(fits
         .parameters
         .iter()
         .any(|parameter| parameter.expression == expression));
-    let (refused, _) = transfer(length - 1);
-    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = refused else {
+    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = transfer(length - 1) else {
         panic!("the output expression exceeds the retained limit");
     };
     assert_eq!(
