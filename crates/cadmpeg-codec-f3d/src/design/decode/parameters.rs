@@ -652,9 +652,6 @@ fn parse_header_form(
         None => parameter_text!(payload, source_kind_at, 1..=256),
     };
     let compact_flag = compact_flags.is_some_and(|(_, opaque)| opaque);
-    if compact_flag && source_kind != "Side1Offset" {
-        return None;
-    }
     let (document_flag, text) = match (wide_flags, flagged) {
         (Some(wide), _) => (wide.document, wide.text),
         (None, Some(flagged)) => (flagged.document, flagged.text),
