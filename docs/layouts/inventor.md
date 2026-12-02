@@ -2238,3 +2238,16 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 48 | `identifiers` | `bytes[48]` | little | spec | three 16-byte identifiers in stored order |
+
+## `profile_carrier_header_class_offsets`
+
+Spec §5 · layout: byte offsets · size: 22 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `header_state` | `u32` | little | spec | `header_state:u32` |
+| 4 | 2 | `header_kind` | `u16` | little | spec | `header_kind:u16` |
+| 6 | 4 | `first_class_offset` | `u32` | little | spec | `first_class_offset:u32` |
+| 10 | 4 | `header_value` | `u32` | little | spec | `header_value:u32` |
+| 14 | 4 | `second_class_offset` | `u32` | little | spec | `second_class_offset:u32` |
+| 18 | 4 | `schema` | `u32` | little | spec | `schema:u32` |
