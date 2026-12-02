@@ -92,7 +92,7 @@ pub(crate) mod drafts;
 
 mod endpoints;
 
-mod helix;
+pub(crate) mod helix;
 
 pub(crate) mod hole_profile;
 pub(crate) mod holes;

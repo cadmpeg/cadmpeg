@@ -5,6 +5,7 @@
 //! decode and owner tests own the assertions.
 
 pub(crate) mod general_tolerance;
+pub(crate) mod test_design;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::Exactness;

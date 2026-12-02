@@ -404,38 +404,6 @@ impl FaceAdmission<'_, '_> {
             }
             _ => {}
         }
-        if let FeatureOperation::SplitFace { targets, tool, .. } = operation {
-            use cadmpeg_ir::features::direct_edit::SplitFaceTool;
-            use cadmpeg_ir::features::profiles::PathRef;
-            let unresolved_faces = |selection: &FaceSelection| {
-                matches!(
-                    selection,
-                    FaceSelection::Native(_)
-                        | FaceSelection::Unresolved
-                        | FaceSelection::HistoricalPartial { .. }
-                )
-            };
-            if unresolved_faces(targets) {
-                losses.push(
-                    crate::loss::F3dLossCode::FeatureSplitFaceSelectionUnresolved.note(format!(
-                        "{id}: target face selection remains unresolved (DR-573)."
-                    )),
-                );
-            }
-            let unresolved_tool = match tool {
-                SplitFaceTool::Native(_)
-                | SplitFaceTool::Path(PathRef::Native(_) | PathRef::Unresolved(_)) => true,
-                SplitFaceTool::Faces(faces) => unresolved_faces(faces),
-                _ => false,
-            };
-            if unresolved_tool {
-                losses.push(
-                    crate::loss::F3dLossCode::FeatureSplitFaceSelectionUnresolved.note(format!(
-                        "{id}: splitting-tool selection remains unresolved (DR-573)."
-                    )),
-                );
-            }
-        }
         Ok(())
     }
 }

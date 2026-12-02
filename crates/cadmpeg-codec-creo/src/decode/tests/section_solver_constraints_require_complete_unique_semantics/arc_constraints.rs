@@ -524,10 +524,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         )[0]
         .0
         .kind,
-        SectionRelationKind::Native {
-            native_flags: Some(0),
-            ..
-        }
+        SectionRelationKind::Native { .. }
     ));
     type_33_bounded_curve
         .relations
@@ -629,10 +626,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         )[0]
         .0
         .kind,
-        SectionRelationKind::Native {
-            native_flags: Some(393_216),
-            ..
-        }
+        SectionRelationKind::Native { .. }
     ));
 
     type_33_line
@@ -651,10 +645,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         )[0]
         .0
         .kind,
-        SectionRelationKind::Native {
-            native_flags: Some(0),
-            ..
-        }
+        SectionRelationKind::Native { .. }
     ));
     let mut mixed_tangent = definition.clone();
     let mixed_tangent_relations = mixed_tangent.relations.as_mut().expect("relations");

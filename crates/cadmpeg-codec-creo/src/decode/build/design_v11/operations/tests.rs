@@ -580,11 +580,7 @@ fn a_curve_equation_states_the_frame_of_its_coordinates() {
         Vector3::new(0.0, 0.0, 1.0),
     )
     .expect("frame");
-    let projected = project(Operation::CurveEquation {
-        frame: Some(frame),
-        entity_id: 7,
-        assignments: 2,
-    });
+    let projected = project(Operation::CurveEquation { frame: Some(frame) });
     assert!(!projected.partial);
     let FeatureOperation::Curve(curve) = projected.operation else {
         panic!("curve");
