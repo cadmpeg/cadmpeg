@@ -183,6 +183,32 @@ pub(super) fn project(
     source: &Source<'_>,
     context: &Context<'_, '_>,
 ) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
+    if let Read::Frozen(snapshot) = &source.read {
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::feature::StoredOrigin;
+        use cadmpeg_ir::design::names::CodecName;
+        use cadmpeg_ir::design::options::NativeOption;
+        let mut options = source.stored();
+        if let (Some(key), Some(value)) = (
+            CodecName::new(
+                &cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+                "bodydetails",
+            ),
+            cadmpeg_core::text::NonBlankString::new(snapshot.to_string()),
+        ) {
+            options.insert(key, NativeOption::Text(Dimension::Literal(value)));
+        }
+        return Ok((
+            FeatureOperation::Stored {
+                bodies: None,
+                tessellations: Vec::new(),
+                origin: StoredOrigin::Snapshot {},
+                native_options: options,
+                source_settings: NativeOptions::new(),
+            },
+            None,
+        ));
+    }
     let kind = source.kind();
     if let Read::Thin(wall) = &source.read {
         return thin(wall, source, context)
@@ -229,7 +255,7 @@ pub(super) fn project(
             operation: native(source, source.unread()),
             refusal: None,
         }),
-        Read::Refused | Read::Thin(_) => Err(Fallback {
+        Read::Refused | Read::Thin(_) | Read::Frozen(_) => Err(Fallback {
             operation: family_operation(source, source.kind().and_then(family)),
             refusal: None,
         }),
