@@ -3956,6 +3956,7 @@ pub(super) fn feature_definition_records<'a>(
                 .features
                 .section_transforms
                 .iter()
+                .filter(|transform| transform.definition_id == definition.identity.id())
                 .filter(|transform| {
                     super::uniqueness::unique_feature_definition_for_transform(
                         &scan.features.definitions,
