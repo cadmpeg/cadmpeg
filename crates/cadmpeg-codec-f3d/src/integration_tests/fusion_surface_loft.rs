@@ -5,6 +5,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::design_facts::{bodies_after, rows, wire};
 use crate::F3dCodec;
 
 fn assert_surface_loft(bytes: &[u8]) {
@@ -28,25 +29,22 @@ fn assert_surface_loft(bytes: &[u8]) {
         "{}",
         inferred[0].message
     );
-    let ir = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    let bodies = ir["geometry"]["bodies"].as_array().expect("bodies");
-    let mut lofts = ir["model"]["features"]
-        .as_array()
-        .expect("features")
+    let ir = wire(result.ir());
+    let mut lofts = rows(&ir["design"]["features"])
         .iter()
-        .filter(|feature| feature["definition"]["value"]["kind"] == "loft");
+        .filter(|feature| feature["definition"]["operation"]["kind"] == "loft");
     let loft = lofts.next().expect("one Loft");
     assert!(lofts.next().is_none(), "one Loft");
-    let outputs = loft["outputs"].as_array().expect("outputs");
-    assert_eq!(outputs.len(), 1);
-    let output = bodies
+    let bodies = bodies_after(&ir, loft);
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    let output = rows(&ir["geometry"]["bodies"])
         .iter()
-        .find(|body| body["id"] == outputs[0])
+        .find(|body| body["id"].as_str().is_some_and(|id| bodies.contains(id)))
         .expect("output body");
     assert_eq!(output["kind"], "sheet");
-    let definition = &loft["definition"]["value"]["value"];
-    assert_eq!(definition["op"], "new_body");
-    assert_eq!(definition["solid"], false);
+    let output = &loft["definition"]["operation"]["value"]["output"];
+    assert_eq!(output["boolean"]["kind"], "new_body");
+    assert_eq!(output["body"]["kind"], "sheet");
 }
 
 #[test]
