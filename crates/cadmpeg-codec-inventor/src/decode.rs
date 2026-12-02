@@ -1935,7 +1935,7 @@ fn decode_container<'a>(
                             operations: &projected_operations,
                         },
                     };
-                    if !crate::design_v11::assembly::sketch_history(
+                    if !crate::design_v11::assembly::stateless_history(
                         ctx, ir, reads, records, &results, &joined, losses,
                     )? {
                         crate::design_v11::assembly::parameters(

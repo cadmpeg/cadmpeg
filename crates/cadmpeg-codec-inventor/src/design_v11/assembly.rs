@@ -30,10 +30,10 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Project an assembly history whose read nodes are all sketches. A history
+/// Project an assembly history of sketches and work-plane datums. A history
 /// with other feature kinds needs assembly participants before its operations
 /// can be stated, so it remains for a later projection.
-pub(crate) fn sketch_history(
+pub(crate) fn stateless_history(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     reads: super::Reads<'_>,
@@ -47,7 +47,7 @@ pub(crate) fn sketch_history(
         .nodes
         .nodes
         .iter()
-        .any(|node| node.kind != NodeKind::Sketch)
+        .any(|node| !matches!(node.kind, NodeKind::Sketch | NodeKind::WorkPlane(_)))
         || reads
             .parameters
             .iter()
@@ -377,7 +377,7 @@ mod tests {
             nodes: Nodes::EMPTY,
         };
         let mut losses = Vec::new();
-        assert!(sketch_history(
+        assert!(stateless_history(
             &ctx,
             &mut ir,
             input,
@@ -416,6 +416,92 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(errors.is_empty(), "{errors:?}");
 
+        let plane_id = FeatureId::mint("inventor:design:feature#plane").expect("plane");
+        let plane = crate::feature::node::Node {
+            id: plane_id.clone(),
+            record: "inventor:pmdc:plane#plane".into(),
+            ordinal: 1,
+            name: Some("plane".into()),
+            suppressed: Some(false),
+            placed: true,
+            below_end: false,
+            flat_pattern: false,
+            kind: NodeKind::WorkPlane(Some(cadmpeg_ir::design::construction::PlaneValue {
+                origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+                    0.0, 0.0, 0.0,
+                ))
+                .expect("origin"),
+                normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+                x_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            })),
+        };
+        let nodes = [plane];
+        let with_plane = super::super::Reads {
+            nodes: Nodes {
+                nodes: &nodes,
+                operations: &crate::feature::operation::NO_OPERATIONS,
+            },
+            ..input
+        };
+        let mut plane_ir = crate::test_support::root_part_ir();
+        plane_ir.model.product_definitions[0].kind =
+            Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly);
+        let native_records = ["inventor:pmdc:sketch#profile", "inventor:pmdc:plane#plane"]
+            .into_iter()
+            .map(|id| {
+                cadmpeg_ir::native::NativeRecord::new(
+                    cadmpeg_ir::ids::Identity::new(id).expect("identity"),
+                    serde_json::Map::new(),
+                )
+                .expect("native record")
+            })
+            .collect();
+        plane_ir
+            .native
+            .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+            .arenas_mut()
+            .insert(cadmpeg_core::nonblank_literal!("records"), native_records);
+        assert!(stateless_history(
+            &ctx,
+            &mut plane_ir,
+            with_plane,
+            super::super::ParameterRecords::default(),
+            &[],
+            &std::collections::HashMap::new(),
+            &mut Vec::new()
+        )
+        .expect("datum projection"));
+        cadmpeg_ir::design::projection::name_sketch_owners(&mut plane_ir.design, "inventor");
+        let plane_feature = plane_ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.id == plane_id)
+            .expect("datum feature");
+        let FeatureOperation::Datum(datum) = &plane_feature.definition.operation else {
+            panic!("datum")
+        };
+        let cadmpeg_ir::design::ops::datum::DatumElement::Plane(construction) = &datum.element
+        else {
+            panic!("plane")
+        };
+        assert_eq!(
+            construction.resolved.as_ref().expect("frame").normal,
+            cadmpeg_ir::units::UnitVector3::Z_AXIS
+        );
+        assert_eq!(plane_ir.design.sketches[0].id, sketch);
+        let errors = cadmpeg_ir::validate::validate_neutral(&plane_ir, Vec::new())
+            .expect("validation")
+            .findings
+            .into_iter()
+            .filter(|finding| {
+                finding.check == cadmpeg_ir::report::check::Check::Design
+                    && finding.severity == cadmpeg_ir::report::Severity::Error
+            })
+            .map(|finding| finding.message)
+            .collect::<Vec<_>>();
+        assert!(errors.is_empty(), "{errors:?}");
+
         let (mut grounded_ir, occurrence) = document();
         project(
             &ctx,
@@ -424,7 +510,7 @@ mod tests {
             &grounded(&occurrence),
         )
         .expect("grounding");
-        assert!(sketch_history(
+        assert!(stateless_history(
             &ctx,
             &mut grounded_ir,
             input,
@@ -459,7 +545,7 @@ mod tests {
             ..input
         };
         let mut untouched = crate::test_support::root_part_ir();
-        assert!(!sketch_history(
+        assert!(!stateless_history(
             &ctx,
             &mut untouched,
             unsupported,
