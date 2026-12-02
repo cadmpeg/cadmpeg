@@ -1345,6 +1345,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a part of `swVersion` 10000 with one sketch and compare its head after adding a point.
 
+### EV-50. The zero bytes before an offset chain list below 11000
+
+**Question.** What do the 14 zero bytes write that stand before the first chain of a sketch's chain list in a part of `swVersion` 10000, when the in-context block holds no group and a non-zero size?
+
+**Known.** In `swVersion` 10000 parts with offset entities, the block's zero u32, u16 group count `0` and u16 size (`2` or `3`) are followed by 14 zero bytes, then a `moSketchChain_c`-style chain whose u32 count is at most 64 and whose offset profile data follow it. The reader skips the 14 bytes when they are zero and that count follows them.
+
+**Need.** Save one sketch with an offset of a closed profile in a part of `swVersion` 10000, then add a second offset, and compare the block.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?

@@ -981,3 +981,23 @@ fn a_sketch_head_refuses_a_non_zero_third_word() {
     bytes.extend_from_slice(&7_u32.to_le_bytes());
     assert!(with_reader(&bytes, super::rules::sketch::sketch_head).is_err());
 }
+#[test]
+fn the_offset_chain_lead_is_skipped_before_a_chain_count() {
+    let mut bytes = vec![0; 14];
+    bytes.extend_from_slice(&7_u32.to_le_bytes());
+    let end = with_reader(&bytes, |r| {
+        super::rules::sketch::skip_offset_chain_lead(r);
+        r.p
+    });
+    assert_eq!(end, 14);
+}
+
+#[test]
+fn the_offset_chain_lead_is_kept_when_no_chain_count_follows() {
+    let bytes = vec![0; 18];
+    let end = with_reader(&bytes, |r| {
+        super::rules::sketch::skip_offset_chain_lead(r);
+        r.p
+    });
+    assert_eq!(end, 0);
+}

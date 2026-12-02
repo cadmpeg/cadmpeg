@@ -672,6 +672,22 @@ fn ispoly(reader: &Reader<'_>, at: usize) -> Res<bool> {
     Ok(tagword(word))
 }
 
+/// A chain list with no group count writes 14 zero bytes before its first
+/// chain in a part of `swVersion` 10000 (EV-50).
+const OFFSET_CHAIN_LEAD_ZEROS: usize = 14;
+const OFFSET_CHAIN_MAX_IDS: u32 = 64;
+
+/// The 14 zero bytes before the first chain, when a chain count follows them.
+pub(crate) fn skip_offset_chain_lead(reader: &mut Reader<'_>) {
+    if reader.zeros(reader.p, OFFSET_CHAIN_LEAD_ZEROS)
+        && reader
+            .pu32(reader.p + OFFSET_CHAIN_LEAD_ZEROS)
+            .is_ok_and(|first| (1..=OFFSET_CHAIN_MAX_IDS).contains(&first))
+    {
+        reader.skip(OFFSET_CHAIN_LEAD_ZEROS);
+    }
+}
+
 /// The head of a sketch: the point count *N*, the second word (`0`, or `1` in
 /// some parts of `swVersion` 10000; EV-51), a u16, two zero bytes and the
 /// u32 *K*.
@@ -866,6 +882,9 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
         if g + 1 == count_ && found_ != 0 && chains(reader)? != 0 {
             return Err(bad("group count"));
         }
+    }
+    if count_ == 0 && found_ != 0 {
+        skip_offset_chain_lead(reader);
     }
     if count_ == 0 && found_ != 0 && chains(reader)? != 0 {
         return Err(bad("chain list end"));
