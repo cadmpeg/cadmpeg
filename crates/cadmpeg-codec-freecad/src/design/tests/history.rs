@@ -151,20 +151,20 @@ fn keeps_extension_types_out_of_exact_design_dispatch() {
             &DecodeOptions::default(),
         )
         .expect("exact dress-up dispatch");
-    let feature_names = result
+    let objects = result
         .ir()
         .design
         .features
         .iter()
-        .filter_map(|feature| feature.name.as_deref())
+        .filter_map(|feature| Some(crate::native::id_key(feature.native_ref.as_ref()?.as_str())))
         .collect::<Vec<_>>();
-    assert!(feature_names.contains(&"PartFillet"));
-    assert!(feature_names.contains(&"DesignFillet"));
-    assert!(!feature_names.contains(&"VendorFillet"));
-    assert!(!feature_names.contains(&"PadLike"));
-    assert!(!feature_names.contains(&"RevolutionLike"));
-    assert!(!feature_names.contains(&"BodyLike"));
-    assert!(!feature_names.contains(&"SheetLike"));
+    assert!(objects.contains(&"PartFillet"));
+    assert!(objects.contains(&"DesignFillet"));
+    assert!(!objects.contains(&"VendorFillet"));
+    assert!(!objects.contains(&"PadLike"));
+    assert!(!objects.contains(&"RevolutionLike"));
+    assert!(!objects.contains(&"BodyLike"));
+    assert!(!objects.contains(&"SheetLike"));
     assert_valid_document(result.ir());
 }
 
@@ -217,12 +217,7 @@ fn transfers_ordered_body_membership_and_active_tip() {
         ["fcstd:design:feature#First", "fcstd:design:feature#Second"]
     );
     assert_eq!(*rollback, Some(Rollback::End));
-    assert_eq!(
-        result.report().losses,
-        vec![crate::loss::FreecadLossCode::FeatureBodyNameNotStated.note(
-            "Body fcstd:design:feature#Body is named \"Body\"; its design container has no name."
-        )]
-    );
+    assert!(result.report().losses.is_empty());
     assert_valid_document(result.ir());
     let mut corrupted = result.ir().clone();
     let body = corrupted
@@ -1078,7 +1073,7 @@ fn encodes_feature_names_into_neutral_identity_keys() {
         )
         .expect("source names are encoded into neutral identities");
     let feature = result.ir().design.features.first().expect("feature");
-    assert_eq!(feature.name.as_deref(), Some("Source#part"));
+    assert_eq!(feature.name, None);
     assert_eq!(feature.id.as_str(), "fcstd:design:feature#Source%23part");
     assert_eq!(
         feature

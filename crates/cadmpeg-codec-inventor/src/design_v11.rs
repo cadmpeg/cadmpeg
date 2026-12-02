@@ -271,6 +271,7 @@ fn project_history(
         }
         roots.push(id.clone());
         ir.design.containers.push(Container::Ordered {
+            name: None,
             id,
             kind: OrderedKind::Timeline,
             members,
@@ -291,6 +292,7 @@ fn project_history(
             .map_err(CodecError::malformed)?;
         roots.push(id.clone());
         ir.design.containers.push(Container::Unordered {
+            name: None,
             id,
             kind: UnorderedKind::Group,
             members: unplaced,

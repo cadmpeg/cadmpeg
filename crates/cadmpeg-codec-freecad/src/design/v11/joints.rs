@@ -297,6 +297,7 @@ pub(super) fn project(
             continue;
         };
         joints.groups.push(Container::Unordered {
+            name: source.label(group),
             id,
             kind: UnorderedKind::Group,
             members,

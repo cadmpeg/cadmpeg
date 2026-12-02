@@ -7,7 +7,10 @@ pub(crate) mod test_archive;
 
 /// Whether `feature` is the design feature of the object named `name`.
 pub(crate) fn of_object(feature: &cadmpeg_ir::design::feature::Feature, name: &str) -> bool {
-    feature.id.as_str().strip_prefix("fcstd:design:feature#") == Some(name)
+    feature
+        .native_ref
+        .as_ref()
+        .is_some_and(|object| object.as_str() == crate::native::native_id("object", name))
 }
 
 /// Decodes `bytes` once per process and shares the immutable result across

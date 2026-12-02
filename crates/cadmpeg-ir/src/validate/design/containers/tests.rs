@@ -33,6 +33,7 @@ fn containers_form_a_tree() {
     let mut ir = document();
     for (this, other) in [("a", "b"), ("b", "a")] {
         ir.design.containers.push(Container::Ordered {
+            name: None,
             id: id("container", this),
             kind: OrderedKind::Body,
             members: vec![Member::Container(id("container", other))],
@@ -78,6 +79,7 @@ fn rollback_and_folders_stay_within_the_container() {
     assert!(design_findings(&ir).is_empty());
     let mut ir = document();
     ir.design.containers[0] = Container::Ordered {
+        name: None,
         id: id("container", "timeline"),
         kind: OrderedKind::Timeline,
         members: vec![

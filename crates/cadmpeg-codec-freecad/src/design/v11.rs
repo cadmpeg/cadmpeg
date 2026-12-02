@@ -174,6 +174,7 @@ pub(crate) fn project(
         body_containers.insert(body.read.id.clone(), id.clone());
         body_objects.insert(body.read.object.as_str(), id.clone());
         containers.push(Container::Ordered {
+            name: source.label(&body.read.object),
             id,
             kind: OrderedKind::Body,
             members,
@@ -191,6 +192,7 @@ pub(crate) fn project(
         ));
         roots.push(id.clone());
         containers.push(Container::Unordered {
+            name: None,
             id,
             kind: UnorderedKind::Group,
             members: grouped.clone(),
@@ -209,19 +211,6 @@ pub(crate) fn project(
     );
     if features.is_empty() && parameters.is_empty() {
         return Ok(());
-    }
-    for body in &history.bodies {
-        if let Some(name) = body
-            .read
-            .name
-            .as_ref()
-            .filter(|name| !name.trim().is_empty())
-        {
-            losses.push(FreecadLossCode::FeatureBodyNameNotStated.note(format!(
-                "Body {} is named {name:?}; its design container has no name.",
-                body.read.id
-            )));
-        }
     }
     let scope = sketches::Scope {
         ctx,
