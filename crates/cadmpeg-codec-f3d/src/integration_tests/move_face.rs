@@ -182,20 +182,6 @@ fn assert_projected(result: &Projection, source: [[f64; 4]; 4], resolved: bool) 
     };
     assert_eq!(faces, &FaceSelection::Native(expected.clone()));
     assert_complete_motion(motion, source);
-    assert!(result
-        .losses
-        .contains(&F3dLossCode::FeatureMoveFaceMatrixAssumed.kind()));
-    assert_eq!(
-        result
-            .losses
-            .contains(&F3dLossCode::FeatureMoveFaceSelectionUnresolved.kind()),
-        !resolved
-    );
-    if !resolved {
-        assert!(result
-            .losses
-            .contains(&F3dLossCode::FeatureMoveFaceScopeReferencesAssumed.kind()));
-    }
 }
 
 #[test]
@@ -218,9 +204,6 @@ fn framed_move_face_decodes_middle_transform_trailing_references_and_source_form
                 };
                 let result = project(&fixture);
                 assert_projected(&result, TRANSLATION, true);
-                assert!(result
-                    .losses
-                    .contains(&F3dLossCode::FeatureMoveFaceScopeReferencesAssumed.kind()));
                 let native = result.scope.move_operation().unwrap();
                 assert_eq!(u32::from(native.form), form);
                 assert_eq!(native.face_group.as_ref().unwrap().value, 50);
@@ -312,9 +295,6 @@ fn framed_move_face_retains_motion_through_inconsistent_selection_tables() {
                     ..Default::default()
                 });
                 assert_projected(&result, TRANSLATION, false);
-                assert!(result
-                    .losses
-                    .contains(&F3dLossCode::FeatureMoveFaceScopeReferencesAssumed.kind()));
             }
         }
     }

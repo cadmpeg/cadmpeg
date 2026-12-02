@@ -725,6 +725,10 @@ fn the_wall_thickness_is_an_option() {
     let document = length(document(DISTANCE), "AlongDistance", 8.0);
     let stated = length(document, "Side1WallThickness", 1.0).stated();
     assert!(stated.marked && stated.lost("the wall thickness"));
+    assert!(!stated.losses.iter().any(|loss| {
+        loss.code == F3dLossCode::FeatureDesignOperandNative.kind()
+            && loss.message.contains("f3d:Side1WallThickness")
+    }));
     assert_eq!(
         extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:Side1WallThickness")],
         NativeOption::Length(parameter(1))

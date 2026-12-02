@@ -100,10 +100,6 @@ fn split_face_binding_requires_target_membership_through_final_admission() {
         )
     })
     .unwrap();
-    assert!(projected
-        .projection_losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "feature.split-face-groups-unresolved"));
     let feature_id = projected.features[0].id.clone();
     let prefix = crate::ids::feature_input_prefix(&feature_id, 7);
     let mut input_topologies = vec![FeatureInputTopology {

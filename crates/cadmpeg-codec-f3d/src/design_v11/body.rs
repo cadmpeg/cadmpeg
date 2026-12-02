@@ -295,6 +295,10 @@ impl<'a> Source<'a> {
                 F3dLossCode::ChamferParameterValueAssumed,
                 F3dLossCode::ChamferParameterUnitAssumed,
             ),
+            DesignFeatureKind::Fillet => (
+                F3dLossCode::FilletCachedParameterAssumed,
+                F3dLossCode::FilletParameterUnitAssumed,
+            ),
             _ => return,
         };
         let held = self
@@ -420,7 +424,13 @@ pub(super) fn project(
         let charged = losses.len();
         let operation = operation(ctx, &mut source, losses)?;
         if let Some(operation) = &operation {
-            let selected = exactness::selected(operation, read.groups(scope))?;
+            let mut selected = exactness::selected(operation, read.groups(scope))?;
+            if matches!(operation, FeatureOperation::Extrude(_))
+                && source.unstated.contains(&"the wall thickness")
+            {
+                selected.native.remove("f3d:Side1WallThickness");
+                selected.native.remove("f3d:Side2WallThickness");
+            }
             if selected.omitted {
                 source.unread.push("the entities that a group selects");
             }
@@ -436,7 +446,7 @@ pub(super) fn project(
             if !selected.native.is_empty() {
                 incomplete.insert(feature.id.clone());
                 losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
-                    "feature {}: the design operation states {} in the terms of the source alone.",
+                    "feature {}: the design operation states all or part of {} in the terms of the source alone.",
                     feature.id,
                     Vec::from_iter(selected.native).join(", ")
                 )));

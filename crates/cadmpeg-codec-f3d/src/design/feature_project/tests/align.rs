@@ -125,14 +125,10 @@ fn align_dispatcher_preserves_signed_motion_and_canonical_units() {
     assert_eq!(rotation.direction.z, 1.);
     assert!((rotation.angle.get() - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
     assert_eq!(*copies, 0);
-    assert!(projected
-        .projection_losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureAlignMotionAssumed.kind()));
 }
 
 #[test]
-fn align_omitted_matrix_projects_identity_with_both_assumptions() {
+fn align_omitted_matrix_projects_identity() {
     let (scope, group) = fixture(true, DesignOperandRole::BODIES_A);
     let projected = project(&scope, &[group]);
     let FeatureDefinition::Operation(FeatureOperation::MoveBody {
@@ -150,15 +146,6 @@ fn align_omitted_matrix_projects_identity_with_both_assumptions() {
     );
     assert!(rotation.is_none());
     assert_eq!(*copies, 0);
-    for code in [
-        crate::loss::F3dLossCode::FeatureAlignMotionAssumed,
-        crate::loss::F3dLossCode::FeatureAlignIdentityAssumed,
-    ] {
-        assert!(projected
-            .projection_losses
-            .iter()
-            .any(|loss| loss.code == code.kind()));
-    }
 }
 
 #[test]
@@ -197,31 +184,20 @@ fn align_without_its_exact_nonempty_unique_body_group_projects_an_unresolved_sel
             cadmpeg_ir::math::Vector3::new(12.5, -25., 37.5),
             "field {field}"
         );
-        assert!(
-            projected
-                .projection_losses
-                .iter()
-                .any(|loss| loss.code == crate::loss::F3dLossCode::AlignOperandsUnresolved.kind()),
-            "field {field}"
-        );
     }
     let mut malformed = scope;
     malformed.id = "malformed".into();
-    let mut losses = Vec::new();
     assert!(matches!(
-        crate::design::feature_project::body_ops::project_align(&malformed, &[group], &mut losses),
+        crate::design::feature_project::body_ops::project_align(&malformed, &[group]),
         Some(FeatureDefinition::Operation(FeatureOperation::MoveBody {
             bodies: BodySelection::Unresolved,
             ..
         }))
     ));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::AlignOperandsUnresolved.kind()));
 }
 
 #[test]
-fn align_dispatcher_names_reflection_and_canonical_overflow_rejections() {
+fn align_dispatcher_rejects_reflection_and_canonical_overflow() {
     for reflection in [false, true] {
         let (mut scope, group) = fixture(false, DesignOperandRole::BODIES_A);
         let mut matrix = SketchPlacementMatrix::IDENTITY.rows();
@@ -239,12 +215,5 @@ fn align_dispatcher_names_reflection_and_canonical_overflow_rejections() {
             projected.features[0].evaluation.definition(),
             FeatureDefinition::Operation(FeatureOperation::Native { .. })
         ));
-        assert!(projected.projection_losses.iter().any(
-            |loss| loss.code == crate::loss::F3dLossCode::FeatureAlignMotionUnprojected.kind()
-        ));
-        assert!(!projected
-            .projection_losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureAlignMotionAssumed.kind()));
     }
 }

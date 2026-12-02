@@ -33,7 +33,6 @@ fn boundary_fill_projects_body_region_groups() {
             &fill_scope,
             &[tools.clone(), cell.clone()],
             ctx,
-            &mut Vec::new(),
         )
         .unwrap()
     });
@@ -112,14 +111,9 @@ fn boundary_fill_projects_recorded_cells_and_removal_control() {
     invalid_wire["boundary_fill"]["operands"]["suffix"] = cadmpeg_core::json!("00".repeat(140));
     assert!(json::from_value::<DesignParameterScope>(invalid_wire).is_err());
     let projected = crate::test_support::with_decode_context(|ctx| {
-        crate::design::feature_project::boundary_fill::project(
-            &fill_scope,
-            &[tools],
-            ctx,
-            &mut Vec::new(),
-        )
-        .unwrap()
-        .unwrap()
+        crate::design::feature_project::boundary_fill::project(&fill_scope, &[tools], ctx)
+            .unwrap()
+            .unwrap()
     });
     let wire = json::to_value(&projected).unwrap();
     assert_eq!(

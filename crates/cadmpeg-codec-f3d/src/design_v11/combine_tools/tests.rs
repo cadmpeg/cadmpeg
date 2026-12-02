@@ -505,13 +505,13 @@ fn mixed_and_repeated_legacy_tools_are_charged_once() {
             alone
                 .losses
                 .iter()
-                .map(|loss| &loss.code)
-                .collect::<Vec<_>>(),
-            [
-                &F3dLossCode::FeatureCombineToolExternalBodyUnbound.kind(),
-                &F3dLossCode::FeatureDesignOperandNative.kind(),
-            ]
+                .filter(
+                    |loss| loss.code == F3dLossCode::FeatureCombineToolExternalBodyUnbound.kind()
+                )
+                .count(),
+            1
         );
+        assert!(alone.noted(F3dLossCode::FeatureDesignOperandNative));
     }
 }
 

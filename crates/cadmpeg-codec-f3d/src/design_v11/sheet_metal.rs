@@ -428,6 +428,7 @@ fn offset_option(
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) {
+    let assumed = source.assumed.len();
     let offsets = owners
         .into_iter()
         .map(|owner| {
@@ -447,6 +448,8 @@ fn offset_option(
             F3dLossCode::EdgeSignedOffsetsAssumed,
             "the signed EdgeOffset values are read as pairs in the order of the edges",
         );
+    } else {
+        source.assumed.truncate(assumed);
     }
 }
 
@@ -874,13 +877,13 @@ pub(super) fn unfold(
                 value => NativeOption::Integer(Dimension::Literal(i64::from(value))),
             },
         );
-        if stored.rule_reference_assumed {
-            source.assume(
-                F3dLossCode::UnfoldSettingsRuleReferenceAssumed,
-                "the one registered rule before the settings tail is read as the linked rule",
-            );
-        }
         if let Some(factor) = &stored.rule_material_scalar {
+            if stored.rule_reference_assumed {
+                source.assume(
+                    F3dLossCode::UnfoldSettingsRuleReferenceAssumed,
+                    "the one registered rule before the settings tail is read as the linked rule",
+                );
+            }
             native_options.insert(
                 cadmpeg_ir::codec_name!("f3d:unfold_k_factor"),
                 NativeOption::Real(Dimension::Literal(factor.value)),
@@ -894,6 +897,12 @@ pub(super) fn unfold(
         }
     } else {
         source.unstated("the operation frame");
+    }
+    if stored.is_some() {
+        source.assume(
+            F3dLossCode::UnfoldSelectionSlotsAssumed,
+            "the stationary and bend groups are read from their stored slot order",
+        );
     }
     let fixed = stored.map(|stored| stored.stationary_group.value);
     let bends = stored.map(|stored| stored.bend_group.value);

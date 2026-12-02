@@ -39,7 +39,10 @@ impl Scalar<'_> {
             Self::Owner(record) => source.scalar(record, quantity, literal),
             Self::Lane { record, value } => {
                 let value = source.owned(literal(value)?, value, quantity, record);
-                if matches!(value, Dimension::Literal(_)) {
+                if matches!(value, Dimension::Literal(_))
+                    && source.scope.kind()
+                        != crate::records::feature::scope::DesignFeatureKind::Fillet
+                {
                     source.cached(record);
                 }
                 Some(value)

@@ -95,7 +95,6 @@ pub(super) fn project_delete_face(
     scope: &DesignParameterScope,
     construction_groups: &[DesignConstructionOperandGroup],
     face_operands: &[DesignFaceOperand],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
     use cadmpeg_ir::features::selections::FaceSelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
@@ -105,30 +104,10 @@ pub(super) fn project_delete_face(
         "SurfaceDeleteFace" => false,
         _ => return Ok(None),
     };
-    if !known_delete_face_frame(scope) {
-        losses.push(crate::loss::F3dLossCode::DeleteFaceFrameControlsAssumed.note(format!(
-            "{} {} assumes its frame controls preserve removal of the selected faces with healing set to {heal}.", scope.kind_name(), scope.id
-        )));
-    }
     let faces = match selected_delete_faces(scope, construction_groups, face_operands, heal)? {
         Some(faces) => faces,
-        None => {
-            losses.push(crate::loss::F3dLossCode::DeleteFaceGroupSelectionAssumed.note(format!(
-                "{} {} retains its ordered references as a face selection because their role-0x10 group definition is missing or inconsistent.", scope.kind_name(), scope.id
-            )));
-            FaceSelection::Native(scope.id.clone())
-        }
+        None => FaceSelection::Native(scope.id.clone()),
     };
-    if !heal
-        && scope
-            .reference_count_offset()
-            .checked_sub(scope.byte_offset())
-            == u64::try_from(crate::layout::surface_delete_face_wide_prologue::REFERENCE_COUNT).ok()
-    {
-        losses.push(crate::loss::F3dLossCode::SurfaceDeleteFaceWidePrologueAssumed.note(format!(
-            "SurfaceDeleteFace {} treats the wider prologue as preserving unhealed deletion of its role-0x10 face group.", scope.id
-        )));
-    }
     Ok(Some(FeatureDefinition::Operation(
         FeatureOperation::DeleteFace { faces, heal },
     )))
