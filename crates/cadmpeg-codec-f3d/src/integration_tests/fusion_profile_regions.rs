@@ -6,7 +6,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{feature, operation, picks, rows, wire};
+use crate::test_support::design_facts::{feature, operation, picks, rows, source_sketches, wire};
 use crate::F3dCodec;
 
 /// The decoded IR of a corpus file as JSON, after checking that the neutral
@@ -82,46 +82,8 @@ fn a_selected_region_with_a_hole_keeps_its_hole() {
     crate::test_support::with_decode_context(|ctx| {
         let scopes = &native.design_parameter_scopes;
         let timelines = &native.design_feature_timelines;
-        let features = crate::design::features::read(
-            scopes,
-            &crate::design::features::ordinals(scopes, timelines),
-            &native.design_sketch_placements,
-            &mut Vec::new(),
-        );
-        let foot = std::collections::BTreeSet::new();
         let tolerance = result.ir().tolerances.linear.get();
-        let mut sketches = crate::design::sketches::read(
-            ctx,
-            &crate::design::sketches::Sources {
-                features: &features,
-                placements: &native.design_sketch_placements,
-                foot_origin: &foot,
-                points: &native.sketch_points,
-                curves: &native.sketch_curve_identities,
-                texts: &native.sketch_texts,
-                surfaces: &native.sketch_surfaces,
-                relations: &native.sketch_relations,
-                parameters: &native.design_parameters,
-                owners: &native.design_parameter_owners,
-                companions: &native.design_parameter_companions,
-                pairs: &native.design_dimension_locus_pairs,
-                null_pairs: &native.design_dimension_null_locus_pairs,
-                groups: &native.design_dimension_locus_groups,
-                annotation_frames: &native.design_dimension_annotation_frames,
-                presentation_frames: &native.design_dimension_presentation_frames,
-                recipe_records: &native.design_dimension_recipe_records,
-                linear_tolerance: tolerance,
-            },
-            &mut Vec::new(),
-        )
-        .unwrap();
-        crate::design::sketch_project::close_profiles(
-            ctx,
-            &mut sketches.planar,
-            &sketches.entities,
-            tolerance,
-        )
-        .unwrap();
+        let sketches = source_sketches(&native, tolerance);
         let mut extrusions = crate::design::extrusions::read(
             ctx,
             scopes,

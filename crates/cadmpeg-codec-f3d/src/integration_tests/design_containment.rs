@@ -47,6 +47,43 @@ fn recursion_refusal() -> CodecError {
     })
 }
 
+/// The projected feature rows and the source sketch read for these fixtures.
+fn sketch_state(
+    ir: &cadmpeg_ir::CadIr,
+) -> (
+    Vec<cadmpeg_ir::features::Feature>,
+    Vec<crate::design::sketches::Sketch>,
+) {
+    let native = f3d_native(ir);
+    let scopes = &native.design_parameter_scopes;
+    let timelines = &native.design_feature_timelines;
+    let sketches =
+        crate::test_support::design_facts::source_sketches(&native, ir.tolerances.linear.get());
+    let mut projected = crate::test_support::with_decode_context(|ctx| {
+        crate::design::feature_project::project_parameter_design_with_edge_identities(
+            ctx,
+            &crate::design::feature_project::ProjectInputs {
+                native: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes,
+                timelines,
+                placements: &native.design_sketch_placements,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    });
+    crate::design::feature_project::sketch_geometry::bind_sketch_feature_geometry(
+        &mut projected.features,
+        scopes,
+        &native.design_sketch_placements,
+        &sketches.planar,
+        &sketches.spatial,
+    )
+    .unwrap();
+    (projected.features, sketches.planar)
+}
+
 #[test]
 fn a_design_intent_failure_keeps_geometry_and_reports_one_error_loss() {
     let full = decode(design_archive());
@@ -66,8 +103,11 @@ fn a_design_intent_failure_keeps_geometry_and_reports_one_error_loss() {
         full.ir().model.appearances
     );
     assert!(f3d_native(contained.ir()).asm_histories.is_empty());
-    assert!(contained.ir().model.features.is_empty());
-    assert!(contained.ir().model.sketches.is_empty());
+    assert!(contained.ir().design.features.is_empty());
+    assert!(contained.ir().design.sketches.is_empty());
+    let (features, sketches) = sketch_state(contained.ir());
+    assert!(features.is_empty());
+    assert!(sketches.is_empty());
     let undecoded = contained
         .report()
         .losses
@@ -321,16 +361,17 @@ fn an_unread_configuration_keeps_timeline_sketches_and_geometry() {
     let source =
         include_bytes!("../../tests/golden/fixtures/design_sketch_constraints.f3d").to_vec();
     let full = decode(source.clone());
-    assert!(!full.ir().model.features.is_empty());
-    assert!(!full.ir().model.sketches.is_empty());
+    assert!(!full.ir().design.features.is_empty());
+    assert!(!full.ir().design.sketches.is_empty());
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     zip.start_file("FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.unread.dsgcfg", stored).unwrap();
     zip.write_all(b"[").unwrap();
     let source = zip.finish().unwrap().into_inner();
     let recovered = decode(source.clone());
-    assert_eq!(recovered.ir().model.features, full.ir().model.features);
-    assert_eq!(recovered.ir().model.sketches, full.ir().model.sketches);
+    assert_eq!(recovered.ir().design.features, full.ir().design.features);
+    assert_eq!(recovered.ir().design.sketches, full.ir().design.sketches);
+    assert_eq!(sketch_state(recovered.ir()), sketch_state(full.ir()));
     assert_eq!(recovered.ir().geometry, full.ir().geometry);
     assert!(f3d_native(recovered.ir()).design_intent_failures.is_empty());
     assert_eq!(
@@ -398,8 +439,9 @@ fn an_unread_primary_header_keeps_the_other_design_stream() {
     let source = SKETCH_CONSTRAINTS.to_vec();
     let full = decode(source);
     let recovered = decode(with_unread_primary_header());
-    assert_eq!(recovered.ir().model.features, full.ir().model.features);
-    assert_eq!(recovered.ir().model.sketches, full.ir().model.sketches);
+    assert_eq!(recovered.ir().design.features, full.ir().design.features);
+    assert_eq!(recovered.ir().design.sketches, full.ir().design.sketches);
+    assert_eq!(sketch_state(recovered.ir()), sketch_state(full.ir()));
     assert_eq!(recovered.ir().geometry, full.ir().geometry);
     assert!(f3d_native(recovered.ir()).design_intent_failures.is_empty());
     assert_eq!(
