@@ -122,7 +122,7 @@ fn generated_tool_states(
     inputs: &Inputs<'_>,
 ) -> Result<(i64, Vec<ToolResultState>), &'static str> {
     let history =
-        super::generated_bodies::scope_history(creator, inputs.scope_histories, inputs.histories)
+        super::history_states::scope_history(creator, inputs.scope_histories, inputs.histories)
             .ok_or("its creating scope has no one ASM history")?;
     let state_id = creator
         .history_state_id()
@@ -183,12 +183,8 @@ fn state_feature<'a>(
 ) -> Option<&'a Feature> {
     let mut scopes = inputs.scopes.iter().filter(|scope| {
         scope.history_state_id() == Some(state_id)
-            && super::generated_bodies::scope_history(
-                scope,
-                inputs.scope_histories,
-                inputs.histories,
-            )
-            .is_some_and(|candidate| std::ptr::eq(candidate, history))
+            && super::history_states::scope_history(scope, inputs.scope_histories, inputs.histories)
+                .is_some_and(|candidate| std::ptr::eq(candidate, history))
     });
     let (Some(scope), None) = (scopes.next(), scopes.next()) else {
         return None;

@@ -13,11 +13,12 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json as json_wire;
 
 use crate::history::bind_snapshot_revision_ids;
-use crate::history::body_selections::{
-    body_revision_without_topology_change, combine_recipe_family_tool_slots, historical_body_slot,
-    pattern_combine_tool_slots, singleton_body_revision_across_state_chain,
-    singleton_revised_input_body_across_state_chain, TopologyStableBodyRevision,
+use crate::history::body_producers::{
+    body_revision_without_topology_change, combine_recipe_family_tool_slots,
+    singleton_body_revision_across_state_chain, singleton_revised_input_body_across_state_chain,
+    TopologyStableBodyRevision,
 };
+use crate::history::body_selections::{historical_body_slot, pattern_combine_tool_slots};
 use crate::history::face_resolution::active_brep_face_matches_source;
 use crate::history::face_resolution::grouped_reference_face_candidate;
 use crate::history::historical_record_archive;

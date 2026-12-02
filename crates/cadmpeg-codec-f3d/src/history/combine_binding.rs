@@ -7,11 +7,14 @@ use cadmpeg_ir::features::selections::{BodyMember, BodySelection};
 use cadmpeg_ir::features::{CombineOperands, FeatureId};
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::body_producers::{
+    combine_recipe_family_tool_slots, singleton_revised_input_body_across_state_chain,
+    unique_feature_history_states,
+};
 use super::body_selections::{
     bind_direct_body_recipe_body_selection, bind_operand_list_combine_bodies,
-    combine_external_local_tools, combine_recipe_family_tool_slots, pattern_combine_tool_slots,
-    singleton_revised_input_body_across_state_chain, unique_feature_history_states,
-    CombineOperandRefusal, CombineOperandSide, FeatureBodySelectionInputs,
+    combine_external_local_tools, pattern_combine_tool_slots, CombineOperandRefusal,
+    CombineOperandSide, FeatureBodySelectionInputs,
 };
 use super::face_resolution::{body_member, historical_brep_source};
 use super::history_states::{effective_scope_previous_history_state_id, unique_history_state_pair};

@@ -477,7 +477,7 @@ pub(super) fn join_consumed_participant_slots(
         let (Some(creator), None) = (creators.next(), creators.next()) else {
             continue;
         };
-        if !super::generated_bodies::scope_history(creator, scope_histories, histories)
+        if !super::history_states::scope_history(creator, scope_histories, histories)
             .is_some_and(|candidate| std::ptr::eq(candidate, bound))
         {
             continue;

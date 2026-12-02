@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalBodyWriter};
 use cadmpeg_ir::features::Feature;
 
-use super::generated_bodies::{
+use super::history_states::{
     historical_state_number, inserts_body, scope_history, scope_state_history, updates_body,
 };
 use crate::history_records::AsmHistory;
