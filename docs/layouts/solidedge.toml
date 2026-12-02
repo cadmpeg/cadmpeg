@@ -1264,3 +1264,11 @@ offset = 28
 type = "u32"
 source = "spec"
 anchor = "| 28 | `u32` name count `n` |"
+
+[[type]]
+name = "family_replacement_entry"
+bytes = 12
+endianness = "little"
+note = "Three u32 words after the replacement count."
+section = "9.5"
+anchor = "each three `u32` words"

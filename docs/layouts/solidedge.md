@@ -7,6 +7,12 @@
 Source of truth: [`docs/formats/solidedge.md`](../../docs/formats/solidedge.md).
 Table source: `docs/layouts/solidedge.toml`.
 
+## Composite types
+
+| Type | Bytes | Endianness | Meaning |
+| ---- | ----: | ---------- | ------- |
+| `family_replacement_entry` | 12 | little | Three u32 words after the replacement count. |
+
 ## `property_set_header`
 
 Spec §2.1 · layout: byte offsets · size: 16 B

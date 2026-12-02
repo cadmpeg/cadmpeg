@@ -163,3 +163,42 @@ fn record_without_a_trailing_word_is_unreadable() {
     table.truncate(table.len() - 8);
     assert_eq!(select(&table, "beta").map(|s| s.unresolved), None);
 }
+
+#[test]
+fn replacement_triples_preserve_the_occurrence_and_exclusion_lists() {
+    use crate::test_support::member_table_with_replacements;
+
+    let records = [RecordSpec {
+        name: "delta",
+        excluded: &[41],
+        listed: &[40, 41],
+        word: 3,
+    }];
+    for replacements in [&[[40, 52, 53]][..], &[[40, 52, 53], [41, 60, 61]][..]] {
+        let table = member_table_with_replacements(&records, replacements);
+        let selection = select(&table, "delta").unwrap();
+        assert_eq!(ids(&selection.listed), [40, 41]);
+        assert_eq!(ids(&selection.excluded), [41]);
+        assert!(selection.has_replacements);
+        assert!(!selection.unresolved);
+    }
+}
+
+#[test]
+fn replacement_count_must_fit_the_record() {
+    use crate::test_support::member_table_with_replacements;
+
+    let records = [RecordSpec {
+        name: "delta",
+        excluded: &[],
+        listed: &[40],
+        word: 3,
+    }];
+    let mut table = member_table_with_replacements(&records, &[[40, 52, 53]]);
+    let at = table.windows(4).position(|tag| tag == b"QQQ\0").unwrap()
+        + 8
+        + family_info("delta").len()
+        + 4;
+    table[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(select(&table, "delta").is_none());
+}

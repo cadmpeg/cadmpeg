@@ -15,9 +15,10 @@ const RECORD_TAG: [u8; 4] = *b"QQQ\0";
 /// Identifiers of members are `0xa000` plus a nonzero ordinal.
 const MEMBER_ID_BASE: u32 = 0xa000;
 /// Bytes of one entry of the list that precedes the occurrence list, and the
-/// bytes that follow that list.
+/// bytes after the replacement entries.
 const PREFIX_ENTRY_LEN: usize = 4;
-const PREFIX_TAIL_LEN: usize = 12;
+const PREFIX_TAIL_LEN: usize = 8;
+const REPLACEMENT_ENTRY_LEN: usize = 12;
 /// Bytes of one block before the occurrence count: a `u32` `1`, a 16-byte
 /// class identifier and a `u32` `0`.
 const BLOCK_LEN: usize = 24;
@@ -73,6 +74,7 @@ struct Record {
     listed: BTreeSet<u32>,
     /// The last word of the record.
     word: u32,
+    has_replacements: bool,
 }
 
 /// The occurrences of the family and the exclusions of the active member.
@@ -84,6 +86,7 @@ pub(crate) struct Selection {
     /// Whether the table states that a member other than the named one is
     /// active and does not state which.
     pub(crate) unresolved: bool,
+    pub(crate) has_replacements: bool,
 }
 
 /// `count` entries of `u32` words from `at`, when they lie in `record`.
@@ -95,8 +98,8 @@ fn words_at(record: &[u8], at: usize, count: usize) -> Option<BTreeSet<u32>> {
 }
 
 /// The record at `start` of `table`, which ends at `end`. After the name the
-/// record holds a `u32` count `c`, `c` entries of `PREFIX_ENTRY_LEN` bytes
-/// and `PREFIX_TAIL_LEN` bytes, two blocks of `BLOCK_LEN` bytes, a `u32`
+/// record holds the exclusion count and identifiers, a replacement count and
+/// triples, `PREFIX_TAIL_LEN` bytes, two blocks of `BLOCK_LEN` bytes, a `u32`
 /// count `n`, `n` entries of `ENTRY_LEN` bytes that start with the `u32`
 /// object identifier, and further bytes that end with a `u32` word.
 fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
@@ -106,8 +109,11 @@ fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
     let prefix = usize::try_from(u32_at(record, after_name)?).ok()?;
     let first_at = after_name.checked_add(4)?;
     let excluded = words_at(record, first_at, prefix)?;
-    let blocks = first_at
-        .checked_add(prefix.checked_mul(PREFIX_ENTRY_LEN)?)?
+    let replacement_at = first_at.checked_add(prefix.checked_mul(PREFIX_ENTRY_LEN)?)?;
+    let replacements = usize::try_from(u32_at(record, replacement_at)?).ok()?;
+    let blocks = replacement_at
+        .checked_add(4)?
+        .checked_add(replacements.checked_mul(REPLACEMENT_ENTRY_LEN)?)?
         .checked_add(PREFIX_TAIL_LEN)?;
     for block in 0..2 {
         let at = blocks.checked_add(block * BLOCK_LEN)?;
@@ -130,6 +136,7 @@ fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
         excluded,
         listed,
         word,
+        has_replacements: replacements != 0,
     })
 }
 
@@ -171,6 +178,7 @@ pub(crate) fn select(table: &[u8], named: &str) -> Option<Selection> {
         listed: record.listed,
         excluded: record.excluded,
         unresolved,
+        has_replacements: record.has_replacements,
     })
 }
 

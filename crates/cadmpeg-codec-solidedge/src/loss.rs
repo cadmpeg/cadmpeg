@@ -27,6 +27,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureSelectionUnread,
     FeaturePatternUnread,
     FamilyMemberUnread,
+    FamilyReplacementAssumed,
     AssemblyOccurrenceUnread,
     AssemblyReferenceUnread,
     AssemblyVisibilityUnread,
@@ -72,6 +73,9 @@ impl SolidEdgeLossCode {
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::FamilyReplacementAssumed => {
+                ("family.replacement-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FamilyMemberUnread => ("family.member-unread", LossTaxonomy::DecodeDiagnostic),
             Self::UnitsUnread => ("units.unread", LossTaxonomy::MetadataNotTransferred),
             Self::UnitCodeUnknown => ("units.code-unknown", LossTaxonomy::MetadataNotTransferred),

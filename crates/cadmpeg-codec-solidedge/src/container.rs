@@ -154,6 +154,15 @@ impl<'s, 'a> DocStreams<'s, 'a> {
                 }
                 Some(_) => {}
             }
+            if table
+                .as_ref()
+                .is_some_and(|selection| selection.has_replacements)
+            {
+                losses.push(SolidEdgeLossCode::FamilyReplacementAssumed.note(
+                    "the member record has replacement triples; the member storage supplies \
+                     the reference objects and the triples are skipped",
+                ));
+            }
             member = table;
         }
         Ok(Self {

@@ -778,7 +778,9 @@ name, followed by:
 | --- | ---: |
 | `u32` count `c` | 4 |
 | `c` entries, each a `u32` object identifier | 4 `c` |
-| further bytes | 12 |
+| `u32` replacement count `r` | 4 |
+| `r` replacement entries, each three `u32` words | 12 `r` |
+| two `u32` zero words | 8 |
 | two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0` | 48 |
 | `u32` count `n` | 4 |
 | `n` entries | 111 `n` |
@@ -796,11 +798,21 @@ the occurrences that the member does not exclude, and its references
 collection (§9.1) lists those objects. The placement of an occurrence is equal
 in every member storage that holds its object.
 
-The state word of the first record is 3 while the first member is the active
-member and 1 while another member is active. The state word of every other
-record is 3. In a family of two members the active member is therefore the
+A replacement entry starts with an occurrence identifier, followed by two
+`u32` words. The occurrence list follows the replacement entries and
+the two zero words. The member storage supplies the reference objects for
+that member.
+
+For state words 1 and 3, the first record has state 3 while the first
+member is active and state 1 while another member is active. The other
+records have state 3. In a family of two members the active member is therefore the
 first member when bit 1 (`2`) of the state word of the first record is set and
-the second member otherwise.
+the second member otherwise. For three or more members, a cleared bit states
+that the first member is inactive; the other records can all have state 3.
+This state identifies the group of later members. Selection within that group
+requires another selector.
+The state word can also be 5. The data after the occurrence list has a variable
+length; the state word remains the last word of the record.
 
 The active member places the occurrences of its record's second list, taken
 from the references collection of the storage that `FamilyInfo` names. An

@@ -301,6 +301,31 @@ pub(crate) fn member_table_of(records: &[RecordSpec<'_>]) -> Vec<u8> {
     bytes
 }
 
+/// Insert replacement triples after the exclusion list of each record.
+pub(crate) fn member_table_with_replacements(
+    records: &[RecordSpec<'_>],
+    replacements: &[[u32; 3]],
+) -> Vec<u8> {
+    let mut bytes = member_table_of(records);
+    let starts: Vec<usize> = bytes
+        .windows(4)
+        .enumerate()
+        .filter_map(|(at, tag)| (tag == b"QQQ\0").then_some(at))
+        .collect();
+    for (&start, record) in starts.iter().zip(records).rev() {
+        let at = start + 8 + unit_string(record.name).len() + 4 + record.excluded.len() * 4;
+        bytes[at..at + 4]
+            .copy_from_slice(&u32::try_from(replacements.len()).unwrap().to_le_bytes());
+        let entries: Vec<u8> = replacements
+            .iter()
+            .flatten()
+            .flat_map(|word| word.to_le_bytes())
+            .collect();
+        bytes.splice(at + 4..at + 4, entries);
+    }
+    bytes
+}
+
 /// The member table with one record per `(name, listed)` member: no
 /// exclusion and the last word `3`.
 pub(crate) fn member_table(members: &[(&str, &[u32])]) -> Vec<u8> {
