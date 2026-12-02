@@ -2808,7 +2808,6 @@ mod tests {
                 bom_properties: std::collections::BTreeMap::new(),
                 generated_from: None,
                 bodies: vec![body.clone()],
-                sketches: Vec::new(),
                 native_ref: None,
                 storage: cadmpeg_ir::products::Storage::Embedded,
                 occurrences: Vec::new(),

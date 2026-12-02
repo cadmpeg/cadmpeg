@@ -152,8 +152,6 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
     ir.model
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition {
-            sketches: Vec::default(),
-
             id: "test:model:product#group"
                 .try_into()
                 .expect("valid identity"),

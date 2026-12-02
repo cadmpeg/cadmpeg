@@ -756,7 +756,6 @@ impl Builder<'_, '_, '_, '_> {
             bom_properties: BTreeMap::new(),
             generated_from: None,
             bodies,
-            sketches: Vec::new(),
             native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),

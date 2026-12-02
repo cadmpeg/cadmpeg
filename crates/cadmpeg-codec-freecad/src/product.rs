@@ -1317,8 +1317,6 @@ fn project(
             .map(|owned| owned.iter().map(|body| body.id.clone()).collect())
             .unwrap_or_default();
         definitions.push(ProductDefinition {
-            sketches: Vec::default(),
-
             id: definition_id(object)?,
             kind: Some(kind),
             source_name: source_object.map(|object| object.name().to_owned()),

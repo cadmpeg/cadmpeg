@@ -934,7 +934,6 @@ fn imported_definition_bodies_keep_their_definition_frame() {
             title: None,
             bom_properties: std::collections::BTreeMap::new(),
             generated_from: None,
-            sketches: Vec::new(),
             native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
