@@ -4299,7 +4299,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The mesh graph requires a Scene node in that slot. The decoder gives up the `.paramesh` entries of such a design with `record.undecoded`.
 
-### DR-1095. Manifest reference to a changed member version
+### DR-1189. Manifest reference to a changed member version
 
 **Question.** Which archive member does a manifest reference name when the member's design object states the reference's lineage URN and a different version URN?
 
