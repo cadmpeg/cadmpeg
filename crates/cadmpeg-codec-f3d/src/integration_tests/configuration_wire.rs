@@ -14,10 +14,10 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::configuration::{
     DefinitionOverride, DesignConfiguration, ParameterOverride, PartNumber,
 };
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::features::parameters::ParameterValue as LegacyValue;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -182,13 +182,14 @@ fn fixture_with_description(width: bool, description: bool) -> (DecodeResult, Fi
         cadmpeg_core::json!({"DataType": "BoolValue", "ColumnUniqueID": "S", "Value": true}),
     ];
     if width {
-        let name = &ir
-            .model
+        let name = ir
+            .design
             .parameters
             .iter()
             .find(|parameter| parameter.id == length)
-            .expect("the length parameter")
-            .name;
+            .and_then(|parameter| parameter.name.as_ref())
+            .expect("the name of the length parameter")
+            .as_str();
         entries.push(cadmpeg_core::json!({
             "DataType": "ParameterDoubleValue",
             "ColumnUniqueID": "W",
@@ -211,14 +212,7 @@ fn fixture_with_description(width: bool, description: bool) -> (DecodeResult, Fi
     assert_eq!(
         stated.configurations.len(),
         3,
-        "the fixture states its rows as design configurations: rows {:?}, scopes {:?}",
-        decoded
-            .ir()
-            .model
-            .configurations
-            .iter()
-            .map(|row| (row.name.clone(), row.active))
-            .collect::<Vec<_>>(),
+        "the fixture states its rows as design configurations: scopes {:?}",
         stated
             .scopes
             .iter()
@@ -244,16 +238,10 @@ fn fixture_with_description(width: bool, description: bool) -> (DecodeResult, Fi
 /// the column's target.
 fn length(ir: &CadIr) -> (ParameterId, ColumnTarget) {
     let native = f3d_native(ir);
-    ir.model
+    ir.design
         .parameters
         .iter()
-        .filter(|parameter| matches!(parameter.value, Some(LegacyValue::Length(_))))
-        .filter(|parameter| {
-            ir.design
-                .parameters
-                .iter()
-                .any(|design| design.id == parameter.id)
-        })
+        .filter(|parameter| parameter.kind == Some(ValueKind::Quantity(Quantity::LENGTH)))
         .find_map(|parameter| {
             Some((
                 parameter.id.clone(),
@@ -262,10 +250,9 @@ fn length(ir: &CadIr) -> (ParameterId, ColumnTarget) {
         })
         .unwrap_or_else(|| {
             panic!(
-            "a design length parameter with a column target: {} parameters, {} design parameters",
-            ir.model.parameters.len(),
-            ir.design.parameters.len()
-        )
+                "a design length parameter with a column target: {} design parameters",
+                ir.design.parameters.len()
+            )
         })
 }
 
@@ -273,26 +260,22 @@ fn length(ir: &CadIr) -> (ParameterId, ColumnTarget) {
 /// the column's target.
 fn feature(ir: &CadIr) -> (FeatureId, ColumnTarget) {
     let native = f3d_native(ir);
-    ir
-        .model
+    ir.design
         .features
         .iter()
-        .filter(|feature| feature.suppressed != Some(true))
-        .filter(|feature| {
-            ir.design
-                .features
-                .iter()
-                .any(|design| design.id.as_str() == feature.id.as_str())
+        .filter(|feature| feature.suppressed != Some(Dimension::Literal(true)))
+        .find_map(|feature| {
+            let id = FeatureId::mint(feature.id.as_str()).unwrap();
+            let target = feature_target(&native, &id)?;
+            Some((id, target))
         })
-        .find_map(|feature| Some((feature.id.clone(), feature_target(&native, &feature.id)?)))
         .unwrap_or_else(|| {
-        panic!(
-            "a computed design feature with a column target: {} features, {} design features, {} scopes",
-            ir.model.features.len(),
-            ir.design.features.len(),
-            native.design_parameter_scopes.len()
-        )
-    })
+            panic!(
+                "a computed design feature with a column target: {} design features, {} scopes",
+                ir.design.features.len(),
+                native.design_parameter_scopes.len()
+            )
+        })
 }
 
 /// The position of the table document at `entry`.
@@ -408,26 +391,45 @@ pub(crate) fn parameter_cell(
     }
 }
 
-/// The expression and the value in millimetres of `parameter` of `ir`.
+/// The expression of the stored record of `parameter` of `ir`, and the value
+/// in millimetres that the design parameter states.
 pub(crate) fn own(ir: &CadIr, parameter: &ParameterId) -> (String, f64) {
-    let own = ir
-        .model
+    let stated = ir
+        .design
         .parameters
         .iter()
-        .find(|own| own.id == *parameter)
+        .find(|stated| stated.id == *parameter)
         .expect("the parameter");
-    let Some(LegacyValue::Length(length)) = &own.value else {
-        panic!("a length: {:?}", own.value);
+    let Some(ParameterValue::Number(millimetres)) = &stated.value else {
+        panic!("a length: {:?}", stated.value);
     };
-    (own.expression.clone(), length.get())
+    let record = f3d_native(ir)
+        .design_parameters
+        .into_iter()
+        .find(|record| crate::ids::neutral_parameter_id(record) == *parameter)
+        .expect("the stored record");
+    (record.expression().to_owned(), millimetres.get())
 }
 
-/// The part number that row `name` of `ir` states.
-fn part_number<'a>(ir: &'a CadIr, name: &str) -> Option<&'a str> {
-    row(ir, name)
-        .properties
-        .get("property:Part Number")
-        .map(String::as_str)
+/// The text of the cell of row `row` in the column of the document property
+/// `key` of the table document at `entry` of `ir`.
+fn property_cell(ir: &CadIr, entry: &str, row: &str, key: &str) -> Option<String> {
+    let table = stored_table(ir, entry);
+    let column = table
+        .columns
+        .iter()
+        .find(|column| column.target == ColumnTarget::Property(key.into()))
+        .unwrap_or_else(|| panic!("a column of {key}"));
+    let row = table
+        .rows
+        .iter()
+        .find(|stored| stored.id == row)
+        .unwrap_or_else(|| panic!("row {row}"));
+    let cell = row.cells.iter().find(|cell| cell.column_id == column.id)?;
+    match &cell.value {
+        ConfiguredValue::Property { text, .. } => Some(text.clone()),
+        other => panic!("a property cell: {other:?}"),
+    }
 }
 
 /// The design configuration of `ir` named `name`.
@@ -456,15 +458,6 @@ pub(crate) fn named_mut<'a>(ir: &'a mut CadIr, name: &str) -> &'a mut DesignConf
                 .is_some_and(|stored| stored == name)
         })
         .unwrap_or_else(|| panic!("configuration {name}"))
-}
-
-/// The v10 row of `ir` named `name`.
-fn row<'a>(ir: &'a CadIr, name: &str) -> &'a cadmpeg_ir::features::parameters::DesignConfiguration {
-    ir.model
-        .configurations
-        .iter()
-        .find(|configuration| configuration.name.as_deref() == Some(name))
-        .unwrap_or_else(|| panic!("row {name}"))
 }
 
 /// A parameter override of `millimetres`.
@@ -520,7 +513,6 @@ fn configuration_positions_edited_through_cadir_order_the_written_rows() {
         let configuration = named(round_trip.ir(), name);
         assert_eq!(configuration.id, named(&read, name).id);
         assert_eq!(configuration.position, Some(position));
-        assert_eq!(row(round_trip.ir(), name).ordinal, position);
     }
     assert_eq!(active(round_trip.ir()), active(&read));
 }
@@ -541,11 +533,8 @@ fn a_cell_edited_through_cadir_reaches_the_written_table() {
         .suppressed = Some(false);
     let round_trip = written(&read, decoded.source_fidelity());
     assert_eq!(
-        row(round_trip.ir(), "B")
-            .parameter_overrides
-            .get(&fixture.width)
-            .map(String::as_str),
-        Some("9 mm")
+        parameter_cell(round_trip.ir(), &fixture.entry, "b", &fixture.width).0,
+        "9 mm"
     );
     let b = named(round_trip.ir(), "B");
     assert_eq!(
@@ -578,11 +567,8 @@ fn a_parameter_no_column_names_gets_a_column() {
         before + 1
     );
     assert_eq!(
-        row(round_trip.ir(), "B")
-            .parameter_overrides
-            .get(&fixture.width)
-            .map(String::as_str),
-        Some("3 mm")
+        parameter_cell(round_trip.ir(), &fixture.entry, "b", &fixture.width).0,
+        "3 mm"
     );
     assert_eq!(
         named(round_trip.ir(), "B").overrides.parameters[&fixture.width].expression,
@@ -641,11 +627,8 @@ fn a_configuration_added_through_cadir_is_a_row_of_the_written_table() {
     read.design.configurations.push(added);
     let round_trip = written(&read, decoded.source_fidelity());
     assert_eq!(
-        row(round_trip.ir(), "D")
-            .parameter_overrides
-            .get(&fixture.width)
-            .map(String::as_str),
-        Some("4 mm")
+        named(round_trip.ir(), "D").overrides.parameters[&fixture.width].expression,
+        length_override(4.0).expression
     );
     assert_eq!(stored_table(round_trip.ir(), &fixture.entry).rows.len(), 4);
 }
@@ -750,11 +733,11 @@ fn an_expression_that_names_a_parameter_caches_its_override_in_the_same_row() {
     );
     let mut losses = Vec::new();
     let rows = crate::design_v11::configurations::restate(
-        &ir.model.configurations,
-        &ir.model.configurations,
+        &[],
+        &[],
         &ir,
-        &ir.model.features,
-        &ir.model.parameters,
+        &[],
+        &[],
         crate::design_v11::configurations::ActiveRows::Design,
     )
     .into_rows(&mut losses)
@@ -843,15 +826,8 @@ fn synthesis_writes_the_active_row_selected_through_the_editor() {
     let (_, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["synthesized"]);
     let round_trip = decode(&bytes);
     assert_eq!(
-        round_trip
-            .ir()
-            .model
-            .configurations
-            .iter()
-            .filter(|configuration| configuration.active)
-            .map(|configuration| configuration.name.as_deref())
-            .collect::<Vec<_>>(),
-        [Some("B")],
+        active(round_trip.ir()),
+        Some(&named(round_trip.ir(), "B").id)
     );
 }
 
@@ -896,14 +872,13 @@ fn a_native_cell_edit_loses_to_the_design_configuration() {
             "{path}: {losses:#?}"
         );
     }
-    let rows = crate::test_support::configuration_table::project(&read);
     let mut losses = Vec::new();
     let restated = crate::design_v11::configurations::restate(
-        &rows,
-        &rows,
+        &[],
+        &[],
         &read,
-        &read.model.features,
-        &read.model.parameters,
+        &[],
+        &[],
         crate::design_v11::configurations::ActiveRows::Design,
     )
     .into_rows(&mut losses)
@@ -954,11 +929,8 @@ fn an_edit_the_table_has_no_cell_for_is_charged_and_the_rest_is_written() {
         "{losses:#?}"
     );
     assert_eq!(
-        row(round_trip.ir(), "B")
-            .parameter_overrides
-            .get(&fixture.width)
-            .map(String::as_str),
-        Some("9 mm")
+        parameter_cell(round_trip.ir(), &fixture.entry, "b", &fixture.width).0,
+        "9 mm"
     );
 }
 
@@ -980,13 +952,13 @@ fn a_configuration_s_row_holds_what_it_inherits_and_its_parent_s_name() {
     );
     let round_trip = written(&read, decoded.source_fidelity());
     assert_eq!(
-        row(round_trip.ir(), "C")
-            .parameter_overrides
-            .get(&fixture.width)
-            .map(String::as_str),
-        Some("7 mm")
+        parameter_cell(round_trip.ir(), &fixture.entry, "c", &fixture.width).0,
+        "7 mm"
     );
-    assert_eq!(part_number(round_trip.ir(), "C"), Some("B"));
+    assert_eq!(
+        property_cell(round_trip.ir(), &fixture.entry, "c", "Part Number").as_deref(),
+        Some("B")
+    );
 }
 
 #[test]
@@ -1002,7 +974,11 @@ fn a_document_name_part_number_is_written_as_its_text() {
     };
     b.overrides.definitions.insert(scope, definition);
     let round_trip = written(&read, decoded.source_fidelity());
-    assert_eq!(part_number(round_trip.ir(), "B"), Some("Bracket"));
+    let b = named(round_trip.ir(), "B");
+    assert_eq!(
+        b.overrides.definitions[&b.scope].part_number,
+        Some(PartNumber::Text("Bracket".to_owned()))
+    );
 }
 
 /// The resolved value of `parameter` in the configuration `name` of `ir`
@@ -1094,9 +1070,21 @@ fn every_other_configuration_keeps_its_value_when_the_base_takes_the_active_one(
     let rebased = crate::design_v11::configurations::rebase::rebased(&ir).expect("rebased");
     let out = &rebased.ir;
     assert!(rebased.losses.is_empty(), "{:#?}", rebased.losses);
-    let (expression, own_millimetres) = own(out, &fixture.width);
-    assert_eq!(expression, "9 mm");
-    assert!((own_millimetres - 9.0).abs() < 1e-9, "{own_millimetres}");
+    let taken = length_override(9.0);
+    let parameter = out
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.id == fixture.width)
+        .expect("the parameter");
+    assert_eq!(
+        Some(&parameter.definition),
+        taken
+            .expression
+            .map(ParameterDefinition::Expression)
+            .as_ref()
+    );
+    assert_eq!(parameter.value, taken.value);
     let stated = |name: &str| named(out, name).overrides.parameters.get(&fixture.width);
     assert_eq!(stated("A"), None);
     assert_eq!(
@@ -1121,62 +1109,9 @@ fn every_other_configuration_keeps_its_value_when_the_base_takes_the_active_one(
     );
 }
 
-/// A cell that the v10 rows and the design configurations of a held decode
-/// both edit: the design configuration wins (cadir-v11.md §3.4, W2), and the
-/// v10 edit is charged once.
-#[test]
-fn a_v10_cell_edit_the_design_configuration_states_otherwise_is_charged() {
-    use cadmpeg_ir::scalar::Length;
-    let (decoded, fixture) = fixture(true);
-    let mut ir = decoded.ir().clone();
-    let b = named(&ir, "B").id.clone();
-    let row = ir
-        .model
-        .configurations
-        .iter_mut()
-        .find(|row| row.id == b)
-        .expect("row b");
-    row.parameter_overrides
-        .insert(fixture.width.clone(), "3 mm".into());
-    row.parameter_values.insert(
-        fixture.width.clone(),
-        LegacyValue::Length(Length::new(3.0).unwrap()),
-    );
-    named_mut(&mut ir, "B")
-        .overrides
-        .parameters
-        .insert(fixture.width.clone(), length_override(9.0));
-    let (round_trip, losses) = written_with_losses(&ir, decoded.source_fidelity());
-    assert_eq!(
-        parameter_cell(round_trip.ir(), &fixture.entry, "b", &fixture.width).0,
-        "9 mm"
-    );
-    assert!(
-        losses.iter().all(|loss| !loss.message.contains(b.as_str())),
-        "{losses:#?}"
-    );
-}
-
-#[test]
-fn a_legacy_active_move_on_the_patch_path_names_the_requested_row() {
-    let (decoded, _) = fixture(true);
-    let mut ir = decoded.ir().clone();
-    let a = named(&ir, "A").id.clone();
-    let b = named(&ir, "B").id.clone();
-    for row in &mut ir.model.configurations {
-        row.active = row.id == b;
-    }
-    let (back, losses) = written_with_losses(&ir, decoded.source_fidelity());
-    assert_eq!(active(back.ir()), Some(&a));
-    assert!(
-        losses.iter().all(|loss| !loss.message.contains(b.as_str())),
-        "{losses:#?}"
-    );
-}
-
 #[test]
 fn an_authored_active_description_lost_on_v11_readback_is_charged() {
-    let (decoded, _) = fixture_with_description(true, true);
+    let (decoded, fixture) = fixture_with_description(true, true);
     let mut ir = decoded.ir().clone();
     let row_a = named_mut(&mut ir, "A");
     let scope = row_a.scope.clone();
@@ -1188,10 +1123,7 @@ fn an_authored_active_description_lost_on_v11_readback_is_charged() {
         .description = Some("Blue".into());
     let (back, losses) = written_with_losses(&ir, decoded.source_fidelity());
     assert_eq!(
-        row(back.ir(), "A")
-            .properties
-            .get("property:Description")
-            .map(String::as_str),
+        property_cell(back.ir(), &fixture.entry, "a", "Description").as_deref(),
         Some("Blue")
     );
     assert!(
@@ -1206,7 +1138,7 @@ fn an_authored_active_description_lost_on_v11_readback_is_charged() {
 
 #[test]
 fn an_added_property_column_leaves_an_unstated_cell_sparse_without_loss() {
-    let (decoded, _) = fixture(true);
+    let (decoded, fixture) = fixture(true);
     let mut ir = decoded.ir().clone();
     let row_b = named_mut(&mut ir, "B");
     row_b
@@ -1216,14 +1148,12 @@ fn an_added_property_column_leaves_an_unstated_cell_sparse_without_loss() {
         .or_default()
         .description = Some("Blue".into());
     let (back, losses) = written_with_losses(&ir, decoded.source_fidelity());
-    assert!(!row(back.ir(), "A")
-        .properties
-        .contains_key("property:Description"));
+    let description = |row| property_cell(back.ir(), &fixture.entry, row, "Description");
+    assert_eq!(description("a"), None);
+    assert_eq!(description("b").as_deref(), Some("Blue"));
+    let b = named(back.ir(), "B");
     assert_eq!(
-        row(back.ir(), "B")
-            .properties
-            .get("property:Description")
-            .map(String::as_str),
+        b.overrides.definitions[&b.scope].description.as_deref(),
         Some("Blue")
     );
     assert!(
