@@ -994,24 +994,6 @@ impl TryFrom<ExpressionWire> for ParameterFormula {
     }
 }
 
-/// Iterate exact `p<decimal>[_qualifier]` references in formula occurrence order.
-pub(crate) fn expression_parameter_names(expression: &str) -> impl Iterator<Item = &str> + '_ {
-    let bytes = expression.as_bytes();
-    let mut at = 0usize;
-    std::iter::from_fn(move || {
-        while at < bytes.len() {
-            let Some(end) = expression_parameter_reference_end(bytes, at) else {
-                at += 1;
-                continue;
-            };
-            let name = &expression[at..end];
-            at = end;
-            return Some(name);
-        }
-        None
-    })
-}
-
 pub(crate) fn evaluate_parameterized_expression(
     expression: &str,
     mut parameter_value: impl FnMut(&str) -> Option<f64>,

@@ -99,7 +99,7 @@ mod reference_edge;
 mod reference_face;
 pub(crate) mod selection;
 pub(crate) mod sheet_metal;
-mod shell_walls;
+pub(crate) mod shell_walls;
 pub(crate) mod stored_bodies;
 mod surface_rows;
 pub(crate) mod thread_face;

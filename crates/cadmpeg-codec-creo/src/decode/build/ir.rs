@@ -680,7 +680,6 @@ pub(in super::super) fn build_ir(
         &mut annotations,
         &mut coverage,
         &mut source_carriers,
-        &mut transfer_losses,
     )?;
     attach_expanded_sections(ctx, scan, &mut ir, &mut annotations)?;
     emit_geometry_arenas(
@@ -712,11 +711,9 @@ pub(in super::super) fn build_ir(
     collect_feature_coverage(
         scan,
         source_carriers.features(),
-        source_carriers.results(),
         geometry_generator_feature_count,
         &mut coverage,
     );
-    super::super::arenas::fill(&source_carriers, &mut ir);
     let definition =
         super::design_v11::root_definition(ctx, &mut ir, super::design_v11::model_kind(scan))?;
     if ctx.depth() >= DecodeDepth::Design {
@@ -732,9 +729,12 @@ pub(in super::super) fn build_ir(
         super::design_v11::mark_inferred(scan, &source_carriers, &ir, &mut annotations)?;
     }
     let transferred_geometry = has_transferred_geometry(&ir, source_carriers.sections());
+    let mut annotations = annotations.build();
+    let read = source_carriers.record_ids();
+    annotations.retain_records_of(&ir, |owner| !read.contains(owner));
     Ok(BuiltIr {
         ir,
-        annotations: annotations.build(),
+        annotations,
         unknowns,
         coverage,
         brep_diagnostics,

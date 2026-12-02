@@ -29,12 +29,22 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     inputs: &topology::Inputs<'_>,
+    sources: &super::Sources<'_>,
 ) -> Result<Outcome, CodecError> {
     let mut outcome = Outcome::default();
     for source in inputs.sketches.borrow().iter() {
         let owner = FeatureId::mint(source.owner.as_str())
             .map_err(|_| CodecError::malformed("the sketch feature id is not an id"))?;
-        let (sketch, entities) = sketch_records(source, &owner).map_err(CodecError::malformed)?;
+        let support = sources
+            .features
+            .iter()
+            .find(|feature| feature.id == source.owner)
+            .map(|feature| super::operation::picks::support(feature, "sketchPlane"))
+            .transpose()
+            .map_err(CodecError::malformed)?
+            .unwrap_or_default();
+        let (sketch, entities) =
+            sketch_records(source, &owner, support).map_err(CodecError::malformed)?;
         let constraints = constraints::project(source, &entities);
         ctx.charge_entities(
             cadmpeg_core::decode::u64_from_index(
@@ -72,6 +82,7 @@ fn reserve<T>(rows: &mut Vec<T>, count: usize) -> Result<(), CodecError> {
 fn sketch_records(
     source: &SolvedSketch,
     owner: &FeatureId,
+    support: Vec<cadmpeg_ir::design::construction::ConstructionInput>,
 ) -> Mapping<(Sketch, Vec<SketchEntity<Planar>>)> {
     let sketch = Sketch {
         id: source.id.clone(),
@@ -79,7 +90,7 @@ fn sketch_records(
         name: source.name.clone(),
         plane: SketchPlane::Placed(Box::new(Construction {
             resolved: Some(source.frame.value()?),
-            inputs: Vec::new(),
+            inputs: support,
             after: Vec::new(),
             solution: None,
             mode: None,

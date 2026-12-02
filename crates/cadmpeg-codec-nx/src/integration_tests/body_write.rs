@@ -70,21 +70,16 @@ fn multiple_body_writes_form_one_checked_feature_result() {
     let result = crate::NxCodec
         .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
         .expect("two-body write fixture");
-    let [state] = result.ir().model.feature_result_topologies.as_slice() else {
-        panic!("one result state for the operation");
-    };
-    assert_eq!(
-        state
-            .bodies()
-            .iter()
-            .map(cadmpeg_core::text::NonBlankString::as_str)
-            .collect::<Vec<_>>(),
-        [
-            "nx:feature-history:body-identity#0000000017",
-            "nx:feature-history:body-identity#0000000018",
-        ]
-    );
-    assert_eq!(state.native_ref, result.ir().model.features[0].native_ref);
+    let namespace = result.ir().native.namespace("nx").unwrap();
+    let writes = &namespace.arenas()["feature_operation_body_writes"];
+    assert_eq!(writes.len(), 2);
+    let writes = writes
+        .iter()
+        .map(|write| cadmpeg_core::serde_erase::json::to_value(write).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(writes[0]["body_identity"], 17);
+    assert_eq!(writes[1]["body_identity"], 18);
+    assert_eq!(writes[0]["operation_record"], writes[1]["operation_record"]);
     let (ir, report, fidelity) = result.into_parts();
     let validation =
         cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses)

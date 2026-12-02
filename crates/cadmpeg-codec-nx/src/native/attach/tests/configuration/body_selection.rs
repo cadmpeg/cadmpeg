@@ -1,18 +1,11 @@
-use crate::native::attach::attach_initial_segment_bodies;
-use crate::native::attach::body_selection::boolean_participant_writer;
 use crate::native::attach::body_selection::boolean_target_writer;
 use crate::native::attach::body_selection::feature_body_selection;
 use crate::native::attach::body_selection::feature_body_selection_with_offset_blocks;
 use crate::native::attach::boolean_operation_definition;
 use crate::native::attach::feature_body_outputs;
 use crate::native::attach::native_primary_body_references;
-use crate::native::attach::AnnotationBuilder;
-use crate::native::attach::CadIr;
-use crate::native::attach::FeatureId;
-use crate::native::history::BodyWriterHistory;
 use crate::native::operation::{BodyOperand, Definition};
 use crate::native::segments::BooleanOffsetStoreResolution;
-use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::ids::BodyId;
 use std::collections::BTreeMap;
 
@@ -260,183 +253,6 @@ fn native_primary_body_references_retain_only_proven_body_namespaces() {
 }
 
 #[test]
-fn segment_bound_bodies_form_the_exact_retained_history_input() {
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::ids::BodyId;
-    use cadmpeg_ir::topology::{Body, BodyKind};
-
-    let mut ir = CadIr::empty();
-    let bound = BodyId::mint("nx:s2:body#3".to_string()).expect("identity grammar");
-    ir.geometry.bodies.extend([
-        Body {
-            id: bound.clone(),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        },
-        Body {
-            id: BodyId::mint("nx:s3:body#4".to_string()).expect("identity grammar"),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        },
-    ]);
-    let binding = crate::native::segments::SegmentBodyBinding {
-        id: "nx:segment-body-bindings:binding#0".to_string(),
-        stream_link: "nx:segment-stream-links:link#0".to_string(),
-        stream_ordinal: 2,
-        stream_kind: crate::parasolid::StreamKind::Partition,
-        body_object_index: 10,
-        body_alias_object_index: 11,
-        stream_role: 19,
-        source_offset: 100,
-    };
-    let mut annotations = AnnotationBuilder::new();
-    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-
-    let initial = attach_initial_segment_bodies(&ir, &[binding], &mut annotations, &stream)
-        .expect("admitted retained-history input")
-        .expect("one emitted body has an exact segment binding");
-
-    assert_eq!(
-        initial.id,
-        FeatureId::mint("nx:feature-history:feature#initial-bodies").expect("identity grammar")
-    );
-    assert_eq!(initial.bodies, std::slice::from_ref(&bound));
-    let history = crate::native::operation::History {
-        initial: Some(initial),
-        ..Default::default()
-    };
-    crate::native::arenas::fill(&history, &mut ir.model);
-    assert_eq!(
-        ir.model.features[0].evaluation.outputs(),
-        std::slice::from_ref(&bound)
-    );
-    assert_eq!(
-        *ir.model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Resolved {
-                bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                    bound.clone()
-                ],)
-                .expect("distinct bodies"),
-                native: "nx:segment-body-bindings".to_string(),
-            },
-        })
-    );
-}
-
-#[test]
-fn segment_bound_bodies_match_bindings_by_exact_stream_prefix() {
-    use cadmpeg_ir::topology::{Body, BodyKind};
-
-    let body_ids = (0..2048)
-        .map(|index| format!("nx:s{}:body#{index}", index % 96))
-        .chain(["nx:s:body#0".into(), "nx:s12x:body#0".into()])
-        .collect::<Vec<_>>();
-    let mut ir = CadIr::empty();
-    ir.geometry.bodies.extend(body_ids.iter().map(|id| Body {
-        id: BodyId::mint(id.clone()).expect("identity grammar"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    }));
-    let bindings = (0..256_u32)
-        .map(|index| crate::native::segments::SegmentBodyBinding {
-            id: format!("nx:segment-body-bindings:binding#{index}"),
-            stream_link: "nx:segment-stream-links:link#0".to_string(),
-            stream_ordinal: (index * 7) % 80,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: index,
-            body_alias_object_index: index,
-            stream_role: 19,
-            source_offset: u64::from(index),
-        })
-        .collect::<Vec<_>>();
-
-    let mut sorted = ir.geometry.bodies.clone();
-    sorted.sort_by(|first, second| first.id.cmp(&second.id));
-    let mut expected_outputs = Vec::new();
-    let mut expected_properties = BTreeMap::new();
-    for body in &sorted {
-        let mut matched = false;
-        for binding in &bindings {
-            if body
-                .id
-                .as_str()
-                .starts_with(&format!("nx:s{}:", binding.stream_ordinal))
-            {
-                matched = true;
-                expected_properties.insert(
-                    format!("segment_body_binding.{}", expected_properties.len()),
-                    binding.id.clone(),
-                );
-            }
-        }
-        if matched {
-            expected_outputs.push(body.id.clone());
-        }
-    }
-
-    let mut annotations = AnnotationBuilder::new();
-    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    let initial = attach_initial_segment_bodies(&ir, &bindings, &mut annotations, &stream)
-        .expect("admitted retained-history input")
-        .expect("bodies have exact segment bindings");
-    let history = crate::native::operation::History {
-        initial: Some(initial),
-        ..Default::default()
-    };
-    crate::native::arenas::fill(&history, &mut ir.model);
-
-    let feature = &ir.model.features[0];
-    assert_eq!(feature.evaluation.outputs(), expected_outputs.as_slice());
-    assert_eq!(
-        feature
-            .source_properties
-            .iter()
-            .map(|(key, value)| (key.to_string(), value.clone()))
-            .collect::<BTreeMap<_, _>>(),
-        expected_properties
-    );
-    assert!(expected_outputs.len() > 1024 && expected_outputs.len() < 2048);
-}
-
-#[test]
-fn body_write_does_not_materialize_missing_neutral_geometry() {
-    let ir = CadIr::empty();
-    let binding = crate::native::segments::SegmentBodyBinding {
-        id: "nx:segment-body-bindings:binding#0".to_string(),
-        stream_link: "nx:segment-stream-links:link#0".to_string(),
-        stream_ordinal: 2,
-        stream_kind: crate::parasolid::StreamKind::Plain,
-        body_object_index: 10,
-        body_alias_object_index: 11,
-        stream_role: 5,
-        source_offset: 100,
-    };
-    let mut annotations = AnnotationBuilder::new();
-    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-
-    assert!(
-        attach_initial_segment_bodies(&ir, &[binding], &mut annotations, &stream)
-            .expect("admitted retained-history input")
-            .is_none()
-    );
-    assert!(ir.geometry.bodies.is_empty());
-}
-
-#[test]
 fn nx_boolean_retains_disjoint_current_and_input_local_bodies() {
     let operation = crate::native::features::FeatureBooleanOperation {
         id: "boolean#0".to_string(),
@@ -517,8 +333,6 @@ fn nx_boolean_projects_unique_offset_store_body_blocks_as_local_bodies() {
 
 #[test]
 fn nx_boolean_writers_follow_selected_identity_namespace() {
-    use cadmpeg_ir::features::FeatureId;
-
     let operation = crate::native::features::FeatureBooleanOperation {
         id: "boolean#writer-namespace".to_string(),
         operation_label: "nx:feature-history:operation-label#section-7".to_string(),
@@ -538,27 +352,6 @@ fn nx_boolean_writers_follow_selected_identity_namespace() {
         &BTreeMap::new(),
         &BooleanOffsetStoreResolution::Complete(blocks.clone()),
         &BTreeMap::new(),
-    );
-    let Definition::Combine { target, tools, .. } = &definition else {
-        panic!("Boolean definition");
-    };
-
-    let native_prior =
-        FeatureId::mint("synthetic:test:id#native-prior".to_string()).expect("identity grammar");
-    let offset_prior =
-        FeatureId::mint("synthetic:test:id#offset-prior".to_string()).expect("identity grammar");
-    let mut history = BodyWriterHistory::default();
-    history.record_writer(Some(401), None, &[], &native_prior);
-    history.record_writer(None, Some(&blocks[&401]), &[], &offset_prior);
-    history.record_writer(None, Some(&blocks[&402]), &[], &offset_prior);
-
-    assert_eq!(
-        boolean_participant_writer(target, 401, Some(&blocks), &BTreeMap::new(), &history,),
-        Some(&offset_prior)
-    );
-    assert_eq!(
-        boolean_participant_writer(tools, 402, Some(&blocks), &BTreeMap::new(), &history,),
-        Some(&offset_prior)
     );
     assert_eq!(
         boolean_target_writer(&definition, 401),

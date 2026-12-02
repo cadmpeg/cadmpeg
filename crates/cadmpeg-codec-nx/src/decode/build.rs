@@ -1866,8 +1866,7 @@ pub(super) fn try_decode_geometry(
         .pcurves
         .retain(|pcurve| referenced_pcurves.contains(&pcurve.id));
     retain_live_unknown_links(&ir, &mut unknowns, &mut annotations)?;
-    let mut annotations = annotations.build();
-    retain_live_annotations(&ir, &unknowns, &mut annotations);
+    let annotations = annotations.build();
     let completion_budget = CompletionBudgetStatus {
         pcurves: crate::decode::report::PcurveCompletionStatus {
             exact_boundary_exhausted: transfer_budget_exhausted(&exact_transfer_budget),
@@ -2032,7 +2031,9 @@ fn prune_unreferenced_unknown_carriers(ir: &mut CadIr) {
     });
 }
 
-fn retain_live_annotations(
+/// Drops the annotations of the records the decoder read and neither `ir` nor
+/// `unknowns` states.
+pub(super) fn retain_live_annotations(
     ir: &CadIr,
     unknowns: &[UnknownRecord],
     annotations: &mut cadmpeg_ir::Annotations,
