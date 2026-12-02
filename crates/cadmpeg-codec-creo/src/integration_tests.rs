@@ -11,6 +11,7 @@ use crate::test_support::jpeg_payload;
 use crate::test_support::push_generated_plane_row;
 use crate::test_support::push_generated_topology_row;
 use crate::test_support::push_named_analytic_prototype;
+use crate::test_support::test_design as design;
 use crate::test_support::visibgeom_payload;
 use cadmpeg_core::container::ContainerRole;
 
@@ -18,12 +19,12 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
-use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::sketch::SketchRelation;
+use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
@@ -513,17 +514,8 @@ fn datum_pipeline_merges_placed_geometry_with_ordered_feature_history() {
             ("MdlStatus", b"Round id 3\0Datum Plane id 4\0".to_vec()),
         ],
     ));
-    let datum_feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("datum feature");
-    assert!(matches!(
-        datum_feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumPlane { .. })
-    ));
+    let datum_feature = design::feature(result.ir(), 4);
+    assert!(design::datum_plane(datum_feature).is_some());
     assert!(result.ir().geometry.surfaces.iter().any(|surface| {
         matches!(
             surface.geometry,
@@ -547,20 +539,25 @@ fn featdefs_pipeline_projects_mixed_sketch_entities_and_native_constraints() {
     payload.extend_from_slice(b"dimtab_ptr\0");
 
     let result = decode(build_prt("integration", &[("FeatDefs", payload)]));
-    assert_eq!(result.ir().model.sketches.len(), 1);
-    assert_eq!(result.ir().model.sketch_entities.len(), 5);
-    assert_eq!(result.ir().model.sketch_constraints.len(), 7);
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    for id in ["42", "43", "227", "0", "4"] {
+        let id = format!("creo:featdefs:sketch_entity#40:{id}");
+        assert!(
+            result
+                .ir()
+                .design
+                .sketch_entities
+                .iter()
+                .any(|entity| entity.id.as_str() == id),
+            "{id}"
+        );
+    }
     assert!(result
         .ir()
-        .model
+        .design
         .sketch_constraints
         .iter()
-        .any(|constraint| {
-            matches!(
-                constraint.definition.kind(),
-                SketchConstraintDefinitionInput::Native { .. }
-            )
-        }));
+        .any(|constraint| matches!(constraint.relation, SketchRelation::Native { .. })));
     assert_valid(&result);
 }
 
@@ -621,7 +618,7 @@ fn container_only_pipeline_preserves_geometry_thumbnail_and_design_sections() {
     assert!(result.report().container_only());
     assert!(!result.report().geometry_transferred());
     assert!(result.ir().geometry.surfaces.is_empty());
-    assert!(result.ir().model.features.is_empty());
+    assert!(result.ir().design.features.is_empty());
     assert_eq!(result.ir().native_unknowns("creo").unwrap().len(), 2);
     assert!(!result.source_fidelity().retained_records().is_empty());
     assert_valid(&result);
@@ -1807,28 +1804,28 @@ fn nist_ctc_01_closed_solid_volume_accounts_for_native_blind_cut(result: &Editab
         );
     }
 
-    let cut = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#3646")
-        .expect("native blind-cut feature 3646");
-    let FeatureDefinition::Operation(FeatureOperation::Extrude {
-        profile,
-        extent: ExtrudeExtent::OneSided { side },
-        op: BooleanOp::Cut,
-        ..
-    }) = cut.evaluation.definition()
-    else {
-        panic!("feature 3646 is a one-sided cut extrusion");
-    };
+    let cut = design::extrude(design::feature(ir, 3646));
     assert!(matches!(
-        profile.planar(),
-        Some(PlanarProfileRef::Native(reference))
-            if reference == "creo:featdefs:sketch#3646"
+        cut.output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            ..
+        })
     ));
-    let LinearTermination::Blind { length } = &side.termination else {
-        panic!("feature 3646 has a blind termination");
+    assert!(matches!(
+        &cut.profile.picks,
+        Picks::Named(picks)
+            if matches!(
+                &picks.as_slice()[0].target,
+                PickTarget::Sketch(sketch) if sketch.as_str() == "creo:model:sketch#3646"
+            )
+    ));
+    let Some(Span::Between { start, end }) = &cut.span else {
+        panic!("feature 3646 has a blind termination: {:#?}", cut.span);
+    };
+    assert_eq!(**start, Limit::AtOrigin);
+    let Limit::Amount(Dimension::Literal(length)) = &**end else {
+        panic!("feature 3646 has a blind termination: {end:#?}");
     };
     let cut_depth_mm = length.get();
     assert!((cut_depth_mm - NATIVE_CUT_DEPTH_MM).abs() <= FEATURE_LENGTH_TOLERANCE_MM);

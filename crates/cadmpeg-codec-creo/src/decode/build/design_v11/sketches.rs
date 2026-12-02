@@ -74,9 +74,9 @@ pub(super) struct Owners<'a> {
     /// The section each feature owns whose role in its operation is not read.
     held: BTreeMap<FeatureId, &'a SketchId>,
     outside: Vec<&'a Section>,
-    /// The owner of each section that no row holds, by the feature the arena
-    /// copy gives the section.
-    copied: BTreeMap<FeatureId, FeatureId>,
+    /// The owner of each section that no row holds, by the sketch feature
+    /// identity its parameters state.
+    unlisted: BTreeMap<FeatureId, FeatureId>,
 }
 
 impl<'a> Owners<'a> {
@@ -91,7 +91,7 @@ impl<'a> Owners<'a> {
             listed: BTreeMap::new(),
             held: BTreeMap::new(),
             outside: Vec::new(),
-            copied: BTreeMap::new(),
+            unlisted: BTreeMap::new(),
         };
         for record in timeline {
             if let Some(section) = profile(&record.operation, sections) {
@@ -119,7 +119,7 @@ impl<'a> Owners<'a> {
                 owners.sketches.insert(&section.id, holder.clone());
                 continue;
             }
-            let copy = sketch_feature_id(&section.id)
+            let unlisted = sketch_feature_id(&section.id)
                 .ok_or_else(|| CodecError::malformed("Creo section identity is malformed"))?;
             let consumers = owners
                 .profiles
@@ -148,10 +148,10 @@ impl<'a> Owners<'a> {
                 }
                 (None, None) => {
                     owners.outside.push(section);
-                    copy.clone()
+                    unlisted.clone()
                 }
             };
-            owners.copied.insert(copy, owner.clone());
+            owners.unlisted.insert(unlisted, owner.clone());
             owners.sketches.insert(&section.id, owner);
         }
         Ok(owners)
@@ -177,9 +177,9 @@ impl<'a> Owners<'a> {
         self.held.get(feature).copied()
     }
 
-    /// The feature of the design that has what the copy's `feature` has.
+    /// The feature of the design that owns the parameters of `feature`.
     pub(super) fn stated<'b>(&'b self, feature: &'b FeatureId) -> &'b FeatureId {
-        self.copied.get(feature).unwrap_or(feature)
+        self.unlisted.get(feature).unwrap_or(feature)
     }
 
     /// The sections no feature of the timeline owns, each with its sketch
@@ -211,8 +211,8 @@ fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Sec
 
 /// The features a section's definition record joins it to.
 struct Join {
-    /// The feature whose row holds the definition, or the one the copy gives
-    /// the section.
+    /// The feature whose row holds the definition, or the sketch feature of a
+    /// section no row holds.
     row: FeatureId,
     /// The feature the definition names.
     definition: Option<FeatureId>,
@@ -272,9 +272,11 @@ pub(super) fn project(
             Anchor::Current
         };
         ctx.charge_entities(1, "project Creo v11 sketch")?;
-        ir.design
-            .sketches
-            .push(project_sketch(section, owner, at, options));
+        let mut sketch = project_sketch(section, owner, at, options);
+        if let Some(record) = listed {
+            sketch.source_settings = options::source_settings(record)?;
+        }
+        ir.design.sketches.push(sketch);
         let mut points = Points::new(section)?;
         let first = ir.design.sketch_entities.len();
         for curve in &section.curves {

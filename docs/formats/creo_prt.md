@@ -5173,6 +5173,9 @@ definition references that record through `native_ref`; ambiguous ownership
 does not produce a reference. An unlabeled positional definition has no
 record-name identifier; until an exact owner join supplies one, its native
 record identity is `creo:featdefs:feature_definition#offset:<offset>`.
+Each definition also states its ordinary section-segment and dimension row
+counts. Its uniquely joined section profiles state the sketch identity, owner
+feature identifier, and section normal.
 
 Feature-definition `local_sys f9 04 03` and `transf f9 04 03` bodies use the
 twelve-slot local-system language. `18 e5` expands to `[0, 1, 0]`; `18 10`,
@@ -6976,12 +6979,16 @@ that occurs more than once has the list of its values in row order.
 | `creo:loop_restore.direction`, `creo:loop_restore.direction2` | The stored direction code. |
 | `creo:revolution_extent` | `full_turn`, where the operation states no angle. |
 | `creo:generated_entities` | For each entity table, its entries that name a section entity, each as the list of entity id, section entity id, and entry class. |
-| `creo:row_classes` | The schema classes of the feature's rows, where they establish none. |
+| `creo:schema_class` | The feature's selected schema class. |
+| `creo:row_classes` | The schema classes stated by the feature's rows. |
 | `creo:faces` | The faces a surface merge names. |
 | `creo:bore_axes` | Each axis of a hole, as a point and a direction. |
 
-A parent that the stored order puts after the feature is not in `creo:parents`.
-`feature.parent-after-feature` reports it.
+The `creo:recipe` source setting keeps the admitted recipe's stored name.
+
+A recipe parent is in `creo:parents` even where an operand also names the
+feature. Where the stored order puts a parent after its feature, the
+`creo:parents` selection is anchored at the current state after the timeline.
 
 ### 8.11 General tolerance record
 

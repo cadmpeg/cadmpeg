@@ -466,7 +466,7 @@ fn the_names_a_relation_leaves_out_as_a_cycle_are_named_in_the_note() {
     let result = crate::CreoCodec
         .decode(&mut std::io::Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [r, a, _, _] = result.ir().model.parameters.as_slice() else {
+    let [r, a, _, _] = result.ir().design.parameters.as_slice() else {
         panic!("four curve-expression parameters");
     };
     let notes = result

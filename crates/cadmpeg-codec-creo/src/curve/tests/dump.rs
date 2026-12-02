@@ -4,6 +4,15 @@ use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::assert_annotation;
 use crate::test_support::build_prt;
+use crate::test_support::test_design as design;
+use crate::test_support::test_design::Value;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::surface::CurveDefinition;
+use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape};
+use cadmpeg_ir::design::options::Hand;
+use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
@@ -61,33 +70,39 @@ fn decode_preserves_counted_curve_expression_programs() {
         records[0].fields().unwrap()["local_system"]["dimensions"],
         4
     );
-    assert_eq!(result.ir().model.features.len(), 1);
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Helix {
-            axis_origin,
-            axis_direction,
-            radius,
-            shape: cadmpeg_ir::features::sweeps::HelixShape::Cylindrical { pitch },
-            revolutions,
-            start_angle,
-            clockwise,
-            ..
-        },
-    ) = result.ir().model.features[0].evaluation.definition()
+    assert_eq!(result.ir().design.features.len(), 1);
+    let FeatureOperation::Curve(curve) = &result.ir().design.features[0].definition.operation
     else {
         panic!("complete curve-equation frame transfers a neutral helix");
     };
-    assert!(axis_origin.x.abs() <= EPS_HELIX_FEATURE);
-    assert!(axis_origin.y.abs() <= EPS_HELIX_FEATURE);
-    assert!(axis_origin.z.abs() <= EPS_HELIX_FEATURE);
-    assert!(axis_direction.x.abs() <= EPS_HELIX_FEATURE);
-    assert!(axis_direction.y.abs() <= EPS_HELIX_FEATURE);
-    assert!((axis_direction.z + 1.0).abs() <= EPS_HELIX_FEATURE);
-    assert!((radius.get() - 5.0).abs() <= EPS_HELIX_FEATURE);
-    assert!((pitch.get() - 71.0).abs() <= EPS_HELIX_FEATURE);
-    assert!((revolutions.get() - 1.0).abs() <= EPS_HELIX_FEATURE);
-    assert!(start_angle.get().abs() <= EPS_HELIX_FEATURE);
-    assert!(!clockwise);
+    let CurveDefinition::Helix(helix) = &curve.definition else {
+        panic!("a helix: {:#?}", curve.definition);
+    };
+    let frame = helix.placement.resolved.as_ref().expect("helix frame");
+    let origin = frame.origin.get();
+    let axis = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+    for (value, expected) in [
+        (origin.x, 0.0),
+        (origin.y, 0.0),
+        (origin.z, 0.0),
+        (axis.x, 0.0),
+        (axis.y, 0.0),
+        (axis.z, -1.0),
+    ] {
+        assert!((value - expected).abs() <= EPS_HELIX_FEATURE);
+    }
+    assert!(matches!(
+        &helix.shape,
+        HelixShape::Helix {
+            law: Some(HelixLaw::HeightTurns {
+                height: Some(Dimension::Literal(height)),
+                turns: Some(Dimension::Literal(turns)),
+            }),
+            ..
+        } if (height.get() - 71.0).abs() <= EPS_HELIX_FEATURE
+            && (turns.get() - 1.0).abs() <= EPS_HELIX_FEATURE
+    ));
+    assert_eq!(helix.hand, Some(Dimension::Literal(Hand::Right)));
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -107,39 +122,16 @@ fn decode_preserves_counted_curve_expression_programs() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("native-axis helix=1")));
-    assert_eq!(result.ir().model.parameters.len(), 4);
-    assert_eq!(result.ir().model.parameters[0].name, "r");
+    assert_eq!(result.ir().design.parameters.len(), 4);
+    assert_eq!(design::name(&result.ir().design.parameters[0]), "r");
     assert_eq!(
-        result.ir().model.parameters[0].value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(5.0).unwrap()
-        ))
+        design::value(&result.ir().design.parameters[0]),
+        Some(Value::Real(5.0))
     );
-    assert_eq!(result.ir().model.parameters[2].name, "theta");
+    assert_eq!(design::name(&result.ir().design.parameters[2]), "theta");
     assert_eq!(
-        result.ir().model.parameters[2].dependencies.as_slice(),
-        [result.ir().model.parameters[1].id.clone()]
-    );
-    assert_eq!(
-        result.ir().model.parameters[2].properties["independent_variables"],
-        "t"
-    );
-    assert!(!result.ir().model.parameters[2]
-        .properties
-        .contains_key("external_dependencies"));
-    assert_eq!(
-        (&*result.ir().model.features[0].source_content),
-        result
-            .ir()
-            .model
-            .parameters
-            .iter()
-            .map(
-                |parameter| cadmpeg_ir::features::FeatureSourceContent::Parameter(
-                    parameter.id.clone()
-                )
-            )
-            .collect::<Vec<_>>()
+        design::inputs(&result.ir().design.parameters[2]),
+        [&result.ir().design.parameters[1].id]
     );
     assert_annotation(
         &result.source_fidelity().annotations,
@@ -186,31 +178,13 @@ fn decode_binds_unique_forward_curve_expression_dependencies() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [r, a, theta, _] = result.ir().model.parameters.as_slice() else {
+    let [r, a, _, _] = result.ir().design.parameters.as_slice() else {
         panic!("four curve-expression parameters");
     };
 
-    assert_eq!(r.name, "r");
-    assert_eq!(r.ordinal, 1);
-    assert_eq!(r.value, None);
-    assert_eq!(r.dependencies.as_slice(), std::slice::from_ref(&a.id));
-    assert_eq!(a.ordinal, 0);
-    assert!(!r.properties.contains_key("external_dependencies"));
-    assert_eq!(theta.properties["independent_variables"], "T");
-    assert_eq!(
-        (&*result.ir().model.features[0].source_content),
-        result
-            .ir()
-            .model
-            .parameters
-            .iter()
-            .map(
-                |parameter| cadmpeg_ir::features::FeatureSourceContent::Parameter(
-                    parameter.id.clone()
-                )
-            )
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(design::name(r), "r");
+    assert_eq!(design::value(r), None);
+    assert_eq!(design::inputs(r), [&a.id]);
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
@@ -226,15 +200,11 @@ fn decode_retains_complete_scoped_curve_expression_dependencies() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [parameter] = result.ir().model.parameters.as_slice() else {
+    let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one curve-expression parameter");
     };
 
-    assert_eq!(
-        parameter.properties["external_dependencies"],
-        "d1:2,PARAM:FID_20"
-    );
-    assert!(!parameter.properties.contains_key("ambiguous_dependencies"));
+    assert_eq!(design::text(parameter), "d1:2+PARAM:FID_20+PI");
     let coverage = result.report();
     assert_eq!(
         wire::coverage_count(
@@ -274,37 +244,27 @@ fn decode_retains_simultaneous_curve_expression_blocks() {
     assert_eq!(
         result
             .ir()
-            .model
+            .design
             .parameters
             .iter()
-            .map(|parameter| parameter.name.as_str())
+            .map(design::name)
             .collect::<Vec<_>>(),
         ["area", "base", "offset", "present", "result"]
     );
     assert_eq!(
         result
             .ir()
-            .model
+            .design
             .parameters
             .iter()
-            .map(|parameter| parameter.value.as_ref())
+            .map(design::value)
             .collect::<Vec<_>>(),
         [
-            Some(&cadmpeg_ir::features::parameters::ParameterValue::Real(
-                cadmpeg_ir::scalar::FiniteReal::new(100.0).unwrap()
-            )),
-            Some(&cadmpeg_ir::features::parameters::ParameterValue::Real(
-                cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap()
-            )),
-            Some(&cadmpeg_ir::features::parameters::ParameterValue::Real(
-                cadmpeg_ir::scalar::FiniteReal::new(11.0).unwrap()
-            )),
-            Some(&cadmpeg_ir::features::parameters::ParameterValue::Real(
-                cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()
-            )),
-            Some(&cadmpeg_ir::features::parameters::ParameterValue::Real(
-                cadmpeg_ir::scalar::FiniteReal::new(101.0).unwrap()
-            )),
+            Some(Value::Real(100.0)),
+            Some(Value::Real(10.0)),
+            Some(Value::Real(11.0)),
+            Some(Value::Real(1.0)),
+            Some(Value::Real(101.0)),
         ]
     );
 
@@ -422,35 +382,15 @@ fn decode_evaluates_affine_simultaneous_curve_expression_blocks() {
 
     let values = result
         .ir()
-        .model
+        .design
         .parameters
         .iter()
-        .map(|parameter| (parameter.name.as_str(), parameter.value.as_ref()))
+        .map(|parameter| (design::name(parameter), design::value(parameter)))
         .collect::<BTreeMap<_, _>>();
-    assert_eq!(
-        values["x"],
-        Some(&cadmpeg_ir::features::parameters::ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(6.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        values["y"],
-        Some(&cadmpeg_ir::features::parameters::ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(4.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        values["sum"],
-        Some(&cadmpeg_ir::features::parameters::ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        values["product"],
-        Some(&cadmpeg_ir::features::parameters::ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(24.0).unwrap()
-        ))
-    );
+    assert_eq!(values["x"], Some(Value::Real(6.0)));
+    assert_eq!(values["y"], Some(Value::Real(4.0)));
+    assert_eq!(values["sum"], Some(Value::Real(10.0)));
+    assert_eq!(values["product"], Some(Value::Real(24.0)));
 
     let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
@@ -634,23 +574,13 @@ fn decode_evaluates_dimensioned_affine_simultaneous_curve_expression_blocks() {
 
     let values = result
         .ir()
-        .model
+        .design
         .parameters
         .iter()
-        .map(|parameter| (parameter.name.as_str(), parameter.value.as_ref()))
+        .map(|parameter| (design::name(parameter), design::value(parameter)))
         .collect::<BTreeMap<_, _>>();
-    assert_eq!(
-        values["x"],
-        Some(&cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(6.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        values["y"],
-        Some(&cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(4.0).unwrap()
-        ))
-    );
+    assert_eq!(values["x"], Some(Value::Length(6.0)));
+    assert_eq!(values["y"], Some(Value::Length(4.0)));
 
     let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
@@ -683,30 +613,15 @@ fn decode_evaluates_dimensioned_relation_string_conversion() {
         .expect("decode");
     let values = result
         .ir()
-        .model
+        .design
         .parameters
         .iter()
-        .map(|parameter| (parameter.name.as_str(), parameter.value.as_ref()))
+        .map(|parameter| (design::name(parameter), design::value(parameter)))
         .collect::<std::collections::BTreeMap<_, _>>();
 
-    assert_eq!(
-        values["length_text"],
-        Some(&cadmpeg_ir::features::parameters::ParameterValue::String(
-            "25.4".to_owned()
-        ))
-    );
-    assert_eq!(
-        values["angle_text"],
-        Some(&cadmpeg_ir::features::parameters::ParameterValue::String(
-            "28.648".to_owned()
-        ))
-    );
-    assert_eq!(
-        values["force_text"],
-        Some(&cadmpeg_ir::features::parameters::ParameterValue::String(
-            "2000".to_owned()
-        ))
-    );
+    assert_eq!(values["length_text"], Some(Value::Text("25.4".to_owned())));
+    assert_eq!(values["angle_text"], Some(Value::Text("28.648".to_owned())));
+    assert_eq!(values["force_text"], Some(Value::Text("2000".to_owned())));
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -729,15 +644,14 @@ fn decode_retains_scoped_model_name_call_as_model_context() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [parameter] = result.ir().model.parameters.as_slice() else {
+    let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one curve-expression parameter");
     };
 
-    assert_eq!(parameter.name, "component_name");
-    assert_eq!(parameter.expression, "rel_model_name:27()");
-    assert_eq!(parameter.value, None);
-    assert!(parameter.dependencies.is_empty());
-    assert!(!parameter.properties.contains_key("external_dependencies"));
+    assert_eq!(design::name(parameter), "component_name");
+    assert_eq!(design::text(parameter), "rel_model_name:27()");
+    assert_eq!(design::value(parameter), None);
+    assert!(design::inputs(parameter).is_empty());
     let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
     assert!(native.fields().unwrap()["assignments"][0]["dependencies"]
         .as_array()
@@ -758,24 +672,14 @@ fn decode_retains_scoped_assignment_targets_without_emitting_local_parameters() 
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [copy, present] = result.ir().model.parameters.as_slice() else {
+    let [copy, present] = result.ir().design.parameters.as_slice() else {
         panic!("two local curve-expression parameters");
     };
 
-    assert_eq!(copy.name, "copy");
-    assert_eq!(
-        copy.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(6.0).unwrap()
-        ))
-    );
-    assert_eq!(present.name, "present");
-    assert_eq!(
-        present.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()
-        ))
-    );
+    assert_eq!(design::name(copy), "copy");
+    assert_eq!(design::value(copy), Some(Value::Real(6.0)));
+    assert_eq!(design::name(present), "present");
+    assert_eq!(design::value(present), Some(Value::Real(1.0)));
     let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
         native.fields().unwrap()["assignments"][0]["target"]["kind"],
@@ -816,18 +720,13 @@ fn decode_retains_system_symbol_targets_without_emitting_user_parameters() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [parameter] = result.ir().model.parameters.as_slice() else {
+    let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one local curve-expression parameter");
     };
 
-    assert_eq!(parameter.name, "result");
-    assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(6.0).unwrap()
-        ))
-    );
-    assert_eq!(parameter.properties["external_dependencies"], "d42");
+    assert_eq!(design::name(parameter), "result");
+    assert_eq!(design::value(parameter), Some(Value::Real(6.0)));
+    assert_eq!(design::text(parameter), "d42+1");
     let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
         native.fields().unwrap()["assignments"][0]["target"]["kind"],
@@ -870,11 +769,11 @@ fn decode_retains_registered_function_write_targets_without_emitting_parameters(
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [parameter] = result.ir().model.parameters.as_slice() else {
+    let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one local curve-expression parameter");
     };
 
-    assert_eq!(parameter.name, "result");
+    assert_eq!(design::name(parameter), "result");
     let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
         native.fields().unwrap()["assignments"][0]["target"]["kind"],
@@ -930,13 +829,13 @@ fn decode_retains_table_cell_assignments_without_emitting_scalar_parameters() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [parameter] = result.ir().model.parameters.as_slice() else {
+    let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one scalar curve-expression parameter");
     };
-    assert_eq!(parameter.name, "after");
+    assert_eq!(design::name(parameter), "after");
     assert_eq!(
-        parameter.properties["external_dependencies"],
-        "samples,row_index,column_index"
+        design::text(parameter),
+        "value(samples,row_index,column_index)"
     );
     let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
     let first = &native.fields().unwrap()["assignments"][0];
@@ -953,12 +852,6 @@ fn decode_retains_table_cell_assignments_without_emitting_scalar_parameters() {
     assert_eq!(second["target"]["parameter"], "series");
     assert_eq!(second["target"]["row"], "2");
     assert!(second["target"]["column"].is_null());
-    assert_eq!(
-        (&*result.ir().model.features[0].source_content),
-        [cadmpeg_ir::features::FeatureSourceContent::Parameter(
-            parameter.id.clone()
-        )]
-    );
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -1005,31 +898,13 @@ fn decode_binds_curve_expression_dependencies_to_unique_dimensions() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let dimension = result
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "d42")
-        .expect("dimension parameter");
-    let relation = result
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "result")
-        .expect("relation parameter");
+    let dimension = design::parameter(result.ir(), "d42");
+    let relation = design::parameter(result.ir(), "result");
 
+    assert_eq!(design::inputs(relation), [&dimension.id]);
     assert_eq!(
-        relation.dependencies.as_slice(),
-        std::slice::from_ref(&dimension.id)
-    );
-    assert!(!relation.properties.contains_key("external_dependencies"));
-    assert_eq!(
-        relation.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
-            cadmpeg_ir::scalar::Angle::new(1.0 + 1.0f64.to_radians()).unwrap()
-        ))
+        design::value(relation),
+        Some(Value::Angle(1.0 + 1.0f64.to_radians()))
     );
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
@@ -1048,7 +923,7 @@ fn decode_retains_prohibited_curve_expression_strings_without_values() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let parameters = &result.ir().model.parameters;
+    let parameters = &result.ir().design.parameters;
 
     assert!(parameters.iter().all(|parameter| parameter.value.is_none()));
     let native = &result
@@ -1101,9 +976,9 @@ fn decode_retains_prohibited_curve_expression_strings_without_values() {
         "rtos(123.456,2)"
     );
     assert!(native.fields().unwrap()["assignments"][5]["value"].is_null());
-    assert_eq!(parameters[4].expression, "rtos(123.456,2)");
-    assert_eq!(parameters[5].expression, "rel_model_type()");
-    assert_eq!(parameters[5].value, None);
+    assert_eq!(design::text(&parameters[4]), "rtos(123.456,2)");
+    assert_eq!(design::text(&parameters[5]), "rel_model_type()");
+    assert_eq!(design::value(&parameters[5]), None);
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
@@ -1127,14 +1002,12 @@ fn decode_evaluates_relation_model_name_from_unique_counted_header() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [parameter] = result.ir().model.parameters.as_slice() else {
+    let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one curve-expression parameter")
     };
     assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::String(
-            "widget".to_owned()
-        ))
+        design::value(parameter),
+        Some(Value::Text("widget".to_owned()))
     );
 }
 
@@ -1149,21 +1022,14 @@ fn decode_transfers_new_relation_parameter_unit_declarations() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let parameters = &result.ir().model.parameters;
+    let parameters = &result.ir().design.parameters;
     assert_eq!(parameters.len(), 5);
-    assert_eq!(parameters[0].name, "span");
-    assert_eq!(parameters[0].properties["declared_unit"], "inch");
-    assert_eq!(
-        parameters[0].value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(50.8).unwrap()
-        ))
-    );
-    let Some(cadmpeg_ir::features::parameters::ParameterValue::Length(copy)) = &parameters[1].value
-    else {
+    assert_eq!(design::name(&parameters[0]), "span");
+    assert_eq!(design::value(&parameters[0]), Some(Value::Length(50.8)));
+    let Some(Value::Length(copy)) = design::value(&parameters[1]) else {
         panic!("dimensioned copy");
     };
-    assert!((copy.get() - 76.2).abs() < 1.0e-12);
+    assert!((copy - 76.2).abs() < 1.0e-12);
     let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
         native.fields().unwrap()["assignments"][0]["target"]["name"],
@@ -1173,16 +1039,14 @@ fn decode_transfers_new_relation_parameter_unit_declarations() {
         native.fields().unwrap()["assignments"][0]["target"]["declared_unit"],
         "inch"
     );
-    assert_eq!(parameters[2].properties["declared_unit"], "N/mm^2");
     assert_eq!(
-        parameters[2].properties["evaluated_canonical_value"],
-        "2000"
+        native.fields().unwrap()["assignments"][2]["target"]["declared_unit"],
+        "N/mm^2"
     );
     assert_eq!(
-        parameters[2].properties["evaluated_dimension"],
-        "length:-1,mass:1,time:-2,angle:0,temperature:0"
+        parameters[2].value,
+        FiniteReal::new(2_000.0).map(ParameterValue::Number)
     );
-    assert_eq!(parameters[2].value, None);
     assert_eq!(
         native.fields().unwrap()["assignments"][2]["value"]["value"],
         2_000.0
@@ -1191,21 +1055,23 @@ fn decode_transfers_new_relation_parameter_unit_declarations() {
         native.fields().unwrap()["assignments"][2]["value"]["length_power"],
         -1
     );
-    let Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(angle)) = &parameters[3].value
-    else {
+    let Some(Value::Angle(angle)) = design::value(&parameters[3]) else {
         panic!("angle parameter");
     };
-    assert!((angle.get() - 2.0f64.atan()).abs() < 1.0e-12);
-    assert_eq!(parameters[4].properties["declared_unit"], "C");
+    assert!((angle - 2.0f64.atan()).abs() < 1.0e-12);
     assert_eq!(
-        parameters[4].properties["evaluated_dimension"],
-        "length:0,mass:0,time:0,angle:0,temperature:1"
+        native.fields().unwrap()["assignments"][4]["target"]["declared_unit"],
+        "C"
     );
     assert_eq!(
-        parameters[4].properties["evaluated_canonical_value"],
-        "273.15"
+        native.fields().unwrap()["assignments"][4]["value"]["value"],
+        273.15
     );
-    assert_eq!(parameters[4].value, None);
+    assert_eq!(
+        native.fields().unwrap()["assignments"][4]["value"]["temperature_power"],
+        1
+    );
+    assert_eq!(design::value(&parameters[4]), None);
 }
 
 #[test]
@@ -1218,20 +1084,20 @@ fn decode_transfers_curve_expression_conditional_activation() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let parameters = &result.ir().model.parameters;
+    let parameters = &result.ir().design.parameters;
     assert_eq!(parameters.len(), 4);
-    assert_eq!(parameters[0].properties["activation"], "active");
-    assert_eq!(parameters[1].properties["activation"], "active");
-    assert_eq!(parameters[2].properties["activation"], "inactive");
-    assert_eq!(parameters[3].properties["activation"], "active");
-    assert_eq!(parameters[3].value, None);
-    assert_eq!(
-        parameters[3].dependencies.as_slice(),
-        [parameters[1].id.clone()]
-    );
-    assert!(!parameters[3]
-        .properties
-        .contains_key("ambiguous_dependencies"));
+    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    for (index, activation) in ["active", "active", "inactive", "active"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            native.fields().unwrap()["assignments"][index]["activation"],
+            activation
+        );
+    }
+    assert_eq!(design::value(&parameters[3]), None);
+    assert_eq!(design::inputs(&parameters[3]), [&parameters[1].id]);
     let curve_expression_fields = result
         .ir()
         .native
@@ -1286,13 +1152,18 @@ fn decode_resolves_positive_local_exists_before_declaration() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let parameters = &result.ir().model.parameters;
+    let parameters = &result.ir().design.parameters;
     assert_eq!(parameters.len(), 3);
-    assert_eq!(parameters[0].properties["activation"], "active");
-    assert_eq!(parameters[0].value, None);
-    assert_eq!(parameters[1].properties["activation"], "inactive");
-    assert_eq!(parameters[1].value, None);
-    assert_eq!(parameters[2].value, None);
+    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    for (index, activation) in ["active", "inactive"].into_iter().enumerate() {
+        assert_eq!(
+            native.fields().unwrap()["assignments"][index]["activation"],
+            activation
+        );
+    }
+    assert_eq!(design::value(&parameters[0]), None);
+    assert_eq!(design::value(&parameters[1]), None);
+    assert_eq!(design::value(&parameters[2]), None);
 }
 
 #[test]
@@ -1305,14 +1176,14 @@ fn decode_retains_cyclic_curve_expression_dependencies_without_invalid_edges() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [r, a, _, _] = result.ir().model.parameters.as_slice() else {
+    let [r, a, _, _] = result.ir().design.parameters.as_slice() else {
         panic!("four curve-expression parameters");
     };
 
-    assert!(r.dependencies.is_empty());
-    assert_eq!(r.properties["cyclic_dependencies"], "a");
-    assert!(a.dependencies.is_empty());
-    assert_eq!(a.properties["cyclic_dependencies"], "r");
+    assert!(design::inputs(r).is_empty());
+    assert_eq!(design::text(r), "a");
+    assert!(design::inputs(a).is_empty());
+    assert_eq!(design::text(a), "r");
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
@@ -1332,37 +1203,15 @@ fn decode_transfers_reassigned_curve_expression_names_without_identity_collision
     assert_eq!(
         result
             .ir()
-            .model
+            .design
             .parameters
             .iter()
-            .map(|parameter| (parameter.name.as_str(), parameter.ordinal))
+            .map(design::name)
             .collect::<Vec<_>>(),
-        [("r#1", 0), ("R#2", 1), ("theta", 2), ("z", 3)]
+        ["r#1", "R#2", "theta", "z"]
     );
-    assert_eq!(
-        result.ir().model.parameters[0].properties["source_name"],
-        "r"
-    );
-    assert_eq!(
-        result.ir().model.parameters[0].properties["source_assignment_ordinal"],
-        "0"
-    );
-    assert_eq!(
-        result.ir().model.parameters[1].properties["source_name"],
-        "R"
-    );
-    assert_eq!(
-        result.ir().model.parameters[3].properties["ambiguous_dependencies"],
-        "r"
-    );
-    assert!(result.ir().model.parameters[3].dependencies.is_empty());
-    assert!(!result.ir().model.parameters[3]
-        .properties
-        .contains_key("external_dependencies"));
-    assert_eq!(
-        result.ir().model.features[0].source_text.as_deref(),
-        Some("r=1\nR=2\ntheta=t*360\nz=r")
-    );
+    assert_eq!(design::text(&result.ir().design.parameters[3]), "r");
+    assert!(design::inputs(&result.ir().design.parameters[3]).is_empty());
     assert_eq!(
         result
             .ir()
