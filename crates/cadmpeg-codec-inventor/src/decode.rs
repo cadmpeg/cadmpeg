@@ -1591,19 +1591,6 @@ fn decode_container<'a>(
     let design_parameter_count = projected
         .as_ref()
         .map_or(0, |projected| projected.parameters.len());
-    let (
-        transferred_sketch_count,
-        transferred_sketch_entity_count,
-        transferred_sketch_constraint_count,
-    ) = projected.as_ref().map_or((0, 0, 0), |projected| {
-        let reads = &projected.sketches.reads;
-        (
-            reads.sketches.len(),
-            reads.entities.len(),
-            reads.constraints.len(),
-        )
-    });
-    let transferred_feature_count = nodes.len();
     let coverage_entries = [
         (crate::coverage::RSE_STORAGE_BANDS, storage_bands.len()),
         (crate::coverage::RSE_DATABASES, databases.len()),
@@ -1746,26 +1733,6 @@ fn decode_container<'a>(
         (
             crate::coverage::FEATURE_RECORD_ISSUES,
             feature_inventory.issues.len(),
-        ),
-        (
-            crate::coverage::FEATURES_TRANSFERRED,
-            transferred_feature_count,
-        ),
-        (
-            crate::coverage::FEATURE_RESULT_TOPOLOGIES_TRANSFERRED,
-            results.len(),
-        ),
-        (
-            crate::coverage::SKETCHES_TRANSFERRED,
-            transferred_sketch_count,
-        ),
-        (
-            crate::coverage::SKETCH_ENTITIES_TRANSFERRED,
-            transferred_sketch_entity_count,
-        ),
-        (
-            crate::coverage::SKETCH_CONSTRAINTS_TRANSFERRED,
-            transferred_sketch_constraint_count,
         ),
         (
             crate::coverage::EXTERNAL_REFERENCES,
@@ -1971,6 +1938,26 @@ fn decode_container<'a>(
         crate::coverage::DESIGN_UNPRODUCED_BODIES,
         crate::design_v11::unproduced_bodies(&ir),
     );
+    for (key, count) in [
+        (
+            crate::coverage::FEATURES_TRANSFERRED,
+            ir.design.features.len(),
+        ),
+        (
+            crate::coverage::SKETCHES_TRANSFERRED,
+            ir.design.sketches.len(),
+        ),
+        (
+            crate::coverage::SKETCH_ENTITIES_TRANSFERRED,
+            ir.design.sketch_entities.len(),
+        ),
+        (
+            crate::coverage::SKETCH_CONSTRAINTS_TRANSFERRED,
+            ir.design.sketch_constraints.len(),
+        ),
+    ] {
+        body.coverage.record(key, count);
+    }
     Ok(Decoded {
         ir,
         body,
