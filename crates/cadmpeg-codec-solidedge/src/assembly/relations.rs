@@ -56,9 +56,6 @@ const ANGULAR_CLASS: &str = "CLSID_JAsmAngularConstraint";
 const ONE: u32 = 1;
 /// The `u32` word at offset 52 of a tangent relation (§9.7).
 const TANGENT_TAIL: u32 = 4;
-/// The byte of an angular operand group between the pick and the repeated
-/// operand identifier (§9.8).
-const GROUP_TAG: u8 = 2;
 /// The byte of a relation list entry after the object identifier (§9.5).
 const ENTRY_MARK: u8 = 0;
 /// Bit of a planar relation's flags that marks opposed plane normals (§9.7).
@@ -89,6 +86,8 @@ struct OperandRecord {
     pick: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     plane: Option<PlaneRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reversed: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -152,6 +151,8 @@ struct RelationRecord {
     ratio_objects: Option<[u32; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ratio_values: Option<[Option<f64>; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suppressed: Option<bool>,
 }
 
 /// A relation read from its object.
@@ -297,6 +298,7 @@ fn operand_record(
         reference,
         pick,
         plane: None,
+        reversed: None,
     })
 }
 
@@ -478,7 +480,7 @@ fn placement(
             record.operands = pair(cluster, types, placements, bytes)?;
             record.kind = "planar";
             record.offset = Some(real(bytes, assembly_planar::OFFSET)? * MM_PER_M);
-            expect_word(bytes, assembly_planar::ONE, ONE, &mut notes)?;
+            record.suppressed = relation_suppressed(bytes, assembly_planar::ONE, &mut notes)?;
             let flags = word(bytes, assembly_planar::FLAGS)?;
             record.opposed = Some(flags & OPPOSED_FLAG != 0);
             record.flags = Some(flags);
@@ -488,7 +490,7 @@ fn placement(
             check_len(bytes, assembly_axial::LEN, "axial relation")?;
             record.operands = pair(cluster, types, placements, bytes)?;
             record.kind = "axial";
-            expect_word(bytes, assembly_axial::ONE, ONE, &mut notes)?;
+            record.suppressed = relation_suppressed(bytes, assembly_axial::ONE, &mut notes)?;
             record.flags = Some(word(bytes, assembly_axial::FLAGS)?);
             expect_word(bytes, assembly_axial::TAIL, ONE, &mut notes)?;
         }
@@ -496,7 +498,7 @@ fn placement(
             check_len(bytes, assembly_tangent::LEN, "tangent relation")?;
             record.operands = pair(cluster, types, placements, bytes)?;
             record.kind = "tangent";
-            expect_word(bytes, assembly_tangent::ONE, ONE, &mut notes)?;
+            record.suppressed = relation_suppressed(bytes, assembly_tangent::ONE, &mut notes)?;
             record.flags = Some(word(bytes, assembly_tangent::FLAGS)?);
             record.dimension = Some(word(bytes, assembly_tangent::DIMENSION)?);
             expect_word(bytes, assembly_tangent::TAIL, TANGENT_TAIL, &mut notes)?;
@@ -509,6 +511,21 @@ fn placement(
         mismatch: false,
         notes,
     })
+}
+
+fn relation_suppressed(
+    bytes: &[u8],
+    at: usize,
+    notes: &mut Vec<String>,
+) -> Result<Option<bool>, String> {
+    let state = word(bytes, at)?;
+    if !matches!(state, 1 | 0x8000_0200) {
+        notes.push(format!(
+            "relation state at offset {at} is {state:#x} and is unknown"
+        ));
+        return Ok(None);
+    }
+    Ok(Some(state == 0x8000_0200))
 }
 
 /// One operand group of an angular relation at `at`.
@@ -524,7 +541,8 @@ fn angular_group(
     if again != reference {
         return Err("an operand group names two different occurrences".into());
     }
-    if bytes.get(at + assembly_angular_operand::TAG) != Some(&GROUP_TAG) {
+    let tag = bytes.get(at + assembly_angular_operand::TAG).copied();
+    if !matches!(tag, Some(2 | 3)) {
         return Err("an operand group lacks its tag byte".into());
     }
     let picked = pick(
@@ -536,6 +554,7 @@ fn angular_group(
     operand.plane = cluster
         .object(picked)
         .and_then(|object| plane_pick(object.bytes));
+    operand.reversed = Some(tag == Some(3));
     Ok(operand)
 }
 
@@ -562,7 +581,7 @@ fn angular(
         bytes,
         assembly_angular::SECOND_GROUP,
     )?;
-    expect_word(bytes, assembly_angular::ONE, ONE, &mut notes)?;
+    let suppressed = relation_suppressed(bytes, assembly_angular::ONE, &mut notes)?;
     Ok(Relation {
         record: RelationRecord {
             id: relation_id(object.id),
@@ -574,6 +593,7 @@ fn angular(
             opposed: None,
             flags: Some(word(bytes, assembly_angular::FLAGS)?),
             dimension: Some(word(bytes, assembly_angular::DIMENSION)?),
+            suppressed,
             ..RelationRecord::default()
         },
         grounded: None,

@@ -742,7 +742,7 @@ A `CLSID_JAsmPlanarConstraint` object is 52 bytes long and continues:
 | Offset | Field |
 | ---: | --- |
 | 32 | `f64` offset between the two planes, in metres |
-| 40 | `u32` `1` |
+| 40 | `u32` relation state |
 | 44 | `u32` flags: bit `0x2` is set when the plane normals oppose and clear when they point the same way |
 | 48 | `u32` identifier of the `CLSID_JDim` object of the offset |
 
@@ -750,7 +750,7 @@ A `CLSID_JAsmAxialConstraint` object is 64 bytes long and continues:
 
 | Offset | Field |
 | ---: | --- |
-| 32 | `u32` `1` |
+| 32 | `u32` relation state |
 | 36 | `u32` flags |
 | 52 | `u32` `1` |
 
@@ -758,10 +758,17 @@ A `CLSID_JAsmTangentConstraint` object is 60 bytes long and continues:
 
 | Offset | Field |
 | ---: | --- |
-| 32 | `u32` `1` |
+| 32 | `u32` relation state |
 | 36 | `u32` flags |
 | 40 | `u32` identifier of the `CLSID_JDim` object of the relation |
 | 52 | `u32` `4` |
+
+The relation state is `1` for an active relation and `0x80000200` for a
+suppressed relation. A suppressed relation remains in the relation list.
+The planar flag bit `0x4` states a free offset when set and a fixed offset
+when clear. The axial flag bit `0x8` locks rotation when set. The tangent
+flag bit `0x40` selects the positive half-space when set and the negative
+half-space when clear.
 
 The bytes of these objects that no table states are zero.
 
@@ -770,15 +777,22 @@ The bytes of these objects that no table states are zero.
 A `CLSID_JAsmAngularConstraint` object is 54 bytes long. It starts with two
 operand groups of 13 bytes, at offsets 8 and 21. A group is the `u32`
 identifier of an operand `CLSID_JAsmReference` object, the `u32` identifier of
-its `CLSID_JMembassy` pick object, the byte `2`, and the operand identifier
-again. The groups are followed by:
+its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier
+again. The direction byte is `2` for the original direction and `3` for
+the reversed direction. The groups are followed by:
 
 | Offset | Field |
 | ---: | --- |
 | 34 | `f64` angle between the two picked entities, in radians |
-| 42 | `u32` `1` |
+| 42 | `u32` relation state |
 | 46 | `u32` flags |
 | 50 | `u32` identifier of the `CLSID_JDim` object of the angle |
+
+The relation state has the same values as in §9.7. Angular flag bits
+`0x100` and `0x200` select the positive measure-to and measure-from sides,
+respectively, when set. Each bit selects the negative side when clear.
+Bit `0x400` selects counterclockwise measurement when set and clockwise
+measurement when clear.
 
 ### 9.9 Point connect relation
 

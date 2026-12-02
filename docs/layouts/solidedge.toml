@@ -1199,9 +1199,8 @@ anchor = "| 32 | `f64` offset between the two planes, in metres |"
 name = "one"
 offset = 40
 type = "u32"
-value = 1
 source = "spec"
-anchor = "| 40 | `u32` `1` |"
+anchor = "| 40 | `u32` relation state |"
 
 [[record.field]]
 name = "flags"
@@ -1267,9 +1266,8 @@ note = "§9.7 states no field between the pick identifiers and offset 32."
 name = "one"
 offset = 32
 type = "u32"
-value = 1
 source = "spec"
-anchor = "| 32 | `u32` `1` |"
+anchor = "| 32 | `u32` relation state |"
 
 [[record.field]]
 name = "flags"
@@ -1346,9 +1344,8 @@ note = "§9.7 states no field between the pick identifiers and offset 32."
 name = "one"
 offset = 32
 type = "u32"
-value = 1
 source = "spec"
-anchor = "| 32 | `u32` `1` |"
+anchor = "| 32 | `u32` relation state |"
 
 [[record.field]]
 name = "flags"
@@ -1402,22 +1399,21 @@ name = "pick"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "its `CLSID_JMembassy` pick object, the byte `2`, and the operand identifier"
+anchor = "its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier"
 
 [[record.field]]
 name = "tag"
 offset = 8
 type = "u8"
-value = 2
 source = "spec"
-anchor = "its `CLSID_JMembassy` pick object, the byte `2`, and the operand identifier"
+anchor = "its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier"
 
 [[record.field]]
 name = "reference_again"
 offset = 9
 type = "u32"
 source = "spec"
-anchor = "its `CLSID_JMembassy` pick object, the byte `2`, and the operand identifier"
+anchor = "its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier"
 
 [[record]]
 name = "assembly_angular"
@@ -1457,9 +1453,8 @@ anchor = "| 34 | `f64` angle between the two picked entities, in radians |"
 name = "one"
 offset = 42
 type = "u32"
-value = 1
 source = "spec"
-anchor = "| 42 | `u32` `1` |"
+anchor = "| 42 | `u32` relation state |"
 
 [[record.field]]
 name = "flags"

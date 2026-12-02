@@ -102,13 +102,13 @@
 
 **Note.** The construction API rejected the boss extrusion with a type mismatch. Later retries failed at the shared part save. Cylinder and edge relations were not saved.
 
-### DR-1099. Relation flags and states
+### DR-1099. Axial normal sense and driven dimensions
 
-**Question.** What do the flag bits of axial, tangent and angular relations state, and which field states that a relation is suppressed, driven or locked?
+**Question.** Which field states axial normal sense, and which dimension field states driving or driven status?
 
-**Known.** Bit `0x2` of the planar flags states opposed normals (§9.7). The axial flags include `0x80003000`. The tangent flags include `0x3040` and `0x3000`. The angular flags include `0x3700`.
+**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions.
 
-**Need.** One document with a suppressed relation, one with a driven dimension, and a tangent relation and an angular relation each saved twice with one side or sense changed.
+**Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save axial relations with opposed and aligned axes and read the solved axes. Compare the dimension and operand records.
 
 ### DR-1065. Further relation layouts and controls
 

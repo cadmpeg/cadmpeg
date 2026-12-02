@@ -525,7 +525,7 @@ Parsed by:
 | 16 | 4 | `pick_first` | `u32` | little | spec | \| 16 \| identifier of the `CLSID_JMembassy` pick object of the first operand \| |
 | 20 | 4 | `pick_second` | `u32` | little | spec | \| 20 \| identifier of the `CLSID_JMembassy` pick object of the second operand \| |
 | 32 | 8 | `offset` | `f64` | little | spec | \| 32 \| `f64` offset between the two planes, in metres \| |
-| 40 | 4 | `one` | `u32` | little | spec | \| 40 \| `u32` `1` \| · value `1` |
+| 40 | 4 | `one` | `u32` | little | spec | \| 40 \| `u32` relation state \| |
 | 44 | 4 | `flags` | `u32` | little | spec | \| 44 \| `u32` flags: bit `0x2` is set when the plane normals oppose and clear when they point the same way \| |
 | 48 | 4 | `dimension` | `u32` | little | spec | \| 48 \| `u32` identifier of the `CLSID_JDim` object of the offset \| |
 
@@ -547,7 +547,7 @@ Parsed by:
 | 12 | 4 | `operand_second` | `u32` | little | spec | \| 12 \| identifier of the second operand `CLSID_JAsmReference` object \| |
 | 16 | 4 | `pick_first` | `u32` | little | spec | \| 16 \| identifier of the `CLSID_JMembassy` pick object of the first operand \| |
 | 20 | 4 | `pick_second` | `u32` | little | spec | \| 20 \| identifier of the `CLSID_JMembassy` pick object of the second operand \| |
-| 32 | 4 | `one` | `u32` | little | spec | \| 32 \| `u32` `1` \| · value `1` |
+| 32 | 4 | `one` | `u32` | little | spec | \| 32 \| `u32` relation state \| |
 | 36 | 4 | `flags` | `u32` | little | spec | \| 36 \| `u32` flags \| |
 | 52 | 4 | `tail` | `u32` | little | spec | \| 52 \| `u32` `1` \| · value `1` |
 
@@ -571,7 +571,7 @@ Parsed by:
 | 12 | 4 | `operand_second` | `u32` | little | spec | \| 12 \| identifier of the second operand `CLSID_JAsmReference` object \| |
 | 16 | 4 | `pick_first` | `u32` | little | spec | \| 16 \| identifier of the `CLSID_JMembassy` pick object of the first operand \| |
 | 20 | 4 | `pick_second` | `u32` | little | spec | \| 20 \| identifier of the `CLSID_JMembassy` pick object of the second operand \| |
-| 32 | 4 | `one` | `u32` | little | spec | \| 32 \| `u32` `1` \| · value `1` |
+| 32 | 4 | `one` | `u32` | little | spec | \| 32 \| `u32` relation state \| |
 | 36 | 4 | `flags` | `u32` | little | spec | \| 36 \| `u32` flags \| |
 | 40 | 4 | `dimension` | `u32` | little | spec | \| 40 \| `u32` identifier of the `CLSID_JDim` object of the relation \| |
 | 52 | 4 | `tail` | `u32` | little | spec | \| 52 \| `u32` `4` \| · value `4` |
@@ -593,9 +593,9 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `reference` | `u32` | little | spec | identifier of an operand `CLSID_JAsmReference` object, the `u32` identifier of |
-| 4 | 4 | `pick` | `u32` | little | spec | its `CLSID_JMembassy` pick object, the byte `2`, and the operand identifier |
-| 8 | 1 | `tag` | `u8` | little | spec | its `CLSID_JMembassy` pick object, the byte `2`, and the operand identifier · value `2` |
-| 9 | 4 | `reference_again` | `u32` | little | spec | its `CLSID_JMembassy` pick object, the byte `2`, and the operand identifier |
+| 4 | 4 | `pick` | `u32` | little | spec | its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier |
+| 8 | 1 | `tag` | `u8` | little | spec | its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier |
+| 9 | 4 | `reference_again` | `u32` | little | spec | its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier |
 
 ## `assembly_angular`
 
@@ -609,7 +609,7 @@ Parsed by:
 | 8 | 13 | `first_group` | `bytes[13]` | little | spec | operand groups of 13 bytes, at offsets 8 and 21. A group is the `u32` |
 | 21 | 13 | `second_group` | `bytes[13]` | little | spec | operand groups of 13 bytes, at offsets 8 and 21. A group is the `u32` |
 | 34 | 8 | `angle` | `f64` | little | spec | \| 34 \| `f64` angle between the two picked entities, in radians \| |
-| 42 | 4 | `one` | `u32` | little | spec | \| 42 \| `u32` `1` \| · value `1` |
+| 42 | 4 | `one` | `u32` | little | spec | \| 42 \| `u32` relation state \| |
 | 46 | 4 | `flags` | `u32` | little | spec | \| 46 \| `u32` flags \| |
 | 50 | 4 | `dimension` | `u32` | little | spec | \| 50 \| `u32` identifier of the `CLSID_JDim` object of the angle \| |
 

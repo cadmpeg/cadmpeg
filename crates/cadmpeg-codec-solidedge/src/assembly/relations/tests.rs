@@ -469,7 +469,6 @@ fn a_ground_relation_longer_than_its_fields_is_read() {
 
 #[test]
 fn an_unexpected_constant_word_adds_a_loss_and_keeps_the_relation() {
-    // §9.7: the planar word at offset 40 is `1`; the tangent word at offset 52 is `4`.
     let planar_spec = RelationSpec::Patched {
         spec: Box::new(planar(0x3002, 0.0)),
         at: 40,
@@ -646,4 +645,90 @@ fn gear_keeps_valid_ratio_when_other_value_is_not_finite() {
         records(&result)[1]["ratio_values"],
         cadmpeg_core::json!([null, 19.0])
     );
+}
+
+#[test]
+fn suppressed_placement_relations_keep_their_operands() {
+    let cases = [
+        (planar(0x3004, 0.012), 40, "planar"),
+        (
+            RelationSpec::Axial {
+                id: 32,
+                operands: [SECOND, FIRST],
+                picks: PICKS,
+                flags: 0x8000_3008,
+            },
+            32,
+            "axial",
+        ),
+        (
+            RelationSpec::Tangent {
+                id: 33,
+                operands: [SECOND, FIRST],
+                picks: PICKS,
+                flags: 0x3000,
+                dimension: 51,
+            },
+            32,
+            "tangent",
+        ),
+        (
+            RelationSpec::Angular {
+                id: 34,
+                operands: [FIRST, SECOND],
+                picks: PICKS,
+                angle: std::f64::consts::FRAC_PI_4,
+                flags: 0x3200,
+                dimension: 52,
+            },
+            42,
+            "angular",
+        ),
+    ];
+    for (spec, at, kind) in cases {
+        let active = decode(&[spec.clone()]);
+        assert_eq!(records(&active)[0]["suppressed"], false);
+        let result = decode(&[RelationSpec::Patched {
+            spec: Box::new(spec),
+            at,
+            bytes: 0x8000_0200_u32.to_le_bytes().to_vec(),
+        }]);
+        let records = records(&result);
+        let record = &records[0];
+        assert_eq!(record["kind"], kind);
+        assert_eq!(record["suppressed"], true);
+        assert_eq!(record["operands"].as_array().unwrap().len(), 2);
+        assert_eq!(count(&result, "assembly.relation-unread"), 0);
+    }
+}
+
+#[test]
+fn angular_operand_directions_are_independent() {
+    for first in [2_u8, 3] {
+        for second in [2_u8, 3] {
+            let spec = RelationSpec::Angular {
+                id: 34,
+                operands: [FIRST, SECOND],
+                picks: PICKS,
+                angle: std::f64::consts::FRAC_PI_4,
+                flags: 0x3100,
+                dimension: 52,
+            };
+            let result = decode(&[RelationSpec::Patched {
+                spec: Box::new(RelationSpec::Patched {
+                    spec: Box::new(spec),
+                    at: 16,
+                    bytes: vec![first],
+                }),
+                at: 29,
+                bytes: vec![second],
+            }]);
+            let records = records(&result);
+            let angular = &records[0];
+            assert_eq!(angular["operands"][0]["reversed"], first == 3);
+            assert_eq!(angular["operands"][1]["reversed"], second == 3);
+            assert_eq!(angular["flags"], 0x3100);
+            assert_eq!(count(&result, "assembly.relation-unread"), 0);
+        }
+    }
 }
