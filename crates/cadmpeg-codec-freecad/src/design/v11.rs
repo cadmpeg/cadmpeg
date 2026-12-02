@@ -53,6 +53,7 @@ use crate::product::{ProductNodes, UnresolvedLink};
 
 mod joints;
 mod native_values;
+pub(crate) mod omissions;
 mod operations;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
@@ -122,6 +123,12 @@ pub(crate) fn project(
     let mut current = Vec::new();
     for body in &history.bodies {
         let id = body_container(&body.read.id);
+        if !body.read.name.trim().is_empty() {
+            losses.push(FreecadLossCode::FeatureBodyNameNotStated.note(format!(
+                "Body {} is named {:?}; its design container has no name.",
+                body.read.id, body.read.name
+            )));
+        }
         let members = body
             .members
             .iter()

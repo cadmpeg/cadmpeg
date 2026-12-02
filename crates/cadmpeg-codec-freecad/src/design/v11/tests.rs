@@ -54,6 +54,40 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> CadIr {
     decoded.ir().clone()
 }
 
+#[test]
+fn reports_unstated_body_names_profile_chains_and_feature_outputs_at_decode() {
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(CORE_OPERATIONS),
+            &DecodeOptions {
+                depth: DecodeDepth::Design,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode");
+    let codes = decoded
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.local_code())
+        .collect::<Vec<_>>();
+    assert!(codes.contains(&"sketch.profile-chains-not-stated"));
+    assert!(codes.contains(&"feature.output-not-stated"));
+    assert!(codes.contains(&"feature.body-name-not-stated"));
+    let empty = archive(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#,
+    );
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(empty), &DecodeOptions::default())
+        .expect("empty document");
+    assert!(decoded.report().losses.iter().all(|loss| !matches!(
+        loss.code.local_code(),
+        "sketch.profile-chains-not-stated"
+            | "feature.output-not-stated"
+            | "feature.body-name-not-stated"
+    )));
+}
+
 fn root_bodies(ir: &CadIr) -> BTreeSet<String> {
     ir.model
         .product_definitions

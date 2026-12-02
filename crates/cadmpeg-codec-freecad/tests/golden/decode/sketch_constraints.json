@@ -7322,7 +7322,176 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#GeometricRelations names output bodies fcstd:model:body#GeometricRelations:Shape:GeometricRelations.Shape.brp:55%40location1 that no design state identifies as its results.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#DimensionalRelations names output bodies fcstd:model:body#DimensionalRelations:Shape:DimensionalRelations.Shape.brp:33%40location1 that no design state identifies as its results.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#SymmetryRelation names output bodies fcstd:model:body#SymmetryRelation:Shape:SymmetryRelation.Shape.brp:13%40location1 that no design state identifies as its results.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#InactiveRelation names output bodies fcstd:model:body#InactiveRelation:Shape:InactiveRelation.Shape.brp:4%40location1 that no design state identifies as its results.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#InternalAlignmentRelations names output bodies fcstd:model:body#InternalAlignmentRelations:Shape:InternalAlignmentRelations.Shape.brp:3%40location1 that no design state identifies as its results.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#OpticalRelation names output bodies fcstd:model:body#OpticalRelation:Shape:OpticalRelation.Shape.brp:13%40location1 that no design state identifies as its results.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#SplineWeightRelation names output bodies fcstd:model:body#SplineWeightRelation:Shape:SplineWeightRelation.Shape.brp:4%40location1 that no design state identifies as its results.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.profile-chains-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Sketch fcstd:design:sketch#GeometricRelations has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.profile-chains-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Sketch fcstd:design:sketch#DimensionalRelations has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.profile-chains-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Sketch fcstd:design:sketch#SymmetryRelation has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.profile-chains-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Sketch fcstd:design:sketch#InactiveRelation has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.profile-chains-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Sketch fcstd:design:sketch#InternalAlignmentRelations has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.profile-chains-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Sketch fcstd:design:sketch#OpticalRelation has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.profile-chains-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Sketch fcstd:design:sketch#SplineWeightRelation has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
+        "severity": "warning"
+      }
+    ],
     "notes": [
       "SchemaVersion=4",
       "FileVersion=1",

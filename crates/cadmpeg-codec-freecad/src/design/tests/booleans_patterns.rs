@@ -1298,7 +1298,12 @@ fn resolves_datum_references_for_polar_and_mirror_patterns() {
                 .iter()
                 .flatten()
                 .any(|link| link.subelements() == ["Face1"])));
-    assert!(non_placement_losses(result.report()).is_empty());
+    assert_eq!(
+        non_placement_losses(result.report()),
+        vec![&crate::loss::FreecadLossCode::FeatureBodyNameNotStated.note(
+            "Body fcstd:design:feature#Body is named \"Body\"; its design container has no name."
+        )]
+    );
 }
 
 #[test]

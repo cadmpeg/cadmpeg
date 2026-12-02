@@ -2671,12 +2671,36 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "feature.body-name-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Body fcstd:design:feature#Body is named \"Body\"; its design container has no name.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "feature.operand-not-transferred",
             "kind": "feature_history_retained",
             "namespace": "fcstd"
           }
         },
         "message": "feature fcstd:design:feature#AdditiveCylinder is attached to an object that no design pick restates in a state the feature reads; its support is the native pick of each reference",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.profile-chains-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Sketch fcstd:design:sketch#Sketch has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
         "severity": "warning"
       }
     ],

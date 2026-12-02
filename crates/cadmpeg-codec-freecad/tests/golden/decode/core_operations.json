@@ -40942,6 +40942,78 @@
         },
         "message": "payload fcstd:native:shape-payload#DatumCoordinateSystem:Shape:DatumCoordinateSystem.Shape.brp face shape 1 states no boundary wire on a plane, which no face covers whole: face fcstd:model:face#DatumCoordinateSystem:Shape:DatumCoordinateSystem.Shape.brp:1%40location1 is stated partial",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.body-name-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Body fcstd:design:feature#DraftBody is named \"DraftBody\"; its design container has no name.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.body-name-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Body fcstd:design:feature#HoleBody is named \"HoleBody\"; its design container has no name.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.body-name-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Body fcstd:design:feature#PatternBody is named \"PatternBody\"; its design container has no name.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#RevolutionProfile names output bodies fcstd:model:body#RevolutionProfile:Shape:RevolutionProfile.Shape.brp:4%40location1 that no design state identifies as its results.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.profile-chains-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Sketch fcstd:design:sketch#RevolutionProfile has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.profile-chains-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Sketch fcstd:design:sketch#HoleProfile has profile chains derived from its curves that the design does not state; the source curves and constraints remain.",
+        "severity": "warning"
       }
     ],
     "notes": [

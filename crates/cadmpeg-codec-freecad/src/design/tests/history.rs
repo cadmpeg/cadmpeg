@@ -217,7 +217,12 @@ fn transfers_ordered_body_membership_and_active_tip() {
         ["fcstd:design:feature#First", "fcstd:design:feature#Second"]
     );
     assert_eq!(*rollback, Some(Rollback::End));
-    assert!(result.report().losses.is_empty());
+    assert_eq!(
+        result.report().losses,
+        vec![crate::loss::FreecadLossCode::FeatureBodyNameNotStated.note(
+            "Body fcstd:design:feature#Body is named \"Body\"; its design container has no name."
+        )]
+    );
     assert_valid_document(result.ir());
     let mut corrupted = result.ir().clone();
     let body = corrupted
