@@ -4227,7 +4227,7 @@ fn note_source_annotation(
     source_id: &str,
     tag: &str,
 ) {
-    if let Some(stream) = crate::ids::native_stream(source_id).and_then(|scope| streams.get(scope))
+    if let Some(stream) = crate::ids::record_stream(source_id).and_then(|scope| streams.get(scope))
     {
         annotations.note(key, stream, None, Some(tag));
     }
@@ -4248,9 +4248,10 @@ fn populate_annotations(
     let streams = scan
         .entries
         .iter()
-        .filter_map(|entry| {
-            let stream = annotation_stream(&entry.name).ok()?;
-            Some((crate::ids::native_scope(&entry.name), stream))
+        .map(|entry| {
+            let name = cadmpeg_ir::stream_name!("f3d:")
+                .with_suffix(crate::ids::identity_key_component(&entry.name));
+            (name.as_str().to_owned(), StreamHandle::new(name))
         })
         .collect::<HashMap<_, _>>();
     if let Some((stream_name, records)) = brep {

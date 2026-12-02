@@ -615,7 +615,13 @@
           "kind": "entity"
         }
       },
-      "provenance": {}
+      "provenance": {
+        "catia:payload:unknown#e5": {
+          "offset": 0,
+          "stream": "catia:MainDataStream",
+          "tag": "catia:e5-stream"
+        }
+      }
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
@@ -628,7 +634,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },

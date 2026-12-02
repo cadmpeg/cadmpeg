@@ -1693,6 +1693,11 @@
         }
       },
       "provenance": {
+        "catia:payload:unknown#brep-stream": {
+          "offset": 0,
+          "stream": "catia:MainDataStream",
+          "tag": "catia:standard-nested"
+        },
         "catia:standard:curve#290": {
           "offset": 290,
           "stream": "catia:MainDataStream",
@@ -1806,7 +1811,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },

@@ -3822,8 +3822,9 @@ fn decode_result(
     let (mut annotations, unknowns, untyped) = retained;
     // The BREP buffer is `MainDataStream` followed by `SurfacicReps`; a note
     // that holds a record's position in it moves to the stream that holds the
-    // record. Every other name is a decoder lane, not a stream of the file, and
-    // offset 0 is the whole buffer, so those notes are dropped.
+    // record, so the retained buffer starts at offset 0 of `MainDataStream`.
+    // Every other name is a decoder lane, not a stream of the file, so those
+    // notes are dropped; a record retained from the whole file has none.
     let provenance = std::mem::take(&mut annotations.provenance);
     let mut builder = cadmpeg_ir::AnnotationBuilder::resume(annotations);
     if let (Some(main), Some(brep)) = (scan.main_data_stream(), scan.brep.as_ref()) {
@@ -3833,10 +3834,7 @@ fn decode_result(
             if note.stream() != "catia:MainDataStream+SurfacicReps" {
                 continue;
             }
-            let Some(offset) = note
-                .offset
-                .filter(|offset| *offset > 0 && *offset < brep_len)
-            else {
+            let Some(offset) = note.offset.filter(|offset| *offset < brep_len) else {
                 continue;
             };
             let (name, offset) = if offset < main_len {

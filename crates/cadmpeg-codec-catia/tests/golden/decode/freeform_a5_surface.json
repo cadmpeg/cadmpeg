@@ -634,7 +634,13 @@
           "kind": "entity"
         }
       },
-      "provenance": {}
+      "provenance": {
+        "catia:payload:unknown#freeform": {
+          "offset": 0,
+          "stream": "catia:MainDataStream",
+          "tag": "catia:float-packed-inner-no-fbb"
+        }
+      }
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
@@ -647,7 +653,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },

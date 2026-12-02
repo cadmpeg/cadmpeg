@@ -632,6 +632,10 @@
         }
       },
       "provenance": {
+        "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-bulletin-board#0000001716:000000": {
+          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
+          "tag": "BulletinBoard"
+        },
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-delta-state#0000001716": {
           "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "delta_state"
@@ -639,6 +643,14 @@
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-delta-state#0000001947": {
           "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "delta_state"
+        },
+        "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-entity-change#0000001716:000000:000000": {
+          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
+          "tag": "entity_change"
+        },
+        "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-entity-change#0000001716:000000:000001": {
+          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
+          "tag": "entity_change"
         },
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-history#0000001628": {
           "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",

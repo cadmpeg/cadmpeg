@@ -1372,6 +1372,11 @@
         }
       },
       "provenance": {
+        "catia:payload:unknown#brep-stream": {
+          "offset": 0,
+          "stream": "catia:MainDataStream",
+          "tag": "catia:standard-nested"
+        },
         "catia:standard:circle#0": {
           "offset": 171,
           "stream": "catia:SurfacicReps",
@@ -1400,7 +1405,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },
