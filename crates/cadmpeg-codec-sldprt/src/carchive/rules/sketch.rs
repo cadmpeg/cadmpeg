@@ -670,7 +670,7 @@ fn pattern_relations_follow(reader: &Reader<'_>) -> bool {
     let Ok(count) = reader.pu16(reader.p) else {
         return false;
     };
-    if !(2..=4096).contains(&count) {
+    if !(1..=4096).contains(&count) {
         return false;
     }
     let mut at = reader.p + 2;

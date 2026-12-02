@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::super::{core, linpatt, pattern_relations_follow};
+use super::super::{core, linpatt};
 use crate::carchive::reader::{Reader, Res};
 use crate::test_support::sketch_records::linear_sketch_pattern;
 
@@ -28,7 +28,7 @@ fn read_group(reader: &mut Reader<'_>) -> Res<usize> {
 #[test]
 fn a_counted_member_list_can_follow_the_spacing_directly() {
     for version in [9000, 10000] {
-        for members in [2, 5] {
+        for members in [1, 2, 5] {
             let (bytes, pattern_end) = linear_sketch_pattern(version, false, members);
             assert_eq!(with_reader(&bytes, version, read_group), Ok(bytes.len()));
             let end = with_reader(&bytes, version, |r| {
@@ -75,12 +75,14 @@ fn an_incomplete_or_different_relation_list_keeps_the_refusal() {
 }
 
 #[test]
-fn a_single_member_remains_with_the_fixed_word_reading() {
-    let (bytes, at) = linear_sketch_pattern(9000, false, 1);
-    assert!(!with_reader(&bytes, 9000, |r| {
-        r.p = at;
-        pattern_relations_follow(r)
-    }));
+fn an_incomplete_single_member_keeps_the_fixed_word_reading() {
+    let (mut bytes, at) = linear_sketch_pattern(9000, false, 1);
+    bytes.truncate(bytes.len() - 1);
+    let end = with_reader(&bytes, 9000, |r| {
+        linpatt(r, 5).expect("pattern");
+        r.p
+    });
+    assert_eq!(end, at + 2);
 }
 
 #[test]
