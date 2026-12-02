@@ -36,7 +36,10 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
             .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-6"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-6")
+            })
             .expect("native tagging");
         assert!(matches!(
             &tagging.definition.operation,
@@ -46,7 +49,10 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
             .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("projected derived body");
         assert!(matches!(
             &feature.definition.operation,
@@ -151,7 +157,10 @@ fn derived_refuses_each_changed_operand_and_pins_native_source_loss() {
             .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("derived feature");
         assert!(
             matches!(
@@ -195,7 +204,10 @@ fn derived_keeps_translated_source_placement_without_changing_stored_result_geom
             .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("derived stored body");
         assert!(matches!(
             &feature.definition.operation,
@@ -237,7 +249,10 @@ fn unsupported_derived_forms_keep_native_features_and_valid_native_links() {
             .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("native derived feature");
         assert!(matches!(
             &feature.definition.operation,
@@ -271,7 +286,13 @@ fn derived_without_a_current_body_key_stays_native_with_source_loss() {
             .design
             .features
             .iter()
-            .find(|feature| feature.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("derived feature");
         assert!(matches!(
             &feature.definition.operation,
@@ -343,7 +364,10 @@ fn derived_version_23_refuses_suffix_polarity_missing_suffix_and_extra_stamps() 
             .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("derived feature");
         assert!(
             matches!(
@@ -386,7 +410,10 @@ fn derived_version_25_refuses_one_or_three_source_stamps() {
             .design
             .features
             .iter()
-            .find(|f| f.native_ref.as_deref() == Some("inventor:pmdc:feature#dc-1"))
+            .find(|f| {
+                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("inventor:pmdc:feature#dc-1")
+            })
             .expect("derived feature");
         assert!(
             matches!(

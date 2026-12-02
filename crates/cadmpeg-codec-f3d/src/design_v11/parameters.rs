@@ -33,9 +33,9 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
-use cadmpeg_ir::features::parameters::ParameterValue as LegacyValue;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
@@ -302,7 +302,7 @@ fn record(
         comment: parameter.comment.clone(),
         native_options: NativeOptions::new(),
         source_settings,
-        native_ref: Some(parameter.record.clone()),
+        native_ref: native_record_id(parameter.record.clone()),
     }
 }
 
@@ -324,29 +324,6 @@ fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
         quantity.time = quantity.time.checked_add(base.time.checked_mul(power)?)?;
     }
     Some((unit.clone(), quantity))
-}
-
-/// The kind and canonical cache of a value the decoder read.
-pub(crate) fn cache(value: &LegacyValue) -> (ValueKind, Option<ParameterValue>) {
-    match value {
-        LegacyValue::Length(length) => (
-            ValueKind::Quantity(Quantity::LENGTH),
-            FiniteReal::new(length.get()).map(ParameterValue::Number),
-        ),
-        LegacyValue::Angle(angle) => (
-            ValueKind::Quantity(Quantity::ANGLE),
-            FiniteReal::new(angle.get()).map(ParameterValue::Number),
-        ),
-        LegacyValue::Real(real) => (
-            ValueKind::Quantity(Quantity::REAL),
-            Some(ParameterValue::Number(*real)),
-        ),
-        LegacyValue::Integer(integer) => {
-            (ValueKind::Integer, Some(ParameterValue::Integer(*integer)))
-        }
-        LegacyValue::Boolean(flag) => (ValueKind::Boolean, Some(ParameterValue::Boolean(*flag))),
-        LegacyValue::String(text) => (ValueKind::Text, Some(ParameterValue::Text(text.clone()))),
-    }
 }
 
 /// The expression `text` states for a parameter of `kind`, whose names in

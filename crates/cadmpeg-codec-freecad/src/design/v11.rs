@@ -35,6 +35,7 @@ use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonZeroReal;
@@ -158,7 +159,7 @@ pub(crate) fn project(
             bodies: body.read.outputs.clone(),
             poses: BTreeMap::default(),
             status: source.status(&body.read.object),
-            native_ref: Some(body.read.object.clone()),
+            native_ref: native_record_id(body.read.object.clone()),
         });
         roots.push(id.clone());
         body_containers.insert(body.read.id.clone(), id.clone());
@@ -289,7 +290,7 @@ pub(crate) fn project(
             bodies: read.outputs.clone(),
             poses: BTreeMap::default(),
             status: source.status(&read.object),
-            native_ref: Some(read.object.clone()),
+            native_ref: native_record_id(read.object.clone()),
         });
     }
     ir.design.scopes.push(DesignScope {
@@ -424,7 +425,7 @@ fn places(
         .iter()
         .filter(|occurrence| owned.contains(&occurrence.id))
     {
-        if let Some(object) = occurrence.native_ref.as_deref() {
+        if let Some(object) = occurrence.native_ref.as_ref().map(Identity::as_str) {
             by_object.entry(object).or_default().push(occurrence);
         }
     }
@@ -432,7 +433,7 @@ fn places(
         .model
         .product_definitions
         .iter()
-        .filter_map(|definition| Some((&definition.id, definition.native_ref.as_deref()?)))
+        .filter_map(|definition| Some((&definition.id, definition.native_ref.as_ref()?.as_str())))
         .collect::<HashMap<_, _>>();
     let names = objects
         .iter()
@@ -499,7 +500,7 @@ fn places(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(link.object.clone()),
+            native_ref: native_record_id(link.object.clone()),
         });
     }
     features
@@ -534,7 +535,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
             placement: link.placement.and_then(fixed).map(Box::new),
             component: None,
             driven_by: None,
-            native_ref: Some(link.object.clone()),
+            native_ref: native_record_id(link.object.clone()),
         });
     }
     features
@@ -858,7 +859,7 @@ fn feature(
         },
         component: None,
         driven_by: None,
-        native_ref: Some(read.object.clone()),
+        native_ref: native_record_id(read.object.clone()),
     }
 }
 

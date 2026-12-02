@@ -100,10 +100,13 @@ fn native_sketch_relation_operands(result: &DecodeResult) {
         if operands.len() != 2 {
             continue;
         }
-        let Some(source) = constraints
-            .iter()
-            .find(|source| target.native_ref.as_deref() == Some(source.id().as_str()))
-        else {
+        let Some(source) = constraints.iter().find(|source| {
+            target
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(source.id().as_str())
+        }) else {
             continue;
         };
         let source_json = json::to_value(source).expect("native constraint");
@@ -136,7 +139,11 @@ fn native_sketch_relation_operands(result: &DecodeResult) {
                 })?;
                 let mut matches = ir.design.sketch_entities.iter().filter(|entity| {
                     entity.sketch == target.sketch
-                        && entity.native_ref.as_deref() == Some(raw.id().as_str())
+                        && entity
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
+                            == Some(raw.id().as_str())
                 });
                 match (matches.next(), matches.next()) {
                     (Some(entity), None) => Some(Operand::Entity(entity.id.clone())),

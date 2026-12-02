@@ -302,7 +302,13 @@ fn the_state_before_a_split_is_an_evaluation() {
     assert_eq!(evaluation.of, Evaluated::State(after("a")));
     let (id, native) = ids(0);
     assert_eq!(evaluation.id.as_str(), id);
-    assert_eq!(evaluation.native_ref.as_deref(), Some(native.as_str()));
+    assert_eq!(
+        evaluation
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(native.as_str())
+    );
     let records = &ir
         .native
         .namespace("inventor")
@@ -364,7 +370,10 @@ fn a_current_state_that_differs_from_the_current_geometry_is_charged() {
 
 /// The native history-state record that the current state names.
 fn current_state_record(ir: &CadIr) -> Option<&str> {
-    ir.design.scopes[0].current[0].native_ref.as_deref()
+    ir.design.scopes[0].current[0]
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
 }
 
 /// The ordinals of the native history-state records of `ir`.
@@ -876,8 +885,14 @@ fn two_evaluations_of_one_history_state_take_distinct_ids() {
     assert_eq!(
         minted,
         [
-            (id.clone(), Some(native.clone())),
-            (format!("{id}-1"), Some(native)),
+            (
+                id.clone(),
+                cadmpeg_ir::native::native_record_id(native.clone())
+            ),
+            (
+                format!("{id}-1"),
+                cadmpeg_ir::native::native_record_id(native)
+            ),
         ]
     );
 }

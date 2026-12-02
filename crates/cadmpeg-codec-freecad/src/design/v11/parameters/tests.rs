@@ -797,7 +797,10 @@ fn driven_constraint_keeps_its_source_expression_on_the_named_native_object() {
         .find(|feature| feature.name.as_deref() == Some("Sketch"))
         .unwrap();
     assert_eq!(
-        feature.native_ref.as_deref(),
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("fcstd:native:object#Sketch")
     );
     let properties = driven

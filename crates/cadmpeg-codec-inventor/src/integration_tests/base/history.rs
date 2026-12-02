@@ -57,7 +57,10 @@ fn a_closed_chain_that_introduces_another_key_leaves_the_base_native() {
     let ir = decode_over_chain(RESULT_KEY + 1);
     assert!(ir.design.evaluations.is_empty());
     assert_eq!(
-        ir.design.scopes[0].current[0].native_ref.as_deref(),
+        ir.design.scopes[0].current[0]
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("inventor:history:state#2")
     );
     assert!(ir.design.features.iter().all(|feature| matches!(

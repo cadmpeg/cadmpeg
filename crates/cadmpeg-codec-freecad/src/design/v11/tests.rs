@@ -1076,7 +1076,11 @@ fn an_app_link_array_places_its_elements_in_one_feature() {
         .occurrences
         .iter()
         .filter(|occurrence| {
-            occurrence.native_ref.as_deref() == Some("fcstd:native:object#Instance")
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Instance")
         })
         .map(|occurrence| occurrence.id.clone())
         .collect::<Vec<_>>();

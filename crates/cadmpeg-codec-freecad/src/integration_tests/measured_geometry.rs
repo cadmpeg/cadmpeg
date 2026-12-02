@@ -56,7 +56,13 @@ fn authored_box_and_cylinder_have_their_scripted_measures() {
             };
             assert_eq!(feature.name.as_deref(), Some("ExternalPrototype"));
             let owner = crate::native::native_id("object", "ExternalPrototype");
-            assert_eq!(feature.native_ref.as_deref(), Some(owner.as_str()));
+            assert_eq!(
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
+                Some(owner.as_str())
+            );
             let cadmpeg_ir::design::feature::FeatureOperation::Stored {
                 bodies: Some(outputs),
                 ..

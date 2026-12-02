@@ -799,7 +799,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_construction_operand_groups,
         ),
     );
-    losses.extend(projected.unruled_flange_thickness_loss());
     losses.extend(projected.projection_losses);
     losses.extend(
         crate::design::decode::operands::fillets::fixed_fillet_assignment_losses(
@@ -843,7 +842,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.features,
         &design.design_parameter_scopes,
         &design.design_surface_trim_operations,
-        &mut losses,
     );
     super::mesh_import::bind_features(
         ctx,
@@ -1028,7 +1026,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &loft_result_kinds,
         geometry.bodies,
     ));
-    losses.extend(crate::design::feature_project::sweep_fallback::project(
+    crate::design::feature_project::sweep_fallback::project(
         &mut model.features,
         &crate::design::feature_project::sweep_fallback::Inputs {
             scan: inputs.scan,
@@ -1042,7 +1040,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             faces: &design.design_face_operands,
         },
         &bound_outputs.sweep_kinds,
-    )?);
+    )?;
     losses.extend(crate::history::pipe_section::projection::project(
         scan,
         &prereqs.design_types,
@@ -1136,7 +1134,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             primary_brep: geometry.primary_brep,
         },
     ));
-    losses.extend(crate::design::feature_project::shell_fallback::project(
+    crate::design::feature_project::shell_fallback::project(
         &mut model.features,
         &crate::design::feature_project::shell_fallback::Inputs {
             scan,
@@ -1147,7 +1145,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             parameters: &prereqs.design_parameters,
             faces: &design.design_face_operands,
         },
-    )?);
+    )?;
     crate::history::path_selections::bind_feature_path_selections(
         &mut model.features,
         &design.design_parameter_scopes,
@@ -1286,7 +1284,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             spatial_sketches: &sketches.spatial,
             spatial_sketch_entities: &sketches.spatial_entities,
         },
-        &mut losses,
     );
     crate::design::profile_select::bind_path_pattern_sketch_selections(
         &mut model.features,
@@ -1599,15 +1596,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         products.occurrences,
         &design.design_parameter_scopes,
     );
-    losses.extend(crate::design::position::bind_occurrences(
+    crate::design::position::bind_occurrences(
         &mut model.features,
         &design.design_parameter_scopes,
         &occurrence_paths,
-    ));
-    losses.extend(crate::design::components::paths::bind_feature_paths(
-        &mut model.features,
-        &occurrence_paths,
-    ));
+    );
+    crate::design::components::paths::bind_feature_paths(&mut model.features, &occurrence_paths);
     losses.extend(crate::design::components::placed::read(
         &mut design.design_parameter_scopes,
         &timeline_scopes,
@@ -1621,15 +1615,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         },
     ));
     crate::design::components::placed::arena(&mut model.features, &design.design_parameter_scopes)?;
-    losses.extend(
-        crate::design::components::project_copy_paste_transfer_features(
-            &mut model.features,
-            &design.design_parameter_scopes,
-            &prereqs.design_component_occurrences,
-            products.occurrences,
-            products.definitions,
-            products.component_definitions_by_record,
-        ),
+    crate::design::components::project_copy_paste_transfer_features(
+        &mut model.features,
+        &design.design_parameter_scopes,
+        &prereqs.design_component_occurrences,
+        products.occurrences,
+        products.definitions,
+        products.component_definitions_by_record,
     );
     let mut types_by_stream = std::collections::HashMap::new();
     let bound_at_merge = design

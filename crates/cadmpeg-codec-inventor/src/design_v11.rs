@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
@@ -306,7 +307,7 @@ fn project_history(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(node.record.clone()),
+            native_ref: native_record_id(node.record.clone()),
         });
     }
     ctx.charge_entities(1, "project Inventor v11 scope")?;

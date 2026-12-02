@@ -460,7 +460,13 @@ fn auxiliary_sweep_path_resolves_selected_native_edges() {
         .design
         .features
         .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(sweep_object_id.as_str()))
+        .find(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(sweep_object_id.as_str())
+        })
         .unwrap();
     let Operation::Sweep(sweep) = &sweep.definition.operation else {
         panic!("sweep")

@@ -69,7 +69,10 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
             .unwrap_or_else(|| panic!("{name}: native object"));
         assert_eq!(native_object.type_name, "Part::Feature", "{name}");
         assert_eq!(
-            feature.native_ref.as_deref(),
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
             Some(native_object.id().as_str()),
             "{name}: native source object"
         );
@@ -160,7 +163,10 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
                         .source_object
                         .as_ref()
                         .map(|source| source.object_id.as_str()),
-                    feature("CurveCarriers").native_ref.as_deref(),
+                    feature("CurveCarriers")
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str),
                     "curve source object"
                 );
                 carrier_curves.push(curve);
@@ -290,7 +296,10 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
             .source_object
             .as_ref()
             .map(|source| source.object_id.as_str()),
-        feature("FreeformSurface").native_ref.as_deref()
+        feature("FreeformSurface")
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
     );
     let Some(SolvedSurfaceGeometry::Nurbs(nurbs_surface)) = surface.geometry.solved() else {
         panic!("FreeformSurface: expected an interpolated NURBS surface")

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{localized_fillet_group_with_role, localized_fillet_scope_without_owners};
-use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopePayload;
 use crate::records::feature::silhouette_split::{DesignSilhouetteDirection, DesignSilhouetteSplit};
 use crate::records::identity::ReferenceRun;
@@ -38,14 +37,11 @@ fn silhouette_split_projects_the_saved_mode_direction_and_body_group() {
         })
         .unwrap();
     let group = localized_fillet_group_with_role(300, 2, vec![301], DesignOperandRole::BODIES_A);
-    let mut losses = Vec::new();
     let projected = crate::design::feature_project::silhouette_split::project(
         &scope,
         std::slice::from_ref(&group),
-        &mut losses,
     )
     .unwrap();
-    assert!(losses.is_empty());
     let FeatureDefinition::Operation(FeatureOperation::SilhouetteSplit {
         target: BodySelection::Native(ref native),
         direction: Some(direction),
@@ -63,11 +59,8 @@ fn silhouette_split_projects_the_saved_mode_direction_and_body_group() {
         json::from_value::<FeatureDefinition>(wire).unwrap(),
         projected
     );
-    let projected = crate::design::feature_project::silhouette_split::project(
-        &scope,
-        &[group.clone(), group],
-        &mut losses,
-    );
+    let projected =
+        crate::design::feature_project::silhouette_split::project(&scope, &[group.clone(), group]);
     assert!(matches!(
         projected,
         Some(FeatureDefinition::Operation(
@@ -78,9 +71,4 @@ fn silhouette_split_projects_the_saved_mode_direction_and_body_group() {
             }
         ))
     ));
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureSilhouetteSplitTargetUnresolved.kind()
-    );
 }

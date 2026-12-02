@@ -142,7 +142,10 @@ fn the_timeline_lists_the_records_in_their_order() {
     let feature = stated(&ir, 40);
     assert_eq!(feature.name.as_deref(), Some("Feature 40"));
     assert_eq!(
-        feature.native_ref.as_deref(),
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("creo:featdefs:feature_definition#40")
     );
     assert_eq!(

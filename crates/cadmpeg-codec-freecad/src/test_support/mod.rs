@@ -135,7 +135,10 @@ pub(crate) fn assert_native_feature_losses(
                         .provenance
                         .as_ref()
                         .and_then(|provenance| provenance.tag.as_deref())
-                        == feature.native_ref.as_deref())
+                        == feature
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str))
                 .count(),
             1,
             "{losses:?}"
@@ -149,7 +152,10 @@ pub(crate) fn assert_native_feature_losses(
                 .provenance
                 .as_ref()
                 .and_then(|provenance| provenance.tag.as_deref())
-                == feature.native_ref.as_deref()));
+                == feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)));
         } else {
             assert_eq!(loss.code.local_code(), "feature.native-value-omitted");
             assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
@@ -174,11 +180,13 @@ pub(crate) fn state_of(
 ) -> Option<cadmpeg_ir::CadIr> {
     use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
     let native = format!("fcstd:native:object#{object}");
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(native.as_str()))?;
+    let feature = ir.design.features.iter().find(|feature| {
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(native.as_str())
+    })?;
     let of = if tool {
         Evaluated::Tool(feature.id.clone())
     } else {

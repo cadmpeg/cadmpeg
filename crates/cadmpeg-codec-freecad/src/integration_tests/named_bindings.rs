@@ -465,7 +465,11 @@ fn named_constraint_recipe_profiles_constraints_and_body_measures() {
             let visibility = properties
                 .iter()
                 .find(|property| {
-                    Some(property.owner.as_str()) == pad.native_ref.as_deref()
+                    Some(property.owner.as_str())
+                        == pad
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
                         && property.name == "Visibility"
                 })
                 .unwrap();

@@ -51,7 +51,12 @@ fn project_base(
         .iter()
         .map(|feature| crate::feature::node::Node {
             id: feature.id.clone(),
-            record: feature.native_ref.clone().expect("source record"),
+            record: feature
+                .native_ref
+                .as_ref()
+                .expect("source record")
+                .as_str()
+                .to_owned(),
             ordinal: 0,
             name: None,
             suppressed: None,
@@ -130,12 +135,14 @@ fn stored_base_keeps_history_order_suppression_and_native_result_identity() {
         .native_ref
         .as_ref()
         .expect("source")
+        .as_str()
         .ends_with("-6"));
     assert_eq!(history[0].suppressed, Some(Dimension::Literal(true)));
     assert!(history[1]
         .native_ref
         .as_ref()
         .expect("source")
+        .as_str()
         .ends_with("-1"));
     assert_eq!(history[1].suppressed, Some(Dimension::Literal(false)));
     let arena = DecodeArena::new();

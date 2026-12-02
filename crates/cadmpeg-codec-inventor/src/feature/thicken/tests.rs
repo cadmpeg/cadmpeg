@@ -200,7 +200,7 @@ impl Operands {
                         }
                         _ => return None,
                     };
-                    Some((parameter.native_ref.clone()?, value))
+                    Some((parameter.native_ref.as_ref()?.as_str().to_owned(), value))
                 })
                 .collect(),
         }

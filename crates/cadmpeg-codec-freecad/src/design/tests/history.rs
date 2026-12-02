@@ -417,7 +417,13 @@ fn transfers_stored_and_external_part_feature_families() {
         ));
         let object = objects
             .iter()
-            .find(|object| Some(object.id().as_str()) == feature.native_ref.as_deref())
+            .find(|object| {
+                Some(object.id().as_str())
+                    == feature
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+            })
             .unwrap();
         assert_eq!(object.type_name, format);
         let file = properties
@@ -792,11 +798,23 @@ fn preserves_forward_declared_feature_dependencies() {
         .unwrap();
     let source = objects
         .iter()
-        .find(|object| Some(object.id().as_str()) == first.native_ref.as_deref())
+        .find(|object| {
+            Some(object.id().as_str())
+                == first
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .unwrap();
     let target = objects
         .iter()
-        .find(|object| Some(object.id().as_str()) == second.native_ref.as_deref())
+        .find(|object| {
+            Some(object.id().as_str())
+                == second
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .unwrap();
     assert_eq!(source.dependencies, [target.id().clone()]);
     assert_valid_document(result.ir());
@@ -841,12 +859,16 @@ fn orders_forward_linked_sketches_before_profile_consumers() {
         let link = properties
             .iter()
             .find(|property| {
-                Some(property.owner.as_str()) == pad.native_ref.as_deref()
+                Some(property.owner.as_str())
+                    == pad
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
                     && property.name == property_name
             })
             .unwrap();
         assert!(
-            matches!(link.links(), [Some(target)] if target.object() == sketch.native_ref.as_deref()),
+            matches!(link.links(), [Some(target)] if target.object() == sketch.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)),
             "{property_name}"
         );
         assert_valid_document(result.ir());
@@ -1054,7 +1076,10 @@ fn encodes_feature_names_into_neutral_identity_keys() {
     assert_eq!(feature.name.as_deref(), Some("Source#part"));
     assert_eq!(feature.id.as_str(), "fcstd:design:feature#Source%23part");
     assert_eq!(
-        feature.native_ref.as_deref(),
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("fcstd:native:object#Source%23part")
     );
     assert_valid_document(result.ir());

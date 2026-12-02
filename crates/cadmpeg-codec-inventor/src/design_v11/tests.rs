@@ -105,7 +105,10 @@ fn browser_order_and_identity_survive_arena_sorting() {
     assert_eq!(ir.design.features[0].id, a.id);
     assert_eq!(ir.design.features[0].name, a.name);
     assert_eq!(
-        ir.design.features[0].native_ref.as_deref(),
+        ir.design.features[0]
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(a.record.as_str())
     );
     assert_eq!(ir.model, original);

@@ -160,7 +160,7 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                         p.name
                             .as_ref()
                             .is_some_and(|actual| actual.as_str() == name)
-                            && p.native_ref.as_deref()
+                            && p.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
                                 == Some(
                                     format!("fcstd:native:property#{expected_tip}:{name}").as_str(),
                                 )
@@ -304,7 +304,7 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                             p.name
                                 .as_ref()
                                 .is_some_and(|actual| actual.as_str() == name)
-                                && p.native_ref.as_deref()
+                                && p.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
                                     == Some("fcstd:native:property#Sketch:Constraints")
                         })
                         .unwrap();
@@ -394,7 +394,7 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                                 p.name
                                     .as_ref()
                                     .is_some_and(|actual| actual.as_str() == name)
-                                    && p.native_ref.as_deref()
+                                    && p.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
                                         == Some("fcstd:native:property#SketchDatumPoint:Placement")
                             })
                             .unwrap();

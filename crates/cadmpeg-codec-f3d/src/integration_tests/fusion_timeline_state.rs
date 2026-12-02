@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
@@ -24,10 +25,13 @@ fn timeline_state(bytes: &[u8]) -> (BTreeMap<String, bool>, Option<String>, Vec<
         .collect();
     let ir = result.ir();
     let suppressed = ir
-        .model
+        .design
         .features
         .iter()
-        .filter_map(|feature| Some((feature.name.clone()?, feature.suppressed?)))
+        .filter_map(|feature| match feature.suppressed {
+            Some(Dimension::Literal(state)) => Some((feature.name.clone()?, state)),
+            _ => None,
+        })
         .collect();
     let [Container::Ordered { rollback, .. }] = ir.design.containers.as_slice() else {
         panic!("one ordered timeline")

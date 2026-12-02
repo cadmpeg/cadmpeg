@@ -109,16 +109,8 @@ fn mirror_seed_role_selects_body_or_face_semantics() {
         group(10, 30, DesignOperandRole::ROLE_0X5),
     ];
     let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) =
-        project_mirror(
-            &body_scope,
-            &body_groups,
-            &[],
-            &[],
-            &[],
-            &listed(&[5]),
-            &mut Vec::new(),
-        )
-        .expect("body mirror")
+        project_mirror(&body_scope, &body_groups, &[], &[], &[], &listed(&[5]))
+            .expect("body mirror")
     else {
         panic!("mirror projects a pattern");
     };
@@ -137,16 +129,10 @@ fn mirror_seed_role_selects_body_or_face_semantics() {
         group(10, 40, DesignOperandRole::BODIES_A),
         group(10, 30, DesignOperandRole::ROLE_0X5),
     ];
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) = project_mirror(
-        &face_scope,
-        &face_groups,
-        &[],
-        &[],
-        &[],
-        &listed(&[5]),
-        &mut Vec::new(),
-    )
-    .expect("face mirror") else {
+    let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
+        project_mirror(&face_scope, &face_groups, &[], &[], &[], &listed(&[5]))
+            .expect("face mirror")
+    else {
         panic!("mirror projects a pattern");
     };
     assert!(matches!(
@@ -174,7 +160,6 @@ fn a_projected_mirror_reads_a_compact_feature_seed() {
             &[compact_entity_selection(40, 41, 5)],
             &[scope.clone(), feature.clone()],
             &listed(&[5]),
-            &mut Vec::new(),
         )
         .expect("feature mirror")
     else {
@@ -193,7 +178,7 @@ fn a_projected_mirror_reads_a_compact_feature_seed() {
 }
 
 #[test]
-fn an_assumed_mirror_plane_scope_needs_a_framed_work_plane_and_records_its_loss() {
+fn an_assumed_mirror_plane_scope_needs_a_framed_work_plane() {
     use crate::records::feature::mirror::{
         DesignMirrorAssumedPlaneScope, DesignMirrorPlaneFaceDefect, DesignMirrorUnusablePlaneFace,
     };
@@ -260,20 +245,17 @@ fn an_assumed_mirror_plane_scope_needs_a_framed_work_plane_and_records_its_loss(
     ];
     let project = |mode: Mode, plane: DesignParameterScope| {
         let scope = mirror(mode);
-        let mut losses = Vec::new();
-        let definition = project_mirror(
+        project_mirror(
             &scope,
             &groups,
             &[],
             &[],
             &[scope.clone(), plane],
             &listed(&[5]),
-            &mut losses,
-        );
-        (definition, losses)
+        )
     };
     for mode in [Mode::Proven, Mode::Selected, Mode::Assumed] {
-        let (definition, losses) = project(mode, work_plane(DesignFeatureKind::WorkPlane, true));
+        let definition = project(mode, work_plane(DesignFeatureKind::WorkPlane, true));
         let Some(FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. })) =
             definition
         else {
@@ -294,31 +276,18 @@ fn an_assumed_mirror_plane_scope_needs_a_framed_work_plane_and_records_its_loss(
             json::to_value(plane_normal).unwrap(),
             cadmpeg_core::json!({"x": 1.0, "y": 0.0, "z": 0.0})
         );
-        if mode == Mode::Assumed {
-            assert_eq!(losses.len(), 1);
-            assert_eq!(
-                losses[0].code,
-                crate::loss::F3dLossCode::FeatureMirrorPlaneWorkPlaneAssumed.kind()
-            );
-            assert!(losses[0]
-                .message
-                .contains("face 10 of history history (not planar)"));
-        } else {
-            assert!(losses.is_empty());
-        }
         for plane in [
             work_plane(DesignFeatureKind::WorkPlane, false),
             work_plane(DesignFeatureKind::Extrude, true),
         ] {
-            let (definition, losses) = project(mode, plane);
+            let definition = project(mode, plane);
             assert!(definition.is_none());
-            assert!(losses.is_empty());
         }
     }
 }
 
 #[test]
-fn mirror_compact_seed_fallback_keeps_work_plane_and_records_loss() {
+fn mirror_compact_seed_fallback_keeps_work_plane() {
     use super::pattern::seed_scope;
     use crate::records::feature::scope::{
         DesignFeatureKind, DesignScopePayloadMut, DesignWorkPlaneTransform,
@@ -371,8 +340,7 @@ fn mirror_compact_seed_fallback_keeps_work_plane_and_records_loss() {
             group(10, 20, DesignOperandRole::BODIES_B),
             group(10, 30, DesignOperandRole::ROLE_0X5),
         ];
-        let mut losses = Vec::new();
-        let definition = project_mirror(&scope, &groups, &[], &[], &scopes, &timeline, &mut losses)
+        let definition = project_mirror(&scope, &groups, &[], &[], &scopes, &timeline)
             .expect("mirror with resolved WorkPlane");
         let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) = definition
         else {
@@ -400,12 +368,6 @@ fn mirror_compact_seed_fallback_keeps_work_plane_and_records_loss() {
                     groups[0].id.clone()
                 ))]
             );
-            assert_eq!(losses.len(), 1);
-            assert_eq!(
-                losses[0].code,
-                crate::loss::F3dLossCode::FeaturePatternFeatureSeedSubstituted.kind()
-            );
-            assert!(losses[0].message.contains(&groups[0].id));
         } else {
             assert_eq!(
                 seeds,
@@ -413,7 +375,6 @@ fn mirror_compact_seed_fallback_keeps_work_plane_and_records_loss() {
                     &feature
                 ))]
             );
-            assert!(losses.is_empty());
         }
     }
 }

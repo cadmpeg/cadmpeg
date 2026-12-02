@@ -1182,7 +1182,10 @@ pub(crate) fn neutralizes_symmetric_locus_distance_and_point_on_object_constrain
         .find(|property| property.owner.ends_with("#Sketch") && property.name == "Constraints")
         .unwrap();
     assert_eq!(
-        constraint(3).native_ref.as_deref(),
+        constraint(3)
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(constraints.id.as_str())
     );
     assert!(constraints.xml.text().contains("IsDriving=\"0\""));
