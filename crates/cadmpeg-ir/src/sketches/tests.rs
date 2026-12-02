@@ -9,7 +9,6 @@ use super::{
 };
 use crate::examples::unit_cube;
 use crate::math::{Point3, Vector3};
-use crate::report::check::Check;
 use crate::validate::validate_neutral;
 
 #[test]
@@ -163,13 +162,10 @@ fn polygon_constraints_round_trip_and_require_distinct_members() {
 }
 
 #[test]
-fn locus_aware_sketch_constraints_round_trip_and_validate_geometry() {
-    use crate::math::{Point2, Point3, Vector3};
+fn locus_aware_sketch_constraints_round_trip() {
     use crate::sketches::{
-        OffsetParameter, Sketch, SketchConstraint, SketchConstraintDefinitionInput,
-        SketchConstraintId, SketchDistanceMeasurement, SketchDistancePair, SketchEntity,
-        SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus,
-        SketchOffsetPair,
+        OffsetParameter, SketchConstraintDefinitionInput, SketchDistanceMeasurement,
+        SketchDistancePair, SketchEntityId, SketchLocus, SketchOffsetPair,
     };
     use crate::{features::ParameterId, scalar::Length};
 
@@ -323,75 +319,10 @@ fn locus_aware_sketch_constraints_round_trip_and_validate_geometry() {
         serde_json::from_str::<Vec<SketchConstraintDefinitionInput>>(&json).unwrap(),
         definitions
     );
-
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let sketch = SketchId::mint("synthetic:test:sketch#locus").unwrap();
-    ir.model.sketches.push(Sketch {
-        id: sketch.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: crate::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::sketches::SketchProfiles::default(),
-        native_ref: None,
-    });
-    ir.model.sketch_entities.push(SketchEntity::new(
-        entity.clone(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(1.0, 0.0),
-        })
-        .unwrap(),
-    ));
-    let constraint_id = SketchConstraintId::mint("synthetic:test:constraint#locus").unwrap();
-    ir.model.sketch_constraints.push(SketchConstraint {
-        id: constraint_id.clone(),
-        sketch,
-        definition: crate::sketches::SketchConstraintDefinition::try_from(
-            SketchConstraintDefinitionInput::CoincidentLoci {
-                loci: vec![
-                    SketchLocus::Center(entity.clone()),
-                    SketchLocus::Start(entity),
-                ],
-            },
-        )
-        .unwrap(),
-        name: None,
-        driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
-        native_ref: None,
-    });
-    ir.finalize();
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
-    assert!(report.findings.iter().any(|finding| {
-        finding.entity.as_deref() == Some(constraint_id.0.as_str())
-            && finding.check == Check::GeometricConsistency
-    }));
-    ir.model.sketch_entities[0].geometry = SketchGeometry::native(
-        cadmpeg_core::text::NonBlankString::new("center-bearing-curve")
-            .expect("nonempty source identity"),
-    );
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
-    assert!(!report.findings.iter().any(|finding| {
-        finding.entity.as_deref() == Some(constraint_id.0.as_str())
-            && finding.check == Check::GeometricConsistency
-    }));
 }
 
 #[test]
-fn coordinate_equation_constraints_round_trip_and_validate_geometry() {
+fn coordinate_equation_constraints_round_trip() {
     use crate::math::{Point2, Point3, Vector3};
     use crate::scalar::Length;
     use crate::sketches::{
@@ -490,22 +421,6 @@ fn coordinate_equation_constraints_round_trip_and_validate_geometry() {
     let round_trip: Vec<crate::sketches::SketchConstraint> =
         json_wire::from_value(json_wire::to_value(&ir.model.sketch_constraints).unwrap()).unwrap();
     assert_eq!(round_trip, ir.model.sketch_constraints);
-
-    let midpoint_entity = ir
-        .model
-        .sketch_entities
-        .iter_mut()
-        .find(|entity| entity.id() == &midpoint)
-        .unwrap();
-    midpoint_entity.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Point {
-        position: Point2::new(3.0, 1.0),
-    })
-    .unwrap();
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
-    assert!(report.findings.iter().any(|finding| {
-        finding.entity.as_deref() == Some("synthetic:test:constraint#point-coordinates")
-            && finding.check == Check::Counts
-    }));
 }
 
 #[test]

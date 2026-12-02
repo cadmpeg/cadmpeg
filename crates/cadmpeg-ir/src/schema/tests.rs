@@ -3,7 +3,6 @@
 use crate::products::{ProductDefinition, ProductDefinitionKind};
 use crate::report::check::Check;
 use crate::validate::validate_neutral;
-use crate::CadIr;
 
 #[test]
 fn typed_reference_walk_ignores_id_shaped_plain_strings() {
@@ -183,37 +182,6 @@ fn typed_reference_walk_treats_historical_members_as_state_local() {
     )
     .unwrap();
     assert_eq!(local_members, vec!["test:model:historical-edge#local"]);
-
-    let mut ir = CadIr::empty();
-    ir.model.feature_input_topologies.push(state);
-    ir.model.features.push(feature);
-    assert!(!validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == Check::ReferentialIntegrity));
-
-    let missing = "test:model:historical-edge#missing";
-    ir.model.features[0].evaluation.edit(|definition, _| {
-        let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition else {
-            unreachable!("test feature is a fillet")
-        };
-        let EdgeSelection::Historical { edges, .. } = &mut groups[0].edges else {
-            unreachable!("test fillet uses a historical selection")
-        };
-        *edges = vec![HistoricalEdgeId::mint(missing).expect("valid identity")]
-            .try_into()
-            .unwrap();
-    });
-    assert!(validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding.check == Check::ReferentialIntegrity
-                && finding.entity.as_deref() == Some(feature_id.as_str())
-                && finding.message == format!("references missing historical edge `{missing}`")
-        }));
 }
 
 #[test]

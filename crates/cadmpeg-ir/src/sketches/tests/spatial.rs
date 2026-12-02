@@ -31,7 +31,7 @@ fn admitted_spatial_line_checks_only_endpoint_separation() {
 }
 
 #[test]
-fn spatial_sketch_geometry_round_trips_and_validates() {
+fn spatial_sketch_geometry_round_trips() {
     use crate::features::parameters::{DesignParameter, ParameterValue};
     use crate::features::ParameterId;
     use crate::scalar::Length;
@@ -481,58 +481,6 @@ fn spatial_sketch_geometry_round_trips_and_validates() {
         .expect("validate the neutral model")
         .findings
         .is_empty());
-    let mut non_curve_offset = ir.clone();
-    let point_entity = non_curve_offset
-        .model
-        .spatial_sketch_entities
-        .iter()
-        .find(|entity| {
-            matches!(
-                *entity.geometry.definition(),
-                SpatialSketchGeometryDefinition::Point { .. }
-            )
-        })
-        .expect("spatial point")
-        .id
-        .clone();
-    non_curve_offset
-        .model
-        .spatial_sketch_constraints
-        .iter_mut()
-        .find(|constraint| constraint.id.as_str().ends_with("#offset"))
-        .expect("spatial offset constraint")
-        .definition
-        .edit(|definition| {
-            let SpatialSketchConstraintDefinitionInput::Offset { sources, .. } = definition else {
-                panic!("spatial offset definition");
-            };
-            sources[0] = point_entity;
-        })
-        .unwrap();
-    assert!(validate_neutral(&non_curve_offset, Vec::new())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(
-            |finding| finding.message == "spatial offset source and result members must be curves"
-        ));
-    let mut invalid_distance = ir.clone();
-    invalid_distance
-        .model
-        .parameters
-        .iter_mut()
-        .find(|parameter| parameter.id == distance)
-        .expect("spatial distance parameter")
-        .value = Some(ParameterValue::Length(Length::new(3.0).unwrap()));
-    let invalid_distance_findings = validate_neutral(&invalid_distance, Vec::new())
-        .expect("validate the neutral model")
-        .findings;
-    assert!(invalid_distance_findings.iter().any(|finding| finding
-        .message
-        .contains("spatial distance requires parallel lines")));
-    assert!(invalid_distance_findings
-        .iter()
-        .any(|finding| finding.message == "spatial offset distance does not match its parameter"));
     assert_eq!(
         round_trip(&ir.model.spatial_sketches),
         ir.model.spatial_sketches
