@@ -1548,7 +1548,7 @@ pub(crate) fn skintersect(r: &mut Reader<'_>) -> V {
 
 /// `cseh_tail`: a `moCompSketchEntHandle_c`'s tail; `nok`: no
 /// leading u32.
-fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
+pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
     if !nok {
         r.u32()?;
     }
@@ -1581,6 +1581,9 @@ fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             return Ok(V::List(vec![V::None, V::None]));
         } else if two && isver(r, p + 32) && r.zeros(p + 36, 16) && !r.zeros(p + 52, 4) {
             r.skip(52);
+            return Ok(V::List(vec![V::None, V::None]));
+        } else if two && isver(r, p + 32) && r.zeros(p + 36, 12) && !r.zeros(p + 48, 4) {
+            r.skip(48);
             return Ok(V::List(vec![V::None, V::None]));
         }
         if !r.eq(p + 20, &m3()) && (!r.zeros(p + 32, 4) || !isver(r, p + 36)) {

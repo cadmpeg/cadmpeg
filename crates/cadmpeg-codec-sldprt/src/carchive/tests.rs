@@ -925,3 +925,23 @@ fn a_face_support_block_with_two_i32_12345_needs_a_version_word() {
     let bytes = pair_face_support(FF_FRAME, 7, 8);
     assert!(!read_support(&bytes).0);
 }
+
+#[test]
+fn a_handle_block_with_twelve_zero_bytes_after_its_version_ends_before_the_next_word() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = vec![0; 4];
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0, 0]);
+    let start = bytes.len();
+    bytes.extend_from_slice(&[0; 20]);
+    bytes.extend_from_slice(&super::rules::feature::M12345[..8]);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 10_000);
+    bytes.extend_from_slice(&[0; 12]);
+    put_u32(&mut bytes, 1);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::rules::sketch::cseh_tail(&mut reader, false).expect("short handle block");
+    assert_eq!(reader.p, start + 48);
+}
