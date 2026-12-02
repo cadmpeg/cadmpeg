@@ -451,12 +451,14 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             });
         }
     }
-    match reader
-        .record
-        .properties
-        .get("EndCondition")
-        .map(String::as_str)
-    {
+    let end_condition = reader.record.properties.get("EndCondition");
+    if end_condition.is_none() && extent.is_some() {
+        reader.unread("the end condition of a hole");
+        if !matches!(extent, Some(Limit::ThroughAll)) {
+            reader.inferred("definition.operation.value.extent");
+        }
+    }
+    match end_condition.map(String::as_str) {
         Some("ThroughAll") => extent = Some(Limit::ThroughAll),
         None | Some("Blind") => {
             if let Some(depth) = reader.named_size("Depth", &LENGTH, |value| {
