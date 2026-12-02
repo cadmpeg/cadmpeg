@@ -4694,3 +4694,15 @@ pub(crate) mod reference_dimension_prefix {
     /// Offset of `frame_flag` (`u8`). Spec §Dimension display objects.
     pub(crate) const FRAME_FLAG: usize = 28;
 }
+
+/// Byte offsets for the `spatial_dim_handle_head` record.
+///
+/// Spec §Dimension display objects. Record length 18 B.
+pub(crate) mod spatial_dim_handle_head {
+    /// Record length in bytes. Spec §Dimension display objects.
+    pub(crate) const LEN: usize = 18;
+    /// Offset of `flag` (`u32`, little-endian). Spec §Dimension display objects.
+    pub(crate) const FLAG: usize = 2;
+    /// Offset of `zeros` (`bytes[12]`). Spec §Dimension display objects.
+    pub(crate) const ZEROS: usize = 6;
+}

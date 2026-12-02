@@ -32,6 +32,7 @@ use crate::layout::revolution_turn_block as turn;
 use crate::layout::sheet_metal_flag_words as sheet_flags;
 use crate::layout::sketch_dimension_parameter_trailer as trailer;
 use crate::layout::sketch_dimension_parameter_trailer_before_10000 as trailer_before_10000;
+use crate::layout::spatial_dim_handle_head as spatial_head;
 use crate::layout::ui_bend_trailer as ui_trailer;
 use crate::layout::weldment_feature_own_bytes as weldment_own;
 
@@ -3071,30 +3072,37 @@ const SPATIAL_OPERAND_MARK: u16 = 13;
 /// The operand objects of a spatial dimension handle.
 const SPATIAL_OPERANDS: usize = 2;
 
-/// The zero bytes that follow the identifier of a spatial dimension handle.
-const SPATIAL_HEAD_ZEROS: usize = 16;
-
 /// The lengths of the block between the last operand of a spatial dimension handle and its first `CString`.
 const SPATIAL_BLOCK_LENS: [usize; 2] = [16, 18];
 
-/// Whether the bytes after a dimension handle's prefix have the spatial form: a u16 identifier, [`SPATIAL_HEAD_ZEROS`]
-/// zero bytes, an optional u32 `1` and [`SPATIAL_OPERAND_MARK`]. A planar handle writes a `CString` 12 bytes after the
-/// prefix.
+/// Whether the bytes after a dimension handle's prefix have a spatial head and operand mark.
 fn spatial_form(r: &Reader<'_>) -> bool {
-    if r.eq(r.p + 12, &FFFEFF) || !r.zeros(r.p + 2, SPATIAL_HEAD_ZEROS) {
+    if r.eq(r.p + 12, &FFFEFF)
+        || !matches!(r.pu32(r.p + spatial_head::FLAG), Ok(0 | 1))
+        || !r.zeros(
+            r.p + spatial_head::ZEROS,
+            spatial_head::LEN - spatial_head::ZEROS,
+        )
+    {
         return false;
     }
-    let at = r.p + 2 + SPATIAL_HEAD_ZEROS;
+    let at = r.p + spatial_head::LEN;
     matches!(r.pu16(at), Ok(SPATIAL_OPERAND_MARK))
         || (matches!(r.pu32(at), Ok(1)) && matches!(r.pu16(at + 4), Ok(SPATIAL_OPERAND_MARK)))
 }
 
-/// The part of a spatial dimension handle between its prefix and its first `CString`: the identifier, zero bytes, an
+/// The part of a spatial dimension handle between its prefix and its first `CString`: the identifier, flag, zero bytes, an
 /// optional u32 `1`, and the two operands, each a u16 `13` and an object pointer to a `moCompSketchEntHandle_c`, then a
 /// block of 16 or 18 bytes.
 fn spatial_operands(r: &mut Reader<'_>) -> Res<()> {
     r.u16()?;
-    r.expect_zeros(SPATIAL_HEAD_ZEROS, "spatial dim handle zero")?;
+    if !matches!(r.u32()?, 0 | 1) {
+        return Err(bad("spatial dim handle flag"));
+    }
+    r.expect_zeros(
+        spatial_head::LEN - spatial_head::ZEROS,
+        "spatial dim handle zero",
+    )?;
     if r.pu16(r.p)? != SPATIAL_OPERAND_MARK {
         r.expect_bytes(&1_u32.to_le_bytes(), "spatial dim handle 1")?;
     }

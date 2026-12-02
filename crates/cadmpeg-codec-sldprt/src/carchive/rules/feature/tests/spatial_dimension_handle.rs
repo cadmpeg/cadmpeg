@@ -184,3 +184,85 @@ fn only_the_g2_handle_has_the_spatial_form() {
     let (result, _) = read_handle(&bytes, 16000);
     assert!(result.is_err());
 }
+
+fn spatial_flag_at(version: Option<u32>) -> usize {
+    declaration("moSkDimHandleValG2_c").len() + handle_prefix(version).len() + 2
+}
+
+#[test]
+fn spatial_flag_one_preserves_the_strings_and_boundary_in_each_version() {
+    for (version, word, gap) in [
+        (14000, None, 16),
+        (16000, None, 18),
+        (19000, Some(19000), 18),
+    ] {
+        let plain = spatial_handle(word, word.is_some(), gap);
+        let mut flagged = plain.clone();
+        let at = spatial_flag_at(word);
+        flagged[at..at + 4].copy_from_slice(&1_u32.to_le_bytes());
+        let (expected, plain_end) = read_handle(&plain, version);
+        let (actual, flagged_end) = read_handle(&flagged, version);
+        assert!(actual.is_ok(), "{version}: {actual:?}");
+        assert_eq!(actual, expected);
+        assert_eq!(plain_end, plain.len());
+        assert_eq!(flagged_end, flagged.len());
+    }
+}
+
+#[test]
+fn a_spatial_flag_above_one_stops() {
+    for flag in [2_u32, u32::MAX] {
+        let mut bytes = spatial_handle(None, false, 18);
+        let at = spatial_flag_at(None);
+        bytes[at..at + 4].copy_from_slice(&flag.to_le_bytes());
+        let (result, _) = read_handle(&bytes, 16000);
+        assert!(matches!(result, Err(Stop::Bad(_))), "{result:?}");
+    }
+}
+
+#[test]
+fn a_flagged_spatial_handle_with_a_nonzero_reserved_byte_stops() {
+    let mut bytes = spatial_handle(None, false, 18);
+    let at = spatial_flag_at(None);
+    bytes[at] = 1;
+    bytes[at + 4] = 1;
+    let (result, _) = read_handle(&bytes, 16000);
+    assert!(matches!(result, Err(Stop::Bad(_))), "{result:?}");
+}
+
+#[test]
+fn a_flagged_spatial_handle_reuses_the_declared_classes() {
+    let mut bytes = spatial_handle(None, false, 18);
+    let first_end = bytes.len();
+    bytes.extend(0x8000_u16.to_le_bytes());
+    bytes.extend(handle_prefix(None));
+    bytes.extend(91_u16.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 12]);
+    for ordinal in [3, 5] {
+        bytes.extend(13_u16.to_le_bytes());
+        bytes.extend(0x8002_u16.to_le_bytes());
+        bytes.extend(operand_body(false, (4, 6), None, 7, ordinal));
+    }
+    bytes.extend([0; 18]);
+    bytes.extend(strings_and_tail());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(16000));
+    let first = reader.ptr(None).expect("first handle");
+    assert_eq!(reader.p, first_end);
+    let second = reader.ptr(None).expect("flagged handle");
+    assert_eq!(first.value(), second.value());
+    assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_flagged_spatial_handle_with_two_block_boundaries_stops() {
+    let mut bytes = spatial_handle(None, false, 18);
+    bytes[spatial_flag_at(None)] = 1;
+    let first_string = bytes.len() - strings_and_tail().len();
+    bytes[first_string - 2..first_string].copy_from_slice(&[0xff, 0xfe]);
+    let (result, _) = read_handle(&bytes, 16000);
+    assert!(matches!(result, Err(Stop::Bad(_))), "{result:?}");
+}

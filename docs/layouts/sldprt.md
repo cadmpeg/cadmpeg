@@ -5217,6 +5217,19 @@ Parsed by:
 | 34 | 2 | `end_flags` | `bytes[2]` | little | spec | bytes `0`, `1` at +34 |
 | 36 | 9 | `zeros` | `bytes[9]` | little | spec | nine zero bytes at +36 |
 
+## `spatial_dim_handle_head`
+
+Spec §Dimension display objects · layout: byte offsets · size: 18 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identifier` | `u16` | little | spec | a u16 identifier at +0 |
+| 2 | 4 | `flag` | `u32` | little | spec | a u32 flag of `0` or `1` at +2 |
+| 6 | 12 | `zeros` | `bytes[12]` | little | spec | twelve zero bytes at +6 |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

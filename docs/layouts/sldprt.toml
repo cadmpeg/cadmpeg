@@ -17890,3 +17890,33 @@ offset = 36
 type = "bytes[9]"
 source = "spec"
 anchor = "nine zero bytes at +36"
+
+[[record]]
+name = "spatial_dim_handle_head"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "The spatial head stores a u16 identifier"
+size = 18
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+
+[[record.field]]
+name = "identifier"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "a u16 identifier at +0"
+
+[[record.field]]
+name = "flag"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "a u32 flag of `0` or `1` at +2"
+
+[[record.field]]
+name = "zeros"
+offset = 6
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve zero bytes at +6"
