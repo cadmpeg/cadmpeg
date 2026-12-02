@@ -645,7 +645,8 @@ fn loft_path_is_resolved(path: &cadmpeg_ir::features::profiles::PathRef) -> bool
 }
 
 fn feature_is_incomplete(feature: &cadmpeg_ir::features::Feature) -> bool {
-    feature.source_tag.as_deref() == Some(mesh_operations::combine::SOURCE_KIND)
+    feature.source_tag.as_deref()
+        == Some(crate::design::decode::mesh_operations::combine::SOURCE_KIND)
         || feature_definition_is_incomplete(feature.evaluation.definition())
 }
 

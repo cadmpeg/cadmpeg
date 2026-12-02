@@ -385,7 +385,7 @@ pub(super) fn bind_face_selection(
                 }),
                 _ => true,
             };
-        if let Some(resolved) = crate::design::feature_project::direct_face_selection(
+        if let Some(resolved) = crate::design::face_resolve::direct_face_selection(
             scope,
             operands.iter().filter(selected),
         ) {

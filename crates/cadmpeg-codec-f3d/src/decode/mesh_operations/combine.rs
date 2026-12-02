@@ -1,6 +1,8 @@
 use super::{scope_bytes, Notes};
 use crate::container::ContainerScan;
-use crate::design::decode::mesh_operations::combine::{CombineReference, MeshCombineScope};
+use crate::design::decode::mesh_operations::combine::{
+    CombineReference, MeshCombineScope, SOURCE_KIND,
+};
 use crate::design::decode::mesh_operations::{MeshOperationRecords, MESH_GROUP_GUID};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
@@ -14,8 +16,6 @@ use cadmpeg_ir::features::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
-
-pub(in crate::decode) const SOURCE_KIND: &str = "MeshCombine";
 
 fn native(scope: Option<&str>) -> BodySelection {
     scope.map_or(BodySelection::Unresolved, |scope| {

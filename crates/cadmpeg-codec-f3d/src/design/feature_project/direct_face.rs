@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Replace, split, move and offset face projection, and shell.
 
+use crate::design::face_resolve::direct_face_selection;
 use crate::design::face_resolve::resolved_body_recipe_selection;
 use crate::design::face_resolve::resolved_historical_face_group;
 use crate::design::face_resolve::resolved_historical_face_operand;
 use crate::design::feature_project::assumed_split_face_tool;
 use crate::design::feature_project::design_length;
-use crate::design::feature_project::direct_face_selection;
 use crate::design::feature_project::matrix_axis_angle;
 
 use crate::design::feature_project::selected_work_planes;
