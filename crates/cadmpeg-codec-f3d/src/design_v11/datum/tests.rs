@@ -280,3 +280,38 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
         assert_eq!(pick.target, expected);
     }
 }
+
+#[test]
+fn a_bound_work_plane_states_its_frame_and_an_unbound_one_stays_unresolved() {
+    use crate::design::decode::placement_construction::work_planes::bind;
+
+    let placement = crate::test_support::work_plane::placements().remove(0);
+    for admitted in [true, false] {
+        let mut scopes = vec![crate::test_support::work_plane::scope(&placement)];
+        let placements = if admitted {
+            vec![placement.clone()]
+        } else {
+            Vec::new()
+        };
+        let losses = bind(&mut scopes, &placements);
+        assert_eq!(losses.len(), usize::from(!admitted));
+        if !admitted {
+            assert_eq!(losses[0].code, F3dLossCode::WorkPlaneFrameUnbound.kind());
+        }
+        let stated = Document::new(scopes).stated();
+        if admitted {
+            let FeatureOperation::Datum(datum) = stated.operation else {
+                panic!("a work plane")
+            };
+            let DatumElement::Plane(plane) = datum.element else {
+                panic!("a plane")
+            };
+            assert!(plane.resolved.is_some());
+        } else {
+            assert!(matches!(
+                stated.operation,
+                FeatureOperation::Unresolved { .. }
+            ));
+        }
+    }
+}

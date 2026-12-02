@@ -60,7 +60,6 @@ mod split_face_binding;
 mod split_face_secondary_proof;
 mod tracking_path_headers;
 mod treatment_losses;
-mod work_planes;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
