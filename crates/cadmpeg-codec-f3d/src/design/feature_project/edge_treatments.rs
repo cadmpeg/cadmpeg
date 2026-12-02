@@ -357,15 +357,6 @@ pub(super) fn project_chamfer(
     } else {
         edge_groups.len().max(1)
     };
-    // The specification is shared with one edge-role group. Any other role
-    // keeps that reading and says so.
-    let edge_role_assumed = shared_specification
-        && edge_groups.iter().any(|group| {
-            !matches!(
-                group.role(),
-                DesignOperandRole::ROLE_0X10 | DesignOperandRole::BODIES_B
-            )
-        });
     if !parameters.iter().all(|(_, parameter)| {
         matches!(
             parameter.source_kind_str(),
@@ -445,17 +436,10 @@ pub(super) fn project_chamfer(
         let spec = or_none!(spec);
         candidates.push(spec);
     }
-    for spec in &candidates {
-        chamfer::note_orientation_assumptions(
-            &format!("Chamfer scope {}", scope.id),
-            *spec,
-            losses,
-        );
-    }
     let mut groups = Vec::new();
     if edge_groups.is_empty() {
         groups.push(ChamferGroup {
-            edges: chamfer::unresolved_selection(scope, None, losses),
+            edges: chamfer::unresolved_selection(scope, None),
             spec: candidates[0],
         });
     }
@@ -482,12 +466,6 @@ pub(super) fn project_chamfer(
         groups.push(group);
     }
     let groups = or_none!(groups.try_into().ok());
-    if edge_role_assumed {
-        losses.push(crate::loss::F3dLossCode::ChamferEdgeRoleAssumed.note(format!(
-            "Chamfer scope {} shares one specification between face groups and a group whose role is not the edge role; the group is read as the edge group.",
-            scope.id
-        )));
-    }
     Ok(Some(FeatureDefinition::Operation(
         FeatureOperation::Chamfer {
             groups,
@@ -534,13 +512,6 @@ pub(super) fn project_fixed_chamfer(
     if groups.len() > 1 && (scope.chamfer_sets().is_some() || !shared_specification) {
         groups.clear();
     }
-    let edge_role_assumed = groups.len() > 1
-        && groups.iter().any(|group| {
-            !matches!(
-                group.role(),
-                DesignOperandRole::ROLE_0X10 | DesignOperandRole::BODIES_B
-            )
-        });
     let spec = match fixed {
         crate::records::feature::fixed_parameters::DesignFixedChamferParameters::EqualDistance { distance } => {
             ChamferSpec::Distance {
@@ -554,8 +525,6 @@ pub(super) fn project_fixed_chamfer(
             }
         }
     };
-    chamfer::note_orientation_assumptions(&format!("Chamfer scope {}", scope.id), spec, losses);
-    let shared = groups.len() > 1;
     let mut projected = Vec::with_capacity(groups.len());
     for group in groups {
         let edges = resolved_edge_treatment_group_with_corners(
@@ -573,34 +542,11 @@ pub(super) fn project_fixed_chamfer(
             ctx,
             losses,
         )?;
-        if shared
-            && matches!(
-                edges,
-                cadmpeg_ir::features::selections::EdgeSelection::Native(_)
-            )
-        {
-            losses.push(crate::loss::F3dLossCode::ChamferSelectionUnresolved.note(format!(
-                "Chamfer {} retains native selection {} because the group of its shared fixed specification resolves to no input edges.",
-                scope.id, group.id
-            )));
-        }
         projected.push(ChamferGroup { edges, spec });
-    }
-    if shared {
-        losses.push(crate::loss::F3dLossCode::ChamferFixedFaceGroupAssumed.note(format!(
-            "Chamfer scope {} applies its fixed scalar to each face-role group beside its edge-role group (DR-891).",
-            scope.id
-        )));
-    }
-    if edge_role_assumed {
-        losses.push(crate::loss::F3dLossCode::ChamferEdgeRoleAssumed.note(format!(
-            "Chamfer scope {} shares one specification between face groups and a group whose role is not the edge role; the group is read as the edge group.",
-            scope.id
-        )));
     }
     let groups = projected.try_into().unwrap_or_else(|_| {
         cadmpeg_ir::features::selections::NonEmptyMembers::one(ChamferGroup {
-            edges: chamfer::unresolved_selection(scope, None, losses),
+            edges: chamfer::unresolved_selection(scope, None),
             spec,
         })
     });

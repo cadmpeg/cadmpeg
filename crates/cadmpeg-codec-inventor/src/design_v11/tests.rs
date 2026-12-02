@@ -94,7 +94,12 @@ fn browser_order_and_identity_survive_arena_sorting() {
     );
     assert_eq!(ir.design.features[0].id, a.id);
     assert_eq!(ir.design.features[0].name, a.name);
-    assert_eq!(ir.design.features[0].native_ref, a.native_ref);
+    assert_eq!(
+        ir.design.features[0].native_ref,
+        a.native_ref
+            .clone()
+            .and_then(cadmpeg_ir::native::native_record_id)
+    );
     assert_eq!(ir.model, original);
     let mut repeated = part(vec![z, a]);
     project_part(&mut repeated);

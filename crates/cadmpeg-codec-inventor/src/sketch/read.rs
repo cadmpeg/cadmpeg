@@ -22,6 +22,7 @@ use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
@@ -401,7 +402,7 @@ pub(crate) fn design_constraint(
             active: None,
             native_options,
             source_settings: BTreeMap::new(),
-            native_ref: Some(pending.native_ref.clone()),
+            native_ref: native_record_id(pending.native_ref.clone()),
         },
         loss: constraint_loss(&pending.decision, &pending.id, kinds),
     }

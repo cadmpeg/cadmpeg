@@ -85,6 +85,20 @@ fn options(count: i64, depth: &Value) -> Value {
     })
 }
 
+/// A definition override is the feature's definition in its configuration:
+/// its selections resolve in the state that enters the feature.
+#[test]
+fn a_definition_override_anchors_its_selections_in_the_state_entering_the_feature() {
+    let plane = offset_plane(&literal(10.0), &json!([]));
+    let ir = overridden(plane);
+    let rule = "design.selection-anchored-input-not-definition-sketch";
+    let found = design_findings(&ir)
+        .into_iter()
+        .filter(|finding| finding.rule.as_str() == rule)
+        .collect::<Vec<_>>();
+    assert!(found.is_empty(), "{found:#?}");
+}
+
 #[test]
 fn a_definition_override_restates_the_base_dimensions() {
     assert!(!d16(&overridden(offset_plane(&literal(10.0), &json!([])))));

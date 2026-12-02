@@ -7,6 +7,7 @@ use std::io::Cursor;
 use cadmpeg_core::json;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::design_facts::{feature, operation, scalar, wire};
 use crate::F3dCodec;
 
 const EPS_HOLE_POSITION_MM: f64 = 1.0e-8;
@@ -20,19 +21,81 @@ fn decoded(bytes: &[u8]) -> serde_json::Value {
     let validation =
         cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    cadmpeg_test_support::wire::in_memory_json(result.ir())
+    wire(result.ir())
 }
 
-/// The definition of the feature named `name`.
-fn definition<'a>(ir: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
-    let mut features = ir["model"]["features"]
+/// One direction of a linear layout.
+struct Run {
+    direction: Option<[f64; 3]>,
+    count: u32,
+    /// The distance between adjacent instances.
+    pitch: f64,
+    symmetric: bool,
+}
+
+const X: Option<[f64; 3]> = Some([1.0, 0.0, 0.0]);
+const Y: Option<[f64; 3]> = Some([0.0, 1.0, 0.0]);
+
+/// The layout and the instances of the pattern named `name`.
+fn linear_pattern<'a>(ir: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    let pattern = operation(feature(ir, name), "pattern");
+    assert_eq!(pattern["layout"]["kind"], "linear", "{pattern}");
+    pattern
+}
+
+/// The direction `key` of the linear layout of `pattern`.
+fn run(ir: &serde_json::Value, pattern: &serde_json::Value, key: &str) -> Run {
+    let stated = &pattern["layout"]["value"][key];
+    let resolved = &stated["direction"]["resolved"];
+    let direction = (!resolved.is_null())
+        .then(|| ["x", "y", "z"].map(|axis| resolved[axis].as_f64().expect("axis")));
+    let sides = &stated["run"]["sides"];
+    let symmetric = match sides["kind"].as_str() {
+        Some("one") => false,
+        Some("symmetric") => {
+            assert_eq!(sides["value"]["count"], "total", "{stated}");
+            true
+        }
+        other => panic!("sides {other:?}"),
+    };
+    let spacing = &stated["run"]["spacing"];
+    let dimensions = &spacing["value"];
+    let count = scalar(ir, &dimensions["count"]);
+    assert_eq!(count.fract(), 0.0, "{stated}");
+    let count = cadmpeg_core::convert::truncate_f64_to_u32(count).expect("count in range");
+    let pitch = match spacing["kind"].as_str() {
+        Some("pitch") => scalar(ir, &dimensions["pitch"]),
+        Some("span") => {
+            let steps = if symmetric {
+                assert_eq!(sides["value"]["extent"], "per_side", "{stated}");
+                count / 2
+            } else {
+                count - 1
+            };
+            scalar(ir, &dimensions["span"]) / f64::from(steps.max(1))
+        }
+        other => panic!("spacing {other:?}"),
+    };
+    Run {
+        direction,
+        count,
+        pitch,
+        symmetric,
+    }
+}
+
+/// The grid indexes of the instances of `pattern` that are skipped.
+fn skipped(pattern: &serde_json::Value) -> Vec<serde_json::Value> {
+    assert_eq!(pattern["instances"]["kind"], "implicit", "{pattern}");
+    pattern["instances"]["value"]
         .as_array()
-        .expect("feature list")
+        .expect("instances")
         .iter()
-        .filter(|feature| feature["name"] == name);
-    let feature = features.next().unwrap_or_else(|| panic!("feature {name}"));
-    assert!(features.next().is_none(), "one feature named {name}");
-    &feature["definition"]
+        .map(|instance| {
+            assert_eq!(instance["change"], json!({"kind": "skipped"}), "{pattern}");
+            instance["index"].clone()
+        })
+        .collect()
 }
 
 /// The symmetric byte of every rectangular-pattern distribution block.
@@ -56,12 +119,14 @@ fn a_symmetric_pattern_with_a_count_one_second_direction_reads_its_spacing() {
     ];
     for bytes in files {
         let ir = decoded(bytes);
-        let pattern = &definition(&ir, "R-Pattern1")["value"]["value"]["pattern"];
-        assert_eq!(pattern["kind"], "linear", "{pattern}");
-        assert_eq!(pattern["direction"], json!({"x": 1.0, "y": 0.0, "z": 0.0}));
-        assert_eq!(pattern["spacing"], 5.0);
-        assert_eq!(pattern["count"], 4);
-        assert_eq!(pattern["symmetric"], true);
+        let pattern = linear_pattern(&ir, "R-Pattern1");
+        let first = run(&ir, pattern, "first");
+        assert_eq!(first.direction, X);
+        assert_eq!(first.pitch, 5.0);
+        assert_eq!(first.count, 4);
+        assert!(first.symmetric);
+        let second = run(&ir, pattern, "second");
+        assert_eq!((second.count, second.pitch), (1, 5.0));
         assert_eq!(distribution_symmetry(&ir), [true]);
     }
 }
@@ -96,10 +161,10 @@ fn the_compute_option_leaves_a_five_copy_pattern_unchanged() {
     ];
     for (bytes, compute) in files {
         let ir = decoded(bytes);
-        let pattern = &definition(&ir, "Groove pattern")["value"]["value"]["pattern"];
-        assert_eq!(pattern["kind"], "linear", "{pattern}");
-        assert_eq!(pattern["spacing"], 2.0);
-        assert_eq!(pattern["count"], 5);
+        let pattern = linear_pattern(&ir, "Groove pattern");
+        let first = run(&ir, pattern, "first");
+        assert_eq!(first.pitch, 2.0);
+        assert_eq!(first.count, 5);
         assert_eq!(distribution_compute(&ir), [compute]);
     }
 }
@@ -111,21 +176,22 @@ fn an_optimized_pattern_reads_its_extent_and_symmetric_distribution() {
     let extent = decoded(include_bytes!(
         "../../../../corpus/f3d/optimized_extent_pattern.f3d"
     ));
-    let pattern = &definition(&extent, "R-Pattern1")["value"]["value"]["pattern"];
-    assert_eq!(pattern["kind"], "linear", "{pattern}");
-    assert_eq!(pattern["direction"], json!({"x": 1.0, "y": 0.0, "z": 0.0}));
-    assert_eq!(pattern["spacing"], 10.0);
-    assert_eq!(pattern["count"], 3);
-    assert_eq!(pattern["symmetric"], false);
+    let pattern = linear_pattern(&extent, "R-Pattern1");
+    let first = run(&extent, pattern, "first");
+    assert_eq!(first.direction, X);
+    assert_eq!(first.pitch, 10.0);
+    assert_eq!(first.count, 3);
+    assert!(!first.symmetric);
     assert_eq!(distribution_compute(&extent), [0]);
 
     let symmetric = decoded(include_bytes!(
         "../../../../corpus/f3d/optimized_symmetric_pattern.f3d"
     ));
-    let pattern = &definition(&symmetric, "R-Pattern1")["value"]["value"]["pattern"];
-    assert_eq!(pattern["spacing"], 10.0);
-    assert_eq!(pattern["count"], 3);
-    assert_eq!(pattern["symmetric"], true);
+    let pattern = linear_pattern(&symmetric, "R-Pattern1");
+    let first = run(&symmetric, pattern, "first");
+    assert_eq!(first.pitch, 10.0);
+    assert_eq!(first.count, 3);
+    assert!(first.symmetric);
     assert_eq!(distribution_symmetry(&symmetric), [true]);
     assert_eq!(distribution_compute(&symmetric), [0]);
 }
@@ -136,12 +202,12 @@ fn a_symmetric_extent_direction_spaces_its_copies_by_the_extent_on_each_side() {
     let ir = decoded(include_bytes!(
         "../../../../corpus/f3d/optimized_symmetric_extent_pattern.f3d"
     ));
-    let pattern = &definition(&ir, "R-Pattern1")["value"]["value"]["pattern"];
-    assert_eq!(pattern["kind"], "linear", "{pattern}");
-    assert_eq!(pattern["direction"], json!({"x": 1.0, "y": 0.0, "z": 0.0}));
-    assert_eq!(pattern["spacing"], 20.0);
-    assert_eq!(pattern["count"], 3);
-    assert_eq!(pattern["symmetric"], true);
+    let pattern = linear_pattern(&ir, "R-Pattern1");
+    let first = run(&ir, pattern, "first");
+    assert_eq!(first.direction, X);
+    assert_eq!(first.pitch, 20.0);
+    assert_eq!(first.count, 3);
+    assert!(first.symmetric);
     assert_eq!(distribution_symmetry(&ir), [true]);
 }
 
@@ -151,11 +217,11 @@ fn a_pattern_of_a_cut_through_two_bodies_reads_its_distribution() {
     let ir = decoded(include_bytes!(
         "../../../../corpus/f3d/two_target_pattern.f3d"
     ));
-    let pattern = &definition(&ir, "R-Pattern1")["value"]["value"]["pattern"];
-    assert_eq!(pattern["kind"], "linear", "{pattern}");
-    assert_eq!(pattern["direction"], json!({"x": 0.0, "y": 1.0, "z": 0.0}));
-    assert_eq!(pattern["spacing"], 10.0);
-    assert_eq!(pattern["count"], 3);
+    let pattern = linear_pattern(&ir, "R-Pattern1");
+    let first = run(&ir, pattern, "first");
+    assert_eq!(first.direction, Y);
+    assert_eq!(first.pitch, 10.0);
+    assert_eq!(first.count, 3);
     assert_eq!(distribution_compute(&ir), [2]);
 }
 
@@ -164,7 +230,7 @@ fn each_direction_of_a_rectangular_pattern_reads_its_own_symmetric_byte() {
     // Fusion repeats one slot along +x at 5 mm and along +y at 10 mm. A
     // symmetric direction of count 3 places one copy on each side of the seed;
     // count 4 places two copies along +y and one against it.
-    let files: [(&[u8], u64, u64, bool, bool); 4] = [
+    let files: [(&[u8], u32, u32, bool, bool); 4] = [
         (
             include_bytes!("../../../../corpus/f3d/sym_q3_dir1only.f3d"),
             3,
@@ -196,17 +262,17 @@ fn each_direction_of_a_rectangular_pattern_reads_its_own_symmetric_byte() {
     ];
     for (bytes, count, second_count, symmetric, second_symmetric) in files {
         let ir = decoded(bytes);
-        let pattern = &definition(&ir, "R-Pattern1")["value"]["value"]["pattern"];
-        assert_eq!(pattern["kind"], "linear", "{pattern}");
-        assert_eq!(pattern["direction"], json!({"x": 1.0, "y": 0.0, "z": 0.0}));
-        assert_eq!(pattern["spacing"], 5.0);
-        assert_eq!(pattern["count"], count);
-        assert_eq!(pattern["symmetric"], symmetric, "{pattern}");
-        let second = &pattern["second"];
-        assert_eq!(second["direction"], json!({"x": 0.0, "y": 1.0, "z": 0.0}));
-        assert_eq!(second["spacing"], 10.0);
-        assert_eq!(second["count"], second_count);
-        assert_eq!(second["symmetric"], second_symmetric, "{pattern}");
+        let pattern = linear_pattern(&ir, "R-Pattern1");
+        let first = run(&ir, pattern, "first");
+        assert_eq!(first.direction, X);
+        assert_eq!(first.pitch, 5.0);
+        assert_eq!(first.count, count);
+        assert_eq!(first.symmetric, symmetric, "{pattern}");
+        let second = run(&ir, pattern, "second");
+        assert_eq!(second.direction, Y);
+        assert_eq!(second.pitch, 10.0);
+        assert_eq!(second.count, second_count);
+        assert_eq!(second.symmetric, second_symmetric, "{pattern}");
     }
 }
 
@@ -284,24 +350,21 @@ fn the_payload_stores_the_symmetric_byte_of_direction_two_after_that_of_directio
     }
 }
 
-/// The offsets along one direction of a linear pattern, in grid order: the
-/// original, then for a symmetric direction an odd coordinate `k` at
-/// `(k + 1) / 2` spacings along the direction and an even `k` at `k / 2`
-/// spacings against it.
-fn direction_offsets(direction: &serde_json::Value) -> Vec<[f64; 3]> {
-    let spacing = direction["spacing"].as_f64().expect("spacing");
-    let unit = ["x", "y", "z"].map(|axis| direction["direction"][axis].as_f64().expect("axis"));
-    let count = u32::try_from(direction["count"].as_u64().expect("count")).expect("u32 count");
-    let symmetric = direction["symmetric"] == true;
-    (0..count)
-        .map(|k| {
-            let steps = match (symmetric, k % 2) {
-                (false, _) => f64::from(k),
-                (true, 1) => f64::from(k.div_ceil(2)),
-                (true, _) => -f64::from(k / 2),
-            };
-            unit.map(|component| component * spacing * steps)
-        })
+/// The offsets along one direction of a linear layout, from the seed. A
+/// symmetric direction has half of its count, rounded down, along the
+/// direction, and the rest of its copies against it.
+fn offsets(run: &Run) -> Vec<[f64; 3]> {
+    let unit = match run.direction {
+        Some(unit) => unit,
+        None => {
+            assert_eq!(run.count, 1, "a direction with copies resolves");
+            [0.0; 3]
+        }
+    };
+    let count = i32::try_from(run.count).expect("count");
+    let first = if run.symmetric { -((count - 1) / 2) } else { 0 };
+    (first..first + count)
+        .map(|step| unit.map(|component| component * run.pitch * f64::from(step)))
         .collect()
 }
 
@@ -356,14 +419,10 @@ fn a_symmetric_extent_direction_places_its_copies_where_fusion_does() {
     ];
     for (bytes, xs, ys) in files {
         let ir = decoded(bytes);
-        let pattern = &definition(&ir, "R-Pattern1")["value"]["value"]["pattern"];
-        assert_eq!(pattern["kind"], "linear", "{pattern}");
-        let first = direction_offsets(pattern);
-        let second = if pattern["second"].is_null() {
-            vec![[0.0; 3]]
-        } else {
-            direction_offsets(&pattern["second"])
-        };
+        let pattern = linear_pattern(&ir, "R-Pattern1");
+        let first = run(&ir, pattern, "first");
+        let first = offsets(&first);
+        let second = offsets(&run(&ir, pattern, "second"));
         let mut positions = first
             .iter()
             .flat_map(|u| second.iter().map(move |v| [u[0] + v[0], u[1] + v[1]]))
@@ -393,12 +452,12 @@ fn a_negative_symmetric_extent_reverses_the_direction_and_its_extra_instance() {
     let ir = decoded(include_bytes!(
         "../../../../corpus/f3d/sym_extent_q4_negative.f3d"
     ));
-    let pattern = &definition(&ir, "R-Pattern1")["value"]["value"]["pattern"];
-    assert_eq!(pattern["kind"], "linear", "{pattern}");
-    assert_eq!(pattern["direction"], json!({"x": -1.0, "y": 0.0, "z": 0.0}));
-    assert_eq!(pattern["spacing"], 10.0);
-    assert_eq!(pattern["count"], 4);
-    assert_eq!(pattern["symmetric"], true);
+    let pattern = linear_pattern(&ir, "R-Pattern1");
+    let first = run(&ir, pattern, "first");
+    assert_eq!(first.direction, Some([-1.0, 0.0, 0.0]));
+    assert_eq!(first.pitch, 10.0);
+    assert_eq!(first.count, 4);
+    assert!(first.symmetric);
 }
 
 #[test]
@@ -497,123 +556,117 @@ fn an_unproved_body_seed_keeps_its_native_record_and_final_geometry() {
 fn suppressed_instances_are_omitted_from_the_pattern() {
     // Positions 1 and 3 of five along X, and one position of a 3 by 3 grid,
     // are suppressed.
-    let files: [(&[u8], u64, Option<u64>, serde_json::Value); 3] = [
+    let files: [(&[u8], u32, u32, serde_json::Value); 3] = [
         (
             include_bytes!("../../../../corpus/f3d/suppressed_two_instances.f3d"),
             5,
-            None,
+            1,
             json!([[1, 0], [3, 0]]),
         ),
         (
             include_bytes!("../../../../corpus/f3d/suppressed_grid_middle.f3d"),
             3,
-            Some(3),
+            3,
             json!([[1, 1]]),
         ),
         (
             include_bytes!("../../../../corpus/f3d/suppressed_grid_corner.f3d"),
             3,
-            Some(3),
+            3,
             json!([[2, 2]]),
         ),
     ];
     for (bytes, count, second, omitted) in files {
         let ir = decoded(bytes);
-        let pattern = &definition(&ir, "R-Pattern1")["value"]["value"]["pattern"];
-        assert_eq!(pattern["kind"], "linear", "{pattern}");
-        let spacing = pattern["spacing"].as_f64().expect("spacing");
-        assert!((spacing - 6.0).abs() < 1e-9, "{pattern}");
-        assert_eq!(pattern["count"], count);
-        assert_eq!(pattern["second"]["count"].as_u64(), second);
-        assert_eq!(pattern["omitted_instances"], omitted);
+        let pattern = linear_pattern(&ir, "R-Pattern1");
+        let first = run(&ir, pattern, "first");
+        assert!((first.pitch - 6.0).abs() < 1e-9, "{pattern}");
+        assert_eq!(first.count, count);
+        assert_eq!(run(&ir, pattern, "second").count, second);
+        assert_eq!(json!(skipped(pattern)), omitted);
     }
 }
 
-/// A save, its first direction, its counts, its symmetric bytes and its
-/// omitted grid positions.
+/// A save, then the direction, count and symmetric byte of each of its two
+/// directions, and its skipped grid positions.
 type SymmetricSuppression = (
     &'static [u8],
+    (Option<[f64; 3]>, u32, bool),
+    (Option<[f64; 3]>, u32, bool),
     serde_json::Value,
-    u64,
-    Option<u64>,
-    bool,
-    Option<bool>,
-    serde_json::Value,
+    Vec<[u32; 2]>,
 );
 
 #[test]
-fn suppressed_instances_of_symmetric_directions_keep_the_neutral_numbering() {
-    // A symmetric direction's odd positions lie along it and its even ones
-    // against it. The pattern with direction one at count one projects as one
-    // direction along Y.
+fn suppressed_instances_of_symmetric_directions_have_signed_grid_positions() {
+    // The positions of a symmetric direction are positive along it and
+    // negative against it.
     let files: [SymmetricSuppression; 4] = [
         (
             include_bytes!("../../../../corpus/f3d/suppressed_symmetric_even.f3d"),
-            json!({"x": 1.0, "y": 0.0, "z": 0.0}),
-            4,
-            None,
-            true,
-            None,
-            json!([[1, 0], [2, 0]]),
+            (X, 4, true),
+            (None, 1, false),
+            json!([[1, 0], [-1, 0]]),
+            vec![[1, 0], [2, 0]],
         ),
         (
             include_bytes!("../../../../corpus/f3d/suppressed_symmetric_direction_two.f3d"),
-            json!({"x": 1.0, "y": 0.0, "z": 0.0}),
-            3,
-            Some(3),
-            false,
-            Some(true),
-            json!([[0, 1], [1, 2]]),
+            (X, 3, false),
+            (Y, 3, true),
+            json!([[0, 1], [1, -1]]),
+            vec![[0, 1], [1, 2]],
         ),
         (
             include_bytes!("../../../../corpus/f3d/suppressed_symmetric_both.f3d"),
-            json!({"x": 1.0, "y": 0.0, "z": 0.0}),
-            3,
-            Some(3),
-            true,
-            Some(true),
-            json!([[1, 1], [2, 2]]),
+            (X, 3, true),
+            (Y, 3, true),
+            json!([[1, 1], [-1, -1]]),
+            vec![[1, 1], [2, 2]],
         ),
         (
             include_bytes!("../../../../corpus/f3d/suppressed_direction_two_only.f3d"),
-            json!({"x": 0.0, "y": 1.0, "z": 0.0}),
-            4,
-            None,
-            false,
-            None,
-            json!([[1, 0], [3, 0]]),
+            (None, 1, false),
+            (Y, 4, false),
+            json!([[0, 1], [0, 3]]),
+            vec![[1, 0], [3, 0]],
         ),
     ];
-    for (bytes, direction, count, second, symmetric, second_symmetric, omitted) in files {
+    for (bytes, first, second, omitted, neutral_omitted) in files {
         let ir = decoded(bytes);
-        let pattern = &definition(&ir, "R-Pattern1")["value"]["value"]["pattern"];
-        assert_eq!(pattern["kind"], "linear", "{pattern}");
-        assert_eq!(pattern["direction"], direction, "{pattern}");
-        if second.is_some() {
+        let pattern = linear_pattern(&ir, "R-Pattern1");
+        for (key, expected) in [("first", first), ("second", second)] {
+            let run = run(&ir, pattern, key);
             assert_eq!(
-                pattern["second"]["direction"],
-                json!({"x": 0.0, "y": 1.0, "z": 0.0}),
+                (run.direction, run.count, run.symmetric),
+                expected,
                 "{pattern}"
             );
         }
-        assert_eq!(pattern["count"], count, "{pattern}");
-        assert_eq!(pattern["second"]["count"].as_u64(), second, "{pattern}");
-        assert_eq!(pattern["symmetric"], symmetric, "{pattern}");
+        assert_eq!(json!(skipped(pattern)), omitted, "{pattern}");
+        let scopes = ir["native"]["f3d"]["design_parameter_scopes"]
+            .as_array()
+            .expect("scopes");
+        let scope = scopes
+            .iter()
+            .find(|scope| scope["rectangular_pattern_construction"].is_object())
+            .expect("rectangular pattern scope");
+        let scope: crate::records::feature::scope::DesignParameterScope =
+            cadmpeg_core::serde_erase::json::from_value(scope.clone()).unwrap();
         assert_eq!(
-            pattern["second"]["symmetric"].as_bool(),
-            second_symmetric,
-            "{pattern}"
+            scope
+                .rectangular_pattern_construction()
+                .unwrap()
+                .omitted_grid_positions(),
+            Some(neutral_omitted)
         );
-        assert_eq!(pattern["omitted_instances"], omitted, "{pattern}");
     }
 }
 
 #[test]
-fn a_zero_distance_second_direction_charges_its_coincident_instances() {
+fn a_zero_distance_second_direction_states_no_coincident_instances() {
     // Direction two stores count 3 at distance 0: its instances repeat the
-    // direction-one copies in place, and a linear pattern has no field for
-    // them.
-    let files: [(&[u8], &str, u64, f64); 4] = [
+    // direction-one copies in place.
+    let files: [(&[u8], &str, u32, f64); 4] = [
         (
             include_bytes!("../../../../corpus/f3d/strip_cut.f3d"),
             "R-Pattern1",
@@ -643,7 +696,7 @@ fn a_zero_distance_second_direction_charges_its_coincident_instances() {
         let result = F3dCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode the corpus file");
-        let ir = cadmpeg_test_support::wire::in_memory_json(result.ir());
+        let ir = wire(result.ir());
         let constructions: Vec<_> = ir["native"]["f3d"]["design_parameter_scopes"]
             .as_array()
             .expect("scopes")
@@ -657,21 +710,11 @@ fn a_zero_distance_second_direction_charges_its_coincident_instances() {
         assert_eq!(construction["u_count"], count);
         assert_eq!(construction["v_count"], 3);
         assert_eq!(construction["v_extent"], 0.0);
-        let pattern = &definition(&ir, name)["value"]["value"]["pattern"];
-        assert_eq!(pattern["kind"], "linear", "{pattern}");
-        assert_eq!(pattern["count"], count);
-        assert!((pattern["spacing"].as_f64().expect("spacing") - spacing).abs() < 1e-9);
-        assert!(pattern["second"].is_null(), "{pattern}");
-        let placement =
-            crate::loss::F3dLossCode::FeatureRectangularPatternPlacementNotTransferred.kind();
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code == placement),
-            "{:?}",
-            result.report().losses
-        );
+        let pattern = linear_pattern(&ir, name);
+        let first = run(&ir, pattern, "first");
+        assert_eq!(first.count, count);
+        assert!((first.pitch - spacing).abs() < 1e-9);
+        let second = run(&ir, pattern, "second");
+        assert_eq!((second.count, second.pitch), (3, 0.0), "{pattern}");
     }
 }

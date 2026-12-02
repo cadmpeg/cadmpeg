@@ -667,7 +667,6 @@ fn legacy_parting_groups_keep_the_work_plane_and_tool_selection() {
         let flags = operation.flags.unwrap();
         assert!(flags.tangent_chain);
         assert_eq!(flags.parting.unwrap().fixed_edges.is_some(), form == 3);
-        let mut losses = Vec::new();
         let definition = super::super::draft::project(
             &scope,
             &super::super::ProjectInputs {
@@ -676,7 +675,6 @@ fn legacy_parting_groups_keep_the_work_plane_and_tool_selection() {
                 entity_selection_operands: &[selection(282, &[])],
                 ..Default::default()
             },
-            &mut losses,
         )
         .unwrap();
         let FeatureDefinition::Operation(FeatureOperation::Draft {
@@ -695,23 +693,17 @@ fn legacy_parting_groups_keep_the_work_plane_and_tool_selection() {
             Vector3::new(0.0, 0.0, if flipped { -1.0 } else { 1.0 })
         );
         assert_eq!(angle.unwrap().get(), 0.25);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code.local_code(),
-            "feature.draft-parting-controls-partial"
-        );
     }
 }
 
 #[test]
-fn parting_draft_retains_origin_pull_faces_and_tool_with_a_named_control_loss() {
+fn parting_draft_retains_origin_pull_faces_and_tool() {
     for form in [2, 3] {
         for flipped in [false, true] {
             let mut scope = parting_scope(form);
             if let DesignScopePayloadMut::Draft(Some(operation)) = scope.payload_mut() {
                 operation.flags.as_mut().unwrap().flipped = flipped;
             }
-            let mut losses = Vec::new();
             let definition = super::super::draft::project(
                 &scope,
                 &super::super::ProjectInputs {
@@ -729,7 +721,6 @@ fn parting_draft_retains_origin_pull_faces_and_tool_with_a_named_control_loss() 
                     ),
                     ..Default::default()
                 },
-                &mut losses,
             )
             .unwrap();
             let FeatureDefinition::Operation(FeatureOperation::Draft {
@@ -754,11 +745,6 @@ fn parting_draft_retains_origin_pull_faces_and_tool_with_a_named_control_loss() 
                 pull.direction.get(),
                 Vector3::new(0.0, 0.0, if flipped { -1.0 } else { 1.0 })
             );
-            assert_eq!(losses.len(), 1);
-            assert_eq!(
-                losses[0].code.local_code(),
-                "feature.draft-parting-controls-partial"
-            );
         }
     }
 }
@@ -778,7 +764,6 @@ fn parting_draft_keeps_angles_when_pull_bindings_are_missing_duplicate_or_foreig
         vec![selection(42, &[]), selection(42, &[])],
         vec![foreign],
     ] {
-        let mut losses = Vec::new();
         let result = super::super::draft::project(
             &scope,
             &super::super::ProjectInputs {
@@ -791,7 +776,6 @@ fn parting_draft_keeps_angles_when_pull_bindings_are_missing_duplicate_or_foreig
                 ),
                 ..Default::default()
             },
-            &mut losses,
         )
         .unwrap();
         assert!(matches!(
@@ -802,9 +786,6 @@ fn parting_draft_keeps_angles_when_pull_bindings_are_missing_duplicate_or_foreig
                 ..
             })
         ));
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "feature.draft-neutral-anchor-assumed"));
     }
 }
 
@@ -829,14 +810,12 @@ fn missing_draft_definition_preserves_unique_owned_angle_and_omits_ambiguous_ang
         (vec![owner("f3d:foreign/Design/BulkStream.dat", 0.5)], None),
         (vec![owner(STREAM, 2.0)], None),
     ] {
-        let mut losses = Vec::new();
         let result = super::super::draft::project(
             &scope,
             &super::super::ProjectInputs {
                 owners: &owners,
                 ..Default::default()
             },
-            &mut losses,
         )
         .unwrap();
         let FeatureDefinition::Operation(FeatureOperation::Draft {
@@ -853,16 +832,5 @@ fn missing_draft_definition_preserves_unique_owned_angle_and_omits_ambiguous_ang
             assert!((angle.get() - expected).abs() < 1.0e-12);
         }
         assert_eq!(faces, scope.id);
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "feature.draft-neutral-anchor-assumed"));
-        assert_eq!(
-            losses
-                .iter()
-                .any(|loss| loss.code.local_code() == "feature.draft-slope-out-of-range"),
-            owners
-                .first()
-                .is_some_and(|owner| owner.evaluated_value().get() == 2.0)
-        );
     }
 }

@@ -14,7 +14,7 @@ use crate::design::sketches::{Sketches, Sources};
 use crate::history_records::AsmHistory;
 use crate::ids::document_prefix;
 use crate::native::F3dNative;
-use crate::records::bodies::DesignBodyBinding;
+use crate::records::bodies::{BodyVisibility, DesignBodyBinding};
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::configuration::DesignConfiguration;
 use crate::records::decal::DesignDecalImage;
@@ -39,6 +39,7 @@ use crate::records::sketch_geometry::{
 };
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchRelation;
+use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand};
 use crate::records::topology::entity_selection::{
@@ -131,6 +132,7 @@ declare_records! {
     design_dimension_presentation_frames: DesignDimensionPresentationFrame, |record| &record.id;
     design_construction_operand_groups: DesignConstructionOperandGroup, |record| &record.id;
     design_face_operands: DesignFaceOperand, |record| &record.id;
+    design_body_recipe_operands: DesignBodyRecipeOperand, |record| &record.id;
     design_face_source_groups: DesignFaceSourceGroup, |record| &record.id;
     design_entity_selection_operands: DesignEntitySelectionOperand, |record| &record.id;
     design_profile_curve_selections: DesignProfileCurveSelection, |record| &record.id;
@@ -156,6 +158,7 @@ declare_records! {
     design_mesh_features: DesignMeshFeature, |record| &record.id;
     design_component_occurrences: DesignComponentOccurrence, |record| &record.id;
     xref_references: XrefReference, |record| &record.id;
+    body_visibilities: BodyVisibility, |record| record.id();
 }
 
 /// The records of an arena by the document that holds them.

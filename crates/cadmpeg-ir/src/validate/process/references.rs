@@ -8,6 +8,7 @@ use std::mem::discriminant;
 use super::records::{OwnerKey, ProcessRecords};
 use crate::design::ids::{MachineId, MachiningFeatureId};
 use crate::design::units::UnitSymbol;
+use crate::ids::Identity;
 use crate::index::ModelIndex;
 use crate::process::feature::MachiningFeatureClass;
 use crate::process::groups::GroupKind;
@@ -376,9 +377,9 @@ pub(super) fn check_native_refs(
     findings: &mut Vec<Finding>,
 ) {
     let ir = records.ir;
-    let mut check = |owner: &str, native_ref: Option<&String>| {
+    let mut check = |owner: &str, native_ref: Option<&Identity>| {
         let Some(target) = native_ref else { return };
-        if !ids.native_record_owns(target) {
+        if !ids.native_record_owns(target.as_str()) {
             super::error(
                 findings,
                 owner,

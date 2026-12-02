@@ -5,8 +5,10 @@ pub(super) mod objects;
 pub(super) mod selections;
 
 use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::options::BooleanOp;
 
 use crate::classification::{classify, FeatureClass};
+use crate::history::classify::joins_by_default;
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::projections::VariableFilletObjects;
@@ -55,7 +57,7 @@ impl<'a> Read<'a> {
 
     /// The history record of `feature`.
     pub(super) fn record(&self, feature: &Feature) -> Option<&'a records::Feature> {
-        self.records.get(feature.native_ref.as_deref()?)
+        self.records.get(feature.native_ref.as_ref()?.as_str())
     }
 
     /// The history record whose id is `id`.
@@ -90,6 +92,20 @@ impl<'a> Read<'a> {
             record.source_value().or(assigned) == Some(source)
         })?;
         Some(&profile.id)
+    }
+
+    /// The operation of the extrusion `record`: the one that it or its lanes
+    /// state, else a join by default.
+    pub(super) fn extrusion_operation(&self, record: &records::Feature) -> Option<BooleanOp> {
+        self.objects
+            .operations
+            .get(&record.id)
+            .cloned()
+            .or_else(|| {
+                let mut histories = self.histories.iter();
+                let history = histories.find(|history| history.id == record.parent)?;
+                joins_by_default(record, &history.features).then_some(BooleanOp::Join)
+            })
     }
 
     /// The other sketch, where the two records after `hole` are `profile` and
