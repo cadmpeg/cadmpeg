@@ -2182,6 +2182,16 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
+### DR-1120. Copy slot of a Combine tool browser node
+
+**Question.** When the creating scope of several tool browser nodes of an operand-list `Combine` is a pattern whose transition inserts several body slots, which inserted slot does each node name?
+
+**Known.** `f3d.md` §3.1 gives the slot rules for operand-list tools. The browser node stores the Design entity suffix of the body and the record index of the creating pattern scope. The pattern transition inserts copy slots such as `12, 13, 14`. Each node has one history-only body-map pair with no solved body. The pair selectors of the copies are independent of the slot order: the copy with the greater slot can have the smaller selector. Where a live pair of a copy names `brep:entity#N`, the node with the greater entity suffix has the greater slot `N`. The decoder assigns the remaining slots in increasing order of the entity suffixes and reports `feature.combine-tool-copy-order-assumed`.
+
+**Need.** A save with a body of distinct shape, a circular pattern of it as five new bodies, and a Join `Combine` of a second body with one copy as its tool, with the copy located in Fusion. Compare the entity suffix of the tool browser node with the suffixes of the other copy nodes and with the inserted slot whose geometry matches the copy.
+
+**Conflict.** A pattern can insert two copy slots whose browser nodes have entity suffixes in the opposite order: the node with the smaller suffix names the live copy at the greater slot, and the other node has an entity suffix far above the suffixes of the nodes of earlier features.
+
 ### DR-561. Destination of a Combine new-component result
 
 **Question.** How does a Combine's new-component request identify the product definition and placement that contain its result?
