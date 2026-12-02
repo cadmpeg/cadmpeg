@@ -6,10 +6,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::operation_settings::FuzzyTolerance;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureId};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
@@ -24,15 +21,6 @@ pub(super) enum ReadFuzzy {
     KernelDefault,
     Automatic,
     Explicit(PositiveLength),
-}
-
-/// What the feature arena keeps of an object in place of its operation: of an
-/// object in a cycle, and of an operation it refuses.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct ReadArenaCopy {
-    pub(super) operation: ReadOperation,
-    /// Whether it keeps the shape-cleanup controls and the dependencies.
-    pub(super) cleanup: bool,
 }
 
 /// One design object.
@@ -51,7 +39,6 @@ pub(crate) struct ReadFeature {
     /// `FuzzyTolerance`, where it is stored.
     pub(super) fuzzy: Option<ReadFuzzy>,
     pub(super) operation: ReadOperation,
-    pub(super) arena_copy: Option<ReadArenaCopy>,
     /// The scalar state properties, by name.
     pub(super) state: BTreeMap<NonBlankString, String>,
     /// The bodies of the object's shape.
@@ -60,53 +47,7 @@ pub(crate) struct ReadFeature {
 }
 
 impl ReadFeature {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> Result<Feature, CodecError> {
-        let (operation, cleanup) = match &self.arena_copy {
-            Some(copy) => (&copy.operation, copy.cleanup),
-            None => (&self.operation, true),
-        };
-        let operation = operation
-            .arena(&self.kind)
-            .ok_or_else(|| CodecError::malformed("feature arena refuses a read operation"))?;
-        let definition = if !cleanup || (self.refine.is_none() && self.fuzzy.is_none()) {
-            FeatureDefinition::Operation(operation)
-        } else {
-            FeatureDefinition::PostProcess {
-                operation,
-                refine: self.refine.unwrap_or(false),
-                fuzzy_tolerance: match self.fuzzy {
-                    None | Some(ReadFuzzy::KernelDefault) => FuzzyTolerance::KernelDefault,
-                    Some(ReadFuzzy::Automatic) => FuzzyTolerance::Automatic,
-                    Some(ReadFuzzy::Explicit(value)) => FuzzyTolerance::Explicit(value),
-                },
-            }
-        };
-        let mut dependencies = DistinctMembers::default();
-        if cleanup {
-            dependencies.extend(self.dependencies.iter().cloned());
-        }
-        Ok(Feature {
-            product_definition: None,
-            id: self.id.clone(),
-            ordinal: self.ordinal,
-            name: Some(self.name.clone()),
-            suppressed: self.suppressed,
-            dependencies,
-            source_properties: self.state.clone(),
-            source_tag: Some(self.kind.clone()),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::new(
-                definition,
-                DistinctMembers::try_from(self.outputs.clone()).map_err(CodecError::from)?,
-            ),
-            native_ref: Some(self.object.clone()),
-        })
-    }
-
-    /// The loss of a feature kept native, or whose feature-arena copy is
-    /// native with no dependencies.
+    /// The loss of a feature kept native, or in a cycle of dependencies.
     pub(super) fn native_loss(&self, cyclic: bool) -> Option<LossNote> {
         if !cyclic && !matches!(self.operation, ReadOperation::Native(_)) {
             return None;
@@ -114,7 +55,7 @@ impl ReadFeature {
         let (code, suffix) = if cyclic {
             (
                 FreecadLossCode::FeatureCyclicHistory,
-                " is in a cycle of dependencies or parameters, and the feature arena keeps it native with no dependencies",
+                " is in a cycle of dependencies, and its operands in the cycle name their source with no resolved entity",
             )
         } else if super::is_revolution(&self.kind) {
             (

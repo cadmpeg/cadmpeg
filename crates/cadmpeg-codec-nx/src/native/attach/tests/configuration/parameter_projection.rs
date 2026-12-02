@@ -107,13 +107,13 @@ fn nx_inch_expression_values_are_attached_in_millimeters() {
 
     assert_eq!(
         history.parameters[0].value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        Some(crate::native::operation::ExpressionValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0 * 25.4).unwrap()
         ))
     );
     assert_eq!(
         history.parameters[1].value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        Some(crate::native::operation::ExpressionValue::Length(
             cadmpeg_ir::scalar::Length::new(6.0 * 25.4).unwrap()
         ))
     );

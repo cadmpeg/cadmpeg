@@ -127,16 +127,8 @@ fn nx_feature_source_content_orders_payload_text() {
         source_offset: 40,
     };
     let content =
-        crate::native::attach::feature_projection::feature_source_content(&[&later, &text])
-            .unwrap();
-    assert!(matches!(
-        &content[0],
-        cadmpeg_ir::features::FeatureSourceContent::Text(value) if value == "Through"
-    ));
-    assert!(matches!(
-        &content[1],
-        cadmpeg_ir::features::FeatureSourceContent::Text(value) if value == "Later"
-    ));
+        crate::native::attach::feature_projection::feature_source_content(&[&later, &text]);
+    assert_eq!(content, ["Through", "Later"]);
 }
 
 #[test]

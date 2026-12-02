@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
+use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_test_support::polyhedron::polyhedron;

@@ -17,7 +17,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::{ConfigurationId, Feature as ArenaFeature, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod json;
 
@@ -617,26 +617,15 @@ fn read_row(
     Ok(configuration)
 }
 
-/// The features to which the body history binds an output body.
-pub(crate) fn body_producers(
-    features: &[cadmpeg_ir::features::Feature],
-) -> BTreeSet<cadmpeg_ir::features::FeatureId> {
-    features
-        .iter()
-        .filter(|feature| !feature.evaluation.outputs().is_empty())
-        .map(|feature| feature.id.clone())
-        .collect()
-}
-
 /// Project the configuration tables of `native` into `model` and reconcile
 /// the active configuration with the features. A row copies the definition
 /// and dependencies of each feature it states, so this runs after every
-/// decode pass that rewrites a feature. `producers` is [`body_producers`]
-/// taken before the owner pass, which can drop output links.
+/// decode pass that rewrites a feature. `producers` is
+/// [`body_producers`](super::stored_results::body_producers) taken before the owner pass, which can drop output links.
 pub(crate) fn attach(
     native: &mut crate::native::F3dNative,
     model: &mut cadmpeg_ir::document::Model,
-    producers: &BTreeSet<cadmpeg_ir::features::FeatureId>,
+    producers: &HashSet<cadmpeg_ir::features::FeatureId>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let mut configurations = crate::design::decode::record::recover_partial(
@@ -670,7 +659,7 @@ pub(crate) fn attach(
 /// not of `producers` (f3d.md §1.2). Returns these states by feature.
 fn configure(
     native: &mut crate::native::F3dNative,
-    producers: &BTreeSet<cadmpeg_ir::features::FeatureId>,
+    producers: &HashSet<cadmpeg_ir::features::FeatureId>,
 ) -> BTreeMap<cadmpeg_ir::features::FeatureId, bool> {
     let mut configured = BTreeMap::new();
     let documents = native.design_configurations.iter().collect::<Vec<_>>();

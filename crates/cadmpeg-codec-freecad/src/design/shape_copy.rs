@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Mirrored, scaled, and offset shapes as their properties store them.
-//!
-//! `arena` is the feature-arena copy. The design statement matches the record.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::direct_edit::{ScaleCenter, ScaleFactors};
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, FaceSelection};
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::{NonZeroLength, NonZeroReal};
 use cadmpeg_ir::units::UnitVector3;
@@ -28,23 +23,6 @@ pub(crate) struct ReadMirror {
     pub(super) normal: UnitVector3,
     /// The `MirrorPlane` property, where it links an object.
     pub(super) plane: Option<String>,
-}
-
-impl ReadMirror {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        let native = self.source.property.clone();
-        let source = match DistinctMembers::try_from(self.resolved.clone()) {
-            Ok(bodies) if !self.resolved.is_empty() => BodySelection::Resolved { bodies, native },
-            _ => BodySelection::Native(native),
-        };
-        FeatureOperation::MirrorShape {
-            source,
-            plane_origin: self.origin,
-            plane_normal: self.normal,
-            plane_reference: self.plane.clone().map(FaceSelection::Native),
-        }
-    }
 }
 
 pub(super) fn read_mirror(
@@ -87,20 +65,6 @@ pub(super) enum ReadFactors {
 pub(crate) struct ReadScale {
     pub(super) base: ReadSelection,
     pub(super) factors: ReadFactors,
-}
-
-impl ReadScale {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        FeatureOperation::Scale {
-            bodies: BodySelection::Native(self.base.property.clone()),
-            center: Some(ScaleCenter::ModelOrigin),
-            factors: match self.factors {
-                ReadFactors::Uniform(factor) => ScaleFactors::Uniform { factor },
-                ReadFactors::PerAxis(factors) => ScaleFactors::PerAxis { factors },
-            },
-        }
-    }
 }
 
 pub(super) fn read_scale(
@@ -149,26 +113,6 @@ pub(crate) struct ReadOffset {
     /// The gap between the source and its offset is filled.
     pub(super) fill: Option<bool>,
     pub(super) extent: ReadOffsetExtent,
-}
-
-impl ReadOffset {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        let absent = match self.extent {
-            ReadOffsetExtent::Spatial => ReadOffsetMode::Skin,
-            ReadOffsetExtent::Planar => ReadOffsetMode::Pipe,
-        };
-        FeatureOperation::OffsetShape {
-            source: BodySelection::Native(self.source.property.clone()),
-            distance: self.distance,
-            mode: self.mode.unwrap_or(absent).arena(),
-            join: self.join.arena(),
-            resolve_intersections: self.intersection.unwrap_or(false),
-            allow_self_intersections: self.self_intersection.unwrap_or(false),
-            fill: self.fill.unwrap_or(false),
-            planar: self.extent == ReadOffsetExtent::Planar,
-        }
-    }
 }
 
 pub(super) fn read_offset(

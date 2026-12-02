@@ -3,9 +3,9 @@
 use super::feature_projection::insert_parameter_property;
 use super::{
     Angle, AnnotationBuilder, BTreeMap, CodecError, DecodeContext, EquationTable, Exactness,
-    ExpressionParameter, FeatureId, History, IdScope, Length, ParameterId, StreamHandle,
+    ExpressionParameter, ExpressionValue, FeatureId, History, IdScope, Length, ParameterId,
+    StreamHandle,
 };
-use cadmpeg_ir::features::parameters::ParameterValue;
 
 pub(in crate::native) fn attach_expression_parameters(
     ctx: &DecodeContext<'_>,
@@ -173,7 +173,7 @@ pub(in crate::native) fn attach_expression_parameters(
             }
             let value = expression.value.and_then(|value| match &expression.unit {
                 crate::native::om::ExpressionUnit::Millimeter => {
-                    Some(ParameterValue::Length(Length::from_assigned_real(value)))
+                    Some(ExpressionValue::Length(Length::from_assigned_real(value)))
                 }
                 crate::native::om::ExpressionUnit::Inch => {
                     crate::native::om::expression_length_in_millimeters(
@@ -181,11 +181,11 @@ pub(in crate::native) fn attach_expression_parameters(
                         value.get(),
                     )
                     .and_then(Length::new)
-                    .map(ParameterValue::Length)
+                    .map(ExpressionValue::Length)
                 }
-                crate::native::om::ExpressionUnit::Degree => {
-                    Some(ParameterValue::Angle(Angle::new(value.get().to_radians())?))
-                }
+                crate::native::om::ExpressionUnit::Degree => Some(ExpressionValue::Angle(
+                    Angle::new(value.get().to_radians())?,
+                )),
                 crate::native::om::ExpressionUnit::Native(_) => None,
             });
             let mut properties = BTreeMap::new();

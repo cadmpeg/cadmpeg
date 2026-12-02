@@ -150,12 +150,15 @@ mod axis_side {
         )
     }
 
-    fn axis(origin: [f64; 3], direction: [f64; 3]) -> RevolutionAxis {
-        json::from_value(json!({
-            "origin": {"x": origin[0], "y": origin[1], "z": origin[2]},
-            "direction": {"x": direction[0], "y": direction[1], "z": direction[2]},
-        }))
-        .expect("axis")
+    fn axis(origin: [f64; 3], direction: [f64; 3]) -> Axis {
+        Axis {
+            origin: json::from_value(json!({"x": origin[0], "y": origin[1], "z": origin[2]}))
+                .expect("origin"),
+            direction: json::from_value(
+                json!({"x": direction[0], "y": direction[1], "z": direction[2]}),
+            )
+            .expect("direction"),
+        }
     }
 
     /// The whole-loop region over the curves of `entities`. The arena index
@@ -173,7 +176,7 @@ mod axis_side {
         }
     }
 
-    fn verdict(left: f64, axis: &RevolutionAxis) -> Option<bool> {
+    fn verdict(left: f64, axis: &Axis) -> Option<bool> {
         let (sketch, entities) = square(left);
         profile_crosses_axis(
             &profile(entities),
@@ -244,7 +247,7 @@ mod axis_side {
         )
     }
 
-    fn single_verdict(geometry: &serde_json::Value, axis: &RevolutionAxis) -> Option<bool> {
+    fn single_verdict(geometry: &serde_json::Value, axis: &Axis) -> Option<bool> {
         let (sketch, entities) = single(geometry);
         profile_crosses_axis(
             &profile(entities),
