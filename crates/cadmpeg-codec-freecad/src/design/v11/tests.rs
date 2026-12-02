@@ -65,15 +65,17 @@ fn reports_unstated_body_names_profile_chains_and_feature_outputs_at_decode() {
             },
         )
         .expect("decode");
-    let codes = decoded
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.code.local_code())
-        .collect::<Vec<_>>();
-    assert!(codes.contains(&"sketch.profile-chains-not-stated"));
-    assert!(codes.contains(&"feature.output-not-stated"));
-    assert!(codes.contains(&"feature.body-name-not-stated"));
+    for code in [
+        crate::loss::FreecadLossCode::SketchProfileChainsNotStated,
+        crate::loss::FreecadLossCode::FeatureOutputNotStated,
+        crate::loss::FreecadLossCode::FeatureBodyNameNotStated,
+    ] {
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == code.note("").code));
+    }
     let empty = archive(
         r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#,
     );
