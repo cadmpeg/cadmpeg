@@ -43,11 +43,11 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
-use cadmpeg_ir::ids::{IdentityKeyTail, ProductDefinitionId};
+use cadmpeg_ir::ids::{Identity, IdentityKeyTail, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchId, SpatialSketchId};
 use cadmpeg_ir::units::UnitVector3;
 
 use self::points::Points;
@@ -623,6 +623,9 @@ fn restate(
                 constraint.id
             )));
         }
+        let companion = matches!(relation, SketchRelation::Radial { .. })
+            .then(|| relations::companion(&constraint.definition, &points))
+            .flatten();
         out.constraints.push(SketchConstraint {
             id: constraint.id.clone(),
             sketch: record.id.clone(),
@@ -633,6 +636,21 @@ fn restate(
             source_settings: NativeOptions::new(),
             native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
+        if let Some(relation) = companion {
+            out.constraints.push(SketchConstraint {
+                id: SketchConstraintId::from(
+                    Identity::from(constraint.id.clone())
+                        .with_key_tail(&IdentityKeyTail::percent_encode("/equal")),
+                ),
+                sketch: record.id.clone(),
+                relation,
+                name: None,
+                active: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+                native_ref: None,
+            });
+        }
     }
     out.records.push(Sketch {
         id: record.id.clone(),
