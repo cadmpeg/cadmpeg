@@ -414,7 +414,7 @@ fn split_plane_only_emitted_for_split_body() {
     // Without resolved result-body evidence, an unresolved tool with one inserted planar face
     // preserves the readable plane and emits an inference loss.
     let mut feature_unresolved = split_body_test_feature(&scope.id);
-    let unresolved_losses = bind_feature_outputs(
+    let _ = bind_feature_outputs(
         std::slice::from_mut(&mut feature_unresolved),
         std::slice::from_ref(&scope),
         &mut [history.clone()],
@@ -430,13 +430,10 @@ fn split_plane_only_emitted_for_split_body() {
             .get(&cadmpeg_core::nonblank_literal!("split_plane")),
         Some(&"1,2,3;0,0,1".to_string())
     );
-    assert!(unresolved_losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::HistoricalSplitPlaneInferred.kind()
-    }));
 
     // With a resolved face tool, split_plane is emitted for SplitBody without inference loss.
     let mut feature_split = split_body_with_face_tool(&scope.id, &[10]);
-    let face_tool_losses = bind_feature_outputs(
+    let _ = bind_feature_outputs(
         std::slice::from_mut(&mut feature_split),
         std::slice::from_ref(&scope),
         &mut [history.clone()],
@@ -452,9 +449,6 @@ fn split_plane_only_emitted_for_split_body() {
             .get(&cadmpeg_core::nonblank_literal!("split_plane")),
         Some(&"1,2,3;0,0,1".to_string())
     );
-    assert!(face_tool_losses.iter().all(|loss| {
-        loss.code != crate::loss::F3dLossCode::HistoricalSplitPlaneInferred.kind()
-    }));
 
     // With a resolved DatumPlane feature tool, split_plane is emitted for SplitBody.
     let datum_id = FeatureId::mint("test:model:feature#datum").unwrap();
@@ -492,7 +486,7 @@ fn split_plane_only_emitted_for_split_body() {
             tool: SplitBodyTool::Plane { plane: datum_id },
         }));
     let mut features = [datum_feature, feature_datum_split];
-    let datum_tool_losses = bind_feature_outputs(
+    let _ = bind_feature_outputs(
         &mut features,
         std::slice::from_ref(&scope),
         &mut [history.clone()],
@@ -508,9 +502,6 @@ fn split_plane_only_emitted_for_split_body() {
             .get(&cadmpeg_core::nonblank_literal!("split_plane")),
         Some(&"4,5,6;0,1,0".to_string())
     );
-    assert!(datum_tool_losses.iter().all(|loss| {
-        loss.code != crate::loss::F3dLossCode::HistoricalSplitPlaneInferred.kind()
-    }));
 
     // Non-SplitBody operations do not emit split_plane.
     let mut feature_extrude = Feature {
@@ -707,7 +698,7 @@ fn split_plane_separates_body_centers_when_bodies_exist() {
         ],
     );
     let mut feature_split = split_body_test_feature(&scope.id);
-    let sep_losses = bind_feature_outputs(
+    let _ = bind_feature_outputs(
         std::slice::from_mut(&mut feature_split),
         std::slice::from_ref(&scope),
         &mut [history_sep],
@@ -723,9 +714,6 @@ fn split_plane_separates_body_centers_when_bodies_exist() {
             .get(&cadmpeg_core::nonblank_literal!("split_plane")),
         Some(&"0,0,1.5;0,0,1".to_string())
     );
-    assert!(sep_losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::HistoricalSplitPlaneInferred.kind()
-    }));
 
     let topo_non_separating = two_solid_boxes_with_planes(
         1,
@@ -751,7 +739,7 @@ fn split_plane_separates_body_centers_when_bodies_exist() {
         ],
     );
     let mut feature_split2 = split_body_test_feature(&scope.id);
-    let non_sep_losses = bind_feature_outputs(
+    let _ = bind_feature_outputs(
         std::slice::from_mut(&mut feature_split2),
         std::slice::from_ref(&scope),
         &mut [history_non_sep],
@@ -767,9 +755,6 @@ fn split_plane_separates_body_centers_when_bodies_exist() {
             .get(&cadmpeg_core::nonblank_literal!("split_plane")),
         None
     );
-    assert!(non_sep_losses.iter().all(|loss| {
-        loss.code != crate::loss::F3dLossCode::HistoricalSplitPlaneInferred.kind()
-    }));
 }
 
 #[test]
@@ -1073,7 +1058,7 @@ fn split_plane_unresolved_when_output_body_has_incomplete_topology_or_vertices()
             ],
         );
         let mut feature_split = split_body_test_feature(&scope.id);
-        let losses = bind_feature_outputs(
+        let _ = bind_feature_outputs(
             std::slice::from_mut(&mut feature_split),
             std::slice::from_ref(&scope),
             &mut [history],
@@ -1099,10 +1084,6 @@ fn split_plane_unresolved_when_output_body_has_incomplete_topology_or_vertices()
             "case {i} must preserve centres from available edge evidence"
         );
         if i == 0 {
-            assert!(losses.iter().any(|loss| {
-                loss.code == crate::loss::F3dLossCode::HistoricalBodyCenterPartial.kind()
-            }));
-
             let history_prev_only = crate::test_support::history::history(
                 "f3d:asm-history#incomplete-prev-only".into(),
                 0,
@@ -1114,7 +1095,7 @@ fn split_plane_unresolved_when_output_body_has_incomplete_topology_or_vertices()
                 ],
             );
             let mut feat_prev_only = split_body_test_feature(&scope.id);
-            let prev_losses = bind_feature_outputs(
+            let _ = bind_feature_outputs(
                 std::slice::from_mut(&mut feat_prev_only),
                 std::slice::from_ref(&scope),
                 &mut [history_prev_only],
@@ -1124,12 +1105,6 @@ fn split_plane_unresolved_when_output_body_has_incomplete_topology_or_vertices()
             )
             .unwrap()
             .losses;
-            assert!(
-                prev_losses.iter().all(|loss| {
-                    loss.code != crate::loss::F3dLossCode::HistoricalBodyCenterPartial.kind()
-                }),
-                "non-output previous state must not emit HistoricalBodyCenterPartial"
-            );
         }
     }
 
@@ -1174,7 +1149,7 @@ fn split_plane_unresolved_when_output_body_has_incomplete_topology_or_vertices()
         ],
     );
     let mut feat_coplanar = split_body_test_feature(&scope.id);
-    let coplanar_losses = bind_feature_outputs(
+    let _ = bind_feature_outputs(
         std::slice::from_mut(&mut feat_coplanar),
         std::slice::from_ref(&scope),
         &mut [history_coplanar],
@@ -1191,13 +1166,6 @@ fn split_plane_unresolved_when_output_body_has_incomplete_topology_or_vertices()
             .map(String::as_str),
         Some("0,0,1.5;0,0,1"),
         "coplanar inserted faces with a non-solid third body must emit split_plane"
-    );
-    assert!(
-        coplanar_losses.iter().any(|loss| {
-            loss.code == crate::loss::F3dLossCode::HistoricalSplitPlaneInferred.kind()
-                && loss.message.contains("incomplete body evidence")
-        }),
-        "coplanar inserted faces with incomplete body evidence must charge HistoricalSplitPlaneInferred naming incomplete body evidence"
     );
 }
 

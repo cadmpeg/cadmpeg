@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::features::selections::{BodyMember, BodySelection};
 use cadmpeg_ir::features::{CombineOperands, FeatureId};
-use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_producers::{
     combine_recipe_family_tool_slots, singleton_revised_input_body_across_state_chain,
@@ -35,7 +34,7 @@ pub(super) fn bind_combine_operands<'a>(
     pattern_bodies: Option<&BTreeSet<i64>>,
     inputs: &FeatureBodySelectionInputs<'a>,
     body_candidates: &mut BodyCandidates<'a>,
-    (refusals, losses): (&mut Vec<CombineOperandRefusal>, &mut Vec<LossNote>),
+    refusals: &mut Vec<CombineOperandRefusal>,
 ) {
     let (Some(state_id), Some(previous_state_id)) = (
         scope.history_state_id(),
@@ -60,7 +59,7 @@ pub(super) fn bind_combine_operands<'a>(
         pattern_bodies,
         inputs,
         body_candidates,
-        (refusals, losses),
+        refusals,
     );
     if scope.previous_history_state_id().is_none() {
         for operand in [target, tools] {
@@ -81,7 +80,7 @@ fn bind_historical_combine_operands<'a>(
     pattern_bodies: Option<&BTreeSet<i64>>,
     inputs: &FeatureBodySelectionInputs<'a>,
     body_candidates: &mut BodyCandidates<'a>,
-    (operand_refusals, losses): (&mut Vec<CombineOperandRefusal>, &mut Vec<LossNote>),
+    operand_refusals: &mut Vec<CombineOperandRefusal>,
 ) {
     if let Some(local) = combine_external_local_tools(scope) {
         *tools = local;
@@ -129,7 +128,6 @@ fn bind_historical_combine_operands<'a>(
         source,
     );
     operand_refusals.extend(unbound_refusals((&merged_target, &merged_tools), refusals));
-    losses.extend(tool_replacement_loss(feature_id, tools, &merged_tools));
     *target = merged_target;
     *tools = merged_tools;
 }
@@ -213,21 +211,6 @@ fn model_tool_at_target_slot(
         .filter(|id| in_source(id))
         .filter_map(super::body_closures::stable_ref)
         .any(|slot| target_slots.contains(&slot))
-}
-
-/// The loss for merged tools that replace slot tools that bind.
-fn tool_replacement_loss(
-    feature_id: &FeatureId,
-    slot_tools: &BodySelection,
-    merged_tools: &BodySelection,
-) -> Option<LossNote> {
-    (!native_operand(slot_tools) && merged_tools != slot_tools).then(|| {
-        crate::loss::F3dLossCode::FeatureCombineToolRecipeReplacementAssumed.note(format!(
-            "Combine {feature_id}: the body recipe tools {:?} replace the slot tools {:?}",
-            selection_bodies(merged_tools),
-            selection_bodies(slot_tools),
-        ))
-    })
 }
 
 /// The body identities of `selection`, or its native expression.

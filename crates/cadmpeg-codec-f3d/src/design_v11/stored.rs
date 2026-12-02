@@ -82,17 +82,24 @@ fn outputs(source: &Source<'_>) -> Option<FeatureOperation> {
 }
 
 /// The derived base scopes of one feature each name a result body.
-pub(super) fn derived_base(source: &Source<'_>) -> Option<FeatureOperation> {
+pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let results = source.read.derived_bases(source.scope).and_then(|group| {
         group
             .iter()
             .map(|scope| Some(u64::from(scope.derived_base_owner?.result_body?.value)))
             .collect::<Option<Vec<_>>>()
     });
-    results
+    let operation = results
         .and_then(|results| source.read.bound_bodies(source.scope, results))
         .map(bodies)
-        .or_else(|| outputs(source))
+        .or_else(|| outputs(source))?;
+    let stored = source.scope.derived_base_source.as_ref();
+    if stored.is_none_or(|stored| stored.snapshot.is_none()) {
+        source
+            .unread
+            .push("the source and the frame of the derived bodies");
+    }
+    Some(operation)
 }
 
 /// A mesh import contributes a mesh for each of its bodies.

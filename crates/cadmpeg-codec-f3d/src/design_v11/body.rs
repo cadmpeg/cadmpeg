@@ -3,7 +3,7 @@
 //! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
 //! scope records and their operand records.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -384,8 +384,9 @@ pub(super) fn project(
     scopes: &[DesignParameterScope],
     places: &HashMap<String, OwnerPlace>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<Mark>, CodecError> {
+) -> Result<(Vec<Mark>, BTreeSet<FeatureId>), CodecError> {
     let mut marks = Vec::new();
+    let mut incomplete = BTreeSet::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
         by_id
@@ -443,6 +444,7 @@ pub(super) fn project(
             marks.extend(selected.marks.into_iter().chain(marked).map(mark));
             losses.append(&mut source.assumed);
             if !selected.native.is_empty() {
+                incomplete.insert(feature.id.clone());
                 losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
                     "feature {}: the design operation states all or part of {} in the terms of the source alone.",
                     feature.id,
@@ -455,6 +457,7 @@ pub(super) fn project(
         } = source;
         let marked = !unstated.is_empty();
         if marked || !unread.is_empty() {
+            incomplete.insert(feature.id.clone());
             losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
                 "feature {}: the design operation does not state {}.",
                 feature.id,
@@ -462,11 +465,12 @@ pub(super) fn project(
             )));
         }
         let Some(mut operation) = operation else {
-            let references = scope.reference_members().len();
-            if references != 0 && losses.len() == charged {
+            incomplete.insert(feature.id.clone());
+            if losses.len() == charged {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                    "feature {}: the design operation does not state the {references} records that its scope lists.",
-                    feature.id
+                    "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
+                    feature.id,
+                    scope.reference_members().len()
                 )));
             }
             continue;
@@ -498,7 +502,7 @@ pub(super) fn project(
         }
         feature.definition.operation = operation;
     }
-    Ok(marks)
+    Ok((marks, incomplete))
 }
 
 /// A join of a solid with the empty state makes a new body.
@@ -796,7 +800,7 @@ pub(super) fn construction<K: ConstructionKind>(
 }
 
 fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<FeatureOperation> {
-    use crate::records::feature::combine::DesignCombineDestination;
+    use crate::records::feature::combine::{DesignCombineDestination, DesignCombineForm};
     let stored = source.scope.combine_operation()?;
     let mut native_options = NativeOptions::new();
     if matches!(
@@ -806,6 +810,15 @@ fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<Featur
         native_options.insert(
             cadmpeg_ir::codec_name!("f3d:combine_new_component"),
             NativeOption::Bool(Dimension::Literal(true)),
+        );
+    }
+    if stored.operation == BooleanKind::Join
+        && stored.keep_tools
+        && stored.form != DesignCombineForm::OperandLists
+    {
+        source.assume(
+            F3dLossCode::FeatureCombineKeptToolsJoinAssumed,
+            "it states the stored Join with kept tools, which an older record of a Cut can also store (DR-200)",
         );
     }
     let tools = source.read.combine_tools(

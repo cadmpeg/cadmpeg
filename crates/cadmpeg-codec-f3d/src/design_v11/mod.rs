@@ -41,6 +41,7 @@ mod draft;
 mod emboss;
 pub(crate) mod exactness;
 mod extrude;
+mod gaps;
 mod hole;
 mod image;
 pub(crate) mod joint;
@@ -136,6 +137,7 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, CodecError> {
     let mut marks = Vec::new();
+    let mut incomplete = BTreeSet::new();
     if depth < DecodeDepth::Design {
         return Ok(Projected::default());
     }
@@ -168,13 +170,32 @@ pub(crate) fn project(
             &merged
         }
     };
-    if sketches.planar.is_empty()
+    let no_history = sketches.planar.is_empty()
         && sketches.spatial.is_empty()
         && timelines
             .iter()
             .all(|timeline| timeline.frame().items().is_empty())
-        && !stored.iter().any(sketch::construction)
-    {
+        && !stored.iter().any(sketch::construction);
+    if no_history && records.design_configurations.is_empty() {
+        gaps::report(records, &stored, &ir.design, &incomplete, losses);
+        losses.extend(joint::unbound(scope_joints, &ir.design.features));
+        return Ok(Projected::default());
+    }
+    // The decode of each document raises the losses of this read.
+    let stated = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &records.design_parameters,
+            owners: &records.design_parameter_owners,
+            scopes: scope_records,
+            ordinals,
+            annotation_frames: &records.design_dimension_annotation_frames,
+            presentation_frames: &records.design_dimension_presentation_frames,
+        },
+        &mut Vec::new(),
+    )?;
+    let configuration_rows = configurations::rows(records, &stated, &stored, losses)?;
+    if no_history {
+        gaps::report(records, &stored, &ir.design, &incomplete, losses);
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected::default());
     }
@@ -263,18 +284,6 @@ pub(crate) fn project(
             .iter()
             .map(|(prefix, (definition, _))| (prefix.clone(), definition.clone())),
     );
-    // The decode of each document raises the losses of this read.
-    let stated = crate::design::parameters::read(
-        &crate::design::parameters::Inputs {
-            parameters: &records.design_parameters,
-            owners: &records.design_parameter_owners,
-            scopes: scope_records,
-            ordinals,
-            annotation_frames: &records.design_dimension_annotation_frames,
-            presentation_frames: &records.design_dimension_presentation_frames,
-        },
-        &mut Vec::new(),
-    )?;
     let mut scoped_parameters;
     let scoped_configurations;
     let places =
@@ -308,7 +317,7 @@ pub(crate) fn project(
             .map(|feature| feature.id.as_str())
             .collect::<BTreeSet<_>>();
         scoped_configurations = configurations::project(
-            &configurations::rows(records, &stated, &stored),
+            &configuration_rows,
             &definitions,
             &hosted_prefixes,
             &features,
@@ -457,7 +466,7 @@ pub(crate) fn project(
                 inserted: inserted.as_ref(),
             },
         );
-        marks.extend(body::project(
+        let (body_marks, body_incomplete) = body::project(
             ctx,
             &mut projected.features,
             &read,
@@ -465,7 +474,9 @@ pub(crate) fn project(
             scope_records,
             &places,
             losses,
-        )?);
+        )?;
+        marks.extend(body_marks);
+        incomplete.extend(body_incomplete);
         sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
@@ -550,6 +561,7 @@ pub(crate) fn project(
     ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
     thread::unowned(&ir.design.features, scope_records, losses);
     native_values::project(&mut ir.design.features, &ir.design.parameters, losses);
+    gaps::report(records, &stored, &ir.design, &incomplete, losses);
     for (definition, prefix, bodiless, range) in unwalked {
         unread_scope(
             ir,

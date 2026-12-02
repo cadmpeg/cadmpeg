@@ -559,14 +559,10 @@ pub(super) fn collect_edge_midpoint_slots(
     feature_id: &FeatureId,
     previous_state_id: i64,
     selections: &[&EdgeSelection],
-) -> (Vec<i64>, bool) {
+) -> Vec<i64> {
     let mut slots = Vec::new();
-    let mut has_unresolved = false;
     for sel in selections {
         let mut extract_slots = |edge_ids: &[cadmpeg_ir::ids::HistoricalEdgeId]| {
-            if edge_ids.is_empty() {
-                has_unresolved = true;
-            }
             for edge_id in edge_ids {
                 if let Some(slot) =
                     crate::ids::feature_input_edge_slot(feature_id, previous_state_id, edge_id)
@@ -574,8 +570,6 @@ pub(super) fn collect_edge_midpoint_slots(
                     if !slots.contains(&slot) {
                         slots.push(slot);
                     }
-                } else {
-                    has_unresolved = true;
                 }
             }
         };
@@ -583,37 +577,25 @@ pub(super) fn collect_edge_midpoint_slots(
             EdgeSelection::Historical { edges, .. } => {
                 extract_slots(edges.as_slice());
             }
-            EdgeSelection::HistoricalPartial {
-                edges, unresolved, ..
-            } => {
+            EdgeSelection::HistoricalPartial { edges, .. } => {
                 extract_slots(edges.as_slice());
-                if !unresolved.is_empty() {
-                    has_unresolved = true;
-                }
             }
             EdgeSelection::Resolved { edges, .. } | EdgeSelection::Edges(edges) => {
-                if edges.is_empty() {
-                    has_unresolved = true;
-                }
                 for edge_id in edges {
                     if let Some(slot) = stable_ref(edge_id.as_str()) {
                         if !slots.contains(&slot) {
                             slots.push(slot);
                         }
-                    } else {
-                        has_unresolved = true;
                     }
                 }
             }
             EdgeSelection::Native(_)
             | EdgeSelection::Unresolved
             | EdgeSelection::All
-            | EdgeSelection::Generated { .. } => {
-                has_unresolved = true;
-            }
+            | EdgeSelection::Generated { .. } => {}
         }
     }
-    (slots, has_unresolved)
+    slots
 }
 
 #[cfg(test)]

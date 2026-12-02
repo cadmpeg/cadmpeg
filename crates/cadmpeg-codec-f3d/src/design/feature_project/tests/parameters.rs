@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::decode::parameters::parse_design_parameter_record;
 use crate::design::decode::parameters::parse_parameter_owner;
-use crate::design::dimensions::expression_identifiers;
-use crate::design::parameters::untyped_parameter_unit_count;
+use crate::design::parameters::{expression_identifiers, untyped_parameter_unit_count};
 use crate::design::test_support::parameter_owner_frame;
 use crate::design::test_support::parameter_record;
 use crate::records::feature::extrude::DesignExtrudeExtent;

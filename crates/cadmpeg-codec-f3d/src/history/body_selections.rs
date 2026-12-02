@@ -235,7 +235,7 @@ pub(crate) fn bind_feature_body_selections_with_refusals(
                                 pattern_bodies,
                                 inputs,
                                 &mut body_candidates,
-                                (&mut operand_refusals, &mut losses),
+                                &mut operand_refusals,
                             );
                         });
                     if let Some(loss) = refusal {

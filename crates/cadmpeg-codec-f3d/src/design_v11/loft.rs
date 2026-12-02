@@ -55,6 +55,12 @@ pub(super) fn loft(
         })
         .collect();
     let body = source.form(stored.operation);
+    if body.is_some() {
+        source.assume(
+            F3dLossCode::FeatureLoftSolidInferred,
+            "the form of its result follows the kinds of its result bodies, else the form that its operation needs (DR-331)",
+        );
+    }
     let targets = match stored.operation {
         DesignExtrudeOperation::NewBody => Targets::unread(Anchor::Input),
         _ => Targets::Selected(source.role_members(

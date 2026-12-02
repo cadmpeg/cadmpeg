@@ -7,7 +7,6 @@ use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopol
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::BodySelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
 
 const HISTORY: &str = "f3d:Breps.BlobParts/BREP.root.smbh:asm-history#1";
 const FIRST: &str = "f3d:test:feature#first";
@@ -21,7 +20,7 @@ const MODEL_BODY: &str = "f3d:brep/root.smbh/brep:entity#1";
 /// (state 27 from 23) updates it, and the Move (state 30 from 27) selects
 /// slot 1 in its input state 27 and updates it. With `later_update`, a later
 /// transition (state 31 from 30) updates slot 1 again.
-fn move_case(later_update: bool) -> (Feature, Vec<LossNote>) {
+fn move_case(later_update: bool) -> Feature {
     let scope = |index: u32, state: i64, previous: i64| {
         let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
             &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{index}"),
@@ -152,15 +151,13 @@ fn move_case(later_update: bool) -> (Feature, Vec<LossNote>) {
         shells: &[],
         faces: &[],
     };
-    let mut losses = Vec::new();
     crate::history::bind_generated_body_selections(
         &mut features,
         &inputs,
         &Default::default(),
         None,
-        &mut losses,
     );
-    (features.remove(2), losses)
+    features.remove(2)
 }
 
 fn moved_bodies(feature: &Feature) -> &BodySelection {
@@ -174,7 +171,7 @@ fn moved_bodies(feature: &Feature) -> &BodySelection {
 
 #[test]
 fn a_move_of_a_body_that_a_later_transition_updates_names_its_last_writer() {
-    let (moved, losses) = move_case(true);
+    let moved = move_case(true);
     let BodySelection::Generated { bodies, native } = moved_bodies(&moved) else {
         panic!("generated bodies: {:?}", moved_bodies(&moved));
     };
@@ -191,12 +188,11 @@ fn a_move_of_a_body_that_a_later_transition_updates_names_its_last_writer() {
         .as_slice()
         .iter()
         .any(|dependency| dependency.as_str() == SECOND));
-    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
 fn a_move_of_a_body_that_no_later_transition_changes_names_its_last_writer() {
-    let (moved, losses) = move_case(false);
+    let moved = move_case(false);
     let BodySelection::Generated { bodies, .. } = moved_bodies(&moved) else {
         panic!("generated bodies: {:?}", moved_bodies(&moved));
     };
@@ -207,5 +203,4 @@ fn a_move_of_a_body_that_no_later_transition_changes_names_its_last_writer() {
             .collect::<Vec<_>>(),
         [(SECOND, "1")]
     );
-    assert!(losses.is_empty(), "{losses:?}");
 }

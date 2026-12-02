@@ -12,10 +12,8 @@ use std::collections::HashMap;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::features::selections::{BodySelection, GeneratedBodyRef};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-use cadmpeg_ir::report::loss::LossNote;
 
 use crate::history_records::AsmHistory;
-use crate::loss::F3dLossCode;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::combine::{DesignCombineBodySelection, DesignCombineForm};
 use crate::records::feature::scope::DesignParameterScope;
@@ -31,14 +29,12 @@ enum ToolBody {
     Model(cadmpeg_ir::ids::BodyId),
 }
 
-/// One proven tool: its generating feature and body, the result states that
-/// name the body, and the reason that a generated body keeps its body-map pair
-/// identity.
+/// One proven tool: its generating feature and body, and the result states
+/// that name the body.
 struct ResolvedTool {
     generator: FeatureId,
     body: ToolBody,
     results: Vec<ToolResultState>,
-    pair_identity: Option<&'static str>,
 }
 
 /// The result state of a feature that writes a generated tool body: the
@@ -91,7 +87,6 @@ fn resolve_tool(
                 inputs,
             )?),
             results: Vec::new(),
-            pair_identity: None,
         });
     }
     Ok(
@@ -100,13 +95,11 @@ fn resolve_tool(
                 generator: feature.id.clone(),
                 body: ToolBody::Generated(slot.to_string()),
                 results,
-                pair_identity: None,
             },
-            Err(reason) => ResolvedTool {
+            Err(_) => ResolvedTool {
                 generator: feature.id.clone(),
                 body: ToolBody::Generated(pair.id().clone()),
                 results: Vec::new(),
-                pair_identity: Some(reason),
             },
         },
     )
@@ -341,7 +334,7 @@ struct Inputs<'a> {
 /// dependencies and records `combine:tool:<ordinal>:generator`; the product
 /// definition of that feature owns the tool body. The tools become generated
 /// bodies when every tool is a proven history-only body, and model bodies
-/// when every tool is a proven live body. Return the losses, the native tools
+/// when every tool is a proven live body. Return the native tools
 /// that each bound `Combine` replaces, and the result states that name the
 /// generated tool bodies.
 pub(crate) fn bind(
@@ -349,8 +342,7 @@ pub(crate) fn bind(
     scopes: &[DesignParameterScope],
     bindings: &[DesignBodyBinding],
     (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
-) -> (Vec<LossNote>, Vec<ReplacedTools>, Vec<ToolResultState>) {
-    let mut losses = Vec::new();
+) -> (Vec<ReplacedTools>, Vec<ToolResultState>) {
     let mut replaced = Vec::new();
     let mut results = Vec::new();
     let mut updates = Vec::<(usize, Vec<(usize, Result<ResolvedTool, &'static str>)>)>::new();
@@ -435,34 +427,13 @@ pub(crate) fn bind(
                 feature.dependencies.insert(tool.generator.clone());
             }
         }
-        let unproven = tools
-            .iter()
-            .filter_map(|(ordinal, tool)| {
-                tool.as_ref()
-                    .err()
-                    .map(|reason| format!("tool {ordinal}: {reason}"))
-            })
-            .collect::<Vec<_>>();
-        if !unproven.is_empty() {
-            losses.push(F3dLossCode::FeatureCombineToolBodyUnbound.note(format!(
-                "feature {} retains its native Combine tools; {}",
-                feature.id,
-                unproven.join("; ")
-            )));
+        if tools.iter().any(|(_, tool)| tool.is_err()) {
             continue;
         }
         let Some(native) = feature.native_ref.clone() else {
             continue;
         };
         let mut tool_results = Vec::new();
-        let mut pair_identities = Vec::new();
-        for (ordinal, tool) in &tools {
-            if let Ok(tool) = tool {
-                if let Some(reason) = tool.pair_identity {
-                    pair_identities.push(format!("tool {ordinal}: {reason}"));
-                }
-            }
-        }
         let tools = tools
             .into_iter()
             .map(|(ordinal, tool)| {
@@ -475,24 +446,10 @@ pub(crate) fn bind(
                 )
             })
             .collect::<Vec<_>>();
-        let mixed = {
-            let proven = || tools.iter().filter_map(|(_, tool)| tool.as_ref().ok());
-            proven().any(|tool| matches!(tool.body, ToolBody::Model(_)))
-                && proven().any(|tool| matches!(tool.body, ToolBody::Generated(_)))
-        };
         let Some(selection) = tool_selection(tools, native) else {
-            let reason = if mixed {
-                "tools mix generated and live bodies"
-            } else {
-                "the generated-body selection is not admitted"
-            };
-            losses.push(F3dLossCode::FeatureCombineToolBodyUnbound.note(format!(
-                "feature {} retains its native Combine tools: {reason}",
-                feature.id
-            )));
             continue;
         };
-        let mut refusal = None;
+        let mut refused = false;
         feature.evaluation.edit(|definition, _| {
             let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) =
                 definition
@@ -500,37 +457,23 @@ pub(crate) fn bind(
                 return;
             };
             let mut previous = None;
-            refusal = operands
+            refused = operands
                 .try_edit(|_, operand_tools| {
                     previous = Some(std::mem::replace(operand_tools, selection));
                 })
-                .err();
-            if refusal.is_none() {
+                .is_err();
+            if !refused {
                 replaced.extend(previous.map(|tools| ReplacedTools {
                     feature: feature.id.clone(),
                     tools,
                 }));
             }
         });
-        if let Some(error) = refusal {
-            losses.push(F3dLossCode::FeatureCombineToolBodyUnbound.note(format!(
-                "feature {} retains its native Combine tools: {error}",
-                feature.id
-            )));
-            continue;
+        if !refused {
+            results.extend(tool_results);
         }
-        if !pair_identities.is_empty() {
-            losses.push(
-                F3dLossCode::FeatureCombineToolResultStateUnbound.note(format!(
-                    "feature {} names generated tool bodies by their body-map pairs; {}",
-                    feature.id,
-                    pair_identities.join("; ")
-                )),
-            );
-        }
-        results.extend(tool_results);
     }
-    (losses, replaced, results)
+    (replaced, results)
 }
 
 /// Align the replaced Combine tools with the result states that `states`
@@ -543,16 +486,15 @@ pub(crate) fn apply_result_states(
     features: &mut [Feature],
     states: &mut Vec<cadmpeg_ir::features::evaluation::FeatureResultTopology>,
     (mut results, replaced): (Vec<ToolResultState>, Vec<ReplacedTools>),
-) -> Vec<LossNote> {
+) {
     let combines = replaced
         .iter()
         .map(|replaced| replaced.feature.clone())
         .collect::<Vec<_>>();
-    let losses = align_with_result_states(features, states, replaced);
+    align_with_result_states(features, states, replaced);
     let unlisted = unlisted_tool_generators(features, states, &combines, &results);
     results.retain(|result| !unlisted.contains(&result.feature));
     add_result_states(states, results);
-    losses
 }
 
 /// The generating features of generated tool bodies that have no result state
@@ -704,8 +646,7 @@ fn align_with_result_states(
     features: &mut [Feature],
     results: &[cadmpeg_ir::features::evaluation::FeatureResultTopology],
     replaced: Vec<ReplacedTools>,
-) -> Vec<LossNote> {
-    let mut losses = Vec::new();
+) {
     for ReplacedTools { feature: id, tools } in replaced {
         let Some(feature) = features.iter_mut().find(|feature| feature.id == id) else {
             continue;
@@ -739,7 +680,6 @@ fn align_with_result_states(
             })
             .collect::<Option<Vec<_>>>()
             .and_then(|refs| BodySelection::generated(refs, native.as_str().to_owned()).ok());
-        let mut reverted = false;
         feature.evaluation.edit(|definition, _| {
             let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) =
                 definition
@@ -752,19 +692,12 @@ fn align_with_result_states(
                     .is_ok()
             });
             if !aligned {
-                reverted = operands
+                operands
                     .try_edit(|_, operand_tools| *operand_tools = tools)
-                    .is_ok();
+                    .unwrap_or_default();
             }
         });
-        if reverted {
-            losses.push(F3dLossCode::FeatureCombineToolBodyUnbound.note(format!(
-                "feature {} retains its native Combine tools: the result state of a generating feature lists several bodies and not the tool body, or two tools name one body",
-                feature.id
-            )));
-        }
     }
-    losses
 }
 
 /// Record one fact about a proven tool as `combine:tool:<ordinal>:<field>`.

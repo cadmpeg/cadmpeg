@@ -17,7 +17,7 @@ use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
-use crate::design::dimensions::{expression_identifiers, frame_readings};
+use crate::design::dimensions::frame_readings;
 use crate::design::feature_project::axis_bindings::{AxisBinding, AxisBindings};
 use crate::design::features::Ordinals;
 use crate::ids::{self, native_stream};
@@ -430,4 +430,50 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
     for (parameter, dependencies) in parameters.iter_mut().zip(dependencies) {
         parameter.dependencies = dependencies;
     }
+}
+
+pub(crate) fn expression_identifiers(expression: &str) -> impl Iterator<Item = &str> {
+    let identifier_character = |character: char| {
+        character.is_alphanumeric() || matches!(character, '_' | '"' | '$' | '°' | 'µ')
+    };
+    let mut start = None;
+    let mut characters = expression
+        .char_indices()
+        .chain(std::iter::once((expression.len(), '\0')));
+    std::iter::from_fn(move || {
+        for (offset, character) in characters.by_ref() {
+            if identifier_character(character) {
+                start.get_or_insert(offset);
+                continue;
+            }
+            let Some(token_start) = start.take() else {
+                continue;
+            };
+            let token = &expression[token_start..offset];
+            if !token
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_alphabetic() || character == '_')
+            {
+                continue;
+            }
+            let next = expression[offset..]
+                .chars()
+                .find(|character| !character.is_whitespace());
+            if next == Some('(') {
+                continue;
+            }
+            let previous = expression[..token_start]
+                .chars()
+                .rev()
+                .find(|character| !character.is_whitespace());
+            if matches!(token, "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad")
+                && previous.is_some_and(|character| character.is_ascii_digit() || character == ')')
+            {
+                continue;
+            }
+            return Some(token);
+        }
+        None
+    })
 }
