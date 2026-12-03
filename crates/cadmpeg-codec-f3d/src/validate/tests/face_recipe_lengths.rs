@@ -637,3 +637,62 @@ fn bend_face_operands_require_role_0x10_members_and_record_bounds() {
         );
     }
 }
+
+#[test]
+fn localized_mirror_plane_keeps_both_face_recipe_forms() {
+    use crate::records::feature::scope::DesignFeatureKind;
+    use crate::records::recipes::ConstructionRecipeKind;
+    use crate::records::topology::extrude_selection::DesignOperandRole;
+
+    for (kind, length) in [
+        (ConstructionRecipeKind::Face, 16),
+        (ConstructionRecipeKind::BoundedFace, 24),
+    ] {
+        for stored in [None, Some("LocalizedMirror")] {
+            let mut fixture = operand_ir(
+                DesignFeatureKind::Mirror,
+                kind,
+                length,
+                1_047,
+                Some(DesignOperandRole::ROLE_0X5),
+                None,
+                0,
+            );
+            {
+                let mut native = f3d_native_mut(&mut fixture.0);
+                native.design_parameter_scopes[0]
+                    .try_edit(|draft| {
+                        draft.source_kind = stored.map(str::to_owned);
+                        draft.layout_fixture_references();
+                        let name = stored.unwrap_or("Mirror");
+                        draft.paired_byte_offset = draft.kind_offset
+                            + 2 * u64::try_from(name.encode_utf16().count()).unwrap()
+                            + 72;
+                        draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+                        draft.layout_fixture_tail();
+                    })
+                    .unwrap();
+            }
+            assert!(frame_findings(&fixture).is_empty(), "{kind:?} {stored:?}");
+        }
+    }
+    for kind in [
+        ConstructionRecipeKind::Body,
+        ConstructionRecipeKind::Edge,
+        ConstructionRecipeKind::Vertex,
+    ] {
+        assert_eq!(
+            operand_findings(
+                DesignFeatureKind::Mirror,
+                kind,
+                16,
+                1_047,
+                Some(DesignOperandRole::ROLE_0X5),
+                None,
+                0,
+            )
+            .len(),
+            1
+        );
+    }
+}
