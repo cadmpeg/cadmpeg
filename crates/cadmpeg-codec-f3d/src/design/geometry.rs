@@ -1527,6 +1527,48 @@ pub(super) fn arrangement_regions_matching_counted_rings(
     )
 }
 
+/// The regions that counted member rings select in the arrangement of the
+/// curves that the rings name, as [`arrangement_regions_matching_counted_rings`]
+/// states. A ring is a closed directed boundary: a curve that no ring names
+/// can cross the face that a ring bounds without changing it, and the piece
+/// ordinals and counts of the members count the pieces of the named curves
+/// only.
+pub(super) fn arrangement_regions_matching_counted_named_rings(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    rings: &CountedMemberRings,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<MemberRingRegions>, CodecError> {
+    let named = rings
+        .iter()
+        .flatten()
+        .map(|(use_, _)| use_.entity.clone())
+        .collect::<HashSet<_>>();
+    let kept = entities
+        .iter()
+        .filter(|entity| {
+            entity.sketch != sketch.id
+                || entity.geometry.curve().is_none()
+                || named.contains(entity.id())
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if kept.len() == entities.len() {
+        return Ok(None);
+    }
+    arrangement_regions_matching_counted_rings(
+        sketch,
+        &kept,
+        rings,
+        &HashSet::new(),
+        tolerance,
+        work,
+        ctx,
+    )
+}
+
 fn member_ring_regions(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],

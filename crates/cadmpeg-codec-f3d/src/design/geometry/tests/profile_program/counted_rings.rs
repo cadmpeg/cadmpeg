@@ -185,3 +185,112 @@ fn counted_ring_counts_a_line_beyond_the_corner_as_a_piece() {
     assert!(counted_selection(&sketch, &entities, &[ring([1, 2])]).is_none());
     assert!(counted_selection(&sketch, &entities, &[ring([1, 1])]).is_none());
 }
+
+/// The selection of counted `rings` in the arrangement of the curves that
+/// the rings name.
+fn counted_named_selection(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    rings: &[Vec<(&SketchEntity, bool, [u32; 2])>],
+) -> Option<super::super::super::MemberRingRegions> {
+    let rings = rings
+        .iter()
+        .map(|ring| {
+            ring.iter()
+                .map(|(entity, reversed, incidence)| {
+                    (
+                        SketchEntityUse {
+                            entity: entity.id().clone(),
+                            reversed: *reversed,
+                        },
+                        *incidence,
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::super::arrangement_regions_matching_counted_named_rings(
+            sketch,
+            entities,
+            &rings,
+            PROFILE_PROGRAM_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+}
+
+/// A 4 by 2 rectangle that a chord at `x = 2` crosses. Entities: bottom,
+/// right, top, left and chord.
+fn rectangle_with_chord() -> (Sketch, Vec<SketchEntity>) {
+    let id = SketchId::mint("synthetic:test:id#counted-chord").unwrap();
+    let entities = vec![
+        line_entity(&id, "bottom", (0.0, 0.0), (4.0, 0.0)),
+        line_entity(&id, "right", (4.0, 0.0), (4.0, 2.0)),
+        line_entity(&id, "top", (4.0, 2.0), (0.0, 2.0)),
+        line_entity(&id, "left", (0.0, 2.0), (0.0, 0.0)),
+        line_entity(&id, "chord", (2.0, 2.0), (2.0, 0.0)),
+    ];
+    (sketch_with_loops(id, &[]), entities)
+}
+
+/// The rectangle ring, each side one whole piece except for `bottom`.
+fn rectangle_ring(
+    entities: &[SketchEntity],
+    bottom: [u32; 2],
+) -> Vec<(&SketchEntity, bool, [u32; 2])> {
+    vec![
+        (&entities[0], false, bottom),
+        (&entities[1], false, [1, 1]),
+        (&entities[2], false, [1, 1]),
+        (&entities[3], false, [1, 1]),
+    ]
+}
+
+#[test]
+fn counted_ring_that_an_unnamed_chord_crosses_bounds_its_named_face() {
+    let (sketch, entities) = rectangle_with_chord();
+    let ring = rectangle_ring(&entities, [1, 1]);
+    assert!(counted_selection(&sketch, &entities, std::slice::from_ref(&ring)).is_none());
+    let selected = counted_named_selection(&sketch, &entities, &[ring]).unwrap();
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = selected.regions.as_slice()
+    else {
+        panic!("one trimmed region: {:?}", selected.regions);
+    };
+    assert!(hole_boundaries.is_empty());
+    let bounding = outer_boundary
+        .iter()
+        .map(|use_| use_.entity.clone())
+        .collect::<std::collections::HashSet<_>>();
+    let sides = entities[..4]
+        .iter()
+        .map(|entity| entity.id().clone())
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(bounding, sides);
+}
+
+#[test]
+fn counted_named_ring_keeps_the_named_piece_counts() {
+    let (sketch, entities) = rectangle_with_chord();
+    for bottom in [[1, 2], [2, 2]] {
+        assert!(
+            counted_named_selection(&sketch, &entities, &[rectangle_ring(&entities, bottom)])
+                .is_none(),
+            "{bottom:?}"
+        );
+    }
+}
+
+#[test]
+fn counted_named_ring_needs_a_curve_that_no_ring_names() {
+    let (sketch, mut entities) = rectangle_with_chord();
+    entities.pop();
+    assert!(
+        counted_named_selection(&sketch, &entities, &[rectangle_ring(&entities, [1, 1])]).is_none()
+    );
+}

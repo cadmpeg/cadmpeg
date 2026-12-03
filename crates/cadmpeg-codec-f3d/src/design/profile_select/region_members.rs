@@ -46,7 +46,7 @@ pub(super) fn resolve(
         }
         rings.push(members);
     }
-    let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
+    let selected = match crate::design::geometry::arrangement_regions_matching_counted_rings(
         sketch,
         entities,
         &rings,
@@ -54,8 +54,18 @@ pub(super) fn resolve(
         resolution.linear_tolerance,
         resolution.profile_work,
         resolution.ctx,
-    )?
-    else {
+    )? {
+        Some(selected) => Some(selected),
+        None => crate::design::geometry::arrangement_regions_matching_counted_named_rings(
+            sketch,
+            entities,
+            &rings,
+            resolution.linear_tolerance,
+            resolution.profile_work,
+            resolution.ctx,
+        )?,
+    };
+    let Some(selected) = selected else {
         return Ok(crate::design::geometry::member_loop_union::resolve_rings(
             sketch,
             entities,
