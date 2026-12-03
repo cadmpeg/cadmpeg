@@ -23,7 +23,17 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                 join: Some(false),
             }
         }
-        "FACE" => PatternSeeds::Faces(picks::selected(source, "faces")?),
+        "FACE" => {
+            let key = if crate::reader::rows(source.record, "parameters")?
+                .iter()
+                .any(|row| row.get("parameterId").and_then(Value::as_str) == Some("faces"))
+            {
+                "faces"
+            } else {
+                "entities"
+            };
+            PatternSeeds::Faces(picks::selected(source, key)?)
+        }
         "FEATURE" => {
             let parameter = features::parameter(source.record, "instanceFunction")?;
             let ids = crate::reader::rows(parameter, "featureIds")?;
@@ -78,7 +88,10 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         if source.flag("oppositeDirection")? {
             angle = Angle::new(-angle.get()).ok_or("pattern angle is not finite")?;
         }
-        let equal = if features::parameter(source.record, "equalSpace").is_ok() {
+        let equal = if crate::reader::rows(source.record, "parameters")?
+            .iter()
+            .any(|row| row.get("parameterId").and_then(Value::as_str) == Some("equalSpace"))
+        {
             source.flag("equalSpace")?
         } else {
             true

@@ -42,6 +42,7 @@ use crate::reader::topology::InputState;
 mod dressup;
 mod patterns;
 pub(in crate::reader::design) mod picks;
+mod split;
 
 use picks::{pick, selection};
 
@@ -117,7 +118,7 @@ fn family(kind: &str) -> Option<OperationFamily> {
         "hole" => OperationFamily::Hole,
         "linearPattern" | "circularPattern" | "curvePattern" | "mirror" => OperationFamily::Pattern,
         "booleanBodies" => OperationFamily::Combine,
-        "splitPart" => OperationFamily::Split,
+        "split" | "splitPart" => OperationFamily::Split,
         "deleteBodies" => OperationFamily::DeleteBodies,
         "transform" => OperationFamily::TransformBodies,
         "moveFace" => OperationFamily::MoveFaces,
@@ -196,10 +197,8 @@ pub(super) fn project(
                 .map_err(|reason| unresolved(source, Refusal::new(Cause::Parameters, reason)))?;
         }
         let typed = match kind {
-            Some("linearPattern") => Some(patterns::project(source, context)),
-            Some("circularPattern") if source.peek_tag("patternType") != Some("FACE") => {
-                Some(patterns::project(source, context))
-            }
+            Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
+            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source)),
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => Some(dressup::fillet(source, context)),
@@ -300,6 +299,8 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
     let operation = family_operation(source, family);
     let code = if matches!(source.kind(), Some("linearPattern" | "circularPattern")) {
         OnshapeLossCode::PatternNotSupported
+    } else if matches!(source.kind(), Some("split" | "splitPart" | "deleteFace")) {
+        OnshapeLossCode::SplitDeleteFaceNotSupported
     } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
         OnshapeLossCode::DesignOperationUnresolved
     } else {

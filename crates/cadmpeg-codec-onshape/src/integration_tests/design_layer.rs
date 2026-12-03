@@ -612,6 +612,7 @@ fn linear_and_circular_pattern_seed_kinds() {
         ("linearPattern", "FACE", "faces"),
         ("circularPattern", "PART", "bodies"),
         ("circularPattern", "FEATURE", "features"),
+        ("circularPattern", "FACE", "faces"),
     ] {
         let bytes = edit(&fixture("revolve"), |path, value| {
             if !path.ends_with("features.json") {

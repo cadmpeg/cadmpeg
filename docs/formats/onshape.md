@@ -488,8 +488,8 @@ parts with one name.
 ### Pattern parameters
 
 `linearPattern` and `circularPattern` use `patternType` values `PART`,
-`FEATURE`, and `FACE`. `entities` selects part seeds. `faces` selects face
-seeds. `instanceFunction.featureIds` lists feature seeds in order.
+`FEATURE`, and `FACE`. `entities` selects part seeds. Face seeds use
+`faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
 `reapplyFeatures` selects regeneration of feature instances.
 
 A linear pattern stores `direction`, `distance`, and `instanceCount`.
@@ -505,3 +505,14 @@ to both sides of the seed.
 
 Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
 `INTERSECT`. `defaultScope` and `booleanScope` select the merge scope.
+
+### Split and face deletion parameters
+
+For `split` and `splitPart`, `splitType` selects the target class. `PART` cuts bodies selected
+by `targets` with the `tool` query. `keepTools` retains the tool, and
+`extendToCompletion` extends the tool through the targets.
+
+For `deleteFace`, `entities` selects the faces. `deleteFaceType` selects gap
+closure: `HEAL` extends adjacent faces, `CAP` adds a closing face, and
+`LEAVE_OPEN` leaves an open sheet. `includeFillet` expands the selection to
+adjacent fillets.

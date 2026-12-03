@@ -164,6 +164,9 @@ impl<'a> Source<'a> {
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "split"
+                        | "splitPart"
+                        | "deleteFace"
                         | "linearPattern"
                         | "circularPattern"
                 )
