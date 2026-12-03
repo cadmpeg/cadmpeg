@@ -2007,7 +2007,10 @@ fn legacy_through_next_requires_the_complete_traversal_record() {
     for index in [2, 4, 8, 12, 16, 18, 26, 30, 34, 90, 94, 103] {
         let original = payload[index];
         payload[index] = original.wrapping_add(4);
-        assert!(!compact_extrusion_through_next_at(&payload, 0), "byte {index}");
+        assert!(
+            !compact_extrusion_through_next_at(&payload, 0),
+            "byte {index}"
+        );
         payload[index] = original;
     }
     payload[18] = 0;

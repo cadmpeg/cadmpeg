@@ -224,7 +224,11 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         && termination.is_none()
         && record.properties.contains_key("EndCondition")
     {
-        reader.out.extrudes.termination_unread.push(reader.feature.id.clone());
+        reader
+            .out
+            .extrudes
+            .termination_unread
+            .push(reader.feature.id.clone());
         reader.unread("where an extrude ends");
         Span::Between {
             start: Box::new(Limit::AtOrigin),
@@ -632,7 +636,10 @@ impl Reader<'_> {
 
     fn limit(&mut self, limit: Option<Limit<Length>>) -> Limit<Length> {
         limit.unwrap_or_else(|| {
-            self.out.extrudes.termination_unread.push(self.feature.id.clone());
+            self.out
+                .extrudes
+                .termination_unread
+                .push(self.feature.id.clone());
             self.unread("where an extrude ends");
             Limit::Unread
         })
@@ -743,10 +750,12 @@ mod tests {
     fn unread_termination_has_a_specific_loss() {
         let mut losses = Losses::default();
         assert!(losses.notes().is_empty());
-        losses.termination_unread.push(FeatureId::mint("sldprt:model:feature#synthetic").unwrap());
+        losses
+            .termination_unread
+            .push(FeatureId::mint("sldprt:model:feature#synthetic").unwrap());
         let notes = losses.notes();
-        assert!(notes.iter().any(|note| {
-            note.code == SldprtLossCode::DesignExtrudeTerminationUnread.kind()
-        }));
+        assert!(notes
+            .iter()
+            .any(|note| { note.code == SldprtLossCode::DesignExtrudeTerminationUnread.kind() }));
     }
 }
