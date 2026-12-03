@@ -134,6 +134,7 @@ pub(super) fn project(
             .map_err(CodecError::malformed)?;
         roots.push(id.clone());
         stated.containers.push(Container::Unordered {
+            name: None,
             id,
             kind: UnorderedKind::Group,
             members: group,
@@ -248,6 +249,7 @@ impl Statements<'_, '_> {
             self.ctx
                 .charge_entities(1, "project a CATIA geometrical set")?;
             self.containers.push(Container::Unordered {
+                name: None,
                 id: id.clone(),
                 kind: UnorderedKind::GeometricalSet,
                 members,
@@ -291,6 +293,7 @@ impl Statements<'_, '_> {
         self.rollback_stated |= rollback.is_some();
         self.ctx.charge_entities(1, "project a CATIA body")?;
         self.containers.push(Container::Ordered {
+            name: None,
             id: id.clone(),
             kind: OrderedKind::Body,
             members,

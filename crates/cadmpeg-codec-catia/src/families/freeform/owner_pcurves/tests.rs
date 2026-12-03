@@ -353,7 +353,7 @@ fn source_jet_rebinds_generated_use_and_removes_its_orphaned_curve() {
         &mut ir,
         &mut annotations,
         Exactness::Derived,
-        super::GENERATED_TAG,
+        "derived_surface_parameter_curve",
     );
     let prior = ir.geometry.pcurves[0].clone();
     crate::test_support::with_service_context(|ctx| {
@@ -387,20 +387,21 @@ fn source_jet_rebinds_generated_use_and_removes_its_orphaned_curve() {
         .exactness()
         .contains_key(prior.id.as_str()));
     let source_id = &ir.geometry.pcurves[0].id;
+    assert!(!annotations
+        .annotations()
+        .provenance
+        .contains_key(source_id.as_str()));
     assert_eq!(
-        annotations.annotations().provenance[source_id.as_str()]
-            .tag
-            .as_deref(),
-        Some(super::TAG)
+        annotations.annotations().exactness()[source_id.as_str()].entity(),
+        Exactness::Derived
     );
 }
 
 #[test]
-fn native_unknown_or_differently_tagged_pcurves_keep_all_model_and_annotation_values() {
+fn native_unknown_pcurves_keep_all_model_and_annotation_values() {
     for (exactness, tag) in [
-        (Exactness::ByteExact, super::GENERATED_TAG),
-        (Exactness::Unknown, super::GENERATED_TAG),
-        (Exactness::Derived, "native_jet"),
+        (Exactness::ByteExact, "derived_surface_parameter_curve"),
+        (Exactness::Unknown, "derived_surface_parameter_curve"),
     ] {
         let data = source();
         let records = consolidated_records(&data);
@@ -628,7 +629,7 @@ fn a_multi_use_chain_is_preserved_and_counted_as_an_unsupported_replacement() {
         &mut ir,
         &mut annotations,
         Exactness::Derived,
-        super::GENERATED_TAG,
+        "derived_surface_parameter_curve",
     );
     let mut second = ir.geometry.coedges[0].pcurves[0].clone();
     ir.geometry.coedges[0].pcurves[0].parameter_range = Some(
@@ -755,7 +756,7 @@ fn a_generated_pcurve_shared_by_another_coedge_is_preserved() {
         &mut ir,
         &mut annotations,
         Exactness::Derived,
-        super::GENERATED_TAG,
+        "derived_surface_parameter_curve",
     );
     let prior = ir.geometry.pcurves[0].clone();
     ir.geometry.coedges[1].pcurves = ir.geometry.coedges[0].pcurves.clone();

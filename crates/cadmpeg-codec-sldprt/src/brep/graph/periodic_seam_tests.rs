@@ -199,10 +199,7 @@ fn synthesize_seams(brep: &mut Brep, derived: [bool; 2]) {
             );
         }
     }
-    let source_stream =
-        cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test"));
-    synthesize_cylinder_seams(&ctx, brep, &mut annotations, &source_stream)
-        .expect("seam synthesis");
+    synthesize_cylinder_seams(&ctx, brep, &mut annotations).expect("seam synthesis");
 }
 
 fn circle_vertex_position(brep: &Brep, index: usize) -> Point3 {

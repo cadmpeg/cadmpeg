@@ -87,6 +87,7 @@ fn fixture() -> Value {
     members.insert(0, Member::Feature(id("feature", "sketch")));
     members.insert(1, Member::Container(id("container", "nested")));
     design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "nested"),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(id("feature", "nested"))],

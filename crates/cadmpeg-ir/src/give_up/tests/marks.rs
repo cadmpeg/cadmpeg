@@ -15,6 +15,7 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
     use crate::validate::design::fixture::id;
 
     let group = |key: &str| Container::Unordered {
+        name: None,
         id: id("container", key),
         kind: UnorderedKind::Group,
         members: BTreeSet::new(),

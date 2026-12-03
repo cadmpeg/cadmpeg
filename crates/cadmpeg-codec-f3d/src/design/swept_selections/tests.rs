@@ -229,3 +229,41 @@ fn a_selected_loop_is_a_region_where_the_sketch_has_no_further_curve() {
     assert_eq!(selected(sketch(1), &[circle(0), circle(1)]), None);
     assert_eq!(selected(sketch(2), &[circle(0), circle(1)]), None);
 }
+
+#[test]
+fn a_complete_split_circle_is_a_hole_but_an_incomplete_one_is_not() {
+    use crate::design::profiles::SketchProfileBoundaryUse;
+    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use std::f64::consts::{PI, TAU};
+
+    let usage = |name, range, reversed| SketchProfileBoundaryUse {
+        entity: curve(name),
+        parameter_range: DirectedParameterRange::new(range).unwrap(),
+        reversed,
+    };
+    let mut outer = circle(0);
+    outer.geometry = SketchGeometry::circle(
+        Point2::new(0.0, 0.0),
+        cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
+    )
+    .unwrap();
+    let entities = [outer, circle(1)];
+    let selected = |end, reversed| {
+        let region = SketchProfileRegion::trimmed(
+            vec![usage(0, [0.0, TAU], false)],
+            vec![vec![
+                usage(1, [0.0, PI], true),
+                usage(1, [PI, end], reversed),
+            ]],
+        )
+        .unwrap();
+        let profile = PlanarProfileRef::sketch_regions(sketch(1).id, vec![region]).unwrap();
+        bound(profile, None, sketch(1), &entities).profile
+    };
+    let Some(DesignSelectedProfile::Regions(region)) = selected(TAU, true) else {
+        panic!("complete circular hole");
+    };
+    assert_eq!(region.regions[0].holes, vec![boundary(&[1])]);
+    assert_eq!(selected(TAU * 0.75, true), None);
+    assert_eq!(selected(TAU, false), None);
+}
