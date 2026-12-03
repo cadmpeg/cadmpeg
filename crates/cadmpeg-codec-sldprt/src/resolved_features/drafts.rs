@@ -408,7 +408,7 @@ fn unique_declared_plane_reference_token(lane: &FeatureInputLane) -> Option<[u8;
 fn draft_plane_reference_marker(payload: &[u8], offset: usize, object_end: usize) -> Option<usize> {
     let header = (|| {
         let header = payload.get(offset..offset.checked_add(draft_plane::COMPONENT_MARKER)?)?;
-        if offset + draft_plane::COMPONENT_MARKER > object_end
+        if offset + draft_plane::LEN > object_end
             || !View::u16_le_at(header, draft_plane::CHILD_TOKEN).is_some_and(is_class_token)
             || header[draft_plane::FORM..draft_plane::WRAPPER_FLAGS] != 2u32.to_le_bytes()
             || !matches!(
@@ -442,7 +442,6 @@ fn draft_plane_reference_marker(payload: &[u8], offset: usize, object_end: usize
     })();
     header
 }
-
 
 fn draft_plane_reference_at(
     payload: &[u8],
