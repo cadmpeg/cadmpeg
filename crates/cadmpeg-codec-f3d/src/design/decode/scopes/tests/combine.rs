@@ -232,7 +232,7 @@ fn combine_scope_projects_ordered_target_tools_and_retention() {
         operation,
         DesignCombineOperation {
             form: DesignCombineForm::Standard,
-            operation: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
+            operation: crate::records::feature::combine::BooleanKind::Join,
             operation_offset: 20,
             keep_tools: true,
             keep_tools_offset: 25,
@@ -292,7 +292,7 @@ fn combine_scope_projects_ordered_target_tools_and_retention() {
     .expect("compact Combine construction");
     assert_eq!(
         compact.operation,
-        cadmpeg_ir::features::operation_settings::BooleanKind::Join
+        crate::records::feature::combine::BooleanKind::Join
     );
     assert_eq!(compact.operation_offset, 21);
     assert!(!compact.keep_tools);
@@ -445,7 +445,7 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
     assert_eq!(operation.form, DesignCombineForm::ExtendedReference);
     assert_eq!(
         operation.operation,
-        cadmpeg_ir::features::operation_settings::BooleanKind::Cut
+        crate::records::feature::combine::BooleanKind::Cut
     );
     assert_eq!(operation.operation_offset, 31);
     assert!(operation.keep_tools);
@@ -931,7 +931,7 @@ fn decode_combine_frame_with(
 
 #[test]
 fn operand_list_prologue_reads_zero_based_operation_and_keep_tools() {
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
+    use crate::records::feature::combine::BooleanKind;
     for (code, expected) in [
         (0, BooleanKind::Join),
         (1, BooleanKind::Cut),
@@ -1044,7 +1044,7 @@ fn operation_entry_codes(bytes: &[u8]) -> Vec<cadmpeg_ir::report::loss::LossKind
     assert_eq!(operation.form, DesignCombineForm::OperandLists);
     assert_eq!(
         operation.operation,
-        cadmpeg_ir::features::operation_settings::BooleanKind::Cut
+        crate::records::feature::combine::BooleanKind::Cut
     );
     assert_eq!(operation.target_record_index, 96);
     assert_eq!(operation.tools.iter().count(), 2);
@@ -1160,7 +1160,7 @@ fn operand_list_keeps_its_operation_when_a_browser_node_is_not_exact() {
         let operation = fixture.decode().expect("operand-list Combine");
         assert_eq!(
             operation.operation,
-            cadmpeg_ir::features::operation_settings::BooleanKind::Cut
+            crate::records::feature::combine::BooleanKind::Cut
         );
         assert_eq!(operation.target_body_node, None);
         assert_eq!(operation.tools.first.body_node, None);
@@ -1174,7 +1174,7 @@ fn byte_twenty_of_the_operand_list_prologue_is_the_property_block_presence() {
     let operation = empty_block.decode().expect("operand-list Combine");
     assert_eq!(
         operation.operation,
-        cadmpeg_ir::features::operation_settings::BooleanKind::Intersect
+        crate::records::feature::combine::BooleanKind::Intersect
     );
     assert_eq!(operation.operation_offset, 25);
     assert_eq!(operation.keep_tools_offset, 33);
@@ -1209,7 +1209,7 @@ fn operand_list_companions_remove_the_tools_of_a_consuming_combine() {
         assert_eq!(operation.form, DesignCombineForm::OperandLists);
         assert_eq!(
             operation.operation,
-            cadmpeg_ir::features::operation_settings::BooleanKind::Join
+            crate::records::feature::combine::BooleanKind::Join
         );
         assert_eq!(operation.operation_offset, operation_offset);
         assert!(!operation.keep_tools);
@@ -1355,7 +1355,7 @@ fn an_intersect_names_its_extra_result_bodies_and_its_consumed_tool() {
     let operation = operation.expect("operand-list Intersect");
     assert_eq!(
         operation.operation,
-        cadmpeg_ir::features::operation_settings::BooleanKind::Intersect
+        crate::records::feature::combine::BooleanKind::Intersect
     );
     assert!(!operation.keep_tools);
     assert_eq!(operation.created_body_nodes, [600, 601]);
@@ -1416,7 +1416,7 @@ fn a_byte_twenty_frame_reports_the_prologue_it_assumes() {
     assert_eq!(operation.form, DesignCombineForm::OperandLists);
     assert_eq!(
         operation.operation,
-        cadmpeg_ir::features::operation_settings::BooleanKind::Cut
+        crate::records::feature::combine::BooleanKind::Cut
     );
     assert!(!operation.keep_tools);
     assert!(losses.is_empty(), "{losses:?}");
@@ -1442,7 +1442,7 @@ fn a_byte_twenty_frame_reports_the_prologue_it_assumes() {
     assert_eq!(operation.form, DesignCombineForm::Standard);
     assert_eq!(
         operation.operation,
-        cadmpeg_ir::features::operation_settings::BooleanKind::Join
+        crate::records::feature::combine::BooleanKind::Join
     );
     assert!(operation.keep_tools);
     assert_eq!(
@@ -1519,7 +1519,7 @@ fn a_combine_that_places_its_result_in_a_new_component_names_its_created_bodies(
     assert_eq!(operation.form, DesignCombineForm::OperandLists);
     assert_eq!(
         operation.operation,
-        cadmpeg_ir::features::operation_settings::BooleanKind::Cut
+        crate::records::feature::combine::BooleanKind::Cut
     );
     assert!(operation.keep_tools);
     assert_eq!(
@@ -1558,7 +1558,7 @@ fn a_combine_that_places_its_result_in_a_new_component_names_its_created_bodies(
         let operation = operation.expect("readable component request");
         assert_eq!(
             operation.operation,
-            cadmpeg_ir::features::operation_settings::BooleanKind::Join,
+            crate::records::feature::combine::BooleanKind::Join,
             "{name}"
         );
         assert_eq!(
@@ -1581,7 +1581,7 @@ fn a_combine_that_places_its_result_in_a_new_component_names_its_created_bodies(
 
 #[test]
 fn combine_two_middle_lists_preserve_consumed_tools_in_source_order() {
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
+    use crate::records::feature::combine::BooleanKind;
 
     for (code, expected) in [
         (0, BooleanKind::Join),
@@ -1705,7 +1705,7 @@ fn named_combine_tail_keeps_component_reference_separate_from_destination_node()
         .unwrap();
     assert_eq!(
         operation.operation,
-        cadmpeg_ir::features::operation_settings::BooleanKind::Join
+        crate::records::feature::combine::BooleanKind::Join
     );
     assert_eq!(
         operation.destination,
@@ -1744,7 +1744,7 @@ fn combine_operand_lists_accept_null_and_typed_local_references() {
                 assert_eq!(operation.form, DesignCombineForm::OperandLists);
                 assert_eq!(
                     operation.operation,
-                    cadmpeg_ir::features::operation_settings::BooleanKind::Intersect
+                    crate::records::feature::combine::BooleanKind::Intersect
                 );
                 assert!(!operation.keep_tools);
                 assert_eq!(operation.operation_offset, 21);

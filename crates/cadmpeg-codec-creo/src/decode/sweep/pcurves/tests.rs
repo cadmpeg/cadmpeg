@@ -64,12 +64,10 @@ fn spindle_torus_boundary_pcurve_retains_the_signed_ring_branch() {
         .expect("valid TorusSurface fixture"),
     ));
     let axis = RevolutionAxis {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
             .expect("finite point fixture"),
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-            0.0, 0.0, 1.0,
-        ))
-        .expect("valid direction fixture"),
+        direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0))
+            .expect("valid direction fixture"),
     };
     let pcurve = revolution_boundary_pcurve(
         &surface,

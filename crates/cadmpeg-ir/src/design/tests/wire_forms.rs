@@ -20,12 +20,12 @@ use crate::design::selection::{
     Keyed, Members, Ordered, PickDomain, PickKey, PickTarget, Picked, Picks, Unordered, Witness,
 };
 use crate::design::units::{Duration, Unit, UnitFactor, UnitSymbol};
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
 use crate::geometry::{InlineCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point3, Vector3};
 use crate::scalar::Length;
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 #[test]

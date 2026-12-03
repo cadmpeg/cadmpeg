@@ -23,7 +23,7 @@ fn binding_with_regions(
 ) -> (
     Vec<cadmpeg_ir::report::loss::LossNote>,
     crate::records::topology::construction::DesignConstructionOperandGroup,
-    cadmpeg_ir::sketches::SketchId,
+    cadmpeg_ir::design::ids::SketchId,
     Option<PlanarProfileRef>,
     Vec<crate::records::topology::entity_selection::DesignProfileCurveSelection>,
 ) {
