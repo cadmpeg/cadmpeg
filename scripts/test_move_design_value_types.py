@@ -104,6 +104,35 @@ class RewriteTest(unittest.TestCase):
         self.assertEqual(codec(once), once)
 
 
+class LocalMoveTest(unittest.TestCase):
+    LOCAL = {"features::PrincipalPlane": "classification::PrincipalPlane"}
+
+    def local(self, text: str, path: str) -> str:
+        relative = Path(path)
+        return mover.rewrite(text, mover.roots_for(relative), mover.module_of(relative), self.LOCAL)
+
+    def test_a_type_moved_into_the_reading_codec_is_named_from_its_crate(self) -> None:
+        self.assertEqual(
+            self.local("use cadmpeg_ir::features::{PrincipalPlane, Feature};\n"
+                       "let p = cadmpeg_ir::features::PrincipalPlane::Top;\n",
+                       "crates/cadmpeg-codec-demo/src/history/classify.rs"),
+            "use crate::classification::PrincipalPlane;\nuse cadmpeg_ir::features::Feature;\n"
+            "let p = crate::classification::PrincipalPlane::Top;\n",
+        )
+
+    def test_the_defining_module_drops_its_import(self) -> None:
+        self.assertEqual(
+            self.local("use cadmpeg_ir::features::PrincipalPlane;\nuse crate::records::Feature;\n",
+                       "crates/cadmpeg-codec-demo/src/classification.rs"),
+            "use crate::records::Feature;\n",
+        )
+
+    def test_the_moves_belong_to_one_crate(self) -> None:
+        self.assertEqual(mover.local_for(Path("crates/cadmpeg-codec-step/src/lib.rs")), {})
+        self.assertIn("features::PrincipalPlane",
+                      mover.local_for(Path("crates/cadmpeg-codec-sldprt/src/lib.rs")))
+
+
 class SourcesTest(unittest.TestCase):
     def test_a_build_directory_is_skipped_and_a_source_module_named_target_is_kept(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

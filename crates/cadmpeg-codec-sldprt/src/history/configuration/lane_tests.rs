@@ -654,9 +654,10 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
 #[test]
 fn an_offset_plane_inherits_a_reference_through_other_offset_planes() {
     use super::inherit_plane_references;
+    use crate::classification::PrincipalPlane;
     use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
+    use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::{design::ids::FeatureId, features::PrincipalPlane};
 
     let feature = |key: &str| FeatureId::mint(format!("synthetic:test:id#{key}")).unwrap();
     let node = |key: &str, plane| Node {

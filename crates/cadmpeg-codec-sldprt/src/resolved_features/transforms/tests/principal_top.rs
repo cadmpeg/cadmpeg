@@ -1,3 +1,4 @@
+use crate::classification::PrincipalPlane;
 use crate::design_read::sketches::{Sketch, SketchPlacement};
 use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
 use crate::resolved_features::transforms::{
@@ -5,7 +6,6 @@ use crate::resolved_features::transforms::{
     record_component_marker_coordinates,
 };
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::features::PrincipalPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 fn sketch() -> Sketch {

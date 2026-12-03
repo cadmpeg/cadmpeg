@@ -125,13 +125,13 @@ impl MarkerTransform {
 
 /// The principal planes in whose component frames the marker pairs of a
 /// sketch are sketch coordinates.
-pub(crate) const PRINCIPAL_COMPONENTS: [(cadmpeg_ir::features::PrincipalPlane, &str); 2] = [
+pub(crate) const PRINCIPAL_COMPONENTS: [(crate::classification::PrincipalPlane, &str); 2] = [
     (
-        cadmpeg_ir::features::PrincipalPlane::Top,
+        crate::classification::PrincipalPlane::Top,
         "principal-top-component",
     ),
     (
-        cadmpeg_ir::features::PrincipalPlane::Right,
+        crate::classification::PrincipalPlane::Right,
         "principal-right-component",
     ),
 ];
@@ -148,7 +148,7 @@ fn principal_component_frame(frame: (Point3, Vector3, Vector3)) -> bool {
 /// principal-plane component record names (`PlaneBinding::Principal`).
 pub(super) fn record_component_marker_coordinates(
     node: &mut Node,
-    component: Option<cadmpeg_ir::features::PrincipalPlane>,
+    component: Option<crate::classification::PrincipalPlane>,
 ) {
     if let Some(component) = component {
         if PRINCIPAL_COMPONENTS

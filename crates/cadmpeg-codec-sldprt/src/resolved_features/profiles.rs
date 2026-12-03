@@ -5285,7 +5285,7 @@ mod detached_legacy_sketch_tests {
         use super::super::transforms::feature_sketch_marker_transform;
         use super::SupportFrame;
         use super::{project_detached_legacy_config_sketches, PlaneBinding, PlaneBindings};
-        use cadmpeg_ir::features::PrincipalPlane;
+        use crate::classification::PrincipalPlane;
 
         let histories = [FeatureHistory {
             id: "history".into(),

@@ -57,11 +57,11 @@ pub(crate) struct SketchPlaneFrame {
     pub(super) u_axis_source: SketchPlaneUAxisSource,
     /// The principal plane whose frame this is, when the frame comes from a
     /// principal-plane feature rather than from a stored or derived frame.
-    pub(super) principal: Option<cadmpeg_ir::features::PrincipalPlane>,
+    pub(super) principal: Option<crate::classification::PrincipalPlane>,
 }
 
 impl SketchPlaneFrame {
-    pub(super) fn principal(plane: cadmpeg_ir::features::PrincipalPlane) -> Self {
+    pub(super) fn principal(plane: crate::classification::PrincipalPlane) -> Self {
         let (origin, normal, u_axis) = principal_sketch_frame(plane);
         Self {
             origin,

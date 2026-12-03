@@ -1584,9 +1584,9 @@ fn direct_marker_votes_do_not_build_unused_fallback_matches() {
 
 #[test]
 fn front_rectangle_coordinates_and_blind_travel_match_model_axes() {
+    use crate::classification::PrincipalPlane;
     use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
     use cadmpeg_core::convert::f64_from_i64;
-    use cadmpeg_ir::features::PrincipalPlane;
 
     const QUANTUM: f64 = 1.0;
     const TOLERANCE: f64 = 1.0e-12;

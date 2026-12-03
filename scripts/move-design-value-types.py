@@ -74,6 +74,13 @@ for _item in ("CellAddress", "SpreadsheetCell", "SpreadsheetDimension", "Spreads
               "SpreadsheetRange"):
     MOVES[_item] = MOVES[f"spreadsheets::{_item}"]
 
+# Value types with one codec left as reader move into that codec. Keyed by
+# the codec's crate directory; each new path is relative to that crate.
+LOCAL_MOVES: dict[str, dict[str, str]] = {
+    "cadmpeg-codec-sldprt": {"features::PrincipalPlane": "classification::PrincipalPlane"},
+    "cadmpeg-codec-freecad": {"sketches::SketchLocus": "design::sketch_curve::SketchLocus"},
+}
+
 USE_START = re.compile(r"^([ \t]*)((?:pub(?:\([^)]*\))?[ \t]+)?use[ \t]+)", re.M)
 QUALIFIED = re.compile(
     r"(?<![\w:])(\$crate|::cadmpeg_ir|cadmpeg_ir|crate)::((?:[a-z_][a-z0-9_]*::)*)([A-Za-z_]\w*)\b"
@@ -176,16 +183,21 @@ def emit(paths: list[tuple[tuple[str, ...], str | None]]) -> str:
     return node(unique)
 
 
-def moved(path: tuple[str, ...], root: str) -> tuple[str, ...] | None:
-    """The new path of `path`, where it names a moved item from `root`."""
+def moved(path: tuple[str, ...], root: str,
+          local: dict[str, str] | None = None) -> tuple[str, ...] | None:
+    """The new path of `path`, where it names a moved item from `root`.
+
+    An item that `local` moves into the reading crate gets a path from `crate`.
+    """
     if not path or path[0] != root:
         return None
     key = "::".join(path[1:])
-    for old, new in MOVES.items():
-        if key == old:
-            return (root, *new.split("::"))
-        if key.startswith(old + "::"):
-            return (root, *new.split("::"), *key[len(old) + 2:].split("::"))
+    for table, base in ((MOVES, root), (local or {}, "crate")):
+        for old, new in table.items():
+            if key == old:
+                return (base, *new.split("::"))
+            if key.startswith(old + "::"):
+                return (base, *new.split("::"), *key[len(old) + 2:].split("::"))
     return None
 
 
@@ -197,14 +209,20 @@ def roots_for(relative: Path) -> tuple[str, ...]:
 
 
 def module_of(relative: Path) -> tuple[str, ...] | None:
-    """The module path of an IR source file, from `crate`; None outside the IR."""
-    if relative.parts[:3] != (*IR_SOURCES.parts, "src"):
+    """The module path of a crate's library source file, from `crate`."""
+    if relative.parts[:1] != ("crates",) or relative.parts[2:3] != ("src",) \
+            or "bin" in relative.parts[3:4]:
         return None
     parts = list(relative.parts[3:])
     parts[-1] = parts[-1].removesuffix(".rs")
-    if parts[-1] in ("lib", "mod"):
+    if parts[-1] in ("lib", "main", "mod"):
         parts.pop()
     return ("crate", *parts)
+
+
+def local_for(relative: Path) -> dict[str, str]:
+    """The moves into the crate of `relative`."""
+    return LOCAL_MOVES.get(relative.parts[1] if len(relative.parts) > 1 else "", {})
 
 
 MOD_OPEN = re.compile(r"\bmod[ \t]+([A-Za-z_]\w*)[ \t\n]*$")
@@ -284,11 +302,13 @@ def _statement_end(text: str, start: int) -> int:
     raise ValueError("unterminated use statement")
 
 
-def rewrite(text: str, roots: tuple[str, ...], module: tuple[str, ...] | None = None) -> str:
+def rewrite(text: str, roots: tuple[str, ...], module: tuple[str, ...] | None = None,
+            local: dict[str, str] | None = None) -> str:
     """`text` with every old path of a moved item renamed.
 
-    `module` is the module path of an IR file; it resolves `self` and `super`
+    `module` is the module path of the file; it resolves `self` and `super`
     and drops an import of an item that moved into the importing module.
+    `local` holds the moves into the file's own crate.
     """
     spans = blocks(text)
     pieces = []
@@ -325,13 +345,13 @@ def rewrite(text: str, roots: tuple[str, ...], module: tuple[str, ...] | None = 
                     rest.pop(0)
                     base.pop()
                 absolute = (*base, *rest)
-            elif here is not None and full and full[0] not in roots:
+            elif here is not None and full and full[0] not in roots and "crate" in roots:
                 child = (*here, *full)
                 if moved(child, "crate"):
                     absolute = child
             target = None
             for candidate in roots:
-                target = moved(absolute, candidate.lstrip(":"))
+                target = moved(absolute, candidate.lstrip(":"), local)
                 if target:
                     break
             if target:
@@ -339,7 +359,7 @@ def rewrite(text: str, roots: tuple[str, ...], module: tuple[str, ...] | None = 
                 if here is not None and target[:-1] == here and alias in (None, target[-1]) \
                         and not keyword.startswith("pub"):
                     continue
-                if path and path[0] == "":
+                if path and path[0] == "" and target[0] != "crate":
                     target = ("", *target)
                 rewritten.append((target, alias))
             else:
@@ -371,9 +391,11 @@ def rewrite(text: str, roots: tuple[str, ...], module: tuple[str, ...] | None = 
         if root not in roots and bare not in roots:
             return match.group(0)
         path = (bare, *[part for part in modules.split("::") if part], item)
-        target = moved(path, bare)
+        target = moved(path, bare, local)
         if not target:
             return match.group(0)
+        if target[0] == "crate" and bare != "crate":
+            return "::".join(target)
         return "::".join((root, *target[1:]))
 
     return QUALIFIED.sub(qualified, text)
@@ -435,7 +457,7 @@ def main(argv: list[str]) -> int:
             for name, count in census(text, roots).items():
                 counts[f"{crate}\t{name}"] += count
             continue
-        updated = rewrite(text, roots, module_of(relative))
+        updated = rewrite(text, roots, module_of(relative), local_for(relative))
         if updated != text:
             changed.append(relative)
             if not args.check:

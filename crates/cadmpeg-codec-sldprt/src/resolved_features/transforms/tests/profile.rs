@@ -286,7 +286,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
             "synthetic:test:id#plane",
             "plane-native",
             Role::Plane(Plane::Principal(
-                cadmpeg_ir::features::PrincipalPlane::Front,
+                crate::classification::PrincipalPlane::Front,
             )),
         ),
         feature(
