@@ -478,7 +478,9 @@ fn compact_list_counts_declared_mates_and_keeps_parameters() {
     let mates = read(&bytes[4..]);
     assert_eq!(mates.records.len(), 1);
     assert_eq!(
-        mates.records[0].distance.map(cadmpeg_ir::scalar::FiniteReal::get),
+        mates.records[0]
+            .distance
+            .map(cadmpeg_ir::scalar::FiniteReal::get),
         Some(25.0)
     );
     assert!(!mates
