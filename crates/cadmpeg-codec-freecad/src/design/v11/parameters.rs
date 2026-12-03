@@ -193,7 +193,12 @@ pub(super) fn project(
                 cell(parameter, formulas.get(&parameter.id), &context, losses);
             (kind, value, ParameterDefinition::Expression(expression))
         } else {
-            let (kind, value) = kind_and_value(parameter.value.as_ref());
+            let (mut kind, value) = kind_and_value(parameter.value.as_ref());
+            if property(parameter, "enum_list") == Some("1") {
+                kind = Some(ValueKind::Native(cadmpeg_core::nonblank_literal!(
+                    "fcstd:enumeration-list"
+                )));
+            }
             let parameter_definition = if property(parameter, "is_driving") == Some("0") {
                 ParameterDefinition::Driven
             } else {

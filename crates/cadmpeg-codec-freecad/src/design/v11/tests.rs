@@ -55,6 +55,92 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> CadIr {
 }
 
 #[test]
+fn body_custom_enumeration_keeps_its_choices_and_bound_expression() {
+    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
+    use cadmpeg_ir::design::expr::{Expression, ExpressionDialect};
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+    use cadmpeg_ir::design::units::ValueKind;
+
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3"><Object type="PartDesign::Body" name="Body" id="1"/><Object type="Part::Feature" name="Base" id="2"/><Object type="Spreadsheet::Sheet" name="Sheet" id="3"/></Objects>
+<ObjectData Count="3">
+ <Object name="Body"><Properties Count="4">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Base"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Base"/></Property>
+  <Property name="Configuration" type="App::PropertyEnumeration" group="Custom" doc="" attr="0" ro="0" hide="0"><Integer value="1" CustomEnum="true"/><CustomEnumList count="2"><Enum value="Small"/><Enum value="Large"/></CustomEnumList></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Configuration.Enum" expression="Sheet.cells[&lt;&lt;A1:A2&gt;&gt;]"/></ExpressionEngine></Property>
+ </Properties></Object>
+ <Object name="Base"><Properties Count="0"/></Object>
+ <Object name="Sheet"><Properties Count="1"><Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="2"><Cell address="A1" content="Small"/><Cell address="A2" content="Large"/></Cells></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let attribute = ir
+        .model
+        .attributes
+        .iter()
+        .find(|attribute| attribute.name == "Configuration")
+        .expect("custom enumeration");
+    assert!(
+        matches!(&attribute.target.entity, AttributeTarget::Record { arena, id } if arena.as_str() == "containers" && id.as_str() == "fcstd:design:container#Body")
+    );
+    assert_eq!(
+        attribute.values,
+        vec![
+            Some(AttributeValue::Integer(1)),
+            Some(AttributeValue::String("Small".into())),
+            Some(AttributeValue::String("Large".into()))
+        ]
+    );
+    let parameter = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Configuration.Enum")
+        })
+        .expect("bound enumeration list");
+    assert!(
+        matches!(&parameter.owner, Some(ParameterOwner::Container(id)) if id.as_str() == "fcstd:design:container#Body")
+    );
+    assert!(
+        matches!(&parameter.kind, Some(ValueKind::Native(name)) if name.as_str() == "fcstd:enumeration-list")
+    );
+    assert_eq!(parameter.value, None);
+    assert!(matches!(
+        &parameter.definition,
+        ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::FreeCad,
+            ..
+        })
+    ));
+    assert!(json::to_value(&parameter.definition)
+        .unwrap()
+        .to_string()
+        .contains("Sheet.cells"));
+    let malformed = document.replace("CustomEnumList count=\"2\"", "CustomEnumList count=\"3\"");
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(&malformed)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert!(decoded
+        .ir()
+        .model
+        .attributes
+        .iter()
+        .all(|attribute| attribute.name != "Configuration"));
+    assert!(decoded.report().losses.iter().any(|loss| loss.code
+        == crate::loss::FreecadLossCode::FeatureNativeValueOmitted
+            .note("")
+            .code
+        && loss.message.contains("Configuration")));
+}
+
+#[test]
 fn reports_unstated_feature_outputs_at_decode() {
     let decoded = FcstdCodec
         .decode(
