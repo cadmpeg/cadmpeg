@@ -1499,7 +1499,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A part with a boss extrusion and a boss revolution that overlaps it, saved once with the revolution's merge-result option set and once with it clear, and the bytes of the two `moRevolution_c` objects compared.
 
-### EV-236. Use-default state of an edge flange's radius and K-factor
+### DI-93. Use-default state of an edge flange's radius and K-factor
 
 **Question.** Which bytes of a `moEdgeFlange_c` feature state that its bend radius and K-factor are the sheet-metal feature's (the "use default" choice) in place of its own `D1` and `D2`?
 
