@@ -89,6 +89,24 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     }
     let input = context.state(source);
     let ids = picks::ids(source, "entities")?;
+    let missing: Vec<_> = ids
+        .iter()
+        .filter(|id| {
+            !input
+                .as_ref()
+                .is_some_and(|state| state.edges.contains(**id))
+        })
+        .copied()
+        .collect();
+    if !missing.is_empty() {
+        return Err(Refusal::new(
+            Cause::Parameter("entities".into()),
+            format!(
+                "fillet edges are absent at this feature's rollback index: {}",
+                missing.join(", ")
+            ),
+        ));
+    }
     let seeds = picks::edge_picks(source, "entities", &ids, input.as_deref())?;
     if seeds.is_empty() {
         return Err(Refusal::new(
