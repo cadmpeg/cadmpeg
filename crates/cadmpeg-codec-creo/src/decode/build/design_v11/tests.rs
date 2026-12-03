@@ -4,10 +4,10 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::feature::OperationFamily;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::report::check::Check;
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::*;

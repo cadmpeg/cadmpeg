@@ -11,6 +11,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{FeatureOperation, LinkState};
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DistanceAxis, EntityDefinition, EntityForm,
@@ -23,7 +24,6 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, NativeOwner, Ordered, PickTarget, Picks, PrincipalEntity, Selection,
 };
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use super::{offset_steps, OffsetBindings};
@@ -617,7 +617,7 @@ fn source_selection<'a>(ir: &'a CadIr, object: &str, index: usize) -> &'a Select
 
 fn after(object: &str) -> Anchor {
     Anchor::Pinned(Position::After(Member::Feature(
-        cadmpeg_ir::features::FeatureId::mint(format!("fcstd:design:feature#{object}")).unwrap(),
+        cadmpeg_ir::design::ids::FeatureId::mint(format!("fcstd:design:feature#{object}")).unwrap(),
     )))
 }
 
@@ -790,7 +790,7 @@ fn a_group_sketch_picks_an_edge_of_a_body_sketch_after_the_tip_within_that_sketc
         picked.target,
         PickTarget::Native {
             within: Some(NativeOwner::Feature(
-                cadmpeg_ir::features::FeatureId::mint("fcstd:design:feature#Later").unwrap()
+                cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Later").unwrap()
             ))
         }
     );
@@ -828,7 +828,7 @@ fn a_group_sketch_attached_to_a_body_sketch_after_the_tip_picks_a_plane_of_its_f
     assert_eq!(
         support(&ir, "Sketch"),
         PickTarget::SketchFrame {
-            sketch: cadmpeg_ir::sketches::SketchId::mint("fcstd:design:sketch#Later").unwrap(),
+            sketch: cadmpeg_ir::design::ids::SketchId::mint("fcstd:design:sketch#Later").unwrap(),
             entity: PrincipalEntity::XyPlane
         }
     );
@@ -961,7 +961,7 @@ fn a_sketch_attached_to_a_sketch_picks_a_plane_of_its_frame() {
             ),
         );
     let ir = decode(&document);
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
     for (object, entity) in [
         ("OnXz", PrincipalEntity::XzPlane),
         ("OnXy", PrincipalEntity::XyPlane),
@@ -1314,7 +1314,7 @@ fn a_sketch_attached_by_the_shape_of_a_sketch_picks_the_sketch_with_no_role() {
     let whole = r#"<Link obj="Sketch" sub=""/>"#;
     let document = attached_sketches(&[("Inertial", whole, 45), ("Normal", whole, 7)]);
     let ir = decode(&document);
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
     for (object, mode) in [("Inertial", "InertialCS"), ("Normal", "NormalToEdge")] {
         assert_eq!(roles(&ir, object), [None], "{object}");
         assert_eq!(support(&ir, object), PickTarget::Sketch(sketch.clone()));
@@ -1351,7 +1351,7 @@ fn parallel_plane_and_folding_attachments_state_their_relations() {
             Some((Subject::Whole, Relation::Coincident)),
         ]
     );
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
     let picks = input_picks(&ir, "Parallel");
     assert_eq!(
         picks[0],

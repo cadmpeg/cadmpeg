@@ -726,8 +726,8 @@ pub(super) fn design_axis(
     direction: cadmpeg_ir::math::Vector3,
 ) -> Option<crate::records::feature::patterns::DesignAxis> {
     crate::records::feature::patterns::DesignAxis::from_parts(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(origin)?,
-        cadmpeg_ir::features::geometry::FiniteVector3::new(direction)?,
+        cadmpeg_ir::units::FinitePoint3::new(origin)?,
+        cadmpeg_ir::units::FiniteVector3::new(direction)?,
     )
 }
 

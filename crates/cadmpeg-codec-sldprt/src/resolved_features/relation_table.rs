@@ -36,7 +36,7 @@ use crate::design_read::relations::{
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::nonblank_literal;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 
 use super::markers::sketch_marker_prefix_at;
 use super::sketch_projection::is_profile_stream_sketch;

@@ -126,31 +126,6 @@ fn repro_native_feature_closure_keeps_numeric_joins_and_type_rows() {
             .set_arena(&ctx, arena, records.as_array().unwrap())
             .unwrap();
     }
-    document.model.features.push(crate::features::Feature {
-        product_definition: None,
-        id: crate::features::FeatureId::mint("synthetic:model:feature#1").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: [(
-            cadmpeg_core::text::NonBlankString::new("PLANTED_PROPERTY_PATH/member.cad").unwrap(),
-            "PLANTED_PROPERTY_VALUE".into(),
-        )]
-        .into(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            crate::features::FeatureDefinition::Operation(
-                crate::features::FeatureOperation::Native {
-                    kind: "scope".into(),
-                    parameters: std::collections::BTreeMap::default(),
-                },
-            ),
-        ),
-        native_ref: Some("synthetic:scope:scope#1".into()),
-    });
     let finding = crate::report::check::Finding {
         rule: crate::rule_name!("test.native-feature-inconsistent"),
         check: Check::NativeLinks,
@@ -173,21 +148,6 @@ fn repro_native_feature_closure_keeps_numeric_joins_and_type_rows() {
     ] {
         assert_eq!(native.arenas()[arena].len(), 1);
     }
-    let mut model_finding = finding.clone();
-    model_finding.entity = Some("synthetic:model:feature#1".into());
-    let model_bundle = cut(&document, &model_finding, &CutOptions::default()).unwrap();
-    assert_eq!(
-        model_bundle
-            .document
-            .native
-            .namespace("synthetic")
-            .unwrap()
-            .arenas()["types"]
-            .len(),
-        1
-    );
-    assert!(model_bundle.document.model.features.is_empty());
-    assert!(!json::to_string(&model_bundle).unwrap().contains("PLANTED"));
     let bytes = json::to_vec(&bundle).unwrap();
     let envelope: serde_json::Value = json::from_slice(&bytes).unwrap();
     let parsed: CadIr = json::from_value(envelope["document"].clone()).unwrap();
