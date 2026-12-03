@@ -10915,6 +10915,33 @@ mod tests {
     }
 
     #[test]
+    fn stored_face_sense_reaches_cadir() {
+        use crate::layout::face_bare;
+
+        for (marker, expected) in [(b'+', Sense::Forward), (b'-', Sense::Reversed)] {
+            let mut body = crate::test_support::parasolid::triangle_body();
+            let at = body
+                .windows(4)
+                .position(|bytes| bytes == [0, 0x0e, 0, 10])
+                .expect("triangle FACE");
+            body[at + 2 + face_bare::SENSE] = marker;
+            with_test_context(|ctx| {
+                let decoded = super::decode_body(
+                    ctx,
+                    &body,
+                    &cadmpeg_ir::stream_name!("face-sense"),
+                    false,
+                )
+                .expect("triangle decodes");
+                let [face] = decoded.faces.as_slice() else {
+                    panic!("one FACE");
+                };
+                assert_eq!(face.sense, expected);
+            });
+        }
+    }
+
+    #[test]
     fn native_brep_carrier_decodes_triangle_body() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
