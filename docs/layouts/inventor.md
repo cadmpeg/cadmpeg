@@ -671,6 +671,9 @@ Parsed by:
 
 Spec §13 · layout: byte offsets · size: 22 B
 
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/edge_selection/historical.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `state` | `i32` | little | spec | The fixed selector prefix after the content header contains |

@@ -2057,6 +2057,7 @@ anchor = "second_operand u32"
 
 [[record]]
 name = "pm_dc_edge_selector_prefix"
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/edge_selection/historical.rs"
 kind = "byte"
 section = "13"
 anchor = "The fixed selector prefix after the content header contains"
