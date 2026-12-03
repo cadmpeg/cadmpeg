@@ -36,7 +36,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must type their records and references.
 
-### RS-03. Section 7 long entry identities and revision join
+### RS-03. Section 7 long item form
 
 **Question.** What roles do the three identifiers and five scalar values of a long section-7 entry have, and how does section 8 select its segment and revision?
 
@@ -156,7 +156,7 @@ Records of type `553a6b21d31123656000f587346bfbb0` in the `AmDc` segment start w
 
 **Need.** We must find the field for each state, and prove each value with two documents that differ only in that state, before we set `visible` for an occurrence two or more levels below the root, or for a hide that the subassembly's design view stores.
 
-### AS-10. Assembly records of segment major versions 11, 12, 14, and 15
+### AS-12. Assembly records of segment major versions 11, 12, 14, and 15
 
 **Question.** Which version words and active-branch forms do the assembly records of segment major versions 11, 12, 14, and 15 contain, and does a visibility-off record of a segment major version from 11 through 15 contain version words?
 

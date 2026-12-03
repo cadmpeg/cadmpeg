@@ -634,9 +634,15 @@ impl DesignViewVisibilityOffRecord {
     }
 }
 
+cadmpeg_core::named_optional_field!(deserialize_placement_key, u32, "placement_key");
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AssemblyGroundingRecord {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_placement_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) placement_key: Option<u32>,
     pub(crate) id: String,
     pub(crate) segment_token: String,
