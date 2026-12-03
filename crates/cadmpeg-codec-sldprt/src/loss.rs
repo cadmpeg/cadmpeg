@@ -1596,6 +1596,7 @@ mod tests {
                 "pmi.swift-face-document-layout-assumed",
                 "pmi.swift-face-document-tail-assumed",
                 "history.incomplete-references",
+                "history.construction-order-assumed",
                 "history.rollback-unread",
                 "history.states-unread",
                 "history.rollback-mark-class-inferred",

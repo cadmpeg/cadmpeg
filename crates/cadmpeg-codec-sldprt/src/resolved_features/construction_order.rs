@@ -61,9 +61,9 @@ mod tests {
             kind: "Custom".into(),
             input_class: None,
             suppressed: false,
-            parameters: Default::default(),
-            dimension_properties: Default::default(),
-            properties: Default::default(),
+            parameters: std::collections::BTreeMap::default(),
+            dimension_properties: std::collections::BTreeMap::default(),
+            properties: std::collections::BTreeMap::default(),
             text: None,
             content: Vec::new(),
         }
@@ -73,7 +73,7 @@ mod tests {
         FeatureHistory {
             id: "history".into(),
             part_name: None,
-            properties: Default::default(),
+            properties: std::collections::BTreeMap::default(),
             content: Vec::new(),
             configurations: Vec::new(),
             features: vec![
