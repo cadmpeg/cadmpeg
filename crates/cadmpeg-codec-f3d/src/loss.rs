@@ -637,6 +637,7 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCrossingLoopAssumed,
     FeatureProfileCoincidentDirectionAssumed,
     FeatureProfileCoincidentBoundaryAssumed,
+    FeatureProfileUnnamedSplitIgnored,
     FeatureProfileCrossingRunsAssumed,
     FeatureProfilePartialEntryAssumed,
     /// Extrude profile selections matched a counted member to an edge of
@@ -1555,6 +1556,7 @@ impl F3dLossCode {
             Self::FeatureProfileCoincidentBoundaryAssumed => {
                 "feature.profile-coincident-boundary-assumed"
             }
+            Self::FeatureProfileUnnamedSplitIgnored => "feature.profile-unnamed-split-ignored",
             Self::FeatureProfileCrossingRunsAssumed => "feature.profile-crossing-runs-assumed",
             Self::FeatureProfilePartialEntryAssumed => "feature.profile-partial-entry-assumed",
             Self::FeatureProfileRegionIdentitiesStale => "feature.profile-region-identities-stale",
@@ -2266,6 +2268,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
+            | Self::FeatureProfileUnnamedSplitIgnored
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
             | Self::FeatureProfileLoopFlagsAssumed
@@ -2777,6 +2780,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
+            | Self::FeatureProfileUnnamedSplitIgnored
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
             | Self::FeatureProfileLoopFlagsAssumed

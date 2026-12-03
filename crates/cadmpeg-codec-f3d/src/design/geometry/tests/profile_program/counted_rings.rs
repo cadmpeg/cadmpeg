@@ -214,6 +214,11 @@ fn counted_named_selection(
             sketch,
             entities,
             &rings,
+            &entities
+                .iter()
+                .skip(4)
+                .map(|entity| entity.id().clone())
+                .collect(),
             PROFILE_PROGRAM_TOLERANCE,
             &ProfileGeometryWork::new(),
             ctx,
@@ -293,4 +298,80 @@ fn counted_named_ring_needs_a_curve_that_no_ring_names() {
     assert!(
         counted_named_selection(&sketch, &entities, &[rectangle_ring(&entities, [1, 1])]).is_none()
     );
+}
+
+#[test]
+fn counted_named_ring_rejects_zero_and_large_words() {
+    let (sketch, entities) = rectangle_with_chord();
+    for words in [[0, 1], [1, 0], [1, 3], [3, 3]] {
+        assert!(
+            counted_named_selection(&sketch, &entities, &[rectangle_ring(&entities, words)])
+                .is_none()
+        );
+    }
+    assert!(counted_named_selection(&sketch, &entities, &[]).is_none());
+    assert!(counted_named_selection(&sketch, &entities, &[vec![]]).is_none());
+}
+
+#[test]
+fn counted_named_ring_requires_a_tail_marker_one_splitter() {
+    let (sketch, entities) = rectangle_with_chord();
+    let rings = vec![entities[..4]
+        .iter()
+        .map(|entity| {
+            (
+                SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                },
+                [1, 1],
+            )
+        })
+        .collect()];
+    crate::test_support::with_decode_context(|ctx| {
+        assert!(
+            super::super::super::arrangement_regions_matching_counted_named_rings(
+                &sketch,
+                &entities,
+                &rings,
+                &std::collections::HashSet::new(),
+                PROFILE_PROGRAM_TOLERANCE,
+                &ProfileGeometryWork::new(),
+                ctx
+            )
+            .unwrap()
+            .is_none()
+        );
+    });
+}
+
+#[test]
+fn counted_named_rings_require_each_face_to_be_split() {
+    let (sketch, mut entities) = rectangle_with_chord();
+    entities.extend([
+        line_entity(&sketch.id, "other-bottom", (6.0, 0.0), (8.0, 0.0)),
+        line_entity(&sketch.id, "other-right", (8.0, 0.0), (8.0, 2.0)),
+        line_entity(&sketch.id, "other-top", (8.0, 2.0), (6.0, 2.0)),
+        line_entity(&sketch.id, "other-left", (6.0, 2.0), (6.0, 0.0)),
+    ]);
+    let other = entities[5..]
+        .iter()
+        .map(|entity| (entity, false, [1, 1]))
+        .collect();
+    assert!(counted_named_selection(
+        &sketch,
+        &entities,
+        &[rectangle_ring(&entities, [1, 1]), other]
+    )
+    .is_none());
+}
+
+#[test]
+fn counted_named_selection_requires_assumption_permission() {
+    let (sketch, entities) = rectangle_with_chord();
+    let selected =
+        counted_named_selection(&sketch, &entities, &[rectangle_ring(&entities, [1, 1])]).unwrap();
+    assert!(selected.unnamed_split_ignored);
+    assert!(!selected.permits_named_assumption(false));
+    assert!(selected.permits_named_assumption(true));
 }

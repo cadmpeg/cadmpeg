@@ -68,6 +68,16 @@ const MAX_SUBDIVISIONS: f64 = 100_000.0;
 pub(crate) struct ProfileGeometryWork {
     join_envelope_limit: Cell<Option<usize>>,
     arrangement: WorkBudget,
+    member_faces: std::cell::RefCell<
+        Option<(
+            (
+                crate::design::sketches::Sketch,
+                Vec<crate::design::sketches::SketchEntity>,
+                u64,
+            ),
+            std::rc::Rc<Vec<SketchArrangementFace>>,
+        )>,
+    >,
     crossing_run_matches: WorkBudget,
     crossing_run_skipped: Cell<bool>,
     crossing_run_skipped_selections: Cell<usize>,
@@ -168,6 +178,7 @@ impl ProfileGeometryWork {
         Self {
             join_envelope_limit: Cell::new(None),
             arrangement: WorkBudget::new(limit),
+            member_faces: std::cell::RefCell::new(None),
             crossing_run_matches: WorkBudget::new(MAX_CROSSING_RUN_MATCH_WORK),
             crossing_run_skipped: Cell::new(false),
             crossing_run_skipped_selections: Cell::new(0),
@@ -1533,14 +1544,18 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
     rings: &CountedMemberRings,
+    unnamed: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<MemberRingRegions>, CodecError> {
+    if rings.is_empty() || rings.iter().any(Vec::is_empty) {
+        return Ok(None);
+    }
     if rings
         .iter()
         .flatten()
-        .any(|(_, words)| words.iter().any(|word| *word > 2))
+        .any(|(_, words)| words.iter().any(|word| *word == 0 || *word > 2))
     {
         return Ok(None);
     }
@@ -1549,18 +1564,29 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
         .flatten()
         .map(|(use_, _)| use_.entity.clone())
         .collect::<HashSet<_>>();
-    let kept = entities
+    let omitted = entities
         .iter()
         .filter(|entity| {
-            entity.sketch != sketch.id
-                || entity.geometry.curve().is_none()
-                || named.contains(entity.id())
+            entity.sketch == sketch.id
+                && !entity.construction
+                && unnamed.contains(entity.id())
+                && !named.contains(entity.id())
+                && entity.geometry.curve().is_some()
+                && !matches!(
+                    entity.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Point(_))
+                )
         })
-        .cloned()
-        .collect::<Vec<_>>();
-    if kept.len() == entities.len() {
+        .map(|entity| entity.id().clone())
+        .collect::<HashSet<_>>();
+    if omitted.is_empty() {
         return Ok(None);
     }
+    let kept = entities
+        .iter()
+        .filter(|entity| !omitted.contains(entity.id()))
+        .cloned()
+        .collect::<Vec<_>>();
     let named_faces = geometric!(curve_arrangement_faces_with_mode(
         sketch,
         &kept,
@@ -1569,14 +1595,24 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
         ctx,
         ArrangementMode::CrossingRuns
     )?);
-    let full_faces = geometric!(curve_arrangement_faces_with_mode(
-        sketch,
-        entities,
-        tolerance,
-        work,
-        ctx,
-        ArrangementMode::CrossingRuns
-    )?);
+    let key = (sketch.clone(), entities.to_vec(), tolerance.to_bits());
+    let cached = work
+        .member_faces
+        .borrow()
+        .as_ref()
+        .filter(|(stored, _)| stored == &key)
+        .map(|(_, faces)| faces.clone());
+    let full_faces = match cached {
+        Some(faces) => faces,
+        None => std::rc::Rc::new(geometric!(curve_arrangement_faces_with_mode(
+            sketch,
+            entities,
+            tolerance,
+            work,
+            ctx,
+            ArrangementMode::CrossingRuns
+        )?)),
+    };
     for ring in rings {
         let ids = ring
             .iter()
@@ -1608,6 +1644,26 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
                     ctx,
                 )?
             {
+                let Some(face) = named_faces
+                    .iter()
+                    .find(|face| face.ring.curves().collect::<HashSet<_>>() == ids)
+                else {
+                    return Ok(None);
+                };
+                let mut inside = 0;
+                for atomic in full_faces.iter() {
+                    let Some(contained) =
+                        member_loop_union::interior_side(atomic, face, tolerance, work)
+                    else {
+                        return Ok(None);
+                    };
+                    if contained {
+                        inside += 1;
+                    }
+                }
+                if inside <= 1 {
+                    return Ok(None);
+                }
                 valid = true;
             }
         }
@@ -1615,32 +1671,30 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
             return Ok(None);
         }
     }
-    let mut split = false;
-    for face in &named_faces {
-        let mut inside = 0;
-        for atomic in &full_faces {
-            let Some(contained) = member_loop_union::interior_side(atomic, face, tolerance, work)
-            else {
-                return Ok(None);
-            };
-            if contained {
-                inside += 1;
-            }
-        }
-        split |= inside > 1;
-    }
-    if !split {
-        return Ok(None);
-    }
-    arrangement_regions_matching_counted_rings(
-        sketch,
-        &kept,
-        rings,
+    let uses = rings
+        .iter()
+        .map(|ring| ring.iter().map(|(use_, _)| use_.clone()).collect())
+        .collect::<Vec<_>>();
+    let selected = match_member_rings(
+        &named_faces,
+        MemberRings {
+            uses: &uses,
+            counted: Some(rings),
+        },
         &HashSet::new(),
+        &kept,
         tolerance,
         work,
-        ctx,
-    )
+        false,
+    )?;
+    Ok(selected.map(|mut selected| {
+        selected.unnamed_split_ignored = true;
+        selected.island_absence |= full_faces.iter().any(|face| {
+            face.excluded_island == ExcludedIsland::Possible
+                || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
+        });
+        selected
+    }))
 }
 
 fn member_ring_regions(
@@ -1677,6 +1731,11 @@ fn member_ring_regions(
         ctx,
         ArrangementMode::CrossingRuns
     )?);
+    let faces = std::rc::Rc::new(faces);
+    *work.member_faces.borrow_mut() = Some((
+        (sketch.clone(), entities.to_vec(), tolerance.to_bits()),
+        faces.clone(),
+    ));
     let rings = MemberRings {
         uses: rings,
         counted,
@@ -1915,6 +1974,7 @@ fn match_member_rings(
         } else {
             MemberRingMultiplicity::Fragments
         },
+        unnamed_split_ignored: false,
         identity_unique,
         regions,
         coincident,
@@ -1942,6 +2002,7 @@ enum MemberRingMultiplicity {
 /// The regions that counted member rings select.
 pub(super) struct MemberRingRegions {
     multiplicity: MemberRingMultiplicity,
+    pub(super) unnamed_split_ignored: bool,
     pub(super) identity_unique: bool,
     pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
     /// Keep coincident-edge matches for the selection loss policy.
@@ -1955,6 +2016,10 @@ pub(super) struct MemberRingRegions {
 }
 
 impl MemberRingRegions {
+    pub(super) fn permits_named_assumption(&self, allow_assumptions: bool) -> bool {
+        allow_assumptions || !self.unnamed_split_ignored
+    }
+
     pub(super) fn crossing_runs_assumed(&self) -> bool {
         matches!(self.multiplicity, MemberRingMultiplicity::CrossingRuns)
     }
