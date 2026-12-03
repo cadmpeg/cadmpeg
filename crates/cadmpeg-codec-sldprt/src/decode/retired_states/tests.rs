@@ -168,7 +168,7 @@ fn a_retired_record_keeps_its_annotations_under_its_evaluation() {
             record: id.as_str(),
         }
     );
-    assert_eq!(annotations.provenance[&key].offset, 40);
+    assert_eq!(annotations.provenance[&key].offset, Some(40));
     assert_eq!(annotations.exactness()[&key].entity(), Exactness::Inferred);
     assert!(!annotations.provenance.contains_key(id.as_str()));
     assert!(!annotations.exactness().contains_key(id.as_str()));

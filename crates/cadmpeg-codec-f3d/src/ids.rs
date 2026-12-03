@@ -39,6 +39,14 @@ pub(crate) fn member_key(id: &str) -> Option<&str> {
     scope.split_once('@').map(|(key, _)| key)
 }
 
+/// The native stream of the record `id`, `f3d:<scope>`: the text up to the
+/// first `:` after the scheme. A scope escapes `:`, and the tail after it may
+/// hold more. `None` for an id with no tail.
+pub(crate) fn record_stream(id: &str) -> Option<&str> {
+    let (scope, _) = id.strip_prefix(SCHEME_PREFIX)?.split_once(':')?;
+    id.get(..SCHEME_PREFIX.len() + scope.len())
+}
+
 /// `id` read from the archive member whose `File` definition has key `key`:
 /// the key, `@`, and the scope `id` has when the member is decoded alone.
 pub(crate) fn qualify(id: &str, key: &str) -> Option<String> {
@@ -1275,12 +1283,28 @@ mod tests {
         decode_identity_key_component, design_segment, face_appearance_binding_id,
         native_design_feature_timeline_id_in_stream, native_design_type_id, native_scope,
         neutral_assembly_legacy_object_id, neutral_sketch_record_id, neutral_sketch_text_id,
-        same_native_occurrence, SCHEME_PREFIX,
+        record_stream, same_native_occurrence, SCHEME_PREFIX,
     };
     use crate::records::{
         feature::assembly::DesignAssemblyLegacySelection, recipes::ConstructionRecipeKind,
     };
     use cadmpeg_core::serde_erase::json;
+
+    #[test]
+    fn a_record_stream_ends_at_the_first_colon_of_the_id() {
+        let stream = native_scope("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh");
+        assert_eq!(
+            record_stream(&format!(
+                "{stream}:asm-entity-change#0000001716:000000:000001"
+            )),
+            Some(stream.as_str())
+        );
+        assert_eq!(
+            record_stream(&format!("{stream}:sketch-point#30")),
+            Some(stream.as_str())
+        );
+        assert_eq!(record_stream(&stream), None);
+    }
 
     #[test]
     fn a_group_member_joint_names_its_member_under_an_archive_qualifier() {
