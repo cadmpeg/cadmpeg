@@ -1162,6 +1162,14 @@ fn decode_container<'a>(
                 face.face.as_str()
             )));
         }
+        if meta_sections
+            .iter()
+            .any(|section| section.untyped_payload.is_some())
+        {
+            losses.push(InventorLossCode::RseAuxiliarySectionUntyped.note(
+                "Retained metadata sections 5 and 6 as exact bytes with unresolved item semantics.",
+            ));
+        }
         if !segment_pairs.is_empty() {
             losses.push(InventorLossCode::RseSegmentPairUntyped.note(format!(
                 "Retained {} structurally paired RSe segment(s) without record semantics.",

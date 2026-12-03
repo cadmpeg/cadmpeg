@@ -6211,3 +6211,26 @@ offset = 6
 type = "u16"
 source = "spec"
 anchor = "zero value-padding u16"
+
+
+[[record]]
+name = "meta_reverse_header"
+kind = "byte"
+section = "3"
+anchor = "The reverse-section header stores"
+size = 8
+parsed_by = "crates/cadmpeg-codec-inventor/src/records.rs"
+
+[[record.field]]
+name = "previous_span"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "`previous_span:u32`"
+
+[[record.field]]
+name = "discriminator"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "`discriminator:u32`"

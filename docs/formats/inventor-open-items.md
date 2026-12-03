@@ -32,9 +32,9 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What item grammar and discriminator semantics apply to metadata sections 5 and 6?
 
-**Known.** The backward spans establish their exact ranges and their join to section 4.
+**Known.** Each section has a backward-span header, an opaque discriminator, and a bounded payload. The chain joins the section 4 footer. The discriminator has no established count semantics. Exact payload bytes remain available in the native section record.
 
-**Need.** We must type their records and references.
+**Need.** Save a document before and after one metadata reference changes. Compare the section discriminators and payloads with the section 4 type table and the block table. Establish item boundaries and reference domains for each section.
 
 ### RS-03. Section 7 long item form
 

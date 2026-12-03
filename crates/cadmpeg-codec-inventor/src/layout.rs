@@ -903,3 +903,11 @@ pub(crate) mod pm_dc_blend_name_tail {
     /// Offset of `third` (`u32`, little-endian). Spec §13.11.
     pub(crate) const THIRD: usize = 9;
 }
+
+/// Byte offsets for the `meta_reverse_header` record.
+///
+/// Spec §3. Record length 8 B.
+pub(crate) mod meta_reverse_header {
+    /// Record length in bytes. Spec §3.
+    pub(crate) const LEN: usize = 8;
+}

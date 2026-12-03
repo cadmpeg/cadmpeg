@@ -2185,3 +2185,15 @@ Parsed by:
 | 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
 | 4 | 2 | `code_page` | `u16` | little | spec | code-page u16 |
 | 6 | 2 | `value_padding` | `u16` | little | spec | zero value-padding u16 |
+
+## `meta_reverse_header`
+
+Spec §3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `previous_span` | `u32` | little | spec | `previous_span:u32` |
+| 4 | 4 | `discriminator` | `u32` | little | spec | `discriminator:u32` |

@@ -89,6 +89,12 @@ pub(super) fn project(
                 for section in &meta.tables.sections {
                     admit_native_items(ctx, 1)?;
                     projection.meta_sections.push(MetaSectionRecord {
+                        untyped_payload: matches!(
+                            section.number,
+                            crate::records::MetaSectionNumber::Five
+                                | crate::records::MetaSectionNumber::Six
+                        )
+                        .then(|| section.payload.window().to_vec().into()),
                         id: format!("inventor:rse:meta-section#{token}-{}", section.number),
                         token: token.to_owned(),
                         number: section.number,

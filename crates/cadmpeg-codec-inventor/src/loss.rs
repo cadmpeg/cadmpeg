@@ -40,6 +40,8 @@ pub(crate) enum InventorLossCode {
     TopologyFaceBoundaryUnstated,
     /// Structurally paired `RSe` segments have no record semantics.
     RseSegmentPairUntyped,
+    /// Metadata auxiliary payloads retain unresolved item semantics.
+    RseAuxiliarySectionUntyped,
     /// Typed feature records could not be parsed exactly.
     FeatureRecordMalformed,
     /// A feature's output bodies or result-topology members are not stated.
@@ -383,6 +385,7 @@ impl InventorLossCode {
             }
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
+            Self::RseAuxiliarySectionUntyped => "rse.auxiliary-section-untyped",
             Self::FeatureDesignOperationNative => "feature.design-operation-native",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::DesignRecordsNotStated => "design.records-not-stated",
@@ -597,7 +600,9 @@ impl InventorLossCode {
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred => LossTaxonomy::GeometryNotTransferred,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
-            Self::DrawingNativeOnly | Self::RseSegmentPairUntyped => LossTaxonomy::RecordNotTyped,
+            Self::DrawingNativeOnly
+            | Self::RseSegmentPairUntyped
+            | Self::RseAuxiliarySectionUntyped => LossTaxonomy::RecordNotTyped,
             Self::FeatureRecordMalformed
             | Self::PropertySetStreamMalformed
             | Self::KernelHistoryUnclosed
@@ -803,6 +808,7 @@ mod tests {
                 "geometry.procedural-surface-not-transferred",
                 "topology.face-boundary-unstated",
                 "rse.segment-pair-untyped",
+                "rse.auxiliary-section-untyped",
                 "feature.record-malformed",
                 "feature.output-not-stated",
                 "design.records-not-stated",
