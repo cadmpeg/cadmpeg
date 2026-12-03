@@ -52,7 +52,7 @@ fn feature<'a>(ir: &'a CadIr, name: &str) -> &'a Feature {
     ir.design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
+        .find(|feature| crate::test_support::of_object(feature, name))
         .unwrap()
 }
 
