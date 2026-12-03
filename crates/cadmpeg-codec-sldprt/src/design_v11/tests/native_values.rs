@@ -63,10 +63,19 @@ fn a_base_body_is_named() {
 fn incomplete_native_forms_have_distinct_losses() {
     for (kind, code) in [
         ("Attribute", SldprtLossCode::FeatureAttributeNativeRetained),
-        ("Sketch Picture", SldprtLossCode::FeatureSketchPictureNativeRetained),
-        ("Annotations", SldprtLossCode::FeatureAnnotationsNativeRetained),
+        (
+            "Sketch Picture",
+            SldprtLossCode::FeatureSketchPictureNativeRetained,
+        ),
+        (
+            "Annotations",
+            SldprtLossCode::FeatureAnnotationsNativeRetained,
+        ),
         ("Weldment", SldprtLossCode::FeatureWeldmentNativeRetained),
-        ("Coincident", SldprtLossCode::FeatureCoincidentNativeRetained),
+        (
+            "Coincident",
+            SldprtLossCode::FeatureCoincidentNativeRetained,
+        ),
         (
             "Surface-Imported",
             SldprtLossCode::FeatureImportedSurfaceNativeRetained,

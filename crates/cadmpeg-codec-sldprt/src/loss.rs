@@ -730,7 +730,9 @@ impl SldprtLossCode {
             Self::FeatureAnnotationsNativeRetained => "feature.annotations-native-retained",
             Self::FeatureWeldmentNativeRetained => "feature.weldment-native-retained",
             Self::FeatureCoincidentNativeRetained => "feature.coincident-native-retained",
-            Self::FeatureImportedSurfaceNativeRetained => "feature.imported-surface-native-retained",
+            Self::FeatureImportedSurfaceNativeRetained => {
+                "feature.imported-surface-native-retained"
+            }
 
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
@@ -1656,7 +1658,6 @@ mod tests {
                 "feature.weldment-native-retained",
                 "feature.coincident-native-retained",
                 "feature.imported-surface-native-retained",
-
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",
