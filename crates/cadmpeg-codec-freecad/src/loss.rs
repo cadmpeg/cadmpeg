@@ -122,6 +122,8 @@ pub(crate) enum FreecadLossCode {
     /// An expression references a property that is no parameter; the
     /// reference stays the source's text.
     ParameterDependencyDropped,
+    /// A composite-pattern stage parameter has no design owner.
+    ParameterStageNotTransferred,
     /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
@@ -241,6 +243,7 @@ impl FreecadLossCode {
             Self::ParameterIntegerAssumed => "parameter.integer-assumed",
             Self::ParameterValueNonFinite => "parameter.value-non-finite",
             Self::ParameterDependencyDropped => "parameter.dependency-dropped",
+            Self::ParameterStageNotTransferred => "parameter.stage-not-transferred",
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
             Self::SketchNurbsNative => "sketch.nurbs-native",
@@ -319,6 +322,7 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
+            | Self::ParameterStageNotTransferred
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
@@ -404,6 +408,7 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
+            | Self::ParameterStageNotTransferred
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -520,6 +525,7 @@ mod tests {
                 "parameter.integer-assumed",
                 "parameter.value-non-finite",
                 "parameter.dependency-dropped",
+                "parameter.stage-not-transferred",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
                 "sketch.native-constraint",
