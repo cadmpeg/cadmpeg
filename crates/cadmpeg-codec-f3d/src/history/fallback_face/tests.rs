@@ -167,7 +167,6 @@ fn a_withdrawn_face_leaves_the_candidate_lanes() {
     assert!(operand.changed_candidate_faces.is_empty());
     assert_eq!(withdrawals.losses.len(), 1);
 
-    // A candidate that the check did not withdraw stays.
     let mut operand = self::operand(&[&[40]]);
     operand.resolved_face_slots = vec![60];
     operand.preceding_candidate_faces = [60, 20].map(crate::ids::brep_face_id).to_vec();

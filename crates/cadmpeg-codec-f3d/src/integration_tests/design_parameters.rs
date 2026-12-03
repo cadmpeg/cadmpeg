@@ -4,8 +4,8 @@
 use std::io::{Cursor, Write};
 
 use super::decode;
-use crate::test_support::manifest_test::write_synthetic_manifests;
-use crate::test_support::native_test::f3d_native;
+use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::test_support::native_fixture::f3d_native;
 
 /// A compact null-owner parameter frame decodes through the full decode as a
 /// parameter without an owner binding, and its set trailer byte 3 reports the
@@ -30,7 +30,7 @@ fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
     frame.extend_from_slice(&[0, 1]);
     frame.extend_from_slice(&target.to_le_bytes());
     frame.extend_from_slice(&[0; 6]);
-    let metadata = crate::test_support::streams_test::design_metastream_with_records(
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
             TAIL_TYPE_GUID,
             "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
@@ -64,7 +64,7 @@ fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
         .any(|loss| loss.code == crate::loss::F3dLossCode::ParameterOwnerUnstored.kind()));
     assert!(!losses
         .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::ParameterRecordUnparsed.kind()));
+        .any(crate::test_support::parameter_frame_given_up));
 }
 
 /// A discriminated parameter frame that sets the header flag decodes through
@@ -84,7 +84,7 @@ fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
     frame[22..26].copy_from_slice(&6u32.to_le_bytes());
     let expression_end = 36 + 4 + 2 * "2.50 mm".len();
     frame.splice(expression_end..expression_end + 9, [0; 10]);
-    let metadata = crate::test_support::streams_test::design_metastream_with_records(
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
             TAIL_TYPE_GUID,
             "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
@@ -115,7 +115,7 @@ fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
     }));
     assert!(!losses
         .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::ParameterRecordUnparsed.kind()));
+        .any(crate::test_support::parameter_frame_given_up));
 }
 
 /// A discriminated parameter frame whose ten-byte trailer sets the second
@@ -137,7 +137,7 @@ fn ten_byte_trailer_driven_flag_reports_its_reading() {
         expression_end..expression_end + 9,
         [0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
     );
-    let metadata = crate::test_support::streams_test::design_metastream_with_records(
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
             TAIL_TYPE_GUID,
             "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
@@ -177,7 +177,7 @@ fn ten_byte_trailer_driven_flag_reports_its_reading() {
 }
 
 #[test]
-fn base_feature_without_result_body_binding_keeps_a_neutral_snapshot() {
+fn base_feature_without_result_body_binding_keeps_its_reference() {
     for source_kind in [
         "Base Feature",
         "Elemento base",
@@ -185,10 +185,8 @@ fn base_feature_without_result_body_binding_keeps_a_neutral_snapshot() {
         "Basiselement",
     ] {
         use crate::layout::base_feature_wide_zero_body as prefix;
-        use cadmpeg_ir::features::selections::BodySelection;
-        use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-        let (mut bulk, records) =
-            crate::test_support::streams_test::generated_design_base_feature_bulkstream();
+        let (mut bulk, mut records) =
+            crate::test_support::streams_fixture::generated_design_base_feature_bulkstream();
         let start = usize::try_from(records.last().unwrap().1).unwrap();
         let mut kind = Vec::new();
         crate::test_support::lp_utf16(&mut kind, "Base Feature");
@@ -212,50 +210,72 @@ fn base_feature_without_result_body_binding_keeps_a_neutral_snapshot() {
         bulk[start + prefix::SHARED_METADATA_MARKER] = 1;
         bulk[start + prefix::SHARED_METADATA_RECORD..start + prefix::SHARED_METADATA_RECORD + 8]
             .copy_from_slice(&985u64.to_le_bytes());
-        let mut metadata =
-            crate::test_support::streams_test::generated_design_base_feature_metastream(&records);
-        let scope_type = b"00000000-0000-0000-0000-000000001400";
-        let type_at = metadata
-            .windows(scope_type.len())
-            .position(|bytes| bytes == scope_type)
+        let mut types = crate::test_support::streams_fixture::generated_design_types(
+            crate::test_support::streams_fixture::GeneratedDesignMetastreamVariant::BaseFeature,
+        );
+        let scope_type = types
+            .iter_mut()
+            .find(|entry| entry.0 == "00000000-0000-0000-0000-000000001400")
             .unwrap();
-        metadata[type_at..type_at + scope_type.len()]
-            .copy_from_slice(b"D7015B81-AB4D-4C89-BED7-AA4411E1964A");
-        let archive = crate::test_support::zip_test::f3d_with_smbh_and_instance_properties_and_design_with_metastream(
-            &crate::test_support::smbh_geometry_test::synthetic_geometry_smbh(),
+        scope_type.0 = "D7015B81-AB4D-4C89-BED7-AA4411E1964A";
+        let timeline_class = format!("{}", 256 + types.len());
+        types.push((
+            "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B",
+            "98542EB9-A4F2-4137-A808-DBB5B3CD6159",
+            2,
+            "Fusion",
+            &[35],
+        ));
+        records.push((35, u64::try_from(bulk.len()).unwrap()));
+        crate::test_support::lp_ascii(&mut bulk, &timeline_class);
+        bulk.extend_from_slice(&35_u64.to_le_bytes());
+        crate::test_support::lp_ascii(&mut bulk, "Timeline");
+        bulk.extend_from_slice(&[0, 0]);
+        crate::test_support::push_reference_u64(&mut bulk, 1400);
+        bulk.extend_from_slice(&1_u32.to_le_bytes());
+        crate::test_support::push_reference_u64(&mut bulk, 1400);
+        let metadata =
+            crate::test_support::streams_fixture::design_metastream_with_records(&types, &records);
+        let archive = crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream(
+            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
             &[], &bulk, &metadata,
         );
         let decoded = decode(archive);
+        let native = f3d_native(decoded.ir());
+        let scope = native
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| scope.source_kind_name() == source_kind)
+            .unwrap();
+        assert_eq!(scope.kind_name(), "Base Feature");
+        assert!(scope
+            .reference_members()
+            .values()
+            .any(|reference| *reference == 985));
         let feature = decoded
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.source_tag.as_deref() == Some(source_kind))
-            .unwrap();
-        assert!(matches!(feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                bodies: BodySelection::Native(native),
-            }) if Some(native.as_str()) == feature.native_ref.as_deref()));
-        assert_eq!(
-            feature.source_properties[&cadmpeg_core::nonblank_literal!("reference:0")],
-            "985"
+            .find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(scope.id.as_str())
+            })
+            .expect("decoded design base feature");
+        assert!(
+            matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:Base Feature")
         );
-        assert!(decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureStoredBodiesUnbound.kind()));
     }
 }
 
 #[test]
 fn derived_instance_with_unresolved_sources_keeps_a_neutral_component_selection() {
-    use cadmpeg_ir::features::selections::InsertedComponents;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     for source_kind in ["DerivedInstance", "LocalizedScope!"] {
         let (mut bulk, records) =
-            crate::test_support::streams_test::generated_design_copy_paste_bodies_bulkstream();
+            crate::test_support::streams_fixture::generated_design_copy_paste_bodies_bulkstream();
         let mut previous_kind = Vec::new();
         let mut next_kind = Vec::new();
         crate::test_support::lp_utf16(&mut previous_kind, "CopyPasteBodies");
@@ -267,7 +287,7 @@ fn derived_instance_with_unresolved_sources_keeps_a_neutral_component_selection(
             .unwrap();
         bulk[at..at + previous_kind.len()].copy_from_slice(&next_kind);
         let mut metadata =
-            crate::test_support::streams_test::generated_design_copy_paste_bodies_metastream(
+            crate::test_support::streams_fixture::generated_design_copy_paste_bodies_metastream(
                 &records,
             );
         let previous_type = b"00000000-0000-0000-0000-000000001400";
@@ -277,58 +297,50 @@ fn derived_instance_with_unresolved_sources_keeps_a_neutral_component_selection(
             .unwrap();
         metadata[type_at..type_at + previous_type.len()]
             .copy_from_slice(b"66E375EA-40F1-4115-8D83-0F23DD30593E");
-        let archive = crate::test_support::zip_test::f3d_with_smbh_and_instance_properties_and_design_with_metastream(
-            &crate::test_support::smbh_geometry_test::synthetic_geometry_smbh(), &[], &bulk, &metadata,
+        let archive = crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream(
+            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(), &[], &bulk, &metadata,
         );
         let decoded = decode(archive);
-        let feature = decoded
-            .ir()
-            .model
-            .features
+        let native = f3d_native(decoded.ir());
+        let scope = native
+            .design_parameter_scopes
             .iter()
-            .find(|feature| feature.source_tag.as_deref() == Some(source_kind))
+            .find(|scope| scope.source_kind_name() == source_kind)
             .unwrap();
-        assert!(
-            matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::InsertComponents {
-            components: InsertedComponents::Native { native }
-        }) if Some(native.as_str()) == feature.native_ref.as_deref())
-        );
+        let placed = scope
+            .placed_occurrences
+            .as_ref()
+            .expect("unresolved insertion");
+        assert!(placed.occurrences.is_empty());
+        assert!(!placed.complete());
         assert_eq!(
-            feature.source_properties[&cadmpeg_core::nonblank_literal!("reference:0")],
-            "1500"
-        );
-        assert_eq!(
-            feature.source_properties[&cadmpeg_core::nonblank_literal!("reference:1")],
-            "1600"
+            scope
+                .reference_members()
+                .values()
+                .copied()
+                .collect::<Vec<_>>(),
+            [1500, 1600]
         );
         assert!(decoded.report().losses.iter().any(|loss| loss.code
             == crate::loss::F3dLossCode::FeatureDerivedInstanceComponentInsertAssumed.kind()));
-        let mut scope = f3d_native(decoded.ir())
-            .design_parameter_scopes
-            .iter()
-            .find(|scope| {
-                scope.kind() == crate::records::feature::scope::DesignFeatureKind::DerivedInstance
-            })
-            .unwrap()
-            .clone();
+        let mut scope = scope.clone();
         scope.id = format!("f3d:fixture@{}", scope.id.trim_start_matches("f3d:"));
-        let mut feature = feature.clone();
-        feature.native_ref = Some(scope.id.clone());
-        assert!(
-            crate::design::components::project_derived_instance_features(
-                std::slice::from_mut(&mut feature),
-                std::slice::from_ref(&scope),
-                &crate::design::components::paths::LocalOccurrencePaths::default(),
-                &[],
-            )
-            .unwrap()
-            .is_empty()
+        let ids = std::collections::HashSet::from([scope.id.clone()]);
+        let paths = crate::design::components::paths::LocalOccurrencePaths::default();
+        let losses = crate::design::components::placed::read(
+            std::slice::from_mut(&mut scope),
+            &ids,
+            &crate::design::components::placed::Sources {
+                references: &[],
+                paths: &paths,
+                carriers: &[],
+                occurrences: &[],
+            },
         );
-        assert!(
-            matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::InsertComponents {
-            components: InsertedComponents::Native { native }
-        }) if native.as_str() == scope.id)
-        );
+        assert_eq!(losses.len(), 1);
+        let placed = scope.placed_occurrences.as_ref().unwrap();
+        assert!(placed.occurrences.is_empty());
+        assert!(!placed.complete());
     }
 }
 
@@ -337,13 +349,13 @@ fn derived_instance_with_unresolved_sources_keeps_a_neutral_component_selection(
 /// second decode.
 #[test]
 fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 
     const COMMENT: &str = "bolt spacing Ø";
     fn write(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
         let mut bytes = Vec::new();
         crate::F3dCodec
-            .plan(EncodeInput::new(ir, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(ir, None))
             .and_then(|plan| plan.write_to(&mut bytes))
             .expect("source-less document parameter encode");
         bytes
@@ -392,25 +404,9 @@ fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
         offset: 30,
     }))
     .unwrap();
-    crate::test_support::native_test::f3d_native_mut(&mut source)
+    crate::test_support::native_fixture::f3d_native_mut(&mut source)
         .design_parameters
         .push(parameter);
-    let crate::design::feature_project::ProjectedParameterDesign { parameters, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = &[];
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    native: &f3d_native(&source).design_parameters,
-                    scopes,
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    source.model.parameters = parameters;
 
     let decoded = decode(write(&source));
     assert_eq!(comment(decoded.ir()).as_deref(), Some(COMMENT));

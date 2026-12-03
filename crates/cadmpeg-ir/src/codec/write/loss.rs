@@ -80,16 +80,21 @@ pub(crate) enum ExportLossCode {
     FitRestated,
     /// A fit is written without a tolerance (§5.12).
     FitDropped,
-    /// The deviations a definition's general tolerance gives are written as
-    /// each dimension's own (§8.1).
-    GeneralToleranceRestated,
-    /// A definition's general tolerance is written on no dimension (§8.1).
+    /// A dimension that states a general tolerance is written without that
+    /// tolerance (§8.1).
     GeneralToleranceDropped,
     /// A feature is written as an equivalent construction of the target's own
     /// features (§3.4, Lowering a typed operation).
     FeatureLowered,
     /// One edge of a dependency cycle is dropped (§3.4, Dependency cycles).
     DependencyCycleBroken,
+    /// The output of a definition of an encode set is not written, while
+    /// another output is (§3.4, Encode sets).
+    OutputUnwritten,
+    /// No output of an encode set holds a record of the document, or the
+    /// output that holds it holds it without a record of another output it
+    /// names (§3.4, Encode sets).
+    RecordUnheld,
 }
 
 impl ExportLossCode {
@@ -118,10 +123,11 @@ impl ExportLossCode {
             Self::DefinitionPlaced => "definition.placed",
             Self::FitRestated => "fit.restated",
             Self::FitDropped => "fit.dropped",
-            Self::GeneralToleranceRestated => "general_tolerance.restated",
             Self::GeneralToleranceDropped => "general_tolerance.dropped",
             Self::FeatureLowered => "feature.lowered",
             Self::DependencyCycleBroken => "dependency.cycle-broken",
+            Self::OutputUnwritten => "output.unwritten",
+            Self::RecordUnheld => "record.unheld",
         }
     }
 
@@ -143,17 +149,18 @@ impl ExportLossCode {
             | Self::DefinitionPlaced
             | Self::FitDropped
             | Self::GeneralToleranceDropped
-            | Self::DependencyCycleBroken => Severity::Warning,
+            | Self::DependencyCycleBroken
+            | Self::RecordUnheld => Severity::Warning,
             Self::ParameterRenamed
             | Self::SourceCarried
             | Self::ValueQuantized
             | Self::FitRestated
-            | Self::GeneralToleranceRestated
             | Self::FeatureLowered => Severity::Info,
             Self::EditDropped(_)
             | Self::RecordInvalid(_)
             | Self::RuleInvalid
-            | Self::LinkUnwritten => Severity::Error,
+            | Self::LinkUnwritten
+            | Self::OutputUnwritten => Severity::Error,
         }
     }
 
@@ -165,7 +172,9 @@ impl ExportLossCode {
             Self::SourceCarried | Self::SourceUnchecked | Self::SourceDropped => {
                 return LossTaxonomy::RecordNotTyped;
             }
-            Self::LinkUnwritten => return LossTaxonomy::AssemblyComponentsExternal,
+            Self::LinkUnwritten | Self::OutputUnwritten | Self::RecordUnheld => {
+                return LossTaxonomy::AssemblyComponentsExternal;
+            }
             Self::DefinitionPlaced => return LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::OutputEmpty => return LossTaxonomy::NoExportableSolids,
             Self::FacePartial | Self::SolidPartial => {
@@ -182,7 +191,6 @@ impl ExportLossCode {
             | Self::ValueQuantized
             | Self::FitRestated
             | Self::FitDropped
-            | Self::GeneralToleranceRestated
             | Self::GeneralToleranceDropped
             | Self::FeatureLowered
             | Self::DependencyCycleBroken => return LossTaxonomy::ParametricRecordOmitted,
@@ -215,20 +223,17 @@ impl ExportLossCode {
             | EntityKind::SketchConstraint
             | EntityKind::SpatialSketch
             | EntityKind::SpatialSketchEntity
-            | EntityKind::SpatialSketchConstraint
-            | EntityKind::Spreadsheet => LossTaxonomy::ParametricRecordOmitted,
-            EntityKind::ProductDefinition | EntityKind::Occurrence | EntityKind::AssemblyJoint => {
+            | EntityKind::SpatialSketchConstraint => LossTaxonomy::ParametricRecordOmitted,
+            EntityKind::ProductDefinition | EntityKind::Occurrence => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
-            EntityKind::Drawing
-            | EntityKind::PresentationDocument
-            | EntityKind::ViewPresentation
-            | EntityKind::DeclaredMeasure => LossTaxonomy::MetadataNotTransferred,
-            EntityKind::SemanticAnnotation | EntityKind::PmiAnnotation => LossTaxonomy::PmiOmitted,
+            EntityKind::Drawing | EntityKind::DeclaredMeasure => {
+                LossTaxonomy::MetadataNotTransferred
+            }
+            EntityKind::PmiAnnotation => LossTaxonomy::PmiOmitted,
             EntityKind::Tessellation => LossTaxonomy::TessellationOmitted,
             EntityKind::PointCloud => LossTaxonomy::PointCloudOmitted,
-            EntityKind::HistoryBody
-            | EntityKind::DesignScope
+            EntityKind::DesignScope
             | EntityKind::DesignContainer
             | EntityKind::DesignFeature
             | EntityKind::DesignSketch
@@ -422,6 +427,28 @@ where
     listed(ExportLossCode::LinkUnwritten, format, reason, ids)
 }
 
+/// `export:output.unwritten`: the output of `definition` is not written, for
+/// `cause`, while another output of the encode set is (§3.4, Encode sets).
+#[must_use]
+pub(super) fn output_unwritten(format: &str, definition: &str, cause: &str) -> LossNote {
+    ExportLossCode::OutputUnwritten.note(format!(
+        "the {format} write holds no output of definition {definition}: {cause}"
+    ))
+}
+
+/// `export:record.unheld`: no output of the encode set holds these records,
+/// or the output that holds each holds it without the records of other
+/// outputs it names. Each entry names the record and each record of another
+/// output that it needs, with that output's name (§3.4, Encode sets).
+#[must_use]
+pub(super) fn record_unheld<I, S>(format: &str, reason: &str, entries: I) -> Option<LossNote>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    listed(ExportLossCode::RecordUnheld, format, reason, entries)
+}
+
 /// `export:definition.placed`: the target cannot hold a definition that no
 /// occurrence places, and the writer writes these definitions placed (§3.4,
 /// Encode sets).
@@ -456,32 +483,22 @@ where
     listed(ExportLossCode::FitDropped, format, reason, ids)
 }
 
-/// `export:general_tolerance.restated`: the writer writes the deviations
-/// these definitions' general tolerances give as each dimension's own (§8.1).
+/// `export:general_tolerance.dropped`: the annotation is written without the
+/// general tolerance of its context definition (§8.1).
+///
+/// `definition` is that definition's id where the targets name one.
 #[must_use]
-pub fn general_tolerance_restated<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(
-        ExportLossCode::GeneralToleranceRestated,
-        format,
-        reason,
-        ids,
-    )
-}
-
-/// `export:general_tolerance.dropped`: the target holds no tolerance on the
-/// dimensions to which these definitions' general tolerances apply, and the
-/// writer writes none (§8.1).
-#[must_use]
-pub fn general_tolerance_dropped<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    listed(ExportLossCode::GeneralToleranceDropped, format, reason, ids)
+pub fn general_tolerance_dropped(
+    format: &str,
+    annotation: &str,
+    definition: Option<&str>,
+) -> LossNote {
+    ExportLossCode::GeneralToleranceDropped.note(match definition {
+        Some(definition) => {
+            format!("{format} writes {annotation} without the general tolerance of {definition}")
+        }
+        None => format!("{format} writes {annotation} without its general tolerance"),
+    })
 }
 
 /// `export:feature.lowered`: the writer writes these features as equivalent
@@ -650,7 +667,10 @@ fn untyped_records(fidelity: Option<&SourceFidelity>) -> Vec<String> {
     fidelity
         .into_iter()
         .flat_map(SourceFidelity::retained_records)
-        .filter(|(_, record)| !record.untyped().is_empty())
+        .filter(|(id, record)| {
+            !record.untyped().is_empty()
+                && !fidelity.is_some_and(|source| source.cadir_stubs.contains(id.as_str()))
+        })
         .map(|(id, record)| format!("{id} ({})", class_list(record.untyped())))
         .collect()
 }

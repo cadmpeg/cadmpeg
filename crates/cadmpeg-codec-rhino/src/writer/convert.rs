@@ -890,6 +890,7 @@ enum PcurveRule {
 /// The pcurve of `coedge` on `face`, `None` where the trim is the projection
 /// of the edge onto the face's plane.
 fn coedge_pcurve(
+    ctx: &DecodeContext<'_>,
     coedge: &Coedge,
     surface: &str,
     edge_range: Option<[f64; 2]>,
@@ -943,7 +944,7 @@ fn coedge_pcurve(
     }
     let mut joined: Option<Spline> = None;
     for (interval, pcurve) in intervals {
-        let spline = exact::pcurve_spline(&pcurve.geometry, interval)
+        let spline = exact::pcurve_spline(ctx, &pcurve.geometry, interval)
             .map_err(|reason| format!("pcurve {}: {reason}", pcurve.id.as_str()))?;
         joined = Some(match joined {
             None => spline,
@@ -1456,7 +1457,6 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
             id: vertex.clone(),
             point,
             tolerance: Some(reach),
-            native_ref: None,
         });
         chain.push(vertex);
     }
@@ -1483,7 +1483,6 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
         if widest > tolerance {
             piece.tolerance = Some(PositiveLength::new(widest.next_up())?);
         }
-        piece.native_ref = None;
         curves.push(copy);
         edges.push(piece);
     }
@@ -1522,7 +1521,6 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
                 let id = PcurveId::mint(format!("{}.piece-{run}", pcurve.id.as_str())).ok()?;
                 let mut copy = pcurve.clone();
                 copy.id = id.clone();
-                copy.native_ref = None;
                 if let PcurveMetadata::General { form } = &pcurve.metadata {
                     let mut metadata = PcurveMetadata::general(
                         form.wrapper_reversed,
@@ -1559,7 +1557,6 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
                 sense: coedge.sense,
                 pcurves: std::mem::take(&mut uses[run]),
                 use_curve: None,
-                native_ref: None,
             });
             ring.push(id);
         }
@@ -1822,7 +1819,7 @@ pub(super) fn convert_scope(
                 } else {
                     rule
                 };
-                let pcurve = coedge_pcurve(coedge, origin, edge_range, &pcurves, rule)?;
+                let pcurve = coedge_pcurve(ctx, coedge, origin, edge_range, &pcurves, rule)?;
                 if singular && pcurve.is_none() {
                     return Err(format!(
                         "coedge {} runs along singular edge {} and has no pcurve",

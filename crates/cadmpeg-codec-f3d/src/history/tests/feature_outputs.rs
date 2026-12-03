@@ -166,7 +166,7 @@ fn split_outputs_bind_across_complete_transition_chains() {
     );
     let body = active_body();
     let mut complete = feature.clone();
-    let losses = super::super::feature_outputs::bind_feature_outputs(
+    let losses = crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut complete),
         std::slice::from_ref(&scope),
         &mut [history.clone()],
@@ -182,7 +182,7 @@ fn split_outputs_bind_across_complete_transition_chains() {
         .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()));
     let mut incomplete = history.clone();
     incomplete.states_mut()[1].transition = None;
-    let losses = super::super::feature_outputs::bind_feature_outputs(
+    let losses = crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(&scope),
         &mut [incomplete],
@@ -196,7 +196,7 @@ fn split_outputs_bind_across_complete_transition_chains() {
     assert!(losses
         .iter()
         .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()));
-    let losses = super::super::feature_outputs::bind_feature_outputs(
+    let losses = crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         &[scope],
         &mut [history.clone(), history],
@@ -268,83 +268,9 @@ fn split_output_chains_require_unique_bound_acyclic_states() {
 }
 
 #[test]
-fn feature_outputs_name_the_bodies_a_state_deletes_from_its_previous_state() {
-    use crate::history_records::AsmHistoricalTopology;
-    let history = |states| {
-        crate::test_support::history::history("f3d:asm-history#1".into(), 0, None, false, states)
-    };
-    let body = |slot: i64| {
-        let mut body = active_body();
-        body.id = cadmpeg_ir::ids::BodyId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
-        body
-    };
-    let bodies = [body(1), body(2), body(3)];
-    let chain = || {
-        history(vec![
-            state(3, 3, Some(2), bodies_topology(&[3])),
-            state(2, 2, Some(1), bodies_topology(&[1, 3])),
-            state(1, 1, Some(0), bodies_topology(&[1, 2])),
-            state(0, 0, None, AsmHistoricalTopology::default()),
-        ])
-    };
-    let expected = [(1, vec![1, 2]), (2, vec![2, 3]), (3, vec![1])];
-    let feature_scope = |state_id| {
-        let mut feature = base_feature();
-        let scope = scope_between(state_id, state_id - 1);
-        feature.native_ref = Some(scope.id.clone());
-        (feature, scope)
-    };
-    let check = |feature: &cadmpeg_ir::features::Feature,
-                 (state_id, expected): &(i64, Vec<i64>)| {
-        let outputs = feature
-            .evaluation
-            .outputs()
-            .iter()
-            .map(|id| id.as_str().to_owned())
-            .collect::<Vec<_>>();
-        let expected = expected
-            .iter()
-            .map(|slot| format!("f3d:brep:entity#{slot}"))
-            .collect::<Vec<_>>();
-        assert_eq!(outputs, expected, "state {state_id}");
-    };
-    for case in &expected {
-        let (mut feature, scope) = feature_scope(case.0);
-        super::super::feature_outputs::bind_feature_outputs(
-            std::slice::from_mut(&mut feature),
-            &[scope],
-            &mut [chain()],
-            &bodies,
-            &Default::default(),
-            None,
-        )
-        .unwrap();
-        check(&feature, case);
-    }
-    let (mut features, scopes): (Vec<_>, Vec<_>) = expected
-        .iter()
-        .map(|(state_id, _)| feature_scope(*state_id))
-        .unzip();
-    super::super::feature_outputs::bind_feature_outputs(
-        &mut features,
-        &scopes,
-        &mut [chain()],
-        &bodies,
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    for (feature, case) in features.iter().zip(&expected) {
-        check(feature, case);
-    }
-}
-
-#[test]
 fn feature_output_binding_preserves_base_feature_selection() {
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, scope, history, body) = output_binding_inputs();
-    super::super::feature_outputs::bind_feature_outputs(
+    crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         &[scope],
         &mut [history],
@@ -355,10 +281,6 @@ fn feature_output_binding_preserves_base_feature_selection() {
     .unwrap();
     assert_eq!(feature.evaluation.outputs().len(), 1);
     assert_eq!(feature.evaluation.outputs()[0], body.id);
-    assert!(matches!(feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Resolved { bodies, native }
-        }) if bodies.as_slice() == [body.id] && native == "native:scope"));
 }
 
 fn native_base_feature() -> (
@@ -382,10 +304,8 @@ fn native_base_feature() -> (
 
 #[test]
 fn stored_body_scope_uses_unique_complete_history_outputs() {
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, scope, history, body) = native_base_feature();
-    super::super::feature_outputs::bind_feature_outputs(
+    let bound = crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(&scope),
         &mut [history],
@@ -394,136 +314,14 @@ fn stored_body_scope_uses_unique_complete_history_outputs() {
         None,
     )
     .unwrap();
-    assert!(matches!(feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Resolved { bodies, native }
-        }) if bodies.as_slice() == [body.id] && native == &scope.id));
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::FeatureStoredBodiesRecipeAbsent.kind()
-    );
-}
-
-#[test]
-fn stored_body_scope_refuses_missing_bodies_and_ambiguous_states() {
-    use crate::loss::F3dLossCode;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    for refusal in ["missing body", "duplicate state", "ambiguous body"] {
-        let (mut feature, scope, history, body) = native_base_feature();
-        let mut histories = vec![history];
-        let bodies = if refusal == "duplicate state" {
-            let (_, _, duplicate, _) = native_base_feature();
-            histories.push(duplicate);
-            vec![body]
-        } else if refusal == "ambiguous body" {
-            let mut other = body.clone();
-            other.id = cadmpeg_ir::ids::BodyId::mint("test:model:body#1").unwrap();
-            vec![body, other]
-        } else {
-            Vec::new()
-        };
-        super::super::feature_outputs::bind_feature_outputs(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            &mut histories,
-            &bodies,
-            &Default::default(),
-            None,
-        )
-        .unwrap();
-        assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: cadmpeg_ir::features::selections::BodySelection::Native(native),
-        }) if Some(native.as_str()) == feature.native_ref.as_deref()
-        ));
-        let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            F3dLossCode::FeatureStoredBodiesUnbound.kind()
-        );
-    }
-}
-
-#[test]
-fn stored_body_scope_keeps_proven_empty_history_as_no_op() {
-    use crate::loss::F3dLossCode;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let (mut feature, scope, _, _) = native_base_feature();
-    let history = crate::test_support::history::history(
-        "f3d:asm-history#1".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(1, 1, Some(0), bodies_topology(&[])),
-            state(0, 0, None, bodies_topology(&[])),
-        ],
-    );
-    super::super::feature_outputs::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &mut [history],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    assert!(matches!(feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Resolved { bodies, .. }
-        }) if bodies.is_empty()));
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code, F3dLossCode::FeatureStoredBodiesEmpty.kind());
-}
-
-#[test]
-fn stored_body_scope_does_not_type_box_from_outputs() {
-    use crate::loss::F3dLossCode;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let (mut feature, _, _, body) = native_base_feature();
-    feature.evaluation.set_outputs(
-        cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![body.id.clone()]).unwrap(),
-    );
-    let scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#9",
-        DesignFeatureKind::BoxPrimitive,
-        1,
-    );
-    feature.native_ref = Some(scope.id.clone());
-    let active = [body];
-    let index = super::super::stored_bodies::ActiveBodies::new(&active, None);
-    assert!(!super::super::stored_bodies::bind_history_outputs(
-        &mut feature,
-        &scope,
-        &[1],
-        None,
-        &index,
-    ));
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
-    ));
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureBoxPrimitiveUnresolved.kind()
-    );
+    assert_eq!(bound.bodies[&scope.id], [body.id.clone()]);
 }
 
 #[test]
 fn stored_body_scope_reports_recipe_absence_from_snapshot_kind() {
-    use crate::loss::F3dLossCode;
     use crate::records::feature::scope::DesignScopePayloadMut;
     let (mut feature, mut scope, history, body) = native_base_feature();
-    super::super::feature_outputs::bind_feature_outputs(
+    crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(&scope),
         &mut [history],
@@ -532,15 +330,6 @@ fn stored_body_scope_reports_recipe_absence_from_snapshot_kind() {
         None,
     )
     .unwrap();
-    let losses = super::super::stored_bodies::losses(
-        std::slice::from_ref(&feature),
-        std::slice::from_ref(&scope),
-    );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureStoredBodiesRecipeAbsent.kind()
-    );
     if let DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() {
         *slot = Some(
             json::from_value(cadmpeg_core::json!({
@@ -557,32 +346,6 @@ fn stored_body_scope_reports_recipe_absence_from_snapshot_kind() {
     } else {
         panic!("Base Feature payload");
     }
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureStoredBodiesRecipeAbsent.kind()
-    );
-}
-
-#[test]
-fn stored_body_scope_without_any_proof_keeps_its_neutral_snapshot() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let (mut feature, scope, _, _) = output_binding_inputs();
-    feature.evaluation.set_outputs(Default::default());
-    super::super::feature_outputs::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        &[scope],
-        &mut [],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    assert!(matches!(feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: cadmpeg_ir::features::selections::BodySelection::Native(native),
-        }) if native == "native:scope"));
 }
 
 fn history_in_source(source: &str, bodies: &[i64]) -> crate::history_records::AsmHistory {
@@ -601,8 +364,6 @@ fn history_in_source(source: &str, bodies: &[i64]) -> crate::history_records::As
 
 #[test]
 fn stored_body_scope_qualifies_body_slots_by_history_blob() {
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let mut first = active_body();
     first.id = cadmpeg_ir::ids::BodyId::mint("f3d:brep/first.smbh/brep:entity#1").unwrap();
     let mut second = active_body();
@@ -613,7 +374,7 @@ fn stored_body_scope_qualifies_body_slots_by_history_blob() {
             [second.clone(), first.clone()],
         ] {
             let (mut feature, scope, _, _) = native_base_feature();
-            super::super::feature_outputs::bind_feature_outputs(
+            crate::test_support::producers::bind_feature_outputs(
                 std::slice::from_mut(&mut feature),
                 std::slice::from_ref(&scope),
                 &mut [history_in_source(source, &[1])],
@@ -623,84 +384,8 @@ fn stored_body_scope_qualifies_body_slots_by_history_blob() {
             )
             .unwrap();
             assert_eq!(feature.evaluation.outputs(), &[expected.id.clone()]);
-            assert!(matches!(feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                    bodies: BodySelection::Resolved { bodies, .. }
-                }) if bodies.as_slice() == [expected.id.clone()]));
         }
     }
-}
-
-#[test]
-fn stored_body_scope_refuses_a_body_from_another_history_blob() {
-    use crate::loss::F3dLossCode;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let (mut feature, scope, _, mut body) = native_base_feature();
-    body.id = cadmpeg_ir::ids::BodyId::mint("f3d:brep/other.smbh/brep:entity#1").unwrap();
-    super::super::feature_outputs::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &mut [history_in_source("selected.smbh", &[1])],
-        &[body],
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: cadmpeg_ir::features::selections::BodySelection::Native(native),
-        }) if Some(native.as_str()) == feature.native_ref.as_deref()
-    ));
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureStoredBodiesUnbound.kind()
-    );
-}
-
-#[test]
-fn stored_body_scope_refuses_a_declared_body_count_mismatch() {
-    use crate::loss::F3dLossCode;
-    use crate::records::feature::scope::DesignScopePayloadMut;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let (mut feature, mut scope, _, _) = native_base_feature();
-    if let DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() {
-        *slot = Some(
-            json::from_value(cadmpeg_core::json!({
-                "body_entity_suffixes":[81], "body_entity_suffix_offsets":[22],
-                "body_reference_records":[81], "body_reference_record_offsets":[22],
-                "parameter_body_record":91, "parameter_body_record_offset":100,
-                "auxiliary_record":92, "auxiliary_record_offset":120,
-                "envelope_guid":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-                "envelope_guid_offset":140, "tag_body_based_on_faces":true,
-                "tag_body_based_on_faces_offset":90
-            }))
-            .unwrap(),
-        );
-    }
-    super::super::feature_outputs::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &mut [history_in_source("selected.smbh", &[])],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: cadmpeg_ir::features::selections::BodySelection::Native(native),
-        }) if Some(native.as_str()) == feature.native_ref.as_deref()
-    ));
-    let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureStoredBodiesUnbound.kind()
-    );
 }
 
 #[test]
@@ -722,7 +407,7 @@ fn stored_body_scope_binds_explicit_body_members_without_history() {
             },
         ));
     feature.evaluation.set_outputs(Default::default());
-    super::super::feature_outputs::bind_feature_outputs(
+    crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         &[scope],
         &mut [],
@@ -732,12 +417,6 @@ fn stored_body_scope_binds_explicit_body_members_without_history() {
     )
     .unwrap();
     assert_eq!(feature.evaluation.outputs(), &[body.id]);
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Resolved { .. }
-        })
-    ));
 }
 
 const DERIVED_KINDS: [&str; 2] = ["Derived Base Feature", "DerivedBaseFeature"];
@@ -780,43 +459,7 @@ fn derived_native_feature(
 }
 
 #[test]
-fn derived_base_scope_with_proven_bodies_is_a_stored_snapshot() {
-    use crate::loss::F3dLossCode;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    for kind in DERIVED_KINDS {
-        let scope = derived_scope(kind, 1, 0);
-        let mut feature = derived_native_feature(&scope);
-        let (_, _, history, body) = native_base_feature();
-        super::super::feature_outputs::bind_feature_outputs(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            &mut [history],
-            std::slice::from_ref(&body),
-            &Default::default(),
-            None,
-        )
-        .unwrap();
-        assert!(
-            matches!(feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                bodies: BodySelection::Resolved { bodies, native }
-            }) if bodies.as_slice() == [body.id.clone()] && native == &scope.id),
-            "{kind}"
-        );
-        let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-        assert_eq!(losses.len(), 1, "{kind}");
-        assert_eq!(
-            losses[0].code,
-            F3dLossCode::FeatureDerivedBaseUnresolved.kind()
-        );
-        assert!(losses[0].message.contains("stored snapshot"));
-    }
-}
-
-#[test]
 fn derived_base_scope_without_proven_bodies_stays_native() {
-    use crate::loss::F3dLossCode;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     for kind in DERIVED_KINDS {
         for refusal in [
@@ -845,7 +488,7 @@ fn derived_base_scope_without_proven_bodies_stays_native() {
                 }
                 _ => Vec::new(),
             };
-            super::super::feature_outputs::bind_feature_outputs(
+            crate::test_support::producers::bind_feature_outputs(
                 std::slice::from_mut(&mut feature),
                 std::slice::from_ref(&scope),
                 &mut histories,
@@ -862,54 +505,7 @@ fn derived_base_scope_without_proven_bodies_stays_native() {
                 ),
                 "{kind} {refusal}"
             );
-            let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-            assert_eq!(losses.len(), 1);
-            assert_eq!(
-                losses[0].code,
-                F3dLossCode::FeatureDerivedBaseUnresolved.kind()
-            );
-            assert!(losses[0].message.contains("native derived source"));
         }
-    }
-}
-
-#[test]
-fn derived_base_scope_with_proven_empty_transition_is_a_typed_no_op() {
-    use crate::loss::F3dLossCode;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    for kind in DERIVED_KINDS {
-        let scope = derived_scope(kind, 1, 0);
-        let mut feature = derived_native_feature(&scope);
-        let history = crate::test_support::history::history(
-            "f3d:asm-history#1".into(),
-            0,
-            None,
-            false,
-            vec![
-                state(1, 1, Some(0), bodies_topology(&[])),
-                state(0, 0, None, bodies_topology(&[])),
-            ],
-        );
-        super::super::feature_outputs::bind_feature_outputs(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            &mut [history],
-            &[],
-            &Default::default(),
-            None,
-        )
-        .unwrap();
-        assert!(
-            matches!(feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                bodies: BodySelection::Resolved { bodies, .. }
-            }) if bodies.is_empty()),
-            "{kind}"
-        );
-        let losses = super::super::stored_bodies::losses(&[feature], &[scope]);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(losses[0].code, F3dLossCode::FeatureStoredBodiesEmpty.kind());
     }
 }
 
@@ -989,361 +585,6 @@ fn solid_box_topology(
         ],
         ..AsmHistoricalTopology::default()
     }
-}
-
-fn solid_boxes_topology(bodies: &[i64]) -> crate::history_records::AsmHistoricalTopology {
-    use crate::history_records::{
-        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
-        AsmHistoricalRelation, AsmHistoricalTopology,
-    };
-    use cadmpeg_ir::math::Point3;
-    let mut topo = AsmHistoricalTopology::default();
-    for (idx, &body) in bodies.iter().enumerate() {
-        let base = (i64::try_from(idx).unwrap() + 1) * 100;
-        topo.bodies.push(body);
-        topo.body_regions.push(AsmHistoricalRelation {
-            owner_ref: body,
-            member_refs: vec![base + 2],
-        });
-        topo.region_shells.push(AsmHistoricalRelation {
-            owner_ref: base + 2,
-            member_refs: vec![base + 3],
-        });
-        topo.shell_faces.push(AsmHistoricalRelation {
-            owner_ref: base + 3,
-            member_refs: vec![base + 4],
-        });
-        topo.face_loops.push(AsmHistoricalRelation {
-            owner_ref: base + 4,
-            member_refs: vec![base + 5],
-        });
-        topo.loop_coedges.push(AsmHistoricalRelation {
-            owner_ref: base + 5,
-            member_refs: vec![base + 6, base + 7],
-        });
-        topo.coedge_topology.push(AsmHistoricalCoedge {
-            coedge: base + 6,
-            owner_loop: base + 5,
-            edge: base + 8,
-            next: base + 7,
-            previous: base + 7,
-            radial_next: base + 7,
-        });
-        topo.coedge_topology.push(AsmHistoricalCoedge {
-            coedge: base + 7,
-            owner_loop: base + 5,
-            edge: base + 8,
-            next: base + 6,
-            previous: base + 6,
-            radial_next: base + 6,
-        });
-        topo.edge_vertices.push(AsmHistoricalEdge {
-            edge: base + 8,
-            start_vertex: base + 10,
-            end_vertex: base + 11,
-        });
-        topo.vertex_points.push(AsmHistoricalCarrierBinding {
-            entity: base + 10,
-            carrier: base + 20,
-        });
-        topo.vertex_points.push(AsmHistoricalCarrierBinding {
-            entity: base + 11,
-            carrier: base + 21,
-        });
-        topo.point_positions.push(AsmHistoricalPoint {
-            point: base + 20,
-            position: Point3::new(0.0, 0.0, 0.0),
-        });
-        topo.point_positions.push(AsmHistoricalPoint {
-            point: base + 21,
-            position: Point3::new(10.0, 10.0, 10.0),
-        });
-    }
-    topo
-}
-
-#[test]
-fn historical_partial_and_native_edge_selections_test() {
-    use crate::history_records::{AsmHistoricalEdgeSample, AsmHistoricalTopology};
-    use crate::loss::F3dLossCode;
-    use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::{DistinctMembers, EdgeSelection};
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-    use cadmpeg_ir::ids::HistoricalEdgeId;
-    use cadmpeg_ir::math::Point3;
-
-    let make_fillet = |edges: EdgeSelection| Feature {
-        id: FeatureId::mint("test:model:feature#fillet").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: Some("Fillet".into()),
-        source_text: None,
-        source_content: Default::default(),
-        evaluation: FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::Fillet {
-                groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(FilletGroup {
-                    edges,
-                    radius: RadiusSpec::Unresolved { form: None },
-                    tangency_weight: None,
-                }),
-            }),
-            DistinctMembers::try_from(vec![]).unwrap(),
-        ),
-        native_ref: Some("native:scope".into()),
-        product_definition: None,
-    };
-
-    let scope = scope_between(1, 0);
-
-    // 1. HistoricalPartial: 1 proven edge (#10) and 1 unresolved string ("unresolved_edge")
-    let mut feature_partial = make_fillet(
-        EdgeSelection::historical_partial(
-            crate::ids::feature_input_topology_id(
-                &FeatureId::mint("test:model:feature#fillet").unwrap(),
-                0,
-            ),
-            vec![HistoricalEdgeId::mint("f3d:history-input:edge#6:fillet:0:10").unwrap()],
-            vec!["unresolved_edge".into()],
-            "native:ref".into(),
-        )
-        .unwrap(),
-    );
-    feature_partial.native_ref = Some(scope.id.clone());
-
-    let mut state0_topo = AsmHistoricalTopology {
-        edges: vec![10],
-        ..Default::default()
-    };
-    state0_topo.edge_samples.push(AsmHistoricalEdgeSample {
-        bounds: None,
-        edge: 10,
-        interior: Point3::new(1.0, 0.0, 0.0),
-        tangent: None,
-        carrier: None,
-    });
-
-    let history = crate::test_support::history::history(
-        "f3d:asm-history#1".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(1, 1, Some(0), AsmHistoricalTopology::default()),
-            state(0, 0, None, state0_topo),
-        ],
-    );
-
-    let losses = super::super::feature_outputs::bind_feature_outputs(
-        std::slice::from_mut(&mut feature_partial),
-        std::slice::from_ref(&scope),
-        &mut [history.clone()],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap()
-    .losses;
-
-    // Verify midpoints emitted for the proven edge
-    assert_eq!(
-        feature_partial
-            .source_properties
-            .get(&cadmpeg_core::nonblank_literal!("edge_midpoints")),
-        Some(&"1,0,0".to_string())
-    );
-    // Verify HistoricalEdgeMidpointsUnresolved emitted because of the unresolved edge
-    assert!(losses
-        .iter()
-        .any(|note| note.code == F3dLossCode::HistoricalEdgeMidpointsUnresolved.kind()));
-
-    // 2. Native edge selection: emits no midpoints, emits HistoricalEdgeMidpointsUnresolved
-    let mut feature_native = make_fillet(EdgeSelection::Native("native:edge".into()));
-    feature_native.native_ref = Some(scope.id.clone());
-
-    let losses_native = super::super::feature_outputs::bind_feature_outputs(
-        std::slice::from_mut(&mut feature_native),
-        std::slice::from_ref(&scope),
-        &mut [history],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap()
-    .losses;
-
-    assert_eq!(
-        feature_native
-            .source_properties
-            .get(&cadmpeg_core::nonblank_literal!("edge_midpoints")),
-        None
-    );
-    assert!(losses_native
-        .iter()
-        .any(|note| note.code == F3dLossCode::HistoricalEdgeMidpointsUnresolved.kind()));
-}
-
-#[test]
-fn historical_body_bounds_unresolved_test() {
-    use crate::history_records::{
-        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation,
-        AsmHistoricalTopology,
-    };
-    use crate::loss::F3dLossCode;
-
-    let scope = scope_between(1, 0);
-    let mut feature = base_feature();
-    feature.native_ref = Some(scope.id.clone());
-
-    // Construct a solid body (body 1) in state 1, but with NO point positions,
-    // so historical_body_bounds returns None!
-    let state1_topo = AsmHistoricalTopology {
-        bodies: vec![1],
-        body_regions: vec![AsmHistoricalRelation {
-            owner_ref: 1,
-            member_refs: vec![2],
-        }],
-        region_shells: vec![AsmHistoricalRelation {
-            owner_ref: 2,
-            member_refs: vec![3],
-        }],
-        shell_faces: vec![AsmHistoricalRelation {
-            owner_ref: 3,
-            member_refs: vec![4],
-        }],
-        face_loops: vec![AsmHistoricalRelation {
-            owner_ref: 4,
-            member_refs: vec![5],
-        }],
-        loop_coedges: vec![AsmHistoricalRelation {
-            owner_ref: 5,
-            member_refs: vec![6, 7],
-        }],
-        coedge_topology: vec![
-            AsmHistoricalCoedge {
-                coedge: 6,
-                owner_loop: 5,
-                edge: 8,
-                next: 7,
-                previous: 7,
-                radial_next: 7,
-            },
-            AsmHistoricalCoedge {
-                coedge: 7,
-                owner_loop: 5,
-                edge: 8,
-                next: 6,
-                previous: 6,
-                radial_next: 6,
-            },
-        ],
-        edge_vertices: vec![AsmHistoricalEdge {
-            edge: 8,
-            start_vertex: 10,
-            end_vertex: 11,
-        }],
-        vertex_points: vec![
-            AsmHistoricalCarrierBinding {
-                entity: 10,
-                carrier: 20,
-            },
-            AsmHistoricalCarrierBinding {
-                entity: 11,
-                carrier: 21,
-            },
-        ],
-        // No point_positions!
-        ..AsmHistoricalTopology::default()
-    };
-
-    let history = crate::test_support::history::history(
-        "f3d:asm-history#1".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(1, 1, Some(0), state1_topo),
-            state(0, 0, None, AsmHistoricalTopology::default()),
-        ],
-    );
-
-    let losses = super::super::feature_outputs::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &mut [history],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap()
-    .losses;
-
-    assert!(losses
-        .iter()
-        .any(|note| note.code == F3dLossCode::HistoricalBodyBoundsUnresolved.kind()));
-}
-
-#[test]
-fn body_measurement_covers_only_the_states_feature_outputs_read() {
-    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    use crate::loss::F3dLossCode;
-
-    let relation = |owner_ref, member| AsmHistoricalRelation {
-        owner_ref,
-        member_refs: vec![member],
-    };
-    let solid_without_points = || AsmHistoricalTopology {
-        bodies: vec![1],
-        body_regions: vec![relation(1, 2)],
-        region_shells: vec![relation(2, 3)],
-        shell_faces: vec![relation(3, 4)],
-        ..AsmHistoricalTopology::default()
-    };
-    let history = crate::test_support::history::history(
-        "f3d:asm-history#1".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(4, 4, Some(3), solid_without_points()),
-            state(3, 3, Some(2), solid_without_points()),
-            state(2, 2, Some(1), solid_without_points()),
-            state(1, 1, Some(0), solid_without_points()),
-            state(0, 0, None, solid_without_points()),
-        ],
-    );
-    let scope = scope_between(3, 1);
-    let mut feature = base_feature();
-    feature.native_ref = Some(scope.id.clone());
-
-    let losses = super::super::feature_outputs::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &mut [history],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap()
-    .losses;
-
-    let mut measured = losses
-        .iter()
-        .filter(|note| note.code == F3dLossCode::HistoricalBodyBoundsUnresolved.kind())
-        .map(|note| note.message.as_str())
-        .collect::<Vec<_>>();
-    measured.sort_unstable();
-    assert_eq!(
-        measured,
-        [
-            "historical solid body 1 has unresolved bounds in state 1",
-            "historical solid body 1 has unresolved bounds in state 2",
-            "historical solid body 1 has unresolved bounds in state 3",
-        ]
-    );
 }
 
 #[test]
@@ -1469,7 +710,7 @@ fn stored_false_shell_retained_on_bbox_growth() {
         ],
     );
 
-    super::super::feature_outputs::bind_feature_outputs(
+    crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(&scope),
         &mut [history],
@@ -1489,256 +730,6 @@ fn stored_false_shell_retained_on_bbox_growth() {
 }
 
 #[test]
-fn combine_join_to_cut_deleting_vs_non_deleting() {
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
-    let make_combine = || Feature {
-        id: FeatureId::mint("test:model:feature#combine").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: Some("Combine".into()),
-        source_text: None,
-        source_content: Default::default(),
-        evaluation: FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::Combine {
-                operands: cadmpeg_ir::features::CombineOperands::new(
-                    cadmpeg_ir::features::selections::BodySelection::Unresolved,
-                    cadmpeg_ir::features::selections::BodySelection::Unresolved,
-                )
-                .unwrap(),
-                op: BooleanKind::Join,
-                keep_tools: true,
-
-                destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(
-                ),
-            }),
-            DistinctMembers::try_from(vec![]).unwrap(),
-        ),
-        native_ref: Some("native:scope".into()),
-        product_definition: None,
-    };
-
-    let scope = scope_between(1, 0);
-
-    // 1. Non-deleting case: state 0 has body 1, state 1 has body 1. deleted_set is empty.
-    // Flips from Join to Cut!
-    let mut feature_non_deleting = make_combine();
-    feature_non_deleting.native_ref = Some(scope.id.clone());
-
-    let history_non_deleting = crate::test_support::history::history(
-        "f3d:asm-history#1".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(1, 1, Some(0), solid_boxes_topology(&[1])),
-            state(0, 0, None, solid_boxes_topology(&[1])),
-        ],
-    );
-
-    super::super::feature_outputs::bind_feature_outputs(
-        std::slice::from_mut(&mut feature_non_deleting),
-        std::slice::from_ref(&scope),
-        &mut [history_non_deleting],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-
-    let FeatureDefinition::Operation(FeatureOperation::Combine { op, .. }) =
-        feature_non_deleting.evaluation.definition()
-    else {
-        panic!("expected Combine");
-    };
-    assert_eq!(*op, BooleanKind::Cut);
-
-    // 2. Deleting case: state 0 has bodies 1 & 2, state 1 has only body 1 (body 2 deleted).
-    // Does NOT flip to Cut; remains Join!
-    let mut feature_deleting = make_combine();
-    feature_deleting.native_ref = Some(scope.id.clone());
-
-    let history_deleting = crate::test_support::history::history(
-        "f3d:asm-history#1".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(1, 1, Some(0), solid_boxes_topology(&[1])),
-            state(0, 0, None, solid_boxes_topology(&[1, 2])),
-        ],
-    );
-
-    super::super::feature_outputs::bind_feature_outputs(
-        std::slice::from_mut(&mut feature_deleting),
-        std::slice::from_ref(&scope),
-        &mut [history_deleting],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-
-    let FeatureDefinition::Operation(FeatureOperation::Combine { op, .. }) =
-        feature_deleting.evaluation.definition()
-    else {
-        panic!("expected Combine");
-    };
-    assert_eq!(*op, BooleanKind::Join);
-}
-
-#[test]
-fn only_the_operand_list_form_keeps_a_stored_join_with_kept_tools() {
-    use crate::records::feature::combine::{
-        DesignCombineBodySelection, DesignCombineForm, DesignCombineOperation, DesignCombineTools,
-    };
-    use crate::records::feature::scope::{
-        DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-    };
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
-    use cadmpeg_ir::features::{
-        CombineOperands, Feature, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-
-    let resolved = |form: Option<DesignCombineForm>, bodies_before: &[i64], initial_op, keep| {
-        let mut scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#1",
-            DesignFeatureKind::Combine,
-            1,
-        );
-        scope
-            .try_edit(|draft| {
-                draft.history_state_id = Some(1);
-                draft.previous_history_state_id = Some(0);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        if let DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
-            slot.operation = form.map(|form| DesignCombineOperation {
-                form,
-                operation: BooleanKind::Join,
-                operation_offset: 0,
-                keep_tools: true,
-                keep_tools_offset: 0,
-                target_record_index: 11,
-                target_body_node: None,
-                tools: DesignCombineTools {
-                    first: DesignCombineBodySelection {
-                        record_index: 12,
-                        external_identity: None,
-                        legacy_external_identity: None,
-                        body_node: None,
-                    },
-                    additional: Vec::new(),
-                },
-
-                destination: Default::default(),
-                created_body_nodes: Vec::new(),
-                consumed_body_nodes: Vec::new(),
-            });
-        }
-        let mut feature = Feature {
-            id: FeatureId::mint("test:model:feature#combine").unwrap(),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: Some("Combine".into()),
-            source_text: None,
-            source_content: Default::default(),
-            evaluation: FeatureEvaluation::new(
-                FeatureDefinition::Operation(FeatureOperation::Combine {
-                    operands: CombineOperands::new(
-                        BodySelection::Unresolved,
-                        BodySelection::Unresolved,
-                    )
-                    .unwrap(),
-                    op: initial_op,
-                    keep_tools: keep,
-
-                    destination:
-                        cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-                }),
-                DistinctMembers::try_from(vec![]).unwrap(),
-            ),
-            native_ref: Some(scope.id.clone()),
-            product_definition: None,
-        };
-        let history = crate::test_support::history::history(
-            "f3d:asm-history#1".into(),
-            0,
-            None,
-            false,
-            vec![
-                state(1, 1, Some(0), solid_boxes_topology(&[1])),
-                state(0, 0, None, solid_boxes_topology(bodies_before)),
-            ],
-        );
-        let losses = super::super::feature_outputs::bind_feature_outputs(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            &mut [history],
-            &[],
-            &Default::default(),
-            None,
-        )
-        .unwrap()
-        .losses;
-        let FeatureDefinition::Operation(FeatureOperation::Combine { op, .. }) =
-            feature.evaluation.definition()
-        else {
-            panic!("expected Combine");
-        };
-        let assumptions = losses
-            .iter()
-            .filter(|loss| {
-                loss.code == crate::loss::F3dLossCode::FeatureCombineKeptToolsCutAssumed.kind()
-            })
-            .count();
-        (*op, assumptions)
-    };
-
-    for (form, expected) in [
-        (None, BooleanKind::Cut),
-        (Some(DesignCombineForm::Standard), BooleanKind::Cut),
-        (Some(DesignCombineForm::Compact), BooleanKind::Cut),
-        (Some(DesignCombineForm::ExtendedReference), BooleanKind::Cut),
-        (Some(DesignCombineForm::OperandLists), BooleanKind::Join),
-    ] {
-        let assumptions = usize::from(expected == BooleanKind::Cut);
-        assert_eq!(
-            resolved(form, &[1], BooleanKind::Join, true),
-            (expected, assumptions),
-            "{form:?}"
-        );
-        assert_eq!(
-            resolved(form, &[1, 2], BooleanKind::Join, true),
-            (BooleanKind::Join, 0),
-            "{form:?}"
-        );
-        assert_eq!(
-            resolved(form, &[1], BooleanKind::Cut, true),
-            (BooleanKind::Cut, 0),
-            "{form:?}"
-        );
-        assert_eq!(
-            resolved(form, &[1], BooleanKind::Join, false),
-            (BooleanKind::Join, 0),
-            "{form:?}"
-        );
-    }
-}
-
-#[test]
 fn feature_outputs_include_bodies_changed_before_the_terminal_scope_state() {
     use crate::history_records::AsmHistoricalTopology;
     let (mut feature, _, _, body) = native_base_feature();
@@ -1755,7 +746,7 @@ fn feature_outputs_include_bodies_changed_before_the_terminal_scope_state() {
             state(0, 0, None, AsmHistoricalTopology::default()),
         ],
     )];
-    let losses = super::super::feature_outputs::bind_feature_outputs(
+    let losses = crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         &[scope],
         &mut histories,
@@ -1786,7 +777,7 @@ fn feature_output_interval_refusal_has_a_loss() {
                 vec![history]
             }
         };
-        let losses = super::super::feature_outputs::bind_feature_outputs(
+        let losses = crate::test_support::producers::bind_feature_outputs(
             std::slice::from_mut(&mut feature),
             &[scope],
             &mut histories,
@@ -1834,7 +825,7 @@ fn feature_outputs_follow_bound_history_when_numeric_states_repeat() {
                 histories.reverse();
                 bodies.reverse();
             }
-            let losses = super::super::feature_outputs::bind_feature_outputs(
+            let losses = crate::test_support::producers::bind_feature_outputs(
                 std::slice::from_mut(&mut feature),
                 &[scope],
                 &mut histories,
@@ -1857,7 +848,7 @@ fn feature_outputs_follow_bound_history_when_numeric_states_repeat() {
 fn feature_output_body_namespace_refusal_has_a_loss() {
     let (mut feature, scope, _, mut body) = native_base_feature();
     body.id = cadmpeg_ir::ids::BodyId::mint("f3d:brep/other.smbh/brep:entity#1").unwrap();
-    let losses = super::super::feature_outputs::bind_feature_outputs(
+    let losses = crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         &[scope],
         &mut [history_in_source("selected.smbh", &[1])],
@@ -1875,7 +866,6 @@ fn feature_output_body_namespace_refusal_has_a_loss() {
 
 #[test]
 fn stored_body_scope_keeps_equal_state_without_a_stored_body_proof_unbound() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, _, _, _) = native_base_feature();
     let scope = scope_between(0, 0);
     feature.native_ref = Some(scope.id.clone());
@@ -1886,7 +876,7 @@ fn stored_body_scope_keeps_equal_state_without_a_stored_body_proof_unbound() {
         false,
         vec![state(0, 0, None, bodies_topology(&[]))],
     );
-    super::super::feature_outputs::bind_feature_outputs(
+    crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         &[scope],
         &mut [history],
@@ -1896,64 +886,32 @@ fn stored_body_scope_keeps_equal_state_without_a_stored_body_proof_unbound() {
     )
     .unwrap();
     assert!(feature.evaluation.outputs().is_empty());
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: cadmpeg_ir::features::selections::BodySelection::Native(native),
-        }) if Some(native.as_str()) == feature.native_ref.as_deref()
-    ));
 }
 
-#[test]
-fn feature_output_equal_endpoints_preserve_an_existing_output_proof() {
-    use cadmpeg_ir::features::direct_edit::FaceMotion;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let (mut feature, _, history, body) = output_binding_inputs();
-    let scope = scope_between(1, 1);
-    feature.native_ref = Some(scope.id.clone());
-    feature
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::MoveFace {
-            faces: FaceSelection::Unresolved,
-            motion: FaceMotion::Offset {
-                distance: cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
-            },
-        }));
-    feature
-        .evaluation
-        .set_outputs(vec![body.id.clone()].try_into().unwrap());
-    super::super::feature_outputs::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        &[scope],
-        &mut [history],
-        std::slice::from_ref(&body),
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(feature.evaluation.outputs(), &[body.id]);
-}
-
-mod deleted_bodies;
-mod edge_midpoints;
-mod saved_edges;
-mod split_plane;
 mod stored_results;
-
-mod transition_geometry;
+mod unbound_states;
 
 #[test]
 fn base_feature_output_blob_selects_its_complete_output_chain() {
     let (mut feature, scope, mut history, mut body) = output_binding_inputs();
     body.id = cadmpeg_ir::ids::BodyId::mint("f3d:brep/selected.smbh/brep:entity#1").unwrap();
-    feature.evaluation.set_outputs(
-        cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![body.id.clone()]).unwrap(),
-    );
+    feature
+        .evaluation
+        .set_definition(cadmpeg_ir::features::FeatureDefinition::Operation(
+            cadmpeg_ir::features::FeatureOperation::BaseFeature {
+                bodies: cadmpeg_ir::features::selections::BodySelection::Resolved {
+                    bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![body
+                        .id
+                        .clone()])
+                    .unwrap(),
+                    native: scope.id.clone(),
+                },
+            },
+        ));
     history.id = "f3d:Breps.BlobParts/BREP.selected.smbh:asm-history#1".into();
     let mut other = history.clone();
     other.id = "f3d:Breps.BlobParts/BREP.other.smbh:asm-history#1".into();
-    let losses = super::super::feature_outputs::bind_feature_outputs(
+    let losses = crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         &[scope],
         &mut [other, history],
@@ -1963,9 +921,6 @@ fn base_feature_output_blob_selects_its_complete_output_chain() {
     )
     .unwrap()
     .losses;
-    assert!(losses.iter().any(|note| {
-        note.code == crate::loss::F3dLossCode::HistoricalOutputBlobHistoryInferred.kind()
-    }));
     assert!(!losses.iter().any(|note| {
         note.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()
     }));

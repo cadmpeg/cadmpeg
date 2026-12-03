@@ -49,6 +49,8 @@ use crate::loss::FreecadLossCode;
 use crate::native::PropertyRecord;
 use cadmpeg_ir::report::loss::LossNote;
 
+const EMPTY_SHELL: &str = "FreeCAD shell has no faces and no wire edges";
+
 const EPS_TOPOLOGY_TRANSFER_GEOMETRY: f64 = 1.0e-9;
 const EPS_TOPOLOGY_TRANSFER_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_TRANSFER_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -545,7 +547,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     id: self.pcurve_id(position + 1, representation_index, false)?,
                     geometry: primary_geometry,
                     metadata: PcurveMetadata::general(None, primary_range.map(Into::into), None),
-                    native_ref: None,
                 });
                 if let Some(secondary) = secondary {
                     let secondary_read =
@@ -580,7 +581,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                             secondary_range.map(Into::into),
                             None,
                         ),
-                        native_ref: None,
                     });
                 }
             }
@@ -719,7 +719,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         if matches!(
@@ -863,9 +862,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 }
                 retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
                 if faces.is_empty() && wire_edges.is_empty() {
-                    return Err(cadmpeg_core::CodecError::Malformed(
-                        cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
-                    ));
+                    return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
                 }
                 ir.geometry.shells.push(Shell::with_members(
                     component_id.clone(),
@@ -944,9 +941,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         }
         retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
         if faces.is_empty() && wire_edges.is_empty() {
-            return Err(cadmpeg_core::CodecError::Malformed(
-                cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
-            ));
+            return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
         }
         ir.geometry.shells.push(Shell::with_members(
             shell_id.clone(),
@@ -1102,7 +1097,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         .map_err(|error| CodecError::Malformed(error.to_string()))?,
                     )),
                     source_object: Some(self.source_association()?),
-                    native_ref: None,
                 });
             }
             id
@@ -1244,7 +1238,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                             })
                         })
                         .collect::<Result<Vec<_>, CodecError>>()?,
-                        native_ref: None,
                     });
                 placed_uses.push((edge, use_sense));
             }
@@ -1268,7 +1261,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         ))
                     })?,
                 ),
-                native_ref: None,
             });
             if first_use {
                 self.bind_topology(
@@ -1312,7 +1304,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             name: None,
             color: None,
             tolerance: PositiveLength::from_assigned_real(tolerance),
-            native_ref: None,
         });
         if first_use {
             self.bind_topology(
@@ -1457,7 +1448,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 .map_err(CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
             tolerance: PositiveLength::from_assigned_real(tolerance),
-            native_ref: None,
         });
         self.bind_topology(TextShapeKind::Edge, edge_use.shape, transform, id.as_str())?;
         self.edges.insert(key, placed.clone());
@@ -1514,7 +1504,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     .map_err(|error| CodecError::Malformed(error.to_string()))?
             })),
             source_object: Some(self.source_association()?),
-            native_ref: None,
         });
         if let TextEdgeRepresentation::PolygonPair {
             polygons,
@@ -1535,7 +1524,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         .map_err(|error| CodecError::Malformed(error.to_string()))?
                 })),
                 source_object: Some(self.source_association()?),
-                native_ref: None,
             });
         }
         Ok(id)
@@ -1647,7 +1635,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             tolerance: positive_tolerance(
                 tolerance.get() * uniform_scale(transform.transform)?.get(),
             ),
-            native_ref: None,
         });
         self.bind_topology(
             TextShapeKind::Vertex,
@@ -1692,7 +1679,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 id: id.clone(),
                 geometry,
                 source_object,
-                native_ref: None,
             });
         }
         Ok(id)
@@ -1750,7 +1736,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 id: id.clone(),
                 geometry,
                 source_object,
-                native_ref: None,
             });
             if has_procedural_construction {
                 let admission = match self.procedural_admission.take() {

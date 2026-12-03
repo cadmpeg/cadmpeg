@@ -89,6 +89,9 @@ pub(super) struct CreoFeatureDefinitionRecord<'a> {
     pub(super) id: String,
     definition_id: u32,
     owner_feature_id: Option<u32>,
+    sketch_segment_count: usize,
+    dimension_count: usize,
+    section_profiles: Vec<CreoDefinitionProfile>,
     pub(super) source_section: &'a str,
     body: NativeBytes<&'a [u8]>,
     parameter_frames: Vec<CreoFeatureParameterFrame<'a>>,
@@ -97,8 +100,16 @@ pub(super) struct CreoFeatureDefinitionRecord<'a> {
 }
 
 #[derive(Serialize)]
+struct CreoDefinitionProfile {
+    owner_feature_id: Option<u32>,
+    sketch: String,
+    normal: [f64; 3],
+}
+
+#[derive(Serialize)]
 pub(super) struct CreoCurveExpressionRecord<'a> {
     pub(super) id: String,
+    entity_type: &'static str,
     entity_id: u32,
     backup: bool,
     local_system: Option<CreoCurveExpressionLocalSystem<'a>>,
@@ -3175,6 +3186,7 @@ pub(super) fn curve_expression_records<'a>(
         }
         records.push(CreoCurveExpressionRecord {
             id,
+            entity_type: "crv_fr_eqn",
             entity_id: record.entity_id,
             backup: record.backup,
             local_system: record.local_system.as_ref().map(|frame| {
@@ -3270,6 +3282,7 @@ mod curve_expression_projection_tests {
         let scan = scan();
         let records = curve_expression_records(&scan);
         let value = json::to_value(&records[0]).expect("record serializes");
+        assert_eq!(value["entity_type"], "crv_fr_eqn");
         assert_eq!(
             crate::test_support::native_bytes(&value["local_system"]["body"]),
             [249]
@@ -3829,6 +3842,7 @@ mod sketch_projection_tests {
         let mut scan = scan();
         scan.features.definitions[0].section_3d = None;
         scan.features.definitions[0].variables = Some(FeatureVariableTable {
+            rows_end: 0,
             declared_count: 1,
             entity_ref: None,
             rows: vec![FeatureVariableRow {
@@ -3930,6 +3944,36 @@ pub(super) fn feature_definition_records<'a>(
             id,
             definition_id: definition.identity.id(),
             owner_feature_id: definition.identity.owner_feature_id(),
+            sketch_segment_count: definition
+                .segments
+                .as_ref()
+                .map_or(0, |segments| segments.rows.ordinary().count()),
+            dimension_count: definition
+                .dimensions
+                .as_ref()
+                .map_or(0, |dimensions| dimensions.rows.len()),
+            section_profiles: scan
+                .features
+                .section_transforms
+                .iter()
+                .filter(|transform| transform.definition_id == definition.identity.id())
+                .filter(|transform| {
+                    super::uniqueness::unique_feature_definition_for_transform(
+                        &scan.features.definitions,
+                        transform,
+                    )
+                    .is_some_and(|matched| std::ptr::eq(matched, definition))
+                })
+                .filter_map(|transform| {
+                    Some(CreoDefinitionProfile {
+                        owner_feature_id: transform.feature_id,
+                        sketch: super::sketch_ids::model_sketch_id(scan, definition)?
+                            .as_str()
+                            .to_owned(),
+                        normal: transform.normal(),
+                    })
+                })
+                .collect(),
             source_section: source_section_ref(scan, definition.offset),
             body: (&definition.body).into(),
             parameter_frames,
@@ -3997,6 +4041,9 @@ mod feature_definition_projection_tests {
         let records = feature_definition_records(&scan);
         let value = json::to_value(&records[0]).expect("record serializes");
         assert_eq!(crate::test_support::native_bytes(&value["body"]), [227]);
+        assert_eq!(value["sketch_segment_count"], 0);
+        assert_eq!(value["dimension_count"], 0);
+        assert_eq!(value["section_profiles"], cadmpeg_core::json!([]));
         assert_eq!(
             crate::test_support::native_bytes(&value["parameter_frames"][0]["body"]),
             [249]

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent edge operands joined through NMX matching attributes.
 
+use super::node::Node;
+use super::operation::operands::{EdgeRead, GeneratedEdge};
+use super::operation::{Operation, Operations};
+use super::result::FeatureResult;
 use super::{PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, ProjectionIndex};
 use crate::{
     kernel::ActiveCarrierState,
@@ -11,14 +15,14 @@ use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::{
     decode::{unique_index, DecodeContext},
+    text::NonBlankString,
     CodecError,
 };
-use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
 use std::collections::{HashMap, HashSet};
 
 mod adjacency;
 mod archive;
-pub(in crate::feature) mod geometry;
+pub(crate) mod geometry;
 pub(crate) mod historical;
 
 #[derive(Debug, Default)]
@@ -825,7 +829,7 @@ pub(super) fn generated_names(
     history: &super::history::History,
     sketches: &crate::sketch::SketchInventory,
     consumed: &std::collections::BTreeMap<(String, u32), cadmpeg_ir::features::FeatureId>,
-) -> HashMap<(String, u32), Option<GeneratedEdgeRef>> {
+) -> HashMap<(String, u32), Option<GeneratedEdge>> {
     let features = unique_index(inventory.features.iter().map(|feature| {
         (
             (
@@ -849,24 +853,20 @@ pub(super) fn generated_names(
                 Some(contour) => contour.clone(),
                 None => super::history_feature_id(&feature.identity).ok()?,
             };
-            let local_id = cadmpeg_ir::features::selections::SelectionReference::new(format!(
+            let local_id = NonBlankString::new(format!(
                 "inventor:nmx:{}:sketch-entity:{}:role:{}",
                 name.family, entity, name.role
-            ))
-            .ok()?;
+            ))?;
             Some((
                 (token.clone(), *source),
-                Some(GeneratedEdgeRef { feature, local_id }),
+                Some(GeneratedEdge { feature, local_id }),
             ))
         })
         .collect()
 }
 
-pub(super) fn resolve(
-    collection: &PmDcFeatureProperty,
-    index: &ProjectionIndex<'_>,
-) -> EdgeSelection {
-    let fallback = || EdgeSelection::Native(collection.id());
+pub(super) fn resolve(collection: &PmDcFeatureProperty, index: &ProjectionIndex<'_>) -> EdgeRead {
+    let fallback = || EdgeRead::Native(collection.id());
     let PmDcFeaturePropertyKind::References { items, .. } = &collection.kind else {
         return fallback();
     };
@@ -894,7 +894,13 @@ pub(super) fn resolve(
             edges.push(edge.clone());
         }
     }
-    EdgeSelection::generated(edges, collection.id()).unwrap_or_else(|_| fallback())
+    if edges.is_empty() {
+        return fallback();
+    }
+    EdgeRead::Generated {
+        edges,
+        native: collection.id(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -931,6 +937,51 @@ pub(crate) fn check_items<'a>(
     Ok(())
 }
 
+/// Items of an edge collection, split by whether they store an index-reference list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ItemCounts {
+    /// Items that store a nonempty index-reference list.
+    pub(crate) listed: usize,
+    /// Items that store an empty index-reference list.
+    pub(crate) empty: usize,
+}
+
+/// Counts the items of an edge collection. `None` when the collection is not
+/// an edge collection, lists no item, or lists a record that is not an edge item.
+pub(crate) fn count_items<'a>(
+    collection: &PmDcFeatureProperty,
+    property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> Option<ItemCounts> {
+    let PmDcFeaturePropertyKind::References {
+        family: super::PmDcFeatureReferenceFamily::EdgeCollection,
+        items,
+    } = &collection.kind
+    else {
+        return None;
+    };
+    if items.references().is_empty() {
+        return None;
+    }
+    let mut counts = ItemCounts {
+        listed: 0,
+        empty: 0,
+    };
+    for reference in items.references() {
+        let Some(PmDcFeaturePropertyKind::EdgeItem {
+            index_references, ..
+        }) = property(*reference).map(|p| &p.kind)
+        else {
+            return None;
+        };
+        if index_references.values().is_empty() {
+            counts.empty += 1;
+        } else {
+            counts.listed += 1;
+        }
+    }
+    Some(counts)
+}
+
 /// Whether an edge collection lists items and every item stores an empty
 /// index-reference list.
 pub(crate) fn all_items_empty<'a>(
@@ -954,32 +1005,16 @@ pub(crate) fn all_items_empty<'a>(
         })
 }
 
-pub(crate) fn matches_selection(
-    selection: &cadmpeg_ir::features::selections::EdgeSelection,
-    native: &str,
-    direct: bool,
-) -> bool {
-    match selection {
-        cadmpeg_ir::features::selections::EdgeSelection::Native(actual) => actual == native,
-        cadmpeg_ir::features::selections::EdgeSelection::Generated { native: actual, .. } => {
-            direct && actual.as_str() == native
-        }
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { native: actual, .. } => {
-            direct && actual.as_str() == native
-        }
-        _ => false,
-    }
-}
-
 pub(crate) fn native_losses(
     inventory: &super::FeatureInventory,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let mut losses = empty_item_losses(inventory, features);
-    losses.extend(empty_set_losses(inventory, features));
-    losses.extend(historical::native_losses(features));
-    losses.extend(historical::ambiguous_owner_losses(inventory, features));
-    losses.extend(historical::generator_losses(inventory, features));
+    let operations = nodes.operations;
+    let mut losses = empty_item_losses(inventory, nodes);
+    losses.extend(empty_set_losses(inventory, operations));
+    losses.extend(historical::native_losses(operations));
+    losses.extend(historical::ambiguous_owner_losses(inventory, operations));
+    losses.extend(historical::generator_losses(inventory, operations));
     losses
 }
 
@@ -1003,23 +1038,15 @@ fn collection_has_empty_item<'a>(
 
 fn empty_item_losses(
     inventory: &super::FeatureInventory,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
-
-    let native = unique_index(features.iter().filter_map(|feature| {
-        let family = match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: NativeFeatureKind::Fillet,
-                ..
-            }) => super::PmDcFeatureReferenceFamily::FilletEdgeSets,
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: NativeFeatureKind::Chamfer,
-                ..
-            }) => super::PmDcFeatureReferenceFamily::EdgeCollection,
+    let native = unique_index(nodes.native().filter_map(|(node, family)| {
+        let family = match family {
+            "Fillet" => super::PmDcFeatureReferenceFamily::FilletEdgeSets,
+            "Chamfer" => super::PmDcFeatureReferenceFamily::EdgeCollection,
             _ => return None,
         };
-        Some((feature.native_ref.as_deref()?, family))
+        Some((node.record.as_str(), family))
     }));
     if native.is_empty() {
         return Vec::new();
@@ -1111,22 +1138,17 @@ fn empty_item_losses(
     }
 }
 
-/// Reports the projected fillets that omit an edge set with only empty items.
+/// Reports the projected fillets that omit an edge set with only empty items,
+/// and the projected fillets that omit the empty items of an edge set that also
+/// lists items.
 fn empty_set_losses(
     inventory: &super::FeatureInventory,
-    features: &[cadmpeg_ir::features::Feature],
+    operations: &Operations,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
-    let projected: HashSet<&str> = features
+    let projected: HashSet<&str> = operations
         .iter()
-        .filter(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Fillet { .. })
-            )
-        })
-        .filter_map(|feature| feature.native_ref.as_deref())
+        .filter(|(_, operation)| matches!(operation, Operation::Fillet { .. }))
+        .map(|(record, _)| record.as_str())
         .collect();
     if projected.is_empty() {
         return Vec::new();
@@ -1140,135 +1162,112 @@ fn empty_set_losses(
             property,
         )
     }));
-    let count = inventory
-        .features
-        .iter()
-        .filter(|source| projected.contains(source.id().as_str()))
+    let projected_sources = || {
+        inventory
+            .features
+            .iter()
+            .filter(|source| projected.contains(source.id().as_str()))
+    };
+    let property_of = |source: &super::PmDcFeature| {
+        let token = source.identity.segment_token.clone();
+        let properties = &properties;
+        move |reference: crate::pmdc::PmDcReference| {
+            properties
+                .get(&(token.as_str(), reference.record_ordinal()?))?
+                .as_ref()
+                .copied()
+        }
+    };
+    let sets = projected_sources()
+        .filter(|source| super::fillet::empty_sets(source, property_of(source)) > 0)
+        .count();
+    // The omission is real only for a set whose typed selection is the
+    // resolved listed items; a native selection keeps every item.
+    let items = projected_sources()
         .filter(|source| {
-            super::fillet::empty_sets(source, |reference| {
-                properties
-                    .get(&(
-                        source.identity.segment_token.as_str(),
-                        reference.record_ordinal()?,
-                    ))?
-                    .as_ref()
-                    .copied()
-            }) > 0
+            let Some(Operation::Fillet { sets }) = operations.get(&source.id()) else {
+                return false;
+            };
+            super::fillet::listed_set_forms(source, property_of(source))
+                .into_iter()
+                .zip(sets)
+                .any(|(partial, set)| partial && !matches!(set.edges, EdgeRead::Native(_)))
         })
         .count();
-    if count == 0 {
-        Vec::new()
-    } else {
-        vec![crate::loss::InventorLossCode::FeatureFilletEmptyEdgeSetsOmitted.note(format!(
-            "{count} fillet feature(s) omit an edge set whose items all store empty index-reference lists; the set selects no edge."
-        ))]
+    let mut losses = Vec::new();
+    if sets > 0 {
+        losses.push(crate::loss::InventorLossCode::FeatureFilletEmptyEdgeSetsOmitted.note(format!(
+            "{sets} fillet feature(s) omit an edge set whose items all store empty index-reference lists; the set selects no edge."
+        )));
+    }
+    if items > 0 {
+        losses.push(crate::loss::InventorLossCode::FeatureFilletEmptyEdgeItemsOmitted.note(format!(
+            "{items} fillet feature(s) omit edge items that store empty index-reference lists beside listed items of the same edge set; an empty item selects no edge."
+        )));
+    }
+    losses
+}
+
+/// Keeps a generated edge operand only where every edge names an earlier
+/// feature.
+fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<String, u64>) {
+    let EdgeRead::Generated {
+        edges: members,
+        native,
+    } = edges
+    else {
+        return;
+    };
+    let later = members.iter().any(|edge| {
+        producers
+            .get(edge.feature.as_str())
+            .is_none_or(|producer| *producer >= ordinal)
+    });
+    if later {
+        *edges = EdgeRead::Native(std::mem::take(native));
     }
 }
 
-fn retain_producers(selection: &mut EdgeSelection, ordinal: u64, producers: &HashMap<String, u64>) {
-    if let EdgeSelection::Generated { edges, native } = selection {
-        if edges.iter().any(|edge| {
-            producers
-                .get(edge.feature.as_str())
-                .is_none_or(|producer| *producer >= ordinal)
-        }) {
-            *selection = EdgeSelection::Native(native.as_str().to_owned());
-        }
-    }
-}
-
+/// Keeps the generated edges that earlier features produce, and names each on
+/// the result of its producer.
 pub(super) fn bind_generated(
-    features: &mut [cadmpeg_ir::features::Feature],
-    results: &mut [cadmpeg_ir::features::evaluation::FeatureResultTopology],
-) -> Result<(), CodecError> {
-    use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let producers = features
+    nodes: &[Node],
+    operations: &mut Operations,
+    results: &mut [FeatureResult],
+) {
+    let producers = nodes
         .iter()
-        .map(|feature| (feature.id.as_str().to_owned(), feature.ordinal))
+        .map(|node| (node.id.as_str().to_owned(), node.ordinal))
         .collect::<HashMap<_, _>>();
-    let mut outputs: HashMap<String, Vec<NonBlankString>> = HashMap::new();
-    for feature in features.iter_mut() {
-        let ordinal = feature.ordinal;
-        feature.evaluation.edit(|definition, _| match definition {
-            FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => {
-                for group in groups.iter_mut() {
-                    retain_producers(&mut group.edges, ordinal, &producers);
-                }
-            }
-            FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) => {
-                for group in groups.iter_mut() {
-                    retain_producers(&mut group.edges, ordinal, &producers);
-                }
-            }
-            FeatureDefinition::Operation(
-                FeatureOperation::SheetMetalAttachedPlate { attachment, .. }
-                | FeatureOperation::SheetMetalBend { attachment, .. },
-            ) => {
-                retain_producers(attachment, ordinal, &producers);
-            }
-            _ => {}
-        });
-        let selections: Vec<_> = match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => {
-                groups.iter().map(|group| &group.edges).collect()
-            }
-            FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) => {
-                groups.iter().map(|group| &group.edges).collect()
-            }
-            FeatureDefinition::Operation(
-                FeatureOperation::SheetMetalAttachedPlate { attachment, .. }
-                | FeatureOperation::SheetMetalBend { attachment, .. },
-            ) => vec![attachment],
-            _ => Vec::new(),
+    let mut positions = HashMap::new();
+    for (position, result) in results.iter().enumerate() {
+        positions
+            .entry(result.output_of.clone())
+            .or_insert(position);
+    }
+    for node in nodes {
+        let Some(operation) = operations.get_mut(&node.record) else {
+            continue;
         };
-        for selection in selections {
-            if let EdgeSelection::Generated { edges, .. } = selection {
-                for edge in edges {
-                    feature.dependencies.insert(edge.feature.clone());
-                    let members = outputs.entry(edge.feature.as_str().to_owned()).or_default();
-                    let member = NonBlankString::new(edge.local_id.as_str().to_owned())
-                        .ok_or_else(|| {
-                            CodecError::malformed("Inventor generated edge has no local name")
-                        })?;
-                    if !members.contains(&member) {
-                        members.push(member);
+        for edges in operation.edges_mut() {
+            retain_producers(edges, node.ordinal, &producers);
+        }
+        for edges in operation.edges() {
+            let EdgeRead::Generated { edges, .. } = edges else {
+                continue;
+            };
+            for edge in edges {
+                let result = positions
+                    .get(&edge.feature)
+                    .and_then(|position| results.get_mut(*position));
+                if let Some(result) = result {
+                    if !result.edges.contains(&edge.local_id) {
+                        result.edges.push(edge.local_id.clone());
                     }
                 }
             }
         }
     }
-    for feature in features {
-        let Some(selected) = outputs.remove(feature.id.as_str()) else {
-            continue;
-        };
-        if let Some(result) = results
-            .iter_mut()
-            .find(|result| result.output_of == feature.id)
-        {
-            let mut edges = result.edges().to_vec();
-            for edge in selected {
-                if !edges.contains(&edge) {
-                    edges.push(edge);
-                }
-            }
-            let members = FeatureResultMembers::new(
-                result.bodies().to_vec(),
-                result.faces().to_vec(),
-                edges,
-                result.vertices().to_vec(),
-            )
-            .map_err(CodecError::malformed)?;
-            *result = FeatureResultTopology::new(
-                result.id.clone(),
-                result.output_of.clone(),
-                members,
-                result.native_ref.clone(),
-            );
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -7,13 +7,14 @@ use super::sketch_edges::{
     EndpointConstraintSource,
 };
 use crate::container::ContainerScan;
+use crate::design_read::relations::SketchConstraint;
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraint, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::Exactness;
@@ -82,7 +83,8 @@ pub(crate) fn sketches(
                     .in_stream(source_stream.clone())
                     .costing(format!("{native_ref} states no sketch from this stream"))
                     .digest_only();
-                    given_up.push(ctx.give_up_part(part, error)?);
+                    let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                    given_up.push(ctx.give_up_part(part, cause, error)?);
                     continue;
                 }
             };
@@ -247,7 +249,7 @@ fn project_brep(
             continue;
         };
         let Ok(placement) =
-            cadmpeg_ir::sketches::SketchPlacement::try_resolved(origin, *normal, *u_axis)
+            crate::design_read::sketches::SketchPlacement::try_resolved(origin, *normal, *u_axis)
         else {
             continue;
         };
@@ -338,14 +340,7 @@ fn project_brep(
                     let Some(end_point) = edge.end().and_then(|end| vertices.get(end)) else {
                         continue;
                     };
-                    crate::annotations::note(
-                        annotations,
-                        &id,
-                        source_stream,
-                        0,
-                        "feature_input_profile_edge",
-                        Exactness::Derived,
-                    )?;
+                    crate::annotations::derived(annotations, &id);
                     let native_edge_ref = format!("{stream_ordinal}:{}", edge.id.as_str());
                     let geometry_ref = edge
                         .curve()
@@ -405,14 +400,7 @@ fn project_brep(
             }) else {
                 continue;
             };
-            crate::annotations::note(
-                annotations,
-                &id,
-                source_stream,
-                0,
-                "feature_input_profile_point",
-                Exactness::Derived,
-            )?;
+            crate::annotations::derived(annotations, &id);
             let entity_sketch_id = sketch_id.clone();
             let native_vertex_ref = format!("{stream_ordinal}:{}", vertex.id.as_str());
             let mut endpoint_refs = Vec::new();
@@ -423,17 +411,17 @@ fn project_brep(
                     .with_endpoint_refs(endpoint_refs),
             );
         }
-        let profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(profiles)
+        let profiles = crate::design_read::sketches::SketchProfiles::try_from(profiles)
             .ok()
             .filter(|profiles| !profiles.is_empty() || entities.len() > first_entity);
+        // An edge that does not project is a form the projection does not
+        // read, so each give-up here is undecoded.
         if profiles.is_none() && !refusals.is_empty() {
             losses.push(
                 cadmpeg_ir::unknown::part::GivenUpRecord::new(
                     sketch_id.clone(),
-                    format_args!(
-                        "{}: no edge of its face projects to a sketch entity",
-                        crate::loss::SldprtLossCode::SketchProfileRejected.kind()
-                    ),
+                    cadmpeg_ir::unknown::part::Cause::Undecoded,
+                    "no edge of its face projects to a sketch entity",
                 )
                 .at(cadmpeg_ir::SourceProvenance::in_stream(
                     "sldprt",
@@ -444,29 +432,23 @@ fn project_brep(
                 .loss(),
             );
         }
-        for (record, loop_id, entity) in refusals {
-            let consequence = match profiles {
-                Some(_) => format!(
-                    "sketch {sketch_id} states no entity for the edge and no profile for loop \
-                     {loop_id} or a later loop of face {}",
-                    face.id
-                ),
-                None => format!(
-                    "face {} of the feature-input stream states no sketch",
-                    face.id
-                ),
-            };
-            let why = crate::loss::SldprtLossCode::SketchProfileRejected
-                .note(format!("{record}; {consequence}"));
-            let given_up = profiles
-                .is_some()
-                .then(|| cadmpeg_ir::unknown::part::GivenUpRecord::caused_by(entity, &why).loss());
-            losses.push(why);
-            losses.extend(given_up);
-        }
         let Some(profiles) = profiles else {
             continue;
         };
+        for (record, loop_id, entity) in refusals {
+            losses.push(
+                cadmpeg_ir::unknown::part::GivenUpRecord::new(
+                    entity,
+                    cadmpeg_ir::unknown::part::Cause::Undecoded,
+                    format_args!(
+                        "{record}; sketch {sketch_id} states no entity for the edge and no \
+                         profile for loop {loop_id} or a later loop of face {}",
+                        face.id
+                    ),
+                )
+                .loss(),
+            );
+        }
         crate::annotations::note(
             annotations,
             &sketch_id,
@@ -482,11 +464,10 @@ fn project_brep(
                 block_offset,
                 stream_ordinal,
                 face_ordinal,
-                stream: source_stream,
             },
             annotations,
             constraints,
-        )?;
+        );
         let name = (!sketch_name.is_empty() && !is_kernel_transmit_header(sketch_name))
             .then(|| sketch_name.to_owned());
         let configuration = configuration.map(str::to_owned);
@@ -495,7 +476,6 @@ fn project_brep(
             id: sketch_id,
             name,
             configuration,
-            visible: None,
             placement,
             profiles,
             native_ref: Some(native_ref),
@@ -549,13 +529,11 @@ fn orient_closed_profile_by_topology(profile: &mut [SketchEntityUse], entities: 
 #[cfg(test)]
 mod projected_profile_orientation_tests {
     use super::orient_closed_profile_by_topology;
-    use cadmpeg_ir::{
-        math::Point2,
-        sketches::{
-            SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-            SketchGeometryDefinition, SketchId,
-        },
+    use crate::design_read::sketches::{
+        SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
     };
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     fn line(id: &str, start_ref: &str, end_ref: &str) -> SketchEntity {
         SketchEntity::new(
@@ -639,7 +617,6 @@ mod projected_brep_output_tests {
                     .expect("plane frame"),
                 )),
                 source_object: None,
-                native_ref: None,
             }],
             faces: vec![Face {
                 id: FaceId::mint("test:model:face#plane").expect("face ID"),
@@ -650,13 +627,11 @@ mod projected_brep_output_tests {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             }],
             vertices: vec![Vertex {
                 id: VertexId::mint("test:model:vertex#free").expect("vertex ID"),
                 point: point_id.clone(),
                 tolerance: None,
-                native_ref: None,
             }],
             points: vec![Point::new(
                 point_id,
@@ -670,9 +645,10 @@ mod projected_brep_output_tests {
 
     #[test]
     fn projected_point_ids_use_only_entities_emitted_for_the_current_face() {
-        use cadmpeg_ir::sketches::{
-            SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
+        use crate::design_read::sketches::{
+            SketchEntity, SketchGeometry, SketchGeometryDefinition,
         };
+        use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
         let mut brep = point_brep();
         for ordinal in 1..32 {
@@ -680,7 +656,6 @@ mod projected_brep_output_tests {
                 id: VertexId::mint(format!("test:model:vertex#{ordinal}")).unwrap(),
                 point: brep.points[0].id.clone(),
                 tolerance: None,
-                native_ref: None,
             });
         }
         // A missing point must not consume a projected entity ordinal.
@@ -690,7 +665,6 @@ mod projected_brep_output_tests {
                 id: VertexId::mint("test:model:vertex#missing").unwrap(),
                 point: PointId::mint("test:model:point#missing").unwrap(),
                 tolerance: None,
-                native_ref: None,
             },
         );
         let mut second_face = brep.faces[0].clone();

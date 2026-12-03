@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Texts cut to their field's width, and material records the writer skips.
-#![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use cadmpeg_ir::appearance::Appearance;
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::topology::Color;
@@ -56,7 +55,6 @@ fn material_appearance(id: &str, name: &str, color: Option<Color>) -> Appearance
         base_color: color,
         properties: BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     }
 }
 
@@ -68,9 +66,7 @@ fn an_overlong_material_name_is_cut_before_a_surrogate_pair() {
     ir.geometry.bodies[0].name = Some(format!("{stem}\u{1f600}"));
     ir.geometry.bodies[0].color = Some(steel());
     let body = ir.geometry.bodies[0].id.as_str().to_owned();
-    let plan = SldprtCodec
-        .plan(EncodeInput::new(&ir, None), TargetRequest::Unnamed)
-        .unwrap();
+    let plan = SldprtCodec.plan(EncodeInput::new(&ir, None)).unwrap();
     let cut = plan
         .report()
         .losses
@@ -173,7 +169,6 @@ fn an_overlong_generated_unit_name_is_cut() {
             values: vec![Some(cadmpeg_ir::attributes::AttributeValue::String(
                 "u".repeat(130),
             ))],
-            native_ref: None,
         });
     let mut cut = Vec::new();
     let (objects, _) = crate::writer::metadata_payloads(

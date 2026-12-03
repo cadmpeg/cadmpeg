@@ -4,7 +4,6 @@
 //! No external CAD file is used; every fixture is a hand-built PSB byte image
 //! exercising the `#UGC:2` framing, the `#\n#<name>\n` section-boundary rule, the
 //! persistence-layout signals, and the `srf_array`/`crv_array` count headers.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::wire;
 
@@ -14,7 +13,8 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
+use cadmpeg_ir::design::ops::sketch::SketchRelation;
+use cadmpeg_ir::design::parameter::ParameterOwner;
 
 use crate::decode::sketch::coordinates::section_linear_distance_coordinate;
 use crate::loss::CreoLossCode;
@@ -39,115 +39,58 @@ fn decode_retains_repeated_sketch_snapshots_with_offset_identities() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    assert_eq!(result.ir().model.sketches.len(), 2);
-    assert_eq!(result.ir().model.features.len(), 2);
-    assert!(result
-        .ir()
-        .model
-        .sketches
-        .iter()
-        .all(|sketch| sketch.id.as_str().starts_with("creo:model:sketch#offset:")));
-    for sketch in &result.ir().model.sketches {
-        let expected_native_ref =
-            sketch
-                .id
-                .as_str()
-                .replacen("creo:model:sketch#", "creo:featdefs:sketch#", 1);
-        let identity_scope = sketch
+    let design = &result.ir().design;
+    assert_eq!(design.sketches.len(), 2);
+    assert_eq!(design.features.len(), 2);
+    for sketch in &design.sketches {
+        let scope = sketch
             .id
             .as_str()
             .strip_prefix("creo:model:sketch#")
             .expect("Creo sketch identity");
+        assert!(scope.starts_with("offset:"));
         assert_eq!(
-            sketch.native_ref.as_deref(),
-            Some(expected_native_ref.as_str())
+            sketch.native_ref,
+            cadmpeg_ir::native::native_record_id(format!("creo:featdefs:sketch#{scope}"))
         );
-        assert_eq!(
-            result
-                .ir()
-                .model
-                .sketch_entities
-                .iter()
-                .filter(|entity| entity.sketch == sketch.id)
-                .count(),
-            2
-        );
-        assert!(result
-            .ir()
-            .model
+        let curves = format!("creo:featdefs:sketch_entity#{scope}:");
+        let points = format!("creo:model:sketch_point#{scope}/");
+        assert!(design
             .sketch_entities
             .iter()
             .filter(|entity| entity.sketch == sketch.id)
-            .all(|entity| entity
-                .id()
-                .as_str()
-                .contains(&format!("#{identity_scope}:"))));
-        let parameters = result
-            .ir()
-            .model
+            .all(|entity| entity.id.as_str().starts_with(&curves)
+                || entity.id.as_str().starts_with(&points)));
+        let [parameter] = design
             .parameters
             .iter()
-            .filter(|parameter| parameter.native_ref.as_deref() == sketch.native_ref.as_deref())
-            .collect::<Vec<_>>();
-        assert_eq!(parameters.len(), 1);
+            .filter(|parameter| parameter.native_ref == sketch.native_ref)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one parameter: {:#?}", design.parameters);
+        };
         assert_eq!(
-            parameters[0].owner,
-            Some(
-                cadmpeg_ir::features::FeatureId::mint(format!(
-                    "creo:model:sketch_feature#{identity_scope}"
-                ))
-                .expect("identity grammar")
-            )
+            parameter.owner,
+            Some(ParameterOwner::Feature(sketch.owner.clone()))
         );
-        assert!(parameters[0]
-            .id
-            .as_str()
-            .contains(&format!("#{identity_scope}:")));
-        let constraints = result
-            .ir()
-            .model
+        assert!(parameter.id.as_str().contains(&format!("#{scope}:")));
+        let verhor =
+            format!("creo:featdefs:sketch_constraint#{scope}:verhor:reference_line:offset:");
+        assert!(design
             .sketch_constraints
             .iter()
             .filter(|constraint| constraint.sketch == sketch.id)
-            .collect::<Vec<_>>();
-        assert_eq!(constraints.len(), 2);
-        let reference_verhor = constraints
-            .iter()
-            .find(|constraint| {
-                matches!(
-                    constraint.definition.kind(),
-                    SketchConstraintDefinitionInput::Native { .. }
-                )
-            })
-            .expect("reference-line verhor");
-        assert!(reference_verhor.id.as_str().starts_with(&format!(
-            "creo:featdefs:sketch_constraint#{identity_scope}:verhor:reference_line:offset:"
-        )));
-        let SketchConstraintDefinitionInput::Native {
-            native_properties,
-            operands,
-            ..
-        } = reference_verhor.definition.kind()
-        else {
-            panic!("reference-line verhor must remain native");
-        };
-        assert_eq!(native_properties["verhor"], "0");
-        assert_eq!(operands[0].object_index, Some(42));
-        assert_eq!(
-            operands[0].native_ref.as_deref(),
-            sketch.native_ref.as_deref()
-        );
+            .any(|constraint| constraint.id.as_str().starts_with(&verhor)
+                && matches!(constraint.relation, SketchRelation::Native { .. })));
     }
     assert_eq!(
-        result
-            .ir()
-            .model
+        design
             .sketch_entities
             .iter()
-            .map(cadmpeg_ir::SketchEntity::id)
+            .map(|entity| &entity.id)
             .collect::<BTreeSet<_>>()
             .len(),
-        4
+        design.sketch_entities.len()
     );
     let coverage = result.report();
     assert_eq!(
@@ -187,8 +130,12 @@ fn decode_retains_repeated_sketch_snapshots_with_offset_identities() {
                  neutral construction remains unresolved",
             )
     }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+        result.report().losses.clone(),
+    )
+    .expect("validate the model and fidelity");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -249,6 +196,75 @@ fn decode_reports_missing_declared_section_segment_rows() {
                  defining sketch",
             )
     }));
+}
+
+#[test]
+fn missing_section_segment_rows_are_given_up_as_undecoded_and_a_pinned_decode_keeps_them() {
+    let mut payload =
+        b"feat_defs_40\0segtab_ptr\0\xf8\x02\xf7\x01\xfb\xe2schema\xf2\xf7\x01\xe2".to_vec();
+    payload.extend_from_slice(&[2, 0, 0, 0, 7, 8, 0xf6, 0, 0, 0xf6, 0xf6, 42, 0xe2, 0xe3]);
+    payload.extend_from_slice(b"dimtab_ptr\0");
+    let data = build_prt("c", &[("FeatDefs", payload)]);
+    // The unread row starts after the terminator of the decoded row, and the
+    // part runs from it to the end of the definition.
+    let dimensions = data
+        .windows(b"dimtab_ptr\0".len())
+        .position(|window| window == b"dimtab_ptr\0")
+        .expect("the dimension table label");
+    let (start, end) = (dimensions - 1, dimensions + b"dimtab_ptr\0".len());
+
+    let result = CreoCodec
+        .decode(&mut Cursor::new(data.clone()), &DecodeOptions::default())
+        .expect("a permissive decode reports the missing rows");
+    let charges: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
+        .map(|loss| loss.message.clone())
+        .collect();
+    let [charge] = charges.as_slice() else {
+        panic!("one charge: {charges:?}");
+    };
+    assert!(
+        charge.starts_with(&format!(
+            "part feature-table-rows stream=\"\" offset={start} length={} record=",
+            end - start
+        )),
+        "{charge}"
+    );
+    assert!(
+        charge.ends_with(&format!(
+            ": {}: 1 of the 2 row(s) the table declares did not decode; dropped=[]",
+            CreoLossCode::SectionSegmentMissing.kind()
+        )),
+        "{charge}"
+    );
+    let stub = result
+        .ir()
+        .native_unknowns("creo")
+        .expect("native unknowns")
+        .into_iter()
+        .find(|record| charge.contains(&format!(" record={}: ", record.id)))
+        .expect("the charge names its part stub");
+    assert_eq!(
+        result
+            .source_fidelity()
+            .retained_record(stub.id.as_str())
+            .and_then(|record| record.data()),
+        Some(&data[start..end])
+    );
+
+    let mut options = DecodeOptions::default();
+    options.strictness.pinned = true;
+    let pinned = CreoCodec
+        .decode(&mut Cursor::new(data), &options)
+        .expect("a pinned decode keeps the rows it does not decode");
+    assert!(pinned
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message == charges[0]));
 }
 
 #[test]
@@ -387,6 +403,7 @@ fn incomplete_section_tables_keep_saved_endpoint_witnesses() {
         parameter_frames: Vec::new(),
         outlines: Vec::new(),
         variables: Some(crate::feature::definitions::FeatureVariableTable {
+            rows_end: 0,
             declared_count: 1,
             entity_ref: None,
             rows: Vec::new(),
@@ -556,6 +573,7 @@ fn resolved_section_points_propagate_orientation_and_explicit_signed_dimensions(
         outlines: Vec::new(),
         variables: Some(crate::feature::definitions::test_support::with_points(
             crate::feature::definitions::FeatureVariableTable {
+                rows_end: 0,
                 declared_count: 1,
                 entity_ref: None,
                 rows: vec![crate::feature::definitions::FeatureVariableRow {
@@ -727,6 +745,7 @@ fn resolved_section_points_propagate_orientation_and_explicit_signed_dimensions(
             offset: 0,
         }),
         relations: Some(crate::feature::definitions::FeatureRelationTable {
+            rows_end: None,
             declared_count: 6,
             entity_ref: None,
             rows: vec![

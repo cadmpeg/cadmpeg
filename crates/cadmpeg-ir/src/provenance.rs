@@ -69,10 +69,10 @@ crate::units::named_field!(
 /// annotation stream. Both forms share byte-offset and source-tag semantics
 /// without admitting one form where the other is required.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Provenance<Location> {
+pub struct Provenance<Location, Offset = u64> {
     location: Location,
-    /// Byte offset of the record within its source stream.
-    pub offset: u64,
+    /// Byte offset of the record within its source stream, when known.
+    pub offset: Offset,
     /// Source record/class name/tag, when the decoder can attribute one.
     pub tag: Option<String>,
 }
@@ -252,10 +252,14 @@ pub struct AnnotationLocation {
 }
 
 /// Provenance attached to an entity in [`crate::Annotations`].
-pub type AnnotationProvenance = Provenance<AnnotationLocation>;
+pub type AnnotationProvenance = Provenance<AnnotationLocation, Option<u64>>;
 
-impl Provenance<AnnotationLocation> {
-    pub(crate) fn annotation(stream: Arc<StreamName>, offset: u64, tag: Option<String>) -> Self {
+impl Provenance<AnnotationLocation, Option<u64>> {
+    pub(crate) fn annotation(
+        stream: Arc<StreamName>,
+        offset: Option<u64>,
+        tag: Option<String>,
+    ) -> Self {
         Self {
             location: AnnotationLocation { stream },
             offset,
@@ -321,7 +325,12 @@ impl Provenance<SourceLocation> {
 #[serde(deny_unknown_fields)]
 struct AnnotationProvenanceWire {
     stream: StreamName,
-    offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_offset"
+    )]
+    offset: Option<u64>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -330,7 +339,7 @@ struct AnnotationProvenanceWire {
     tag: Option<String>,
 }
 
-impl<'de> Deserialize<'de> for Provenance<AnnotationLocation> {
+impl<'de> Deserialize<'de> for Provenance<AnnotationLocation, Option<u64>> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -347,7 +356,7 @@ impl<'de> Deserialize<'de> for Provenance<AnnotationLocation> {
 }
 
 #[cfg(feature = "schema")]
-impl JsonSchema for Provenance<AnnotationLocation> {
+impl JsonSchema for Provenance<AnnotationLocation, Option<u64>> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "AnnotationProvenance".into()
     }
@@ -429,22 +438,9 @@ pub enum Exactness {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "schema")]
-    use super::StreamName;
     use super::{SourceObjectAssociation, SourceProvenance};
     use crate::test_support::wire;
     use cadmpeg_core::serde_erase::json;
-
-    #[cfg(feature = "schema")]
-    #[test]
-    fn provenance_schemas_use_admitted_stream_names_and_codec_ids() {
-        let schema = json::to_value(schemars::schema_for!(StreamName)).unwrap();
-        assert_eq!(schema["type"], "string");
-        assert_eq!(schema["minLength"], 1);
-        let schema = json::to_value(schemars::schema_for!(SourceObjectAssociation)).unwrap();
-        assert_eq!(schema["properties"]["format"]["$ref"], "#/$defs/CodecId");
-        assert_eq!(schema["$defs"]["CodecId"]["pattern"], "^[a-z0-9]+$");
-    }
 
     #[test]
     fn a_source_object_names_any_codec_id() {
@@ -554,6 +550,7 @@ cadmpeg_core::named_optional_field!(
     "geometry_role"
 );
 cadmpeg_core::named_optional_field!(deserialize_tag, String, "tag");
+cadmpeg_core::named_optional_field!(deserialize_offset, u64, "offset");
 cadmpeg_core::named_optional_field!(deserialize_stream, StreamName, "stream");
 
 mod identity_rewrite;

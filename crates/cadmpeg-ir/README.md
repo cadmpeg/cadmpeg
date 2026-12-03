@@ -5,7 +5,7 @@ It provides the `CadIr` data model, codec interfaces, validation, structural
 diffing, JSON serialization, and explicit representations of source fidelity
 and decode loss.
 
-Schema detail lives in [CAD IR version 8][ir-spec].
+Schema detail lives in [CAD IR version 11][ir-spec].
 
 ## Install
 
@@ -18,8 +18,9 @@ cargo add cadmpeg-ir
 The topology graph follows
 `body → region → shell → face → loop → coedge → edge → vertex`. Faces reference
 surface carriers, edges reference curve carriers, coedges may reference
-parameter-space curves, and vertices reference points. IDs are globally unique
-within a document. Arena order is canonical after `CadIr::finalize`; every
+parameter-space curves, and vertices reference points. IDs are unique within
+each resolved state and among records outside topology. Arena order is canonical
+after `CadIr::finalize`; every
 arena is sorted lexicographically by entity ID.
 
 Coordinates and linear quantities use millimeters. Angular quantities use
@@ -31,28 +32,23 @@ Constructors leave document invariants unchecked.
 Create and validate an empty current-version document:
 
 ```rust
-use cadmpeg_ir::units::Units;
 use cadmpeg_ir::{validate_neutral, CadIr};
 
-let mut ir = CadIr::empty(Units::default());
+let mut ir = CadIr::empty();
 // Populate ir.geometry and ir.model arenas and use typed IDs to connect entities.
-let arena = cadmpeg_core::decode::DecodeArena::new();
-let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-    &[], &arena, &cadmpeg_core::decode::DecodePolicy::default(),
-)?;
-ir.finalize(&ctx)?;
-let report = validate_neutral(&ir, Vec::new());
-
+ir.finalize();
+let report = validate_neutral(&ir, Vec::new())?;
 assert!(report.is_ok());
-assert_eq!(ir.ir_version, cadmpeg_ir::IR_VERSION);
+assert_eq!(ir.ir_version(), cadmpeg_ir::IR_VERSION);
 ```
 
-`CadIr::to_canonical_json` clones and finalizes the document before it emits
-pretty JSON. `CadIr::from_json` accepts exactly `ir_version: "11"`.
-The `geometry.subds` arena is required, including when empty. `diff` compares
-units, tolerances, annotations, and entity arenas by stable identity.
+`CadIr::to_canonical_json` emits canonical JSON. Read every CADIR document with
+`CadIr::read`: it accepts exactly `ir_version: "11"`, repairs what it can, and
+reports each repair and loss. `diff` compares tolerances, up axis, scope, source
+metadata, and arenas, and matches records by ID.
 
-Format crates implement the object-safe `Codec` trait. A consumer can select a
+Format crates implement `CodecBackend`. Callers use the sealed, object-safe
+`Codec` trait that every backend gets. A consumer can select a
 codec by detection confidence, inspect a container without decoding geometry,
 then decode the selected source:
 
@@ -70,18 +66,27 @@ fn accepts(codec: &dyn Codec, ctx: &DecodeContext<'_>, prefix: View<'_>) -> Resu
 `SourceFidelity` sidecar for provenance, conversion exactness, and retained
 native records. `CodecError` covers wrong format, malformed container,
 unsupported capability, and I/O failure. `LossNote` records transferred
-information that was approximated or omitted. `UnknownRecord` retains an
-uninterpreted source record by location, digest, links, and optional bytes.
+information that was approximated or omitted. Source fidelity retains
+uninterpreted source records.
 
 Entity and field fidelity belongs in sidecar `Annotations`. Missing exactness
 entries mean byte-exact. Other entries distinguish deterministic derivation,
 inference, and unknown origin. Provenance entries identify source streams and
 byte offsets.
 
+## Versions
+
+The wire version (`ir_version`) and the crate version move independently. A
+crate release that adds to the wire inside one `ir_version` raises the crate's
+minor version. The wire types are exhaustive: match them with a wildcard arm and
+build them with a constructor where one exists, or expect to update on such a
+release. Items hidden from the API documentation are not covered by a version.
+Use all `cadmpeg-*` crates of one release together.
+
 ## Documentation
 
 - [API documentation][docs]
-- [CAD IR version 8][ir-spec]
+- [CAD IR version 11][ir-spec]
 - [Architecture and crate map][architecture]
 - [Clean-room and legal policy][legal]
 - [Repository][repo]

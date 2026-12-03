@@ -4,7 +4,6 @@
 //! sketch's closed regions differ from the stored profile (§6 "Sources";
 //! §6.1 "Flags" and "Profiles and regions").
 
-use cadmpeg_core::serde_erase::json;
 use std::collections::HashSet;
 
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -14,58 +13,313 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::sketches::SketchEntityId;
 
-use super::{assert_no_design_findings, sketch_and_extrude, timeline_feature};
+use super::super::read::selections::Hops;
+use super::{assert_no_design_findings, no_ids, noted, timeline_feature};
+use crate::design_read::DesignRead;
+use crate::loss::SldprtLossCode;
 
 pub(super) fn entity(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("sldprt:model:sketch-entity#test:{key}")).unwrap()
 }
 
+/// The rectangle and circle as codec-owned readings.
+pub(crate) fn read_fixture(diameter: f64) -> (CadIr, DesignRead) {
+    let keywords = format!(
+        r#"<Keywords Name="Block">
+        <Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/>
+        <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
+            <Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension>
+            <Dimension Name="D3">&lt;MOD-DIAM&gt;{diameter}</Dimension>
+        </Sketch>
+        <Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion>
+    </Keywords>"#
+    );
+    let ir = super::part_with_history(
+        keywords.as_bytes(),
+        &[
+            ("moRefPlane_c", "Front", 2),
+            ("moRefPlane_c", "Top", 3),
+            ("moRefPlane_c", "Right", 4),
+            ("moOriginProfileFeature_c", "Origin", 106),
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moExtrusion_c", "Boss", 7),
+        ],
+    );
+    read_fixture_for(ir)
+}
+
+/// Add the standard sketch readings to a part with the same named history.
+pub(crate) fn read_fixture_for(ir: CadIr) -> (CadIr, DesignRead) {
+    use crate::design_read::nodes::{Node, Profile, Role};
+    use crate::design_read::relations::{
+        SketchConstraint, SketchConstraintDefinitionInput as Kind, SketchLocus, SketchNativeOperand,
+    };
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
+        SketchPlacement, SketchProfiles,
+    };
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::sketches::{SketchConstraintId, SketchId};
+
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let histories = &native.feature_histories;
+    let mut nodes = crate::design_read::nodes::read(
+        histories,
+        &crate::resolved_features::datums::Datums::default(),
+        &native.feature_input_lanes,
+    )
+    .unwrap();
+    let sketch_id = SketchId::mint("sldprt:model:sketch#test").unwrap();
+    let node = nodes
+        .iter_mut()
+        .find(|node| node.name.as_deref() == Some("Sketch1"))
+        .unwrap();
+    let owner = node.id.clone();
+    let native_ref = node.native_ref.clone();
+    node.role = Role::Sketch(Some(sketch_id.clone()));
+    let boss: &mut Node = nodes
+        .iter_mut()
+        .find(|node| node.name.as_deref() == Some("Boss"))
+        .unwrap();
+    boss.role = Role::Extrude(Profile::Record(native_ref));
+    let parameters = crate::history::parameters::project_parameters(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        histories,
+    )
+    .unwrap();
+    let parameter = |name: &str| {
+        parameters
+            .iter()
+            .find(|parameter| parameter.owner.as_ref() == Some(&owner) && parameter.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let (width, height, diameter) = (parameter("D1"), parameter("D2"), parameter("D3"));
+    let sketch = Sketch {
+        id: sketch_id.clone(),
+        name: Some("Sketch1".into()),
+        configuration: None,
+        placement: SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        profiles: SketchProfiles::default(),
+        native_ref: None,
+    };
+    let make = |key: &str, geometry: Geometry| {
+        SketchEntity::new(
+            entity(key),
+            sketch_id.clone(),
+            SketchGeometry::try_from(geometry).unwrap(),
+        )
+    };
+    let corners = [
+        ("a", 0.0, 0.0),
+        ("b", 50.0, 0.0),
+        ("c", 50.0, 30.0),
+        ("d", 0.0, 30.0),
+    ];
+    let mut entities = Vec::new();
+    for (key, u, v) in corners {
+        entities.push(
+            make(
+                key,
+                Geometry::Point {
+                    position: Point2::new(u, v),
+                },
+            )
+            .with_native_ref(Some(format!("native:{key}"))),
+        );
+    }
+    for (index, (key, u, v)) in corners.iter().enumerate() {
+        let (next, x, y) = corners[(index + 1) % corners.len()];
+        entities.push(
+            make(
+                &format!("l{index}"),
+                Geometry::Line {
+                    start: Point2::new(*u, *v),
+                    end: Point2::new(x, y),
+                },
+            )
+            .with_native_ref(Some(format!("native:l{index}")))
+            .with_endpoint_refs(vec![format!("native:{key}"), format!("native:{next}")]),
+        );
+    }
+    entities.push(make(
+        "hole",
+        Geometry::Circle {
+            center: Point2::new(25.0, 15.0),
+            radius: Length::new(5.0).unwrap(),
+        },
+    ));
+    let constraint = |id: usize, kind: Kind, driving| SketchConstraint {
+        id: SketchConstraintId::mint(format!("sldprt:model:sketch-constraint#test:{id}")).unwrap(),
+        sketch: sketch_id.clone(),
+        definition: kind.try_into().unwrap(),
+        driving,
+        native_ref: None,
+    };
+    let constraints = vec![
+        constraint(
+            0,
+            Kind::CoincidentLoci {
+                loci: vec![
+                    SketchLocus::End(entity("l0")),
+                    SketchLocus::Start(entity("l1")),
+                ],
+            },
+            None,
+        ),
+        constraint(
+            1,
+            Kind::HorizontalDistance {
+                first: SketchLocus::Start(entity("l1")),
+                second: SketchLocus::Start(entity("l0")),
+                parameter: width,
+            },
+            Some(true),
+        ),
+        constraint(
+            2,
+            Kind::Native {
+                native_kind: cadmpeg_core::nonblank_literal!("sgPntPntVertDist"),
+                native_flags: None,
+                native_properties: std::collections::BTreeMap::default(),
+                entities: Vec::new(),
+                parameter: Some(height),
+                operands: [1, 2]
+                    .into_iter()
+                    .map(|object_index| SketchNativeOperand {
+                        native_kind: cadmpeg_core::nonblank_literal!("5681"),
+                        object_index: Some(object_index),
+                        native_ref: None,
+                    })
+                    .collect(),
+            },
+            Some(true),
+        ),
+        constraint(
+            4,
+            Kind::Diameter {
+                entity: entity("hole"),
+                parameter: diameter,
+            },
+            Some(true),
+        ),
+        constraint(
+            3,
+            Kind::Native {
+                native_kind: cadmpeg_core::nonblank_literal!("sldprt:sketch-relation:17"),
+                native_flags: None,
+                native_properties: std::collections::BTreeMap::default(),
+                entities: vec![entity("l2")],
+                parameter: None,
+                operands: Vec::new(),
+            },
+            None,
+        ),
+    ];
+    (
+        ir,
+        DesignRead {
+            nodes,
+            parameters,
+            sketches: vec![sketch],
+            sketch_entities: entities,
+            sketch_constraints: constraints,
+            ..DesignRead::default()
+        },
+    )
+}
+
 /// Sets the profile loops of the fixture's sketch, each a list of entity
 /// keys and their `reversed` flags.
-pub(super) fn set_profiles(ir: &mut CadIr, loops: &[&[(&str, bool)]]) {
-    let loops = loops
+pub(super) fn set_read_profiles(read: &mut DesignRead, loops: &[&[(&str, bool)]]) {
+    read.sketches[0].profiles = loops
         .iter()
         .map(|uses| {
             uses.iter()
-                .map(|(key, reversed)| {
-                    cadmpeg_core::json!({"entity": entity(key).as_str(), "reversed": reversed})
-                })
-                .collect::<Vec<_>>()
+                .map(
+                    |(key, reversed)| crate::design_read::sketches::SketchEntityUse {
+                        entity: entity(key),
+                        reversed: *reversed,
+                    },
+                )
+                .collect()
         })
-        .collect::<Vec<_>>();
-    ir.model.sketches[0].profiles = json::from_value(cadmpeg_core::json!(loops)).unwrap();
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
 }
 
 /// Projects the fixture's design with `outside` read from curve records of
 /// state `0`, states it in `ir`, and returns the typed extrude and the
 /// projection's notes.
-pub(super) fn project(
+pub(super) fn project_read(
     ir: &mut CadIr,
+    read: &DesignRead,
     outside: &HashSet<SketchEntityId>,
-) -> (Extrude, super::super::typed::Typed) {
-    let native = crate::native::SldprtNative::load(
+) -> (Extrude, super::super::typed::Typed<'static>) {
+    let (extrude, typed) = project_read_with_loss(ir, read, outside);
+    assert!(typed.loss.is_none(), "{:?}", typed.loss);
+    (extrude, typed)
+}
+
+fn project_read_with_loss(
+    ir: &mut CadIr,
+    read: &DesignRead,
+    outside: &HashSet<SketchEntityId>,
+) -> (Extrude, super::super::typed::Typed<'static>) {
+    let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
     .unwrap();
     let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
     let definition = ir.design.scopes[0].definition.clone();
-    let entries =
-        super::super::parameters::Entries::new(&native.feature_histories, &timeline).unwrap();
-    let mut typed = super::super::typed::project(
-        &ir.model,
+    let entries = super::super::parameters::Entries::new(
         &native.feature_histories,
-        &[],
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    let mut typed = super::super::typed::project(
+        &ir.model.tessellations,
+        read,
+        &super::super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            &crate::resolved_features::datums::Datums::default(),
+            Hops::default(),
+            super::objects(&native.feature_histories, &native.feature_input_lanes),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::super::typed::Scope {
+            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
             definition: &definition,
             outside_profile: outside,
-            surfaces: &ir.geometry.surfaces,
-            angular: ir.tolerances.angular.get(),
+            geometry: &ir.geometry,
+            linear: ir.tolerances.linear.get(),
+            configured: &[],
+            active: None,
         },
-    );
-    assert!(typed.loss.is_none(), "{:?}", typed.loss);
+        no_ids(),
+    )
+    .expect("the session admits the evaluation");
     let FeatureOperation::Extrude(extrude) =
         &timeline_feature(&timeline, "Boss").definition.operation
     else {
@@ -76,7 +330,7 @@ pub(super) fn project(
         &definition,
         &super::super::parameters::Readings {
             decoded: super::super::parameters::Decoded::new(
-                &ir.model.parameters,
+                &read.parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -92,9 +346,18 @@ pub(super) fn project(
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = std::mem::take(&mut typed.sketches.records);
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = std::mem::take(&mut typed.sketches.entities);
     ir.design.sketch_constraints = std::mem::take(&mut typed.sketches.constraints);
     (extrude, typed)
+}
+
+pub(crate) fn project_extrude(
+    ir: &mut CadIr,
+    read: &DesignRead,
+    outside: &HashSet<SketchEntityId>,
+) -> Extrude {
+    project_read(ir, read, outside).0
 }
 
 fn targets(extrude: &Extrude) -> Vec<PickTarget> {
@@ -113,27 +376,27 @@ fn targets(extrude: &Extrude) -> Vec<PickTarget> {
 /// meaning when an edit adds a loop.
 #[test]
 fn an_extrude_picks_its_whole_sketch() {
-    let (mut ir, _) = sketch_and_extrude();
-    set_profiles(
-        &mut ir,
+    let (mut ir, mut read) = read_fixture(10.0);
+    set_read_profiles(
+        &mut read,
         &[
             &[("l0", false), ("l1", false), ("l2", false), ("l3", false)],
             &[("hole", false)],
         ],
     );
-    let (extrude, typed) = project(&mut ir, &HashSet::new());
-    let sketch = ir.model.sketches[0].id.clone();
+    let (extrude, typed) = project_read(&mut ir, &read, &HashSet::new());
+    let sketch = read.sketches[0].id.clone();
     assert_eq!(targets(&extrude), vec![PickTarget::Sketch(sketch)]);
     assert!(
         typed.state_construction.is_none(),
         "{:?}",
         typed.state_construction
     );
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
-    );
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
     assert_no_design_findings(&ir);
 }
 
@@ -142,21 +405,21 @@ fn an_extrude_picks_its_whole_sketch() {
 /// and the circle state no flag.
 #[test]
 fn a_curve_of_state_zero_is_construction() {
-    let (mut ir, _) = sketch_and_extrude();
-    let mut diagonal = json::to_value(&ir.model.sketch_entities[4]).unwrap();
-    diagonal["id"] = cadmpeg_core::json!(entity("diagonal").as_str());
-    diagonal["geometry"]["end"] = cadmpeg_core::json!({"u": 50.0, "v": 30.0});
-    ir.model
-        .sketch_entities
-        .push(json::from_value(diagonal).unwrap());
-    set_profiles(
-        &mut ir,
+    let (mut ir, mut read) = read_fixture(10.0);
+    read.sketch_entities.push(line(
+        &read.sketches[0].id,
+        "diagonal",
+        [0.0, 0.0],
+        [50.0, 30.0],
+    ));
+    set_read_profiles(
+        &mut read,
         &[
             &[("l0", false), ("l1", false), ("l2", false), ("l3", false)],
             &[("hole", false)],
         ],
     );
-    let (extrude, typed) = project(&mut ir, &HashSet::from([entity("diagonal")]));
+    let (extrude, typed) = project_read(&mut ir, &read, &HashSet::from([entity("diagonal")]));
     let construction = |key: &str| {
         ir.design
             .sketch_entities
@@ -170,32 +433,44 @@ fn a_curve_of_state_zero_is_construction() {
     assert_eq!(construction("hole"), None);
     assert_eq!(
         targets(&extrude),
-        vec![PickTarget::Sketch(ir.model.sketches[0].id.clone())]
+        vec![PickTarget::Sketch(read.sketches[0].id.clone())]
     );
     let note = typed
         .state_construction
         .expect("the construction reading is reported");
     assert_eq!(
         note.code,
-        crate::loss::SldprtLossCode::DesignSketchConstructionAssumed.kind()
+        SldprtLossCode::DesignSketchConstructionAssumed.kind()
     );
     assert!(note.message.contains(entity("diagonal").as_str()));
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
-    );
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
     assert_no_design_findings(&ir);
 }
 
 /// Adds the upper half of a ring about (100, 0), radii 5 and 10, to the
 /// fixture's sketch: two arcs and the two lines that join their ends.
-fn add_c_ring(ir: &mut CadIr) {
-    let sketch = ir.model.sketches[0].id.as_str().to_owned();
+fn add_c_ring(read: &mut DesignRead) {
+    use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition as Geometry};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{Angle, Length};
+    let sketch = read.sketches[0].id.clone();
     let arc = |key: &str, radius: f64| {
-        cadmpeg_core::json!({"id": entity(key).as_str(), "sketch": sketch, "construction": false,
-            "endpoint_refs": [], "geometry": {"kind": "arc", "center": {"u": 100.0, "v": 0.0},
-            "radius": radius, "start_angle": 0.0, "end_angle": std::f64::consts::PI}})
+        SketchEntity::new(
+            entity(key),
+            sketch.clone(),
+            Geometry::Arc {
+                center: Point2::new(100.0, 0.0),
+                radius: Length::new(radius).unwrap(),
+                start_angle: Angle::new(0.0).unwrap(),
+                end_angle: Angle::new(std::f64::consts::PI).unwrap(),
+            }
+            .try_into()
+            .unwrap(),
+        )
     };
     for added in [
         arc("outer", 10.0),
@@ -203,16 +478,28 @@ fn add_c_ring(ir: &mut CadIr) {
         line(&sketch, "left", [90.0, 0.0], [95.0, 0.0]),
         line(&sketch, "right", [105.0, 0.0], [110.0, 0.0]),
     ] {
-        ir.model
-            .sketch_entities
-            .push(json::from_value(added).unwrap());
+        read.sketch_entities.push(added);
     }
 }
 
-fn line(sketch: &str, key: &str, from: [f64; 2], to: [f64; 2]) -> serde_json::Value {
-    cadmpeg_core::json!({"id": entity(key).as_str(), "sketch": sketch, "construction": false,
-        "endpoint_refs": [], "geometry": {"kind": "line",
-        "start": {"u": from[0], "v": from[1]}, "end": {"u": to[0], "v": to[1]}}})
+fn line(
+    sketch: &cadmpeg_ir::sketches::SketchId,
+    key: &str,
+    from: [f64; 2],
+    to: [f64; 2],
+) -> crate::design_read::sketches::SketchEntity {
+    use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition as Geometry};
+    use cadmpeg_ir::math::Point2;
+    SketchEntity::new(
+        entity(key),
+        sketch.clone(),
+        Geometry::Line {
+            start: Point2::new(from[0], from[1]),
+            end: Point2::new(to[0], to[1]),
+        }
+        .try_into()
+        .unwrap(),
+    )
 }
 
 const PROFILE: &[&[(&str, bool)]] = &[
@@ -231,15 +518,15 @@ const PROFILE: &[&[(&str, bool)]] = &[
 /// that profile, and no note is charged.
 #[test]
 fn a_sketch_whose_regions_are_the_stored_profile_charges_nothing() {
-    let (mut ir, _) = sketch_and_extrude();
-    add_c_ring(&mut ir);
-    set_profiles(&mut ir, PROFILE);
-    let (_, typed) = project(&mut ir, &HashSet::new());
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
-    );
+    let (mut ir, mut read) = read_fixture(10.0);
+    add_c_ring(&mut read);
+    set_read_profiles(&mut read, PROFILE);
+    let (_, typed) = project_read(&mut ir, &read, &HashSet::new());
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
 }
 
 /// A line joins the ends of the C-shaped ring's inner arc, which the stored
@@ -248,24 +535,28 @@ fn a_sketch_whose_regions_are_the_stored_profile_charges_nothing() {
 /// and the extra region.
 #[test]
 fn a_line_closing_a_c_ring_charges_an_extra_region() {
-    let (mut ir, _) = sketch_and_extrude();
-    add_c_ring(&mut ir);
-    let sketch = ir.model.sketches[0].id.as_str().to_owned();
-    ir.model
-        .sketch_entities
-        .push(json::from_value(line(&sketch, "chord", [95.0, 0.0], [105.0, 0.0])).unwrap());
-    set_profiles(&mut ir, PROFILE);
-    let (extrude, typed) = project(&mut ir, &HashSet::new());
+    let (mut ir, mut read) = read_fixture(10.0);
+    add_c_ring(&mut read);
+    read.sketch_entities.push(line(
+        &read.sketches[0].id,
+        "chord",
+        [95.0, 0.0],
+        [105.0, 0.0],
+    ));
+    set_read_profiles(&mut read, PROFILE);
+    let (extrude, typed) = project_read(&mut ir, &read, &HashSet::new());
     assert_eq!(
         targets(&extrude),
-        vec![PickTarget::Sketch(ir.model.sketches[0].id.clone())]
+        vec![PickTarget::Sketch(read.sketches[0].id.clone())]
     );
-    let note = typed
-        .profile_differs
-        .expect("the difference from the stored profile is reported");
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers,
+    )
+    .expect("the difference from the stored profile is reported");
     assert_eq!(
         note.code,
-        crate::loss::SldprtLossCode::DesignExtrudeProfileDiffers.kind()
+        SldprtLossCode::DesignExtrudeProfileDiffers.kind()
     );
     assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
     let boss = ir
@@ -287,12 +578,13 @@ fn a_line_closing_a_c_ring_charges_an_extra_region() {
 /// The top edge of the rectangle is read from a curve record of state `0`,
 /// and the rectangle closes only through it: it stays profile geometry and
 /// is not reported as construction. The stored profile holds only the
-/// circle, so the note names the rectangle's region as extra.
+/// circle, which the pick leaves out of the rectangle, so the note names the
+/// rectangle's region as extra and the circle's as missing.
 #[test]
 fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
-    let (mut ir, _) = sketch_and_extrude();
-    set_profiles(&mut ir, &[&[("hole", false)]]);
-    let (_, typed) = project(&mut ir, &HashSet::from([entity("l2")]));
+    let (mut ir, mut read) = read_fixture(10.0);
+    set_read_profiles(&mut read, &[&[("hole", false)]]);
+    let (_, typed) = project_read(&mut ir, &read, &HashSet::from([entity("l2")]));
     let l2 = ir
         .design
         .sketch_entities
@@ -305,12 +597,14 @@ fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
         "{:?}",
         typed.state_construction
     );
-    let note = typed
-        .profile_differs
-        .expect("the difference from the stored profile is reported");
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers,
+    )
+    .expect("the difference from the stored profile is reported");
     assert!(
         note.message
-            .contains("(extra region outside the stored profile)"),
+            .contains("(extra region outside the stored profile; missing region, the pick leaves out a region of the stored profile)"),
         "{}",
         note.message
     );
@@ -320,20 +614,26 @@ fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
 /// note says why.
 #[test]
 fn an_extrude_whose_sketch_has_no_stored_loop_is_reported_unchecked() {
-    let (mut ir, _) = sketch_and_extrude();
-    set_profiles(&mut ir, &[]);
-    let (_, typed) = project(&mut ir, &HashSet::new());
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
+    let (mut ir, mut read) = read_fixture(10.0);
+    set_read_profiles(&mut read, &[]);
+    let (extrude, typed) = project_read(&mut ir, &read, &HashSet::new());
+    assert_eq!(
+        targets(&extrude),
+        vec![PickTarget::Sketch(read.sketches[0].id.clone())]
     );
-    let note = typed
-        .profile_unchecked
-        .expect("the uncompared profile is reported");
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileUnchecked,
+    )
+    .expect("the uncompared profile is reported");
     assert_eq!(
         note.code,
-        crate::loss::SldprtLossCode::DesignExtrudeProfileUnchecked.kind()
+        SldprtLossCode::DesignExtrudeProfileUnchecked.kind()
     );
     assert_eq!(note.severity, cadmpeg_ir::report::Severity::Info);
     assert!(
@@ -341,7 +641,7 @@ fn an_extrude_whose_sketch_has_no_stored_loop_is_reported_unchecked() {
         "{}",
         note.message
     );
-    assert!(typed.sketch_empty.is_none(), "{:?}", typed.sketch_empty);
+    assert!(noted(&typed.operations, SldprtLossCode::DesignExtrudeSketchEmpty).is_none());
 }
 
 /// Every curve of the sketch is read from a curve record of state `0`, and
@@ -349,18 +649,16 @@ fn an_extrude_whose_sketch_has_no_stored_loop_is_reported_unchecked() {
 /// holds no profile curve, and the note says the pick takes no region.
 #[test]
 fn an_extrude_whose_sketch_holds_no_profile_curve_is_reported_empty() {
-    let (mut ir, _) = sketch_and_extrude();
-    set_profiles(&mut ir, &[]);
+    let (mut ir, mut read) = read_fixture(10.0);
+    set_read_profiles(&mut read, &[]);
     let outside = ["l0", "l1", "l2", "l3", "hole"]
         .into_iter()
         .map(entity)
         .collect::<HashSet<_>>();
-    let (_, typed) = project(&mut ir, &outside);
-    let note = typed.sketch_empty.expect("the empty profile is reported");
-    assert_eq!(
-        note.code,
-        crate::loss::SldprtLossCode::DesignExtrudeSketchEmpty.kind()
-    );
+    let (_, typed) = project_read(&mut ir, &read, &outside);
+    let note = noted(&typed.operations, SldprtLossCode::DesignExtrudeSketchEmpty)
+        .expect("the empty profile is reported");
+    assert_eq!(note.code, SldprtLossCode::DesignExtrudeSketchEmpty.kind());
     assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
     let boss = ir
         .design
@@ -369,9 +667,55 @@ fn an_extrude_whose_sketch_holds_no_profile_curve_is_reported_empty() {
         .find(|feature| feature.name.as_deref() == Some("Boss"))
         .unwrap();
     assert!(note.message.contains(boss.id.as_str()), "{}", note.message);
-    assert!(
-        typed.profile_unchecked.is_none(),
-        "{:?}",
-        typed.profile_unchecked
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileUnchecked
+    )
+    .is_none());
+}
+
+#[test]
+fn an_extrude_of_a_numbered_sketch_alias_picks_the_shared_sketch() {
+    use crate::design_read::nodes::{Profile, Role};
+    let ir = super::part_with_history(
+        br#"<Keywords Name="Block">
+          <Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/>
+          <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
+          <Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension></Sketch>
+          <Sketch Name="Sketch1&lt;3&gt;" Type="ProfileFeature" id="9"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension></Sketch>
+          <Extrusion Name="Boss" Type="BossExtrude" id="10"><Dimension Name="D1">10</Dimension></Extrusion>
+        </Keywords>"#,
+        &[("moRefPlane_c", "Front", 2), ("moRefPlane_c", "Top", 3), ("moRefPlane_c", "Right", 4),
+          ("moOriginProfileFeature_c", "Origin", 106), ("moProfileFeature_c", "Sketch1", 8),
+          ("moProfileFeature_c", "Sketch1<3>", 9), ("moExtrusion_c", "Boss", 10)],
+    );
+    let (mut ir, mut read) = read_fixture_for(ir);
+    let base = read
+        .nodes
+        .iter()
+        .find(|node| node.name.as_deref() == Some("Sketch1"))
+        .unwrap()
+        .id
+        .clone();
+    let alias = read
+        .nodes
+        .iter_mut()
+        .find(|node| node.name.as_deref() == Some("Sketch1<3>"))
+        .unwrap();
+    alias.repeats = Some(base);
+    let alias_record = alias.native_ref.clone();
+    let boss = read
+        .nodes
+        .iter_mut()
+        .find(|node| node.name.as_deref() == Some("Boss"))
+        .unwrap();
+    boss.role = Role::Extrude(Profile::Record(alias_record));
+    let (extrude, typed) = project_read_with_loss(&mut ir, &read, &HashSet::new());
+    assert!(typed.loss.as_ref().is_some_and(|loss| loss
+        .message
+        .contains("the sketch feature names no planar sketch")));
+    assert_eq!(
+        targets(&extrude),
+        vec![PickTarget::Sketch(read.sketches[0].id.clone())]
     );
 }

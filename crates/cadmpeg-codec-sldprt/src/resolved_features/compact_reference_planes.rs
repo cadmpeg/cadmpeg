@@ -13,7 +13,7 @@ const COMPACT_COMPONENT_PLANE_RECORD_LEN: usize = 138;
 
 type PlaneFrame = (Point3, Vector3, Vector3);
 
-pub(super) struct CompactReferencePlaneIndex {
+pub(crate) struct CompactReferencePlaneIndex {
     payload_len: usize,
     /// The end of the lane's first `moCompRefPlane_c` class name.
     class_end: Option<usize>,
@@ -35,7 +35,7 @@ pub(super) enum SourceRoute {
 }
 
 impl CompactReferencePlaneIndex {
-    pub(super) fn new(payload: &[u8]) -> Self {
+    pub(crate) fn new(payload: &[u8]) -> Self {
         let class_end = memchr::memmem::find(payload, COMPACT_REFERENCE_PLANE_CLASS)
             .map(|offset| offset + COMPACT_REFERENCE_PLANE_CLASS.len());
         let mut declared = Vec::new();
@@ -622,7 +622,7 @@ impl PlaneBindings {
         sketch: &cadmpeg_ir::sketches::SketchId,
         binding: PlaneBinding,
     ) {
-        if matches!(binding, PlaneBinding::Stored | PlaneBinding::Principal(_)) {
+        if binding == PlaneBinding::Stored {
             self.0.remove(sketch);
         } else {
             self.0.insert(sketch.clone(), binding);
@@ -633,11 +633,20 @@ impl PlaneBindings {
         self.0.extend(other.0);
     }
 
+    /// The principal plane that the component record of `sketch`'s own profile
+    /// names.
+    pub(crate) fn principal(
+        &self,
+        sketch: &cadmpeg_ir::sketches::SketchId,
+    ) -> Option<cadmpeg_ir::features::PrincipalPlane> {
+        self.0.get(sketch)?.principal()
+    }
+
     /// The loss naming the recorded sketches by the route that gave each its
     /// plane. Which plane these sketches lie on is open item DI-73.
     pub(crate) fn note(
         &self,
-        sketches: &[cadmpeg_ir::sketches::Sketch],
+        sketches: &[crate::design_read::sketches::Sketch],
     ) -> Option<cadmpeg_ir::report::loss::LossNote> {
         let top = principal_sketch_frame(cadmpeg_ir::features::PrincipalPlane::Top);
         let mut top_reference = crate::loss::NamedCount::default();

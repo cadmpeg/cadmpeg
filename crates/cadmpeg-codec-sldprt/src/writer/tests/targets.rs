@@ -40,13 +40,11 @@ fn semantic_writer_reclassifies_the_final_retained_envelope() {
     ));
     let records = crate::source_records(&ir, &fidelity).expect("source records join");
     let mut written = Vec::new();
-    let dialect = crate::writer::write_semantic_with_records(
+    let dialect = crate::test_support::write_records(
         &ir,
-        &fidelity.annotations,
-        &fidelity.codec_digests,
+        &fidelity,
         &records,
-        &[],
-        &[],
+        &cadmpeg_core::decode::test_support::service_decode_context(),
         &mut written,
     )
     .expect("semantic write succeeds")
@@ -121,8 +119,8 @@ fn explicit_cross_dialect_transcode_synthesizes_without_consuming_present_image(
         .is_some());
     let plan = Encoder::plan(
         &SldprtCodec,
-        EncodeInput::new(&ir, Some(&fidelity)),
-        TargetRequest::Explicit("sldprt:unknown"),
+        EncodeInput::new(&ir, Some(&fidelity))
+            .with_target(TargetRequest::Explicit("sldprt:unknown")),
     )
     .expect("the cross-dialect route synthesizes its Native framing");
     assert!(plan
@@ -139,14 +137,16 @@ fn explicit_cross_dialect_transcode_synthesizes_without_consuming_present_image(
 #[test]
 fn inherit_without_native_image_synthesizes_the_envelope() {
     let ir = sourced_ir("sldprt:unknown");
-    let plan = Encoder::plan(
-        &SldprtCodec,
-        EncodeInput::new(&ir, None),
-        TargetRequest::Inherit,
-    )
-    .expect("a missing source image leaves the envelope to synthesis");
-    assert!(plan.report().losses.iter().any(|loss| {
-        loss.code == crate::loss::SldprtLossCode::SourcePreservedImageUnavailable.kind()
+    let plan = Encoder::plan(&SldprtCodec, EncodeInput::new(&ir, None))
+        .expect("a missing source image leaves the envelope to synthesis");
+    assert_eq!(
+        plan.report().synthesis_cause(),
+        Some(&cadmpeg_ir::report::export::SynthesisCause::PatchDeclined {
+            reason: "the encode holds no source fidelity".to_owned(),
+        })
+    );
+    assert!(plan.report().losses.iter().all(|loss| {
+        loss.code != crate::loss::SldprtLossCode::SourcePreservedImageUnavailable.kind()
     }));
     let mut written = Vec::new();
     plan.write_to(&mut written).unwrap();

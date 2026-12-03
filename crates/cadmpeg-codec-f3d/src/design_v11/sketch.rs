@@ -1,0 +1,800 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The planar and spatial sketches of a Fusion design (§6.1), restated from
+//! the decoder's sketch records. Each sketch is the operation of the feature
+//! that owns it. A sketch whose owner has no item of a listing timeline is
+//! the operation of a member of one unordered `Group` of its document's
+//! scope (§5.2), and so is each construction plane, axis, and point of a
+//! document whose streams list no timeline item.
+//!
+//! A point entity that lies at the start, end, or center of a curve holds
+//! that role on the curve when its record names the curve's record, or, where
+//! no such point lies there, when its record names no curve record; a loss
+//! names each point of a curve where two such point entities tie. A relation
+//! on such a point of a curve names that point entity, else a point entity
+//! minted there. The stored sketch origin point is the operand
+//! `Frame(Origin)` and no entity (§6.1). A native relation states each
+//! operand its record holds. A dimension that binds no parameter of its scope states the value
+//! that its parameter record stores, and a reference dimension binds a
+//! `Driven` parameter minted for it. An entity with no curve states its
+//! native kind; a loss names each.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::{
+    Construction, ConstructionInput, FrameValue, InputReference,
+};
+use cadmpeg_ir::design::container::{Container, UnorderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch, SketchConstraint,
+    SketchEntity, SketchPlane, SketchRelation, SketchSolve, Spatial, SpatialSketch,
+};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::ids::{IdentityKeyTail, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
+use cadmpeg_ir::units::UnitVector3;
+
+use self::points::Points;
+use self::relations::{Measure, Value};
+use super::timeline;
+use crate::design::features::Feature as Stored;
+use crate::design::parameters::Parameter;
+use crate::design::sketches;
+use crate::loss::F3dLossCode;
+
+mod points;
+mod relations;
+mod spatial;
+
+/// The restated sketches of a design.
+#[derive(Default)]
+pub(super) struct Sketches {
+    pub(super) records: Vec<Sketch>,
+    pub(super) entities: Vec<SketchEntity<Planar>>,
+    pub(super) constraints: Vec<SketchConstraint<Planar>>,
+    pub(super) spatial: Vec<SpatialSketch>,
+    pub(super) spatial_entities: Vec<SketchEntity<Spatial>>,
+    pub(super) spatial_constraints: Vec<SketchConstraint<Spatial>>,
+    /// The `Driven` parameters minted for reference dimensions.
+    pub(super) parameters: Vec<DesignParameter>,
+}
+
+impl Sketches {
+    /// Take the sketches of another design scope.
+    pub(super) fn append(&mut self, mut scope: Self) {
+        self.records.append(&mut scope.records);
+        self.entities.append(&mut scope.entities);
+        self.constraints.append(&mut scope.constraints);
+        self.spatial.append(&mut scope.spatial);
+        self.spatial_entities.append(&mut scope.spatial_entities);
+        self.spatial_constraints
+            .append(&mut scope.spatial_constraints);
+        self.parameters.append(&mut scope.parameters);
+    }
+}
+
+/// The members of a document that no item of a listing timeline lists, keyed
+/// by the document prefix of each: the owners of the planar and spatial
+/// sketches that no feature of `features` owns, and, in a document that is
+/// not `listing`, one of the prefixes of the documents whose streams list an
+/// item, its construction planes, axes, and points. A sketch's owner is the
+/// feature of `stored` that places the sketch, else a feature minted for it,
+/// and holds the sketch as its operation.
+pub(super) fn outside(
+    sketches: &sketches::Sketches,
+    stored: &[Stored<'_>],
+    features: &BTreeSet<FeatureId>,
+    listing: &BTreeSet<String>,
+) -> BTreeMap<String, Vec<Feature>> {
+    let mut planar = HashMap::new();
+    let mut spatial = HashMap::new();
+    for feature in stored {
+        if let Some((plane, space)) = &feature.sketch {
+            planar.entry(plane).or_insert(feature);
+            spatial.entry(space).or_insert(feature);
+        }
+    }
+    let planar = sketches.planar.iter().map(|record| {
+        (
+            planar.get(&record.id).copied(),
+            record.id.as_str(),
+            (record.name.as_ref(), record.native_ref.as_deref()),
+            FeatureOperation::Sketch(record.id.clone()),
+        )
+    });
+    let spatial = sketches.spatial.iter().map(|record| {
+        (
+            spatial.get(&record.id).copied(),
+            record.id.as_str(),
+            (record.name.as_ref(), record.native_ref.as_deref()),
+            FeatureOperation::SpatialSketch(record.id.clone()),
+        )
+    });
+    let mut out = BTreeMap::<String, Vec<Feature>>::new();
+    for (stored, id, (name, native), operation) in planar.chain(spatial) {
+        if stored.is_some_and(|stored| features.contains(&stored.id)) {
+            continue;
+        }
+        let member = match stored {
+            Some(stored) => owner(stored, operation),
+            None => Feature {
+                unstated: None,
+                id: minted(id, &operation),
+                name: name.cloned(),
+                suppressed: None,
+                definition: definition(operation),
+                placement: None,
+                component: None,
+                driven_by: None,
+                native_ref: None,
+            },
+        };
+        let native = member
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .or(native);
+        out.entry(prefix(native)).or_default().push(member);
+    }
+    for stored in stored.iter().filter(|stored| {
+        !features.contains(&stored.id)
+            && construction(stored)
+            && !listing.contains(&prefix(Some(&stored.scope.id)))
+    }) {
+        out.entry(prefix(Some(&stored.scope.id)))
+            .or_default()
+            .push(owner(
+                stored,
+                FeatureOperation::unresolved(OperationFamily::Datum),
+            ));
+    }
+    out
+}
+
+/// The document prefix of the member that the record `native` was read from.
+fn prefix(native: Option<&str>) -> String {
+    native
+        .and_then(crate::ids::native_stream)
+        .map_or("", crate::ids::document_prefix)
+        .to_owned()
+}
+
+/// The member that `stored` states, with `operation`.
+fn owner(stored: &Stored<'_>, operation: FeatureOperation) -> Feature {
+    Feature {
+        unstated: None,
+        id: stored.id.clone(),
+        name: Some(stored.name.clone()),
+        suppressed: Some(Dimension::Literal(stored.suppressed)),
+        definition: definition(operation),
+        placement: None,
+        component: None,
+        driven_by: None,
+        native_ref: native_record_id(stored.scope.id.clone()),
+    }
+}
+
+fn definition(operation: FeatureOperation) -> FeatureDefinition {
+    FeatureDefinition {
+        operation,
+        assembly: None,
+        refine: None,
+        fuzzy_tolerance: None,
+    }
+}
+
+/// Whether `stored` is a construction plane, axis, point, or joint origin.
+pub(super) fn construction(stored: &Stored<'_>) -> bool {
+    super::operation::family(&stored.scope.kind())
+        == super::operation::Family::Typed(OperationFamily::Datum)
+}
+
+/// Hold `owners`, the members of the document at `prefix` that no timeline
+/// item lists, in one root unordered group of `into` (§5.2).
+pub(super) fn hold(
+    ctx: &DecodeContext<'_>,
+    prefix: &str,
+    owners: Vec<Feature>,
+    into: &mut timeline::Projected,
+) -> Result<(), CodecError> {
+    let group = group_id(prefix);
+    ctx.charge_entities(1, "project F3D v11 sketch group")?;
+    into.containers.push(Container::Unordered {
+        name: None,
+        id: group,
+        kind: UnorderedKind::Group,
+        members: owners
+            .iter()
+            .map(|owner| Member::Feature(owner.id.clone()))
+            .collect(),
+    });
+    into.features.extend(owners);
+    Ok(())
+}
+
+/// The container of the sketches outside the timelines of the document at
+/// `prefix`.
+fn group_id(prefix: &str) -> ContainerId {
+    let (namespace, _) = crate::ids::derived(
+        &format!("f3d:{prefix}"),
+        cadmpeg_ir::identity_namespace!("f3d", "design", "container"),
+    );
+    ContainerId::from(cadmpeg_ir::ids::Identity::compose(
+        &namespace,
+        cadmpeg_ir::identity_key!("sketches"),
+    ))
+}
+
+/// The id of the feature minted to own the sketch `sketch`, its operation, in
+/// the scope of the archive member that the sketch was read from.
+fn minted(sketch: &str, operation: &FeatureOperation) -> FeatureId {
+    let namespace = match operation {
+        FeatureOperation::SpatialSketch(_) => {
+            cadmpeg_ir::identity_namespace!("f3d", "design", "spatial-sketch-owner")
+        }
+        _ => cadmpeg_ir::identity_namespace!("f3d", "design", "sketch-owner"),
+    };
+    let (namespace, alone) = crate::ids::derived(sketch, namespace);
+    FeatureId::compose(
+        &namespace,
+        cadmpeg_ir::ids::IdentityKey::from(alone.len())
+            .then(cadmpeg_ir::identity_key!(":"))
+            .with_tail(&IdentityKeyTail::percent_encode(&alone)),
+    )
+}
+
+/// The planar and the spatial sketch that each Sketch feature places, one of
+/// which the design states.
+pub(super) type Placed<'a> = HashMap<&'a FeatureId, &'a (SketchId, SpatialSketchId)>;
+
+/// A sketch and its records, in the order of their ids.
+pub(super) struct Held<'a, S, E, C> {
+    sketch: &'a S,
+    entities: Vec<&'a E>,
+    constraints: Vec<&'a C>,
+}
+
+type PlanarRecords<'a> =
+    Held<'a, sketches::Sketch, sketches::SketchEntity, sketches::SketchConstraint>;
+
+type SpatialRecords<'a> = Held<
+    'a,
+    sketches::SpatialSketch,
+    sketches::SpatialSketchEntity,
+    sketches::SpatialSketchConstraint,
+>;
+
+impl<'a, S, E, C> Held<'a, S, E, C> {
+    fn new(sketch: &'a S) -> Self {
+        Self {
+            sketch,
+            entities: Vec::new(),
+            constraints: Vec::new(),
+        }
+    }
+}
+
+/// The sketches of a document and the parameters that its records state.
+pub(super) struct Records<'a> {
+    planar: HashMap<&'a SketchId, PlanarRecords<'a>>,
+    spatial: HashMap<&'a SpatialSketchId, SpatialRecords<'a>>,
+    parameters: HashMap<&'a ParameterId, &'a Parameter>,
+}
+
+impl<'a> Records<'a> {
+    pub(super) fn new(sketches: &'a sketches::Sketches, parameters: &'a [Parameter]) -> Self {
+        let mut planar = sketches
+            .planar
+            .iter()
+            .map(|sketch| (&sketch.id, Held::new(sketch)))
+            .collect::<HashMap<_, PlanarRecords<'_>>>();
+        for entity in &sketches.entities {
+            if let Some(held) = planar.get_mut(&entity.sketch) {
+                held.entities.push(entity);
+            }
+        }
+        for constraint in &sketches.constraints {
+            if let Some(held) = planar.get_mut(&constraint.sketch) {
+                held.constraints.push(constraint);
+            }
+        }
+        let mut spatial = sketches
+            .spatial
+            .iter()
+            .map(|sketch| (&sketch.id, Held::new(sketch)))
+            .collect::<HashMap<_, SpatialRecords<'_>>>();
+        for entity in &sketches.spatial_entities {
+            if let Some(held) = spatial.get_mut(&entity.sketch) {
+                held.entities.push(entity);
+            }
+        }
+        for constraint in &sketches.spatial_constraints {
+            if let Some(held) = spatial.get_mut(&constraint.sketch) {
+                held.constraints.push(constraint);
+            }
+        }
+        Self {
+            planar,
+            spatial,
+            parameters: parameters
+                .iter()
+                .map(|parameter| (&parameter.id, parameter))
+                .collect(),
+        }
+    }
+
+    /// The quantity of the value that the record of `parameter` stores.
+    fn stored_quantity(&self, parameter: &ParameterId) -> Option<Quantity> {
+        Some(self.parameters.get(parameter)?.quantity()?.0)
+    }
+
+    /// The value that the record of `parameter` stores, where it is one of
+    /// `quantity`.
+    fn stored_value(&self, parameter: &ParameterId, quantity: Quantity) -> Option<FiniteReal> {
+        let (of, value) = self.parameters.get(parameter)?.quantity()?;
+        (of == quantity).then_some(value)
+    }
+}
+
+/// What a sketch's relations read of its scope.
+pub(super) struct Scope<'a> {
+    pub(super) placed: &'a Placed<'a>,
+    pub(super) ctx: &'a DecodeContext<'a>,
+    pub(super) records: &'a Records<'a>,
+    /// The point records each curve record names.
+    pub(super) incidence: &'a Incidence,
+    /// The document's linear tolerance, in millimetres.
+    pub(super) linear: f64,
+    /// The definition whose design holds the scope.
+    pub(super) definition: &'a ProductDefinitionId,
+    /// The features that are members of an unordered container.
+    pub(super) unordered: &'a BTreeSet<FeatureId>,
+    /// The design parameters of the scope.
+    pub(super) parameters: &'a [&'a DesignParameter],
+}
+
+/// The curve records that each point record names as curves it stands on,
+/// read from the reverse incidence each point record stores, and the point
+/// records that store a sketch origin.
+#[derive(Default)]
+pub(super) struct Incidence {
+    curves: HashMap<String, Vec<String>>,
+    origins: HashSet<String>,
+    flags: HashMap<String, NonBlankString>,
+}
+
+impl Incidence {
+    /// The incidence of the point records `points` (identity, the record
+    /// indexes of its incident curves, and whether it stores the sketch
+    /// origin) over the curve records `curves` (identity and record index).
+    pub(super) fn new<'r>(
+        curves: impl IntoIterator<Item = (&'r str, u32)>,
+        points: impl IntoIterator<Item = (&'r str, &'r [u32], bool)>,
+    ) -> Self {
+        let curve_ids = curves
+            .into_iter()
+            .filter_map(|(id, index)| Some(((crate::ids::native_stream(id)?, index), id)))
+            .collect::<HashMap<_, _>>();
+        let mut out = Self::default();
+        for (point, incident, origin) in points {
+            if origin {
+                out.origins.insert(point.to_owned());
+            }
+            let Some(stream) = crate::ids::native_stream(point) else {
+                continue;
+            };
+            let named = incident
+                .iter()
+                .filter_map(|record| curve_ids.get(&(stream, *record)))
+                .map(|curve| (*curve).to_owned())
+                .collect::<Vec<_>>();
+            if !named.is_empty() {
+                out.curves.insert(point.to_owned(), named);
+            }
+        }
+        out
+    }
+
+    pub(super) fn from_records(
+        curves: &[crate::records::sketch_geometry::SketchCurveIdentity],
+        points: &[crate::records::sketch_geometry::SketchPoint],
+    ) -> Self {
+        let mut incidence = Self::new(
+            curves
+                .iter()
+                .map(|curve| (curve.id.as_str(), curve.record_index)),
+            points.iter().map(|point| {
+                (
+                    point.id.as_str(),
+                    point.companion().incident_curves,
+                    point.flags()[5] != 0,
+                )
+            }),
+        );
+        incidence.flags = points
+            .iter()
+            .filter_map(|point| {
+                let flags = point.flags();
+                let stored = &flags[..point.stored_flags().len()];
+                let flags = cadmpeg_ir::native::bytes::NativeBytes::from(stored).to_string();
+                Some((point.id.clone(), NonBlankString::new(flags)?))
+            })
+            .collect();
+        incidence
+    }
+
+    fn point_options(&self, native_ref: Option<&str>) -> NativeOptions {
+        let mut options = NativeOptions::new();
+        if let Some(flags) = native_ref.and_then(|id| self.flags.get(id)) {
+            options.insert(
+                cadmpeg_ir::codec_name!("f3d:point_flags"),
+                NativeOption::Text(Dimension::Literal(flags.clone())),
+            );
+        }
+        options
+    }
+
+    /// The standing of `point` as a point of `curve`: first where the
+    /// point's record names the curve's record, second where it names no
+    /// curve record, and none where it names other curve records only.
+    fn standing(
+        &self,
+        curve: &sketches::SketchEntity,
+        point: &sketches::SketchEntity,
+    ) -> Option<u8> {
+        match point
+            .native_ref
+            .as_deref()
+            .and_then(|point| self.curves.get(point))
+        {
+            None => Some(1),
+            Some(curves) => curve
+                .native_ref
+                .as_ref()
+                .is_some_and(|curve| curves.contains(curve))
+                .then_some(0),
+        }
+    }
+
+    /// Whether `point` is the stored sketch origin point (§6.1).
+    fn origin(&self, point: &sketches::SketchEntity) -> bool {
+        matches!(point.geometry.curve(), Some(PlanarCurve::Point(_)))
+            && point
+                .native_ref
+                .as_ref()
+                .is_some_and(|point| self.origins.contains(point))
+    }
+}
+
+/// Restate the sketch of each feature of `features` that owns one: a feature
+/// whose operation is a sketch, or an unresolved Sketch feature that places a
+/// planar or a spatial sketch.
+pub(super) fn project(
+    scope: &Scope<'_>,
+    features: &mut [Feature],
+    out: &mut Sketches,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), ResourceLimit> {
+    let mut restated = BTreeSet::new();
+    let mut spatial = BTreeSet::new();
+    for feature in features {
+        let (planar, space) = match &feature.definition.operation {
+            FeatureOperation::Sketch(id) => (Some(id), None),
+            FeatureOperation::SpatialSketch(id) => (None, Some(id)),
+            FeatureOperation::Unresolved {
+                family: OperationFamily::Sketch,
+                ..
+            } => scope
+                .placed
+                .get(&feature.id)
+                .map_or((None, None), |(planar, spatial)| {
+                    (Some(planar), Some(spatial))
+                }),
+            _ => (None, None),
+        };
+        let anchor = if scope.unordered.contains(&feature.id) {
+            Anchor::Current
+        } else {
+            Anchor::Input
+        };
+        if let Some(held) = space
+            .filter(|id| !spatial.contains(*id))
+            .and_then(|id| scope.records.spatial.get(id))
+        {
+            let id = &held.sketch.id;
+            spatial.insert(id.clone());
+            spatial::restate(&feature.id, held, scope, &anchor, out, losses);
+            feature.definition.operation = FeatureOperation::SpatialSketch(id.clone());
+            continue;
+        }
+        let Some(held) = planar
+            .filter(|id| !restated.contains(*id))
+            .and_then(|id| scope.records.planar.get(id))
+        else {
+            continue;
+        };
+        let id = &held.sketch.id;
+        restated.insert(id.clone());
+        restate(&feature.id, held, scope, anchor, out, losses)?;
+        feature.definition.operation = FeatureOperation::Sketch(id.clone());
+    }
+    Ok(())
+}
+
+/// State `held` as the sketch of the feature `owner`, its plane an unread
+/// input and a selection of its records anchored at `anchor`.
+fn restate(
+    owner: &FeatureId,
+    held: &PlanarRecords<'_>,
+    scope: &Scope<'_>,
+    anchor: Anchor,
+    out: &mut Sketches,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), ResourceLimit> {
+    let record = held.sketch;
+    let mut points = Points::new(
+        scope.ctx,
+        &held.entities,
+        scope.incidence,
+        scope.linear,
+        losses,
+    )?;
+    for entity in &held.entities {
+        if points.is_origin(entity.id()) {
+            continue;
+        }
+        let definition = match &entity.geometry {
+            sketches::SketchGeometry::Curve(curve) => EntityDefinition::Free(curve.clone()),
+            sketches::SketchGeometry::Text(_) => {
+                losses.push(F3dLossCode::DesignSketchEntityNative.note(format!(
+                    "sketch entity {} has no planar curve; it states its native kind",
+                    entity.id()
+                )));
+                EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
+                        "f3d:text"
+                    ))),
+                    solved: None,
+                }
+            }
+        };
+        out.entities.push(SketchEntity {
+            id: entity.id().clone(),
+            sketch: record.id.clone(),
+            definition,
+            roles: points.roles(entity.id()),
+            construction: entity.construction.then_some(true),
+            centerline: None,
+            native: None,
+            native_options: scope.incidence.point_options(entity.native_ref.as_deref()),
+            source_settings: NativeOptions::new(),
+            native_ref: entity.native_ref.clone().and_then(native_record_id),
+        });
+    }
+    for constraint in &held.constraints {
+        points.locate(scope.ctx, &relations::operands(&constraint.definition).1)?;
+    }
+    out.entities.extend(points.minted(&record.id));
+    for constraint in &held.constraints {
+        let (relation, unbound) = relation(constraint, owner, scope, &points, &anchor, out);
+        if let SketchRelation::Coincident {
+            a: Operand::Entity(a),
+            b: Operand::Entity(b),
+        } = &relation
+        {
+            if a == b {
+                losses.push(F3dLossCode::DesignSketchRelationSinglePoint.note(format!(
+                    "sketch relation {} names the point entity {a} for both operands; the point states the coincidence, and the design holds no relation record for it",
+                    constraint.id
+                )));
+                continue;
+            }
+        }
+        if matches!(relation, SketchRelation::Native { .. }) {
+            losses.push(F3dLossCode::DesignSketchRelationNative.note(format!(
+                "sketch relation {} has no typed relation of its operands and value; it states its native kind",
+                constraint.id
+            )));
+        }
+        if unbound {
+            losses.push(F3dLossCode::DesignSketchDimensionUnbound.note(format!(
+                "sketch dimension {} binds no design parameter of its scope; it states the value its parameter record stores, or no value",
+                constraint.id
+            )));
+        }
+        if points.unplaced(&relations::operands(&constraint.definition).1) {
+            losses.push(F3dLossCode::DesignSketchLocusUnplaced.note(format!(
+                "sketch relation {} names an end of a closed or unbounded curve, the center of a curve that has none, or a point whose minted id another entity holds; it states the curve",
+                constraint.id
+            )));
+        }
+        out.constraints.push(SketchConstraint {
+            id: constraint.id.clone(),
+            sketch: record.id.clone(),
+            relation,
+            name: None,
+            active: None,
+            native_options: relations::native_options(&constraint.definition),
+            source_settings: NativeOptions::new(),
+            native_ref: constraint.native_ref.clone().and_then(native_record_id),
+        });
+    }
+    out.records.push(Sketch {
+        id: record.id.clone(),
+        owner: owner.clone(),
+        name: record.name.clone(),
+        plane: SketchPlane::Placed(Box::new(Construction {
+            inputs: vec![ConstructionInput {
+                role: None,
+                reference: Some(InputReference::Picks(Selection {
+                    at: anchor,
+                    picks: Picks::Unread,
+                    native: None,
+                })),
+                value: None,
+                reversed: None,
+            }],
+            resolved: frame(&record.frame),
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved_in: BTreeMap::new(),
+        })),
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: record.native_ref.clone().and_then(native_record_id),
+    });
+    Ok(())
+}
+
+fn frame(stored: &sketches::SketchFrame) -> Option<FrameValue> {
+    let z_axis = UnitVector3::normalized_nonzero(stored.normal)?;
+    let x_axis = UnitVector3::normalized_nonzero(stored.u_axis)?;
+    let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
+    Some(FrameValue {
+        origin: stored.origin,
+        x_axis,
+        y_axis,
+        z_axis,
+    })
+}
+
+/// The relation that states `constraint` of the sketch of `owner`, and
+/// whether it is a dimension that binds no design parameter of the scope.
+/// A native relation that names a parameter measures the quantity of that
+/// design parameter, else of the value its parameter record stores. A
+/// reference dimension whose parameter is no design parameter of the scope
+/// binds a `Driven` parameter minted for it, with the value its parameter
+/// record stores; one that cannot states no value. A native relation states
+/// an operand that names no entity in a selection anchored at `at`.
+fn relation(
+    constraint: &sketches::SketchConstraint,
+    owner: &FeatureId,
+    scope: &Scope<'_>,
+    points: &Points<'_>,
+    at: &Anchor,
+    out: &mut Sketches,
+) -> (SketchRelation<Planar>, bool) {
+    let kind = &constraint.definition;
+    if let Some(relation) = relations::geometric(kind, points) {
+        return (relation, false);
+    }
+    let measure = relations::measure(kind, |parameter| {
+        scope
+            .parameters
+            .iter()
+            .find(|candidate| &candidate.id == parameter)
+            .and_then(|candidate| match candidate.kind {
+                Some(ValueKind::Quantity(quantity)) => Some(quantity),
+                _ => None,
+            })
+            .or_else(|| scope.records.stored_quantity(parameter))
+    });
+    let (parameter, quantity) = match measure {
+        Measure::Nothing => return (relations::native(kind, Vec::new(), points, at), false),
+        Measure::Unread => return (relations::native(kind, Vec::new(), points, at), true),
+        Measure::Parameter(parameter, quantity) => (parameter, quantity),
+    };
+    let reference = constraint.driving == Some(false);
+    let bound = scope.parameters.iter().any(|candidate| {
+        &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
+    }) || out.parameters.iter().any(|minted| &minted.id == parameter)
+        || (reference && mint(parameter, quantity, owner, scope, out));
+    let value = if bound {
+        Some(Value::Parameter(parameter.clone()))
+    } else if reference {
+        None
+    } else {
+        scope
+            .records
+            .stored_value(parameter, quantity)
+            .map(Value::Stored)
+    };
+    let relation = value
+        .as_ref()
+        .and_then(|value| relations::dimension(kind, value, points))
+        .unwrap_or_else(|| {
+            let value = value.and_then(|value| value.scalar(quantity));
+            relations::native(kind, value.into_iter().collect(), points, at)
+        });
+    (relation, !bound)
+}
+
+/// Mint the `Driven` parameter `parameter` of `quantity` for a reference
+/// dimension of the sketch of `owner`, where no design parameter of the
+/// scope has its id. It has the name of its parameter record where no
+/// parameter of the scope has that name, and the value the record stores
+/// where it is one of `quantity`.
+fn mint(
+    parameter: &ParameterId,
+    quantity: Quantity,
+    owner: &FeatureId,
+    scope: &Scope<'_>,
+    out: &mut Sketches,
+) -> bool {
+    if scope
+        .parameters
+        .iter()
+        .any(|candidate| &candidate.id == parameter)
+    {
+        return false;
+    }
+    let stored = scope.records.parameters.get(parameter);
+    let name = stored
+        .and_then(|stored| NonBlankString::new(stored.name.clone()))
+        .filter(|name| {
+            scope
+                .parameters
+                .iter()
+                .copied()
+                .chain(&out.parameters)
+                .all(|known| known.name.as_ref() != Some(name))
+        });
+    out.parameters.push(DesignParameter {
+        id: parameter.clone(),
+        scope: scope.definition.clone(),
+        owner: Some(ParameterOwner::Feature(owner.clone())),
+        position: None,
+        name,
+        kind: Some(ValueKind::Quantity(quantity)),
+        unit: None,
+        definition: ParameterDefinition::Driven,
+        value: scope
+            .records
+            .stored_value(parameter, quantity)
+            .map(ParameterValue::Number),
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: stored
+            .map(|stored| stored.record.clone())
+            .and_then(native_record_id),
+    });
+    true
+}
+
+#[cfg(test)]
+mod tests;

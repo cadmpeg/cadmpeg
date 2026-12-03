@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use super::{chart_ending_on_edge_vertices, sample, Approximator, Axis, SEED_PATCHES};
 use crate::eval::admission::EvaluationAdmission;
@@ -14,6 +13,7 @@ use crate::geometry::{
 use crate::ids::{CurveId, ProceduralCurveId};
 use crate::math::{Point2, Point3};
 use crate::transform::Transform2;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
 #[test]
 fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
@@ -84,7 +84,6 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
         id: surface.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)),
         source_object: None,
-        native_ref: None,
     });
     let corner = (0.4, 0.5);
     let uv = [
@@ -144,6 +143,8 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -154,10 +155,11 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
-    let mut approximator = Approximator::new(&ir);
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut approximator = Approximator::new(&ir, &context);
     let Some(SolvedCurveGeometry::Nurbs(fitted)) = approximator.curve(curve.as_str()) else {
         panic!("a cornered curve is fitted one smooth stretch at a time");
     };
@@ -214,7 +216,6 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
         id: surface.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)),
         source_object: None,
-        native_ref: None,
     });
     let nurbs = PcurveNurbs::new(
         1,
@@ -252,6 +253,8 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -262,10 +265,11 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
-    let mut approximator = Approximator::new(&ir);
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut approximator = Approximator::new(&ir, &context);
     let Some(SolvedCurveGeometry::Nurbs(exact)) = approximator.curve(curve.as_str()) else {
         panic!("a constant-parameter curve on a spline surface has an exact spline form");
     };
@@ -308,7 +312,6 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
         )),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     let surface = SurfaceId::mint("test:approximation:surface#sweep").unwrap();
     let sweep = ProceduralSurfaceId::mint("test:approximation:construction#sweep").unwrap();
@@ -319,7 +322,6 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         sweep,
@@ -366,6 +368,8 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -376,10 +380,11 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
-    let mut approximator = Approximator::new(&ir);
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut approximator = Approximator::new(&ir, &context);
     let Some(SolvedCurveGeometry::Nurbs(exact)) = approximator.curve(curve.as_str()) else {
         panic!("a constant-parameter curve on a linear sweep has an exact spline form");
     };
@@ -457,6 +462,8 @@ fn a_kinked_curve_on_a_plane_becomes_the_exact_spline_through_the_plane() {
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -467,10 +474,11 @@ fn a_kinked_curve_on_a_plane_becomes_the_exact_spline_through_the_plane() {
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
-    let mut approximator = Approximator::new(&ir);
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut approximator = Approximator::new(&ir, &context);
     let Some(SolvedCurveGeometry::Nurbs(exact)) = approximator.curve(curve.as_str()) else {
         panic!("a spline on a plane has an exact spline form");
     };
@@ -527,6 +535,8 @@ fn fitting_retains_an_evaluation_resource_refusal() {
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -537,9 +547,10 @@ fn fitting_retains_an_evaluation_resource_refusal() {
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
-    let mut approximator = Approximator::new(&ir);
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut approximator = Approximator::new(&ir, &context);
     assert!(approximator.curve(curve.as_str()).is_none());
     let refusal = approximator
         .resource_limit()

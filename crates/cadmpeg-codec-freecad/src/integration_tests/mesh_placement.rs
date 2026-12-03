@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! World-coordinate application mesh contracts.
 
+use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::fmt::Write;
 
@@ -128,6 +129,40 @@ fn assert_vertices(result: &cadmpeg_ir::DecodeResult, index: usize, expected: [[
     }
 }
 
+fn mesh_visibility(result: &cadmpeg_ir::DecodeResult, index: usize) -> Option<bool> {
+    let meshes = &result.ir().model.tessellations;
+    let is_source = |mesh: &&cadmpeg_ir::tessellation::Tessellation| {
+        mesh.source_object
+            .as_ref()
+            .is_some_and(|source| source.instance_path.is_empty())
+    };
+    let mesh = if index == 0 {
+        meshes.iter().find(is_source)
+    } else {
+        meshes.iter().filter(|mesh| !is_source(mesh)).nth(index - 1)
+    }
+    .expect("mesh use");
+    match &mesh.of {
+        cadmpeg_ir::tessellation::Meshed::Definition { visible, .. } => *visible,
+        other => panic!("unexpected mesh: {other:?}"),
+    }
+}
+
+fn assert_usd_hidden_count(result: &cadmpeg_ir::DecodeResult, expected: usize, meshes: usize) {
+    let plan = cadmpeg_codec_usd::UsdCodec
+        .plan(EncodeInput::new(result.ir(), None).with_target(TargetRequest::Explicit("usda-1.0")))
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(text.matches("def Mesh ").count(), meshes, "{text}");
+    assert_eq!(
+        text.matches("token visibility = \"invisible\"").count(),
+        expected,
+        "{text}"
+    );
+}
+
 #[test]
 fn application_mesh_applies_own_translation_and_rotation_once() {
     let result = decode(
@@ -187,6 +222,39 @@ fn application_mesh_composes_nested_container_placements() {
 }
 
 #[test]
+fn application_mesh_in_an_unplaced_container_keeps_its_own_placement() {
+    let result = decode(
+        &[
+            (
+                "Holder",
+                "App::Part",
+                vec![
+                    members(&["Mesh"]),
+                    r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="NaN"/></Property>"#.to_owned(),
+                ],
+            ),
+            (
+                "Mesh",
+                "Mesh::Feature",
+                mesh_properties([5.0, 0.0, 0.0], false),
+            ),
+        ],
+        &[],
+    );
+    assert_vertices(
+        &result,
+        0,
+        [[5.0, 0.0, 0.0], [7.0, 0.0, 0.0], [5.0, 3.0, 0.0]],
+    );
+    assert!(loss_codes(&result).contains(
+        &crate::loss::FreecadLossCode::MeshPlacementNotTransferred
+            .note(String::new())
+            .code
+            .to_string()
+    ));
+}
+
+#[test]
 fn application_mesh_links_select_prototype_placement_once() {
     for prototype_transform in [false, true] {
         let mut link = linked("Mesh", prototype_transform);
@@ -235,18 +303,58 @@ fn application_mesh_links_select_prototype_placement_once() {
                 .unwrap(),
             1
         );
-        // A mesh object owns no `Shape` body, so it has no own occurrence,
-        // and a link that follows its placement states no `Place.placement`
-        // (§6.7). The same holds where the linked object is a link, is in a
-        // document that was not read, is listed only through a Body or a
-        // copy-on-change group, or stores no placement.
-        let expected: &[&str] = if prototype_transform {
-            &["fcstd/feature.link-placement-unresolved"]
-        } else {
-            &[]
-        };
-        assert_eq!(loss_codes(&result), expected);
+        assert_eq!(loss_codes(&result), Vec::<String>::new());
     }
+}
+
+#[test]
+fn hidden_mesh_link_does_not_hide_original() {
+    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="2"><ViewProvider name="Mesh"><Properties Count="1"><Property name="Visibility" type="App::PropertyBool"><Bool value="true"/></Property></Properties></ViewProvider><ViewProvider name="Link"><Properties Count="1"><Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
+    let result = decode(
+        &[
+            (
+                "Mesh",
+                "Mesh::Feature",
+                mesh_properties([0.0, 0.0, 0.0], false),
+            ),
+            ("Link", "App::Link", linked("Mesh", false)),
+        ],
+        &[("GuiDocument.xml", gui)],
+    );
+    assert_eq!(
+        [mesh_visibility(&result, 0), mesh_visibility(&result, 1)],
+        [None, Some(false)]
+    );
+    assert_usd_hidden_count(&result, 2, 2);
+}
+
+#[test]
+fn hidden_part_hides_its_mesh_but_linked_part_keeps_child_visibility() {
+    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="2"><ViewProvider name="Part"><Properties Count="1"><Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property></Properties></ViewProvider><ViewProvider name="Link"><Properties Count="1"><Property name="Visibility" type="App::PropertyBool"><Bool value="true"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
+    let result = decode(
+        &[
+            (
+                "Part",
+                "App::Part",
+                vec![
+                    members(&["Mesh"]),
+                    placement("Placement", [0.0, 0.0, 0.0], false),
+                ],
+            ),
+            (
+                "Mesh",
+                "Mesh::Feature",
+                mesh_properties([0.0, 0.0, 0.0], false),
+            ),
+            ("Link", "App::Link", linked("Part", false)),
+        ],
+        &[("GuiDocument.xml", gui)],
+    );
+    assert_eq!(
+        [mesh_visibility(&result, 0), mesh_visibility(&result, 1)],
+        [Some(false), None]
+    );
+    assert_usd_hidden_count(&result, 2, 2);
 }
 
 #[test]
@@ -258,6 +366,7 @@ fn application_mesh_link_array_restores_element_placements() {
             r#"<Property name="ElementCount" type="App::PropertyIntegerConstraint"><Integer value="2"/></Property>"#.to_owned(),
             format!(r#"<Property name="ShowElement" type="App::PropertyBool"><Bool value="{expanded}"/></Property>"#),
             r#"<Property name="PlacementList" type="App::PropertyPlacementList"><PlacementList file="placements"/></Property>"#.to_owned(),
+            r#"<Property name="VisibilityList" type="App::PropertyBoolList"><BoolList value="01"/></Property>"#.to_owned(),
         ]);
         let mut objects = vec![(
             "Mesh",
@@ -284,8 +393,23 @@ fn application_mesh_link_array_restores_element_placements() {
         ] {
             placements.extend_from_slice(&value.to_le_bytes());
         }
-        let result = decode(&objects, &[("placements", &placements)]);
+        let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="A"><Properties Count="1"><Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
+        let entries: Vec<(&str, &[u8])> = if expanded {
+            vec![("placements", &placements), ("GuiDocument.xml", gui)]
+        } else {
+            vec![("placements", &placements)]
+        };
+        let result = decode(&objects, &entries);
         assert_eq!(result.ir().model.tessellations.len(), 3);
+        assert_eq!(
+            [
+                mesh_visibility(&result, 0),
+                mesh_visibility(&result, 1),
+                mesh_visibility(&result, 2)
+            ],
+            [None, None, Some(false)]
+        );
+        assert_usd_hidden_count(&result, 2, 3);
         assert_vertices(
             &result,
             1,
@@ -378,10 +502,7 @@ fn application_mesh_link_scale_transforms_prototype_translation_and_vertices() {
         1,
         [[6.0, 0.0, 0.0], [2.0, 0.0, 0.0], [6.0, 9.0, 0.0]],
     );
-    assert_eq!(
-        loss_codes(&result),
-        ["fcstd/feature.link-placement-unresolved"]
-    );
+    assert_eq!(loss_codes(&result), Vec::<String>::new());
 }
 
 #[test]
@@ -448,4 +569,64 @@ fn application_mesh_nested_link_fanout_has_a_shared_work_bound() {
         0,
         [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]],
     );
+}
+
+#[test]
+fn a_link_to_a_mesh_places_after_the_mesh_occurrence() {
+    let mut link = linked("Mesh", true);
+    link.push(placement("LinkPlacement", [10.0, 20.0, 30.0], false));
+    let result = decode(
+        &[
+            (
+                "Mesh",
+                "Mesh::Feature",
+                mesh_properties([100.0, 200.0, 300.0], true),
+            ),
+            ("Link", "App::Link", link),
+        ],
+        &[],
+    );
+    let ir = result.ir();
+    // The mesh is in its object's frame (§6.7): the object's own appearance is
+    // an occurrence at its `Placement`.
+    let own = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.id.as_str().ends_with("#Mesh:container"))
+        .unwrap_or_else(|| panic!("{:?}", ir.model.occurrences));
+    let rows = own.transform.expect("the mesh's Placement").affine_rows();
+    assert_eq!([rows[0][3], rows[1][3], rows[2][3]], [100.0, 200.0, 300.0]);
+    let place = ir
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            cadmpeg_ir::design::feature::FeatureOperation::Place(place)
+                if feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("fcstd:native:object#Link") =>
+            {
+                Some(place)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{:?}", ir.design.features));
+    assert_eq!(
+        place.base,
+        Some(cadmpeg_ir::design::ops::assembly::PlacementBase::OwnOccurrence)
+    );
+    let origin = place
+        .placement
+        .as_ref()
+        .expect("the link's LinkPlacement")
+        .resolved
+        .as_ref()
+        .expect("a resolved frame")
+        .origin
+        .get();
+    assert_eq!([origin.x, origin.y, origin.z], [10.0, 20.0, 30.0]);
+    assert_eq!(loss_codes(&result), Vec::<String>::new());
 }

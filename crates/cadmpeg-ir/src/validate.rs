@@ -21,6 +21,7 @@ use cadmpeg_core::CodecError;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
 pub mod admit;
+pub use pmi::PmiContexts;
 mod annotations_native;
 mod appearance_attributes;
 pub(crate) mod carriers_parameterization;
@@ -30,8 +31,8 @@ mod drawings;
 pub(crate) mod evaluation_cycles;
 pub mod geometry_consistency;
 mod geometry_payloads;
-mod history_bodies;
 mod identity_order;
+mod native_links;
 mod physics;
 mod pmi;
 mod point_clouds;
@@ -39,41 +40,26 @@ mod presentation;
 pub(crate) mod process;
 mod products;
 mod referential_integrity;
-mod semantic_annotations;
 mod sketches;
-mod spreadsheets;
 mod topology;
 
 use annotations_native::{check_annotations, check_native_links};
 use carriers_parameterization::{check_carrier_reachability, check_parameter_domains};
-use drawings::check_drawings;
 use evaluation_cycles::check_evaluation_cycles;
 use geometry_consistency::{
     check_edge_endpoint_consistency, check_pcurve_surface_consistency,
-    check_procedural_support_consistency,
+    check_procedural_support_consistency, check_surface_curve_fit_home,
 };
-use geometry_payloads::check_tessellations;
 use identity_order::check_identity_and_order;
 use pmi::check_pmi;
 use presentation::check_presentation;
-use products::check_products;
-use referential_integrity::check_typed_references;
-use semantic_annotations::check_semantic_annotations;
 use sketches::check_sketches;
-use spreadsheets::check_spreadsheets;
 use topology::graphs::{
     check_child_list_reciprocity, check_closed_edges, check_coedge_pairing, check_loopless_faces,
     check_partial_topology, check_shell_connectivity, check_solid_edge_uses, check_wire_topology,
 };
-use topology::nested::NestRules;
 use topology::procedural_owners::check_procedural_owners;
-use topology::{
-    check_references, check_subdivision_schemes, check_tolerances, check_topology_tolerances,
-};
-
-/// Every topology rule, with procedural curves compared with their solved
-/// carriers: the rules validation runs on a history body's nest.
-const ALL_NEST_RULES: NestRules = NestRules::All { caches: true };
+use topology::{check_subdivision_schemes, check_tolerances, check_topology_tolerances};
 
 fn record_finding(
     findings: &mut Vec<Finding>,
@@ -120,33 +106,32 @@ fn record_related_finding(
 /// The refusal of a chain of state bases `depth` states long where it is
 /// past the caller's ceiling `limit`: a refusal of the session, and no
 /// finding on the document (§2.5).
-fn state_chain_refusal(limit: u64, depth: u64) -> Option<CodecError> {
+pub(crate) fn state_chain_refusal(
+    limit: u64,
+    depth: u64,
+) -> Option<cadmpeg_core::decode::ResourceLimit> {
     let additional = depth
         .checked_sub(limit)
         .filter(|additional| *additional > 0)?;
-    Some(CodecError::ResourceLimit(
-        cadmpeg_core::decode::ResourceLimit {
-            scope: cadmpeg_core::decode::LimitScope::Session,
-            dimension: cadmpeg_core::decode::ResourceDimension::RecursionDepth,
-            reason: cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
-            limit,
-            used: limit,
-            additional,
-            operation: "CADIR state base chain depth",
-        },
-    ))
+    Some(cadmpeg_core::decode::ResourceLimit {
+        scope: cadmpeg_core::decode::LimitScope::Session,
+        dimension: cadmpeg_core::decode::ResourceDimension::RecursionDepth,
+        reason: cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
+        limit,
+        used: limit,
+        additional,
+        operation: "CADIR state base chain depth",
+    })
 }
 
-/// Validate `ir`, running `nests` on each history body's nest, and copy
-/// `losses` into the returned report unchanged.
+/// Validate `ir` and copy `losses` into the returned report unchanged.
 fn validate_model(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     losses: Vec<LossNote>,
-    nests: NestRules,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    validate_model_with_index(ctx, ir, losses, &index, nests)
+    validate_model_with_index(ctx, ir, losses, &index)
 }
 
 fn validate_model_with_index<'ir>(
@@ -154,35 +139,42 @@ fn validate_model_with_index<'ir>(
     ir: &'ir CadIr,
     losses: Vec<LossNote>,
     ids: &crate::index::ModelIndex<'ir>,
-    nests: NestRules,
 ) -> Result<ValidationReport, CodecError> {
     let _depth = ctx.enter_nested("IR neutral validation")?;
 
     let mut findings = Vec::new();
+    let design_records = std::rc::Rc::new(design::records::DesignRecords::new(ir));
+    let state_records = std::rc::Rc::new(design::states::States::new(ir));
+    let doc_records = std::cell::OnceCell::new();
 
     // The identity walk enumerates every entity id in the product document;
     // native links resolve against that set.
     check_identity_and_order(ids, &products::decode_set::file_keys(ir), &mut findings)?;
     check_tolerances(ir, &mut findings);
-    check_references(ctx, ir, ids, &mut findings)?;
+    topology::check_references_with(ctx, ir, ids, &doc_records, &mut findings)?;
     check_procedural_owners(ir, &mut findings);
     check_evaluation_cycles(ctx, ir, ids, &mut findings)?;
     check_pmi(ir, &mut findings);
     check_topology_rules(ctx, ids, ids.native_view(), true, &mut findings)?;
     check_native_links(ids.native_view(), ids, &mut findings);
-    check_tessellations(ids, &mut findings);
+    geometry_payloads::check_tessellations_with(ids, &state_records, &mut findings);
     check_sketches(ctx, ir, &mut findings)?;
-    check_spreadsheets(ir, &mut findings);
-    check_products(ctx, ir, &mut findings)?;
+    products::check_products_with(ctx, ir, &design_records, &mut findings)?;
     physics::check_physics(ir, &mut findings);
     point_clouds::check_point_clouds(ir, &mut findings);
     check_presentation(ids, &mut findings);
-    appearance_attributes::check_appearance_attributes(ir, ids, &mut findings);
-    check_drawings(ir, ids, &mut findings);
-    check_semantic_annotations(ir, ids, &mut findings);
-    check_typed_references(ctx, ir, ids, &mut findings)?;
-    history_bodies::check_history_bodies(ctx, ir, ids, nests, &mut findings)?;
-    process::check_design_and_process(ctx, ir, ids, &mut findings)?;
+    appearance_attributes::check_appearance_attributes_with(ir, ids, &doc_records, &mut findings);
+    native_links::check_native_links(ir, ids, &mut findings);
+    drawings::check_drawings(ir, ids, &mut findings);
+    referential_integrity::check_typed_references_with(
+        ctx,
+        ir,
+        ids,
+        &state_records,
+        &mut findings,
+    )?;
+    let matchers = design::matching::Matchers::shared(state_records);
+    process::check_design_and_process_with(ctx, design_records, ids, &matchers, &mut findings)?;
 
     Ok(ValidationReport {
         entity_counts: crate::document::census::count(ids.native_view()),
@@ -222,6 +214,7 @@ fn check_topology_rules(
         check_carrier_reachability(ctx, reach, &ir.geometry, findings)?;
     }
     check_parameter_domains(ctx, ir, findings)?;
+    check_surface_curve_fit_home(ir, findings);
     check_edge_endpoint_consistency(ctx, index, findings)?;
     let evaluations = crate::eval::admission::ModelEvaluationPass::new();
     check_pcurve_surface_consistency(ctx, index, &evaluations, findings)?;
@@ -292,10 +285,9 @@ fn validate_model_with_annotations(
     ir: &CadIr,
     annotations: &crate::annotations::Annotations,
     losses: Vec<LossNote>,
-    nests: NestRules,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, losses, &index, nests)?;
+    let mut report = validate_model_with_index(ctx, ir, losses, &index)?;
     validate_annotations(
         ctx,
         &index,
@@ -314,7 +306,7 @@ pub fn validate_neutral_with_additional_native_identities<'a>(
 ) -> Result<ValidationReport, CodecError> {
     standalone_validation(|ctx| {
         let index = crate::index::ModelIndex::with_additional_native_identities(ir, additional);
-        validate_model_with_index(ctx, ir, losses, &index, ALL_NEST_RULES)
+        validate_model_with_index(ctx, ir, losses, &index)
     })
 }
 
@@ -329,7 +321,7 @@ pub fn validate_neutral_for_decode(
     ir: &CadIr,
     losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
-    validate_model(ctx, ir, losses, ALL_NEST_RULES)
+    validate_model(ctx, ir, losses)
 }
 
 /// Validate an application-owned model together with borrowed annotations.
@@ -338,9 +330,7 @@ pub fn validate_neutral_with_annotations(
     annotations: &crate::annotations::Annotations,
     losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
-    standalone_validation(|ctx| {
-        validate_model_with_annotations(ctx, ir, annotations, losses, ALL_NEST_RULES)
-    })
+    standalone_validation(|ctx| validate_model_with_annotations(ctx, ir, annotations, losses))
 }
 
 /// Validate an application-owned model together with its decode-time source sidecar.
@@ -362,7 +352,7 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
     losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, losses, &index, ALL_NEST_RULES)?;
+    let mut report = validate_model_with_index(ctx, ir, losses, &index)?;
     validate_annotations(
         ctx,
         &index,

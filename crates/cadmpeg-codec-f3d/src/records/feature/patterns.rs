@@ -271,7 +271,7 @@ pub(crate) struct DesignPatternAxisWrapper {
 }
 
 /// Axis construction carried by a fixed circular-pattern scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum DesignCircularPatternAxisWire {
     /// Axis coordinates stored directly in the Design record.
@@ -430,13 +430,16 @@ impl From<DesignCircularPatternAxis> for DesignCircularPatternAxisWire {
 }
 
 /// Instances one rectangular-pattern instance search admits.
+// resource-cap: MAX_RECTANGULAR_PATTERN_INSTANCES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_INSTANCES: usize = 4_096;
 
 /// Bytes one instance record may span in a rectangular-pattern instance search.
+// resource-cap: MAX_RECTANGULAR_PATTERN_RECORD_BYTES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_RECORD_BYTES: usize = 1 << 20;
 
 /// Bytes the instance records of one rectangular-pattern instance search may
 /// span together.
+// resource-cap: MAX_RECTANGULAR_PATTERN_SCANNED_BYTES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_SCANNED_BYTES: usize = 1 << 24;
 
 /// Transform comparisons one rectangular-pattern instance search may make
@@ -814,50 +817,6 @@ impl DesignRectangularPatternConstruction {
         }
     }
 
-    /// The neutral grid positions of the suppressed instances: `[first,
-    /// second]` over the active directions. A symmetric direction numbers its
-    /// instances as the neutral grid does: odd positions along the direction,
-    /// even ones against it. A position that stands for the coincident
-    /// instances of an inactive direction is omitted when all of them are
-    /// suppressed. `None` when a key names no position within both counts.
-    pub(crate) fn omitted_grid_positions(&self) -> Option<Vec<[u32; 2]>> {
-        let Some(distribution) = self.distribution() else {
-            return Some(Vec::new());
-        };
-        let counts = [self.u_count(), self.v_count()];
-        let extents = [self.u_extent(), self.v_extent()];
-        let active = [0, 1].map(|axis| counts[axis] > 1 && extents[axis] != 0.0);
-        let copies: u64 = (0..2)
-            .filter(|axis| !active[*axis])
-            .map(|axis| u64::from(counts[axis]))
-            .product();
-        let positions = distribution
-            .suppressed
-            .value
-            .iter()
-            .map(|key| {
-                let position = suppressed_instance_position(*key)?;
-                (position[0] < counts[0] && position[1] < counts[1]).then_some(position)
-            })
-            .collect::<Option<std::collections::BTreeSet<_>>>()?;
-        let mut suppressed = std::collections::BTreeMap::<[u32; 2], u64>::new();
-        for [u, v] in positions {
-            let neutral = match active {
-                [true, true] => [u, v],
-                [true, false] => [u, 0],
-                [false, true] => [v, 0],
-                [false, false] => [0, 0],
-            };
-            *suppressed.entry(neutral).or_default() += 1;
-        }
-        Some(
-            suppressed
-                .into_iter()
-                .filter_map(|(position, count)| (count == copies).then_some(position))
-                .collect(),
-        )
-    }
-
     pub(crate) fn distribution(&self) -> Option<&DesignRectangularPatternDistribution> {
         self.distribution.as_ref()
     }
@@ -1227,85 +1186,6 @@ mod tests {
         assert!(super::suppressed_instance_position(u32::MAX).is_some());
     }
 
-    #[test]
-    fn suppressed_keys_map_to_the_active_directions() {
-        // `keys` suppressed in a pattern of the given counts and extents.
-        let with = |counts: [u32; 2], extents: [f64; 2], symmetric: bool, keys: Vec<u32>| {
-            let mut wire = DesignRectangularPatternConstructionWire::from(construction(None));
-            [wire.u_count, wire.v_count] = counts;
-            [wire.u_extent, wire.v_extent] = extents;
-            wire.distribution = Some(DesignRectangularPatternDistribution {
-                record_index: 9,
-                symmetric: Located {
-                    value: symmetric,
-                    offset: 109,
-                },
-                symmetric_two: Located {
-                    value: false,
-                    offset: 110,
-                },
-                total_extent: Located {
-                    value: false,
-                    offset: 158,
-                },
-                compute_option: Located {
-                    value: 0,
-                    offset: 146,
-                },
-                seed_kind: Located {
-                    value: 0,
-                    offset: 150,
-                },
-                body_references: Located {
-                    value: 0,
-                    offset: 134,
-                },
-                untyped_body_references: 0,
-                suppressed: Located {
-                    value: keys,
-                    offset: 170,
-                },
-            });
-            DesignRectangularPatternConstruction::try_from(wire)
-                .expect("construction")
-                .omitted_grid_positions()
-        };
-        // Both directions active: `[u, v]`.
-        assert_eq!(
-            with([3, 3], [1.2, 1.2], false, vec![5, 13]),
-            Some(vec![[1, 1], [2, 2]])
-        );
-        // Only direction one active: `[u, 0]`; a key off that direction refuses.
-        assert_eq!(
-            with([5, 1], [2.4, 0.6], false, vec![3, 10]),
-            Some(vec![[1, 0], [3, 0]])
-        );
-        assert_eq!(with([5, 1], [2.4, 0.6], false, vec![2]), None);
-        // Only direction two active: its index becomes the first coordinate.
-        assert_eq!(
-            with([1, 4], [0.6, 1.8], false, vec![2, 7]),
-            Some(vec![[1, 0], [3, 0]])
-        );
-        // A symmetric direction keeps the neutral numbering: position 1 lies
-        // along it and position 2 against it.
-        assert_eq!(
-            with([3, 1], [1.2, 0.0], true, vec![3, 6]),
-            Some(vec![[1, 0], [2, 0]])
-        );
-        // A position of a coincident direction two is omitted when all three
-        // of its instances are suppressed.
-        assert_eq!(with([3, 3], [1.2, 0.0], false, vec![3]), Some(Vec::new()));
-        assert_eq!(
-            with([3, 3], [1.2, 0.0], false, vec![3, 5, 8, 6]),
-            Some(vec![[1, 0]])
-        );
-        // No key, or no distribution block, omits nothing.
-        assert_eq!(with([3, 3], [1.2, 0.0], true, Vec::new()), Some(Vec::new()));
-        assert_eq!(
-            construction(None).omitted_grid_positions(),
-            Some(Vec::new())
-        );
-    }
     use std::num::NonZeroU32;
 
     #[derive(serde::Serialize)]
@@ -1418,7 +1298,7 @@ mod tests {
             id: "f3d:native:circular-pattern-axis#0",
             value: &axis,
         };
-        crate::test_support::native_test::assert_borrowed_native_retained_limit(
+        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &record,
             "design_parameter_scopes",
             || CIRCULAR_PATTERN_AXIS_CLONE_COUNT.with(|count| count.set(0)),
@@ -1447,7 +1327,7 @@ mod tests {
             id: "f3d:native:pattern-instances#0",
             value: &instances,
         };
-        crate::test_support::native_test::assert_borrowed_native_retained_limit(
+        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &record,
             "design_parameter_scopes",
             || RECTANGULAR_PATTERN_INSTANCES_CLONE_COUNT.with(|count| count.set(0)),
@@ -1473,7 +1353,7 @@ mod tests {
             id: "f3d:native:pattern-construction#0",
             value: &construction,
         };
-        crate::test_support::native_test::assert_borrowed_native_retained_limit(
+        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &record,
             "design_parameter_scopes",
             || RECTANGULAR_PATTERN_CONSTRUCTION_CLONE_COUNT.with(|count| count.set(0)),

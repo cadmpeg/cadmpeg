@@ -8,7 +8,7 @@ use cadmpeg_core::serde_erase::json;
 /// messages of its losses of `code` and the document its bytes read back as.
 fn written_with_losses(ir: &CadIr, code: &str) -> (Vec<String>, CadIr) {
     let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, None), TargetRequest::Unnamed)
+        .plan(EncodeInput::new(ir, None))
         .expect("the CADIR writer drops what it cannot write and does not refuse");
     let messages = plan
         .report()
@@ -60,10 +60,7 @@ fn the_cadir_writer_does_not_check_feature_parent_relations_it_omits() {
     let write = |ir: &CadIr| {
         let reject_errors = Strictness::default().with_code("export:record.invalid");
         let plan = CadirEncoder
-            .plan(
-                EncodeInput::new(ir, None).with_strictness(&reject_errors),
-                TargetRequest::Unnamed,
-            )
+            .plan(EncodeInput::new(ir, None).with_strictness(&reject_errors))
             .expect("the writer checks no relation it omits");
         let invalid = plan
             .report()
@@ -458,9 +455,10 @@ fn the_cadir_writer_drops_a_record_whose_expression_does_not_print() {
 }
 
 /// Sets each document-level field of `ir` to a value other than its default:
-/// `fragment`, `repro`, source metadata and tolerances.
+/// `fragment`, source metadata, tolerances and up axis.
 fn state_document_fields(ir: &mut CadIr) {
     ir.fragment = true;
+    ir.up_axis = Some(crate::up_axis::UpAxis::Y);
     ir.source = Some(
         json::from_value(cadmpeg_core::json!({
             "identity": {"kind": "unclassified", "format": "test"},
@@ -470,50 +468,19 @@ fn state_document_fields(ir: &mut CadIr) {
     );
     ir.tolerances.linear =
         crate::scalar::PositiveLength::new(ir.tolerances.linear.get() * 2.0).unwrap();
-    let finding = Finding {
-        rule: crate::rule_name!("test.unresolved-link"),
-        check: Check::NativeLinks,
-        severity: Severity::Error,
-        entity: None,
-        related: Vec::new(),
-        message: "unresolved link".into(),
-    };
-    ir.repro = Some(Box::new(crate::repro::BundleMetadata {
-        signature: crate::repro::Signature::new(
-            &finding,
-            crate::codec_id!("cadir"),
-            crate::repro::Stage::Check,
-        ),
-        roots: vec!["test:design:parameter#root".to_owned()],
-        context: crate::attributes::AttributeJson::Null,
-        manifest: vec![crate::repro::ManifestEntry {
-            arena: cadmpeg_core::text::NonBlankString::new("design.parameters").unwrap(),
-            rows: 1,
-            serialized_bytes: 2,
-            description: "parameters".to_owned(),
-        }],
-        incomplete_reason: cadmpeg_core::text::NonBlankString::new("bounded cut"),
-    }));
 }
 
 /// `written` holds no record and states each document-level field as `ir`
-/// states it, except that `repro` has no root, manifest row or incomplete
-/// reason: each describes records of the file (§3.4).
+/// states it (§3.4).
 fn assert_document_fields_without_records(ir: &CadIr, written: &CadIr) {
     assert_eq!(written.entity_count(), 0);
     assert!(written.native.0.is_empty());
     assert_eq!(written.fragment, ir.fragment);
-    let mut repro = ir.repro.clone();
-    if let Some(repro) = &mut repro {
-        repro.roots.clear();
-        repro.manifest.clear();
-        repro.incomplete_reason = None;
-    }
-    assert_eq!(written.repro, repro);
-    assert!(written.repro.is_some());
     assert_eq!(written.scope(), ir.scope());
     assert_eq!(written.source, ir.source);
     assert_eq!(written.tolerances, ir.tolerances);
+    assert_eq!(written.up_axis, ir.up_axis);
+    assert!(written.up_axis.is_some());
 }
 
 /// An output from which every record was dropped is the CADIR document with
@@ -678,10 +645,7 @@ fn the_cadir_writer_drops_the_annotations_of_the_records_it_leaves_out() {
     fidelity.annotations = builder.build();
 
     let plan = CadirEncoder
-        .plan(
-            EncodeInput::new(&ir, Some(&fidelity)),
-            TargetRequest::Unnamed,
-        )
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
         .expect("a scope breach does not refuse the write");
     let annotations = plan
         .annotations()
@@ -744,13 +708,12 @@ fn the_cadir_writer_states_the_annotations_of_the_records_it_writes() {
             )],
         );
     ir.design.features.push(Feature {
+        unstated: None,
         id: FeatureId::mint(SHARED).unwrap(),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
@@ -775,10 +738,7 @@ fn the_cadir_writer_states_the_annotations_of_the_records_it_writes() {
     fidelity.annotations = builder.build();
 
     let plan = CadirEncoder
-        .plan(
-            EncodeInput::new(&ir, Some(&fidelity)),
-            TargetRequest::Unnamed,
-        )
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
         .expect("the write does not refuse");
     let annotations = plan
         .annotations()
@@ -792,4 +752,99 @@ fn the_cadir_writer_states_the_annotations_of_the_records_it_writes() {
     let mut expected = vec![point.as_str(), SHARED, NATIVE];
     expected.sort_unstable();
     assert_eq!(keys, expected);
+}
+
+#[test]
+fn a_cadir_rewrite_names_records_lost_in_the_read_and_omits_its_stubs() {
+    let mut wire = json::to_value(unit_cube().unwrap()).unwrap();
+    let point = wire["geometry"]["points"][0].as_object_mut().unwrap();
+    point.remove("position");
+    point.insert("future_position".into(), cadmpeg_core::json!([0, 0, 0]));
+    let read = CadIr::read(
+        wire.to_string().as_bytes(),
+        &crate::document::read::ReadOptions::default(),
+    )
+    .unwrap();
+    let (mut ir, report, fidelity) = read.without_sidecar();
+    let dropped: Vec<String> = report
+        .iter()
+        .filter_map(crate::unknown::part::charged)
+        .flat_map(|(_, ids)| ids.iter().cloned())
+        .collect();
+    assert!(!dropped.is_empty());
+    ir.tolerances.linear =
+        crate::scalar::PositiveLength::new(ir.tolerances.linear.get() * 2.0).unwrap();
+    let plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
+        .unwrap();
+    let loss = plan
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "source.dropped")
+        .unwrap();
+    for id in dropped {
+        assert!(loss.message.contains(&id), "{id}: {}", loss.message);
+    }
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let written = CadIr::from_json(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    assert!(written.native_unknowns("cadir").unwrap().is_empty());
+    assert!(crate::codec::write::loss::carried_source_losses(
+        Some(&fidelity),
+        &WritePath::VerbatimReplay
+    )
+    .is_empty());
+}
+
+#[test]
+fn a_cadir_rewrite_drops_stubs_from_repeated_records() {
+    let mut wire = json::to_value(unit_cube().unwrap()).unwrap();
+    let points = wire["geometry"]["points"].as_array_mut().unwrap();
+    let mut duplicate = points[0].clone();
+    duplicate["position"] = points[1]["position"].clone();
+    points.insert(1, duplicate);
+    let (ir, _, fidelity) = CadIr::read(
+        wire.to_string().as_bytes(),
+        &crate::document::read::ReadOptions::default(),
+    )
+    .unwrap()
+    .without_sidecar();
+    assert_eq!(ir.native_unknowns("cadir").unwrap().len(), 2);
+    let plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
+        .unwrap();
+    assert!(plan
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "source.dropped"));
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let written = CadIr::from_json(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    assert!(written.native_unknowns("cadir").unwrap().is_empty());
+}
+
+#[test]
+fn a_cadir_rewrite_names_a_given_up_record_without_an_id_by_its_path() {
+    let mut wire = json::to_value(unit_cube().unwrap()).unwrap();
+    let point = wire["geometry"]["points"][0].as_object_mut().unwrap();
+    point.remove("id");
+    point.insert("future_member".into(), cadmpeg_core::json!(true));
+    let (ir, _, fidelity) = CadIr::read(
+        wire.to_string().as_bytes(),
+        &crate::document::read::ReadOptions::default(),
+    )
+    .unwrap()
+    .without_sidecar();
+    let plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
+        .unwrap();
+    let loss = plan
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "source.dropped")
+        .unwrap();
+    assert!(loss.message.contains("geometry.points"), "{}", loss.message);
 }

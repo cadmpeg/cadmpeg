@@ -34,19 +34,17 @@ use crate::geometry::{
 use crate::hash::finite_json::CanonicalJsonError;
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::native::Native;
-use crate::presentation::{PresentationDocument, ViewPresentation};
-use crate::products::{AssemblyJoint, Occurrence, ProductDefinition};
-use crate::semantic_annotations::SemanticAnnotation;
+use crate::products::{Occurrence, ProductDefinition};
 use crate::sketches::{
     Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity,
 };
-use crate::spreadsheets::Spreadsheet;
 use crate::subd::SubdSurface;
 use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::unknown::NativeUnknownRecord;
+use crate::up_axis::UpAxis;
 use cadmpeg_core::text::NonBlankString;
 
 pub(crate) mod census;
@@ -147,14 +145,9 @@ macro_rules! classified_arena_registry {
             spatial_sketches: SpatialSketch, design, model, "Spatial sketch arena.", [serde(skip)];
             spatial_sketch_entities: SpatialSketchEntity, design, model, "Solved spatial sketch entity arena.", [serde(skip)];
             spatial_sketch_constraints: SpatialSketchConstraint, design, model, "Spatial sketch constraint arena.", [serde(skip)];
-            spreadsheets: Spreadsheet, design, model, "Spreadsheet arena.", [serde(skip)];
             product_definitions: ProductDefinition, model, model, "Product definition arena.", [];
             occurrences: Occurrence, model, model, "Product occurrence arena.", [];
-            assembly_joints: AssemblyJoint, model, model, "Assembly joint arena.", [serde(skip)];
-            drawings: Drawing, model, model, "Drawing page, resource, view, and annotation arena.", [];
-            semantic_annotations: SemanticAnnotation, model, model, "Semantic dimension, note, symbol, and callout arena.", [];
-            presentation_documents: PresentationDocument, model, model, "Document presentation arena.", [];
-            view_presentations: ViewPresentation, model, model, "View-provider presentation arena.", [];
+            drawings: Drawing, model, model, "Drawing set, sheet, template, view, group, and clip arena.", [];
             tessellations: Tessellation, model, model, "Tessellation arena.", [];
             appearances: Appearance, model, model, "Appearance arena.", [];
             appearance_bindings: AppearanceBinding, model, model, "Appearance binding arena.", [];
@@ -170,7 +163,6 @@ macro_rules! classified_arena_registry {
             solver_settings: crate::physics::solver::SolverSettings, model, model, "Solver settings arena.", [];
             declared_measures: crate::declared_measures::DeclaredMeasure, model, model, "Declared measure arena.", [];
             point_clouds: crate::point_cloud::PointCloud, model, model, "Point cloud arena.", [];
-            history_bodies: crate::history_body::HistoryBody, design, model, "History body arena: bodies that only an earlier history state holds, each with a nest of its own.", [serde(skip)];
             scopes: crate::design::scope::DesignScope, design, design, "The design scopes, one per product definition that has a design.", [];
             containers: crate::design::container::Container, design, design, "The ordered and unordered containers of the scopes' histories.", [];
             features: crate::design::feature::Feature, design, design, "The features of the scopes' histories.", [];
@@ -411,7 +403,7 @@ impl Serialize for SurfaceWire<'_> {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("Surface", 4)?;
+        let mut state = serializer.serialize_struct("Surface", 3)?;
         state.serialize_field("id", &self.0.id)?;
         match self.0.geometry.solved_cache() {
             Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
@@ -419,9 +411,6 @@ impl Serialize for SurfaceWire<'_> {
         }
         if let Some(source_object) = &self.0.source_object {
             state.serialize_field("source_object", source_object)?;
-        }
-        if let Some(native_ref) = &self.0.native_ref {
-            state.serialize_field("native_ref", native_ref)?;
         }
         state.end()
     }
@@ -434,7 +423,7 @@ impl Serialize for CurveWire<'_> {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("Curve", 5)?;
+        let mut state = serializer.serialize_struct("Curve", 4)?;
         state.serialize_field("id", &self.0.id)?;
         match self.0.geometry.solved_cache() {
             Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
@@ -445,9 +434,6 @@ impl Serialize for CurveWire<'_> {
         }
         if let Some(source_object) = &self.0.source_object {
             state.serialize_field("source_object", source_object)?;
-        }
-        if let Some(native_ref) = &self.0.native_ref {
-            state.serialize_field("native_ref", native_ref)?;
         }
         state.end()
     }
@@ -937,9 +923,7 @@ macro_rules! declare_topology {
                 S: Serializer,
             {
                 if !self.is_finalized() {
-                    let mut sorted = self.clone();
-                    sorted.finalize();
-                    return sorted.serialize_direct(serializer);
+                    return self.sorted().serialize(serializer);
                 }
                 TopologyWriteWire {
                     $($field: model_write_value!(self, $field),)*
@@ -1049,10 +1033,12 @@ macro_rules! declare_model {
             )*
             pub(crate) feature_regeneration_parents: FeatureRegenerationParents,
             pub(crate) omitted: OmittedArenas,
+            pub(crate) restated: crate::design::projection::restated::Restatements,
         }
 
         /// Two models are equal when they hold the same records. Whether the
-        /// arenas the wire omits were read is no part of a model's value.
+        /// arenas the wire omits were read, and which design records restate
+        /// their records, is no part of a model's value.
         impl PartialEq for Model {
             fn eq(&self, other: &Self) -> bool {
                 $(self.$field == other.$field &&)*
@@ -1064,16 +1050,30 @@ macro_rules! declare_model {
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
-            /// Moves every arena and feature-parent relation from another model.
+            /// The design record that restates each record of an arena the
+            /// CADIR wire omits, where a projection stated it.
+            #[must_use]
+            pub const fn restated(&self) -> &crate::design::projection::restated::Restatements {
+                &self.restated
+            }
+
+            /// The restatements a projection states.
+            pub fn restated_mut(&mut self) -> &mut crate::design::projection::restated::Restatements {
+                &mut self.restated
+            }
+
+            /// Moves every arena, feature-parent relation and restatement
+            /// from another model.
             pub(crate) fn append(&mut self, mut other: Self) {
                 self.omitted = self.omitted.merged(&other.omitted);
                 self.append_arenas(&mut other);
                 self.feature_regeneration_parents.0
                     .append(&mut other.feature_regeneration_parents.0);
+                self.restated.append(&mut other.restated);
             }
 
-            /// The records and feature-parent relations of this model whose
-            /// identities `ids` holds.
+            /// The records, feature-parent relations and restatements of this
+            /// model whose identities `ids` holds.
             pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
                 let mut selected = self.repro_select_arenas(ids);
                 if self.omitted == OmittedArenas::NotRead {
@@ -1082,6 +1082,7 @@ macro_rules! declare_model {
                 selected.feature_regeneration_parents.0 = self.feature_regeneration_parents.0.iter()
                     .filter(|(child, parent)| ids.contains(child.as_str()) && ids.contains(parent.as_str()))
                     .map(|(child, parent)| (child.clone(), parent.clone())).collect();
+                selected.restated = self.restated.select(ids);
                 selected
             }
 
@@ -1101,6 +1102,10 @@ macro_rules! declare_model {
                 for (child, parent) in other.feature_regeneration_parents.0 {
                     let edge = rewrite.rewrite(FeatureRegenerationEdge { child, parent }).map_err(ModelRewriteError::Rewrite)?;
                     self.feature_regeneration_parents.0.insert(edge.child, edge.parent);
+                }
+                for edge in other.restated.into_edges() {
+                    let edge = rewrite.rewrite(edge).map_err(ModelRewriteError::Rewrite)?;
+                    self.restated.insert_edge(edge);
                 }
                 Ok(())
             }
@@ -1146,7 +1151,7 @@ macro_rules! declare_design {
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 Self {
                     $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
-                    names: home.value("names"),
+                    names: home.names(),
                 }
             }
 
@@ -1322,8 +1327,14 @@ macro_rules! declare_document_arenas {
                 mut references: crate::give_up::References,
             ) -> crate::give_up::References {
                 use crate::schema::ArenaRecord;
-                $(for entity in &self.$home.$field {
-                    references.hold(entity.record_identity());
+                $({
+                    let arena = crate::give_up::Arena::Home {
+                        home: stringify!($home),
+                        field: stringify!($field),
+                    };
+                    for entity in self.$home.$field.iter().filter(|_| arena.identifies()) {
+                        references.hold(entity.record_identity());
+                    }
                 })*
                 self.native.hold_ids(&mut references);
                 $({
@@ -1331,9 +1342,7 @@ macro_rules! declare_document_arenas {
                         home: stringify!($home),
                         field: stringify!($field),
                     };
-                    for entity in &self.$home.$field {
-                        references.add(&arena, entity.record_identity(), entity);
-                    }
+                    crate::give_up::add_references!($home, references, &arena, &self.$home.$field);
                 })*
                 if references.native_links == crate::give_up::NativeLinks::Read {
                     self.native.add_holders(&mut references);
@@ -1360,7 +1369,7 @@ macro_rules! declare_document_arenas {
                     let names: Vec<(String, String)> = crate::give_up::records(&self.$home.$field, id)
                         .iter()
                         .filter_map(|entity| {
-                            crate::give_up::Holder::named(arena, id, entity, |text| {
+                            crate::give_up::named_holder!($home, native_links, arena, id, entity, |text| {
                                 gone.get(text).map(String::as_str)
                             })
                         })
@@ -1883,9 +1892,7 @@ macro_rules! declare_model_wire {
                 S: Serializer,
             {
                 if !self.is_finalized() {
-                    let mut sorted = self.clone();
-                    sorted.finalize();
-                    return sorted.serialize_direct(serializer);
+                    return self.sorted().serialize(serializer);
                 }
                 ModelWriteWire {
                     $($field: model_write_value!(self, $field),)*
@@ -1992,11 +1999,13 @@ macro_rules! declare_wire_omitted {
 
         impl Model {
             /// Drops what the CADIR wire omits: the records of those arenas,
-            /// their feature-parent relations, and `ProductDefinition.sketches`.
+            /// their feature-parent relations and restatements, and
+            /// `ProductDefinition.sketches`.
             /// The model then holds what its CADIR JSON reads back as.
             pub fn drop_omitted_arenas(&mut self) {
                 $(self.$field.clear();)*
                 self.feature_regeneration_parents = FeatureRegenerationParents::default();
+                self.restated = crate::design::projection::restated::Restatements::default();
                 for definition in &mut self.product_definitions {
                     definition.sketches.clear();
                 }
@@ -2005,7 +2014,8 @@ macro_rules! declare_wire_omitted {
 
             /// Takes what the CADIR wire omits from `decoded`, the decode of
             /// the source this model was saved from: the records of those
-            /// arenas, their feature-parent relations, the sketches of each
+            /// arenas, their feature-parent relations and restatements, the
+            /// sketches of each
             /// product definition both models hold, and the digest the
             /// decode wrapper recorded of them. It undoes
             /// [`Self::drop_omitted_arenas`] for a model whose saved source is
@@ -2014,6 +2024,7 @@ macro_rules! declare_wire_omitted {
                 $(self.$field.clone_from(&decoded.$field);)*
                 self.feature_regeneration_parents
                     .clone_from(&decoded.feature_regeneration_parents);
+                self.restated.clone_from(&decoded.restated);
                 for definition in &mut self.product_definitions {
                     definition.sketches = decoded
                         .product_definitions
@@ -2070,6 +2081,17 @@ impl Model {
     pub fn omitted_arenas_value(&self) -> Result<serde_json::Value, serde_json::Error> {
         let sorted = self.sorted_omitted();
         cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| sorted.serialize(adapter))
+    }
+
+    /// Take the baseline of the arenas the wire omits that `decoded` holds,
+    /// where both models hold them: a model rebuilt from a decode that
+    /// records no digest then compares its edits as `decoded` does.
+    pub fn adopt_omitted_arenas_baseline(&mut self, decoded: &Model) {
+        if let (OmittedArenas::Held { baseline }, OmittedArenas::Held { baseline: stated }) =
+            (&mut self.omitted, &decoded.omitted)
+        {
+            baseline.clone_from(stated);
+        }
     }
 
     /// Record `digest` as the baseline of the arenas the wire omits.
@@ -2562,7 +2584,6 @@ impl Topology {
             color: None,
             visible: None,
             unstated: None,
-            native_ref: None,
         });
         &mut self.bodies[index]
     }
@@ -2837,13 +2858,13 @@ pub(crate) struct Arenas<'a> {
 pub struct CadIr {
     /// Closed fragment of a larger document.
     pub fragment: bool,
-    /// Metadata for a reproducible fragment.
-    pub repro: Option<Box<crate::repro::BundleMetadata>>,
     scope: ContentScope,
     /// Source-container metadata.
     pub source: Option<SourceMeta>,
     /// Document-wide tolerances.
     pub tolerances: Tolerances,
+    /// The axis that points up in the source document, when the source states one.
+    pub up_axis: Option<UpAxis>,
     /// The current geometry.
     pub geometry: Topology,
     /// Product structure, presentation, physics, assets, drawings, PMI, and
@@ -2910,22 +2931,52 @@ impl fmt::Display for ScopeViolation {
 struct CadIrWriteWire<'a> {
     ir_version: IrVersion,
     fragment: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    repro: Option<&'a crate::repro::BundleMetadata>,
     /// The classes the document holds.
     scope: ContentScope,
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<&'a SourceMeta>,
     units: CanonicalUnitsWire,
     tolerances: &'a Tolerances,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    up_axis: Option<UpAxis>,
     #[serde(serialize_with = "Topology::serialize_direct")]
     geometry: &'a Topology,
     #[serde(serialize_with = "Model::serialize_direct")]
     model: &'a Model,
-    design: &'a Design,
-    process: &'a Process,
+    #[cfg_attr(feature = "schema", schemars(with = "Design"))]
+    design: DesignWrite<'a>,
+    #[cfg_attr(feature = "schema", schemars(with = "Process"))]
+    process: ProcessWrite<'a>,
     #[cfg_attr(feature = "schema", schemars(with = "Native"))]
     native: NativeWrite<'a>,
+}
+
+enum DesignWrite<'a> {
+    Direct(&'a Design),
+    Sorted(Box<SortedDesign<'a>>),
+}
+
+impl Serialize for DesignWrite<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Direct(design) => design.serialize(serializer),
+            Self::Sorted(design) => design.serialize(serializer),
+        }
+    }
+}
+
+enum ProcessWrite<'a> {
+    Direct(&'a Process),
+    Sorted(Box<SortedProcess<'a>>),
+}
+
+impl Serialize for ProcessWrite<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Direct(process) => process.serialize(serializer),
+            Self::Sorted(process) => process.serialize(serializer),
+        }
+    }
 }
 
 /// How [`CadIr::serialize_wire`] writes the native records.
@@ -2943,6 +2994,8 @@ enum NativeText<'a, 'input> {
 enum NativeWrite<'a> {
     /// Each record through its own `Serialize`, for any serializer.
     Records(&'a Native),
+    /// Borrowed records sorted in canonical identity order, for any serializer.
+    SortedRecords(crate::native::SortedNative<'a>),
     /// Each record's stored text, for a pretty canonical JSON writer.
     Pretty(crate::hash::PrettyNative<'a, 'a>),
 }
@@ -2951,6 +3004,7 @@ impl Serialize for NativeWrite<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Records(native) => native.serialize(serializer),
+            Self::SortedRecords(native) => native.serialize(serializer),
             Self::Pretty(native) => native.serialize(serializer),
         }
     }
@@ -2966,14 +3020,14 @@ struct CadIrReadWire {
     )]
     ir_version: Option<serde_json::Value>,
     fragment: bool,
-    #[serde(default, deserialize_with = "deserialize_repro")]
-    repro: Option<Box<crate::repro::BundleMetadata>>,
     scope: ContentScope,
     #[serde(default, deserialize_with = "deserialize_source")]
     source: Option<SourceMeta>,
     #[serde(rename = "units")]
     _units: CanonicalUnitsWire,
     tolerances: Tolerances,
+    #[serde(default, deserialize_with = "deserialize_up_axis")]
+    up_axis: Option<UpAxis>,
     #[serde(deserialize_with = "Topology::deserialize_direct")]
     geometry: Topology,
     #[serde(deserialize_with = "Model::deserialize_direct")]
@@ -3007,28 +3061,31 @@ impl CadIr {
         serializer: cadmpeg_core::serde_erase::SerAdapter<'_>,
         native: NativeText<'_, '_>,
     ) -> Result<(), cadmpeg_core::serde_erase::SerError> {
-        if !(self.design.is_finalized()
-            && self.process.is_finalized()
-            && self.native.is_finalized())
-        {
-            let mut sorted = self.clone();
-            sorted.finalize();
-            return sorted.serialize_wire(serializer, native);
-        }
         CadIrWriteWire {
             ir_version: IrVersion,
             fragment: self.fragment,
-            repro: self.repro.as_deref(),
             scope: self.scope,
             source: self.source.as_ref(),
             units: CanonicalUnitsWire::default(),
             tolerances: &self.tolerances,
+            up_axis: self.up_axis,
             geometry: &self.geometry,
             model: &self.model,
-            design: &self.design,
-            process: &self.process,
+            design: if self.design.is_finalized() {
+                DesignWrite::Direct(&self.design)
+            } else {
+                DesignWrite::Sorted(Box::new(self.design.sorted()))
+            },
+            process: if self.process.is_finalized() {
+                ProcessWrite::Direct(&self.process)
+            } else {
+                ProcessWrite::Sorted(Box::new(self.process.sorted()))
+            },
             native: match native {
-                NativeText::Records => NativeWrite::Records(&self.native),
+                NativeText::Records if self.native.is_finalized() => {
+                    NativeWrite::Records(&self.native)
+                }
+                NativeText::Records => NativeWrite::SortedRecords(self.native.sorted()),
                 NativeText::Stored(admission) => NativeWrite::Pretty(crate::hash::PrettyNative {
                     ctx: admission.context().map(|(ctx, _)| ctx),
                     native: &self.native,
@@ -3042,41 +3099,27 @@ impl CadIr {
         &self,
         serializer: cadmpeg_core::serde_erase::SerAdapter<'_>,
     ) -> Result<(), cadmpeg_core::serde_erase::SerError> {
-        let sorted_design;
-        let design = if self.design.is_finalized() {
-            &self.design
-        } else {
-            sorted_design = {
-                let mut design = self.design.clone();
-                design.finalize();
-                design
-            };
-            &sorted_design
-        };
-        let sorted_process;
-        let process = if self.process.is_finalized() {
-            &self.process
-        } else {
-            sorted_process = {
-                let mut process = self.process.clone();
-                process.finalize();
-                process
-            };
-            &sorted_process
-        };
         let empty_native = Native::default();
         CadIrWriteWire {
             ir_version: IrVersion,
             fragment: self.fragment,
-            repro: self.repro.as_deref(),
             scope: self.scope,
             source: self.source.as_ref(),
             units: CanonicalUnitsWire::default(),
             tolerances: &self.tolerances,
+            up_axis: self.up_axis,
             geometry: &self.geometry,
             model: &self.model,
-            design,
-            process,
+            design: if self.design.is_finalized() {
+                DesignWrite::Direct(&self.design)
+            } else {
+                DesignWrite::Sorted(Box::new(self.design.sorted()))
+            },
+            process: if self.process.is_finalized() {
+                ProcessWrite::Direct(&self.process)
+            } else {
+                ProcessWrite::Sorted(Box::new(self.process.sorted()))
+            },
             native: NativeWrite::Records(&empty_native),
         }
         .serialize(serializer)
@@ -3162,6 +3205,19 @@ impl CadIrReadWire {
     }
 }
 
+pub(crate) fn check_state_chain_limit(
+    ir: &CadIr,
+    limits: &cadmpeg_core::decode::ResourceLimits,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let (result, refusal) = crate::design::read::with_limits(limits, || {
+        admit_state_chains(&ir.design, &ir.process, Cycles::End)
+    });
+    if let Some(limit) = refusal {
+        return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
+    }
+    result.map_err(cadmpeg_core::CodecError::malformed)
+}
+
 /// Walks every chain of state bases of `design` and `process` under the
 /// state chain ceiling.
 fn admit_state_chains(design: &Design, process: &Process, cycles: Cycles) -> Result<(), String> {
@@ -3173,10 +3229,10 @@ impl From<CadIrReadWire> for CadIr {
     fn from(wire: CadIrReadWire) -> Self {
         Self {
             fragment: wire.fragment,
-            repro: wire.repro,
             scope: wire.scope,
             source: wire.source,
             tolerances: wire.tolerances,
+            up_axis: wire.up_axis,
             geometry: wire.geometry,
             model: wire.model,
             design: wire.design,
@@ -3370,10 +3426,10 @@ impl CadIr {
     pub fn empty() -> Self {
         Self {
             fragment: false,
-            repro: None,
             scope: ContentScope::full(),
             source: None,
             tolerances: Tolerances::default(),
+            up_axis: None,
             geometry: Topology::default(),
             model: Model::default(),
             design: Design::default(),
@@ -3772,11 +3828,6 @@ mod tests;
 // Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_ir_version, serde_json::Value, "ir_version");
 cadmpeg_core::named_optional_field!(deserialize_source, SourceMeta, "source");
+cadmpeg_core::named_optional_field!(deserialize_up_axis, UpAxis, "up_axis");
 
 mod identity_rewrite;
-
-cadmpeg_core::named_optional_field!(
-    deserialize_repro,
-    Box<crate::repro::BundleMetadata>,
-    "repro"
-);

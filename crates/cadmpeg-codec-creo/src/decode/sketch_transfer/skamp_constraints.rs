@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! SKAMP solver constraint emission and locus compatibility.
 
-use super::super::sketch_ids::{sketch_constraint_id, sketch_entity_id, sketch_native_ref};
+use super::super::sketch_ids::{sketch_constraint_id, sketch_entity_id};
+use crate::decode::section::relation::{
+    SameCoordinate, SectionLocus, SectionRelation, SectionRelationKind,
+};
+use crate::decode::section::SectionGeometry;
+use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::decode::sketch_transfer::identity::section_entity_external_ids;
 use crate::decode::sketch_transfer::loci::{
@@ -14,19 +19,15 @@ use crate::decode::sketch_transfer::loci::{
 };
 use crate::feature::definitions::SolverSubtable;
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::sketches::{
-    NativeOperandField, SketchConstraint, SketchConstraintDefinitionInput, SketchCoordinateAxis,
-    SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus,
-    SketchNativeOperand,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 pub(in super::super) fn section_skamp_constraints_for_geometry(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
-    geometry: Option<&BTreeMap<SketchEntityId, SketchGeometry>>,
-) -> Result<Vec<(SketchConstraint, usize)>, cadmpeg_core::CodecError> {
+    geometry: Option<&BTreeMap<SketchEntityId, SectionGeometry>>,
+) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let Some(relations) = &definition.relations else {
         return Ok(Vec::new());
     };
@@ -66,25 +67,20 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
     for skamp in relations.skamps() {
         let candidate = (|| {
             let unique_skamp_id = complete_skamps && skamp_id_counts.get(&skamp.id) == Some(&1);
-            let joined_equation_id = if unique_skamp_id
+            let joined_equation = unique_skamp_id
                 && relations
                     .triples
                     .as_ref()
                     .is_none_or(SolverSubtable::is_complete)
-            {
-                let mut equation_ids = relations
+                && relations
                     .triples()
                     .iter()
                     .filter(|triple| triple.skamp_id == Some(skamp.id))
-                    .filter_map(|triple| triple.equation_id);
-                let equation_id = equation_ids.next();
-                equation_id.filter(|_| equation_ids.next().is_none())
-            } else {
-                None
-            };
+                    .filter(|triple| triple.equation_id.is_some())
+                    .count()
+                    == 1;
             let active = section_skamp_active(skamp.status);
             let native_constraint = || {
-                let native_ref = sketch_native_ref(sketch);
                 let mut entities = Vec::new();
                 for item in skamp
                     .items
@@ -96,43 +92,11 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                     };
                     entities.push(id);
                 }
-                let mut operands = Vec::new();
-                for item in &skamp.items {
-                    operands.push(SketchNativeOperand {
-                        native_kind: cadmpeg_core::nonblank_literal!("skamp_ptr"),
-                        field: Some(NativeOperandField {
-                            name: cadmpeg_core::nonblank_literal!("items.entity_id"),
-                            role: Some(item.sense),
-                        }),
-                        object_index: Some(item.entity_id),
-                        native_ref: Some(native_ref.clone()),
-                    });
-                }
-                if let Some(equation_id) = joined_equation_id {
-                    operands.push(SketchNativeOperand {
-                        native_kind: cadmpeg_core::nonblank_literal!("triples_ptr"),
-                        field: Some(NativeOperandField {
-                            name: cadmpeg_core::nonblank_literal!("equation_id"),
-                            role: None,
-                        }),
-                        object_index: Some(equation_id),
-                        native_ref: Some(native_ref),
-                    });
-                }
-                let mut native_properties = BTreeMap::new();
-                if !unique_skamp_id {
-                    let key = "id".to_owned();
-                    let value = format!("{}", skamp.id);
-                    native_properties.insert(key, value);
-                }
-                SketchConstraintDefinitionInput::Native {
+                SectionRelationKind::Native {
                     native_kind: cadmpeg_core::nonblank_literal!("creo:skamp:{}", skamp.kind),
-                    native_state: Some(u64::from(skamp.status)),
-                    native_flags: Some(u64::from(skamp.flags)),
-                    native_properties,
                     entities,
                     parameter: None,
-                    operands,
+                    indexed: !skamp.items.is_empty() || joined_equation,
                 }
             };
             let item_geometry = |item: &crate::feature::definitions::FeatureSkampItem| {
@@ -144,15 +108,14 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                     && item.sense == 0
                     && item_geometry(item).is_some_and(|geometry| {
                         matches!(
-                            geometry.definition(),
-                            SketchGeometryDefinition::Line { .. }
-                                | SketchGeometryDefinition::ReferenceLine { .. }
-                                | SketchGeometryDefinition::Circle { .. }
-                                | SketchGeometryDefinition::Arc { .. }
-                                | SketchGeometryDefinition::Nurbs { .. }
-                        ) || matches!((
-                            geometry).definition(),
-                            SketchGeometryDefinition::Native { native_kind }
+                            geometry,
+                            SectionGeometry::Line { .. }
+                                | SectionGeometry::ReferenceLine { .. }
+                                | SectionGeometry::Circle { .. }
+                                | SectionGeometry::Arc { .. }
+                                | SectionGeometry::Nurbs { .. }
+                        ) || matches!(geometry,
+                            SectionGeometry::Native { native_kind }
                                 if matches!(
                                     native_kind.as_str(),
                                     "line_or_arc" | "line" | "arc" | "circle" | "spline"
@@ -170,17 +133,16 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                                 && item.sense == 4
                                 && item_geometry(item).is_some_and(|geometry| {
                                     matches!(
-                                        geometry.definition(),
-                                        SketchGeometryDefinition::Circle { .. }
-                                            | SketchGeometryDefinition::Arc { .. }
-                                    ) || matches!((
-                                        geometry).definition(),
-                                        SketchGeometryDefinition::Native { native_kind }
+                                        geometry,
+                                        SectionGeometry::Circle { .. }
+                                            | SectionGeometry::Arc { .. }
+                                    ) || matches!(geometry,
+                                        SectionGeometry::Native { native_kind }
                                             if matches!(native_kind.as_str(), "arc" | "circle")
                                     )
                                 }))
                             .then(|| {
-                                sketch_entity_id(sketch, item.entity_id).map(SketchLocus::Center)
+                                sketch_entity_id(sketch, item.entity_id).map(SectionLocus::Center)
                             })
                             .flatten()
                         },
@@ -191,21 +153,19 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                 if section_skamp_is_point(definition, item) {
                     return sketch_entity_id(sketch, item.entity_id);
                 }
-                (!active && item_geometry(item).is_some_and(|geometry| {
-                    matches!(
-                        geometry.definition(),
-                        SketchGeometryDefinition::Point { .. }
-                    ) || matches!((
-                        geometry).definition(),
-                        SketchGeometryDefinition::Native { native_kind } if native_kind == "point"
-                    )
-                }))
+                (!active
+                    && item_geometry(item).is_some_and(|geometry| {
+                        matches!(geometry, SectionGeometry::Point { .. })
+                            || matches!(geometry,
+                                SectionGeometry::Native { native_kind } if native_kind == "point"
+                            )
+                    }))
                 .then(|| sketch_entity_id(sketch, item.entity_id))
                 .flatten()
             };
             let inactive_point_locus = |item: &crate::feature::definitions::FeatureSkampItem| {
                 section_skamp_point_locus(definition, sketch, item)
-                    .or_else(|| point_entity(item).map(SketchLocus::Entity))
+                    .or_else(|| point_entity(item).map(SectionLocus::Entity))
                     .or_else(|| inactive_incidence_locus(item))
             };
             let mut constraint_definition = if unique_skamp_id {
@@ -215,7 +175,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             && section_skamp_center_entity(definition, sketch, second)
                                 .is_some() =>
                     {
-                        SketchConstraintDefinitionInput::Concentric {
+                        SectionRelationKind::Concentric {
                             first: section_skamp_center_entity(definition, sketch, first)?,
                             second: section_skamp_center_entity(definition, sketch, second)?,
                         }
@@ -228,19 +188,18 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             )
                             .is_some() =>
                     {
-                        let loci = vec![
+                        let loci = [
                             section_skamp_incidence_locus(definition, sketch, first, geometry)?,
                             section_skamp_incidence_locus(definition, sketch, second, geometry)?,
                         ];
-                        SketchConstraintDefinitionInput::CoincidentLoci { loci }
+                        SectionRelationKind::CoincidentLoci { loci }
                     }
                     (3, [first, second]) => {
                         if let (Some(first), Some(second)) =
                             (point_entity(first), point_entity(second))
                         {
-                            let loci =
-                                vec![SketchLocus::Entity(first), SketchLocus::Entity(second)];
-                            SketchConstraintDefinitionInput::CoincidentLoci { loci }
+                            let loci = [SectionLocus::Entity(first), SectionLocus::Entity(second)];
+                            SectionRelationKind::CoincidentLoci { loci }
                         } else {
                             let directed = [(first, second), (second, first)];
                             let point_on_curve = crate::decode::uniqueness::exactly_one(
@@ -253,22 +212,18 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                                 }),
                             );
                             if let Some((entity, point)) = point_on_curve {
-                                SketchConstraintDefinitionInput::PointOnObject { point, entity }
+                                SectionRelationKind::PointOnObject { point, entity }
                             } else {
                                 let point_coincidence = crate::decode::uniqueness::exactly_one(
                                     directed.into_iter().filter_map(|(point, locus)| {
                                         Some([
-                                            SketchLocus::Entity(point_entity(point)?),
+                                            SectionLocus::Entity(point_entity(point)?),
                                             inactive_incidence_locus(locus)?,
                                         ])
                                     }),
                                 );
                                 if let Some(loci) = point_coincidence {
-                                    let mut admitted_loci = Vec::new();
-                                    admitted_loci.extend(loci);
-                                    SketchConstraintDefinitionInput::CoincidentLoci {
-                                        loci: admitted_loci,
-                                    }
+                                    SectionRelationKind::CoincidentLoci { loci }
                                 } else {
                                     native_constraint()
                                 }
@@ -277,10 +232,8 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                     }
                     (kind @ (1 | 2), [item]) => {
                         match section_skamp_oriented_line(definition, sketch, item, geometry) {
-                            Some(entity) if kind == 1 => {
-                                SketchConstraintDefinitionInput::Horizontal { entity }
-                            }
-                            Some(entity) => SketchConstraintDefinitionInput::Vertical { entity },
+                            Some(entity) if kind == 1 => SectionRelationKind::Horizontal { entity },
+                            Some(entity) => SectionRelationKind::Vertical { entity },
                             None => native_constraint(),
                         }
                     }
@@ -292,11 +245,11 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             active,
                             geometry,
                         ) {
-                            SketchConstraintDefinitionInput::TangentLoci { first, second }
+                            SectionRelationKind::TangentLoci { first, second }
                         } else if section_skamp_curve_entity(definition, sketch, first).is_some()
                             && section_skamp_curve_entity(definition, sketch, second).is_some()
                         {
-                            SketchConstraintDefinitionInput::Tangent {
+                            SectionRelationKind::Tangent {
                                 first: section_skamp_curve_entity(definition, sketch, first)?,
                                 second: section_skamp_curve_entity(definition, sketch, second)?,
                             }
@@ -310,7 +263,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             section_skamp_curve_entity(definition, sketch, second),
                         ) {
                             (Some(first), Some(second)) => {
-                                SketchConstraintDefinitionInput::Perpendicular { first, second }
+                                SectionRelationKind::Perpendicular { first, second }
                             }
                             _ => native_constraint(),
                         }
@@ -320,7 +273,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             && section_skamp_circular_entity(definition, sketch, second)
                                 .is_some() =>
                     {
-                        SketchConstraintDefinitionInput::Equal {
+                        SectionRelationKind::Equal {
                             first: section_skamp_circular_entity(definition, sketch, first)?,
                             second: section_skamp_circular_entity(definition, sketch, second)?,
                         }
@@ -330,21 +283,21 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                     {
                         let [first, second] =
                             section_skamp_line_pair(definition, sketch, first, second)?;
-                        SketchConstraintDefinitionInput::Parallel { first, second }
+                        SectionRelationKind::Parallel { first, second }
                     }
                     (8, [first, second])
                         if section_skamp_line_pair(definition, sketch, first, second).is_some() =>
                     {
                         let [first, second] =
                             section_skamp_line_pair(definition, sketch, first, second)?;
-                        SketchConstraintDefinitionInput::Equal { first, second }
+                        SectionRelationKind::Equal { first, second }
                     }
                     (9, [first, second])
                         if section_skamp_line_pair(definition, sketch, first, second).is_some() =>
                     {
                         let [first, second] =
                             section_skamp_line_pair(definition, sketch, first, second)?;
-                        SketchConstraintDefinitionInput::Collinear { first, second }
+                        SectionRelationKind::Collinear { first, second }
                     }
                     (9, [first, second])
                         if first.sense == 0
@@ -359,7 +312,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                         } else {
                             (second, first)
                         };
-                        SketchConstraintDefinitionInput::PointOnObject {
+                        SectionRelationKind::PointOnObject {
                             point: section_skamp_locus(definition, sketch, point)?,
                             entity: sketch_entity_id(sketch, line.entity_id)?,
                         }
@@ -367,7 +320,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                     (kind @ (10 | 11), [item])
                         if item.sense == 0 && section_skamp_is_arc(definition, item) =>
                     {
-                        SketchConstraintDefinitionInput::ArcAngle {
+                        SectionRelationKind::ArcAngle {
                             entity: sketch_entity_id(sketch, item.entity_id)?,
                             angle: if kind == 10 {
                                 PositiveAngle::QUARTER_TURN
@@ -380,18 +333,15 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                         if item.sense == 0 && section_skamp_is_arc(definition, item) =>
                     {
                         let entity = sketch_entity_id(sketch, item.entity_id)?;
-                        let first = SketchLocus::Start(entity.clone());
-                        let second = SketchLocus::End(entity);
+                        let first = SectionLocus::Start(entity.clone());
+                        let second = SectionLocus::End(entity);
                         let axis = if kind == 12 {
-                            SketchCoordinateAxis::V
+                            SectionAxis::V
                         } else {
-                            SketchCoordinateAxis::U
+                            SectionAxis::U
                         };
-                        SketchConstraintDefinitionInput::SameCoordinate {
-                            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                                first, second, axis,
-                            )
-                            .ok()?,
+                        SectionRelationKind::SameCoordinate {
+                            relation: SameCoordinate::try_new(first, second, axis).ok()?,
                         }
                     }
                     (37, [source, result])
@@ -417,7 +367,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                                 .is_none_or(|(source, result)| source == result)
                         });
                         if geometry_agrees {
-                            SketchConstraintDefinitionInput::ProjectedCopy { source, result }
+                            SectionRelationKind::ProjectedCopy { source, result }
                         } else {
                             native_constraint()
                         }
@@ -428,7 +378,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             && unique_bounded_curve_segment(definition, item.entity_id)
                                 .is_some() =>
                     {
-                        SketchConstraintDefinitionInput::Fixed {
+                        SectionRelationKind::Fixed {
                             entity: sketch_entity_id(sketch, item.entity_id)?,
                         }
                     }
@@ -438,7 +388,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             && section_skamp_point_locus(definition, sketch, first).is_some()
                             && section_skamp_point_locus(definition, sketch, second).is_some() =>
                     {
-                        SketchConstraintDefinitionInput::Symmetric {
+                        SectionRelationKind::Symmetric {
                             first: section_skamp_point_locus(definition, sketch, first)?,
                             second: section_skamp_point_locus(definition, sketch, second)?,
                             axis: sketch_entity_id(sketch, axis.entity_id)?,
@@ -449,10 +399,10 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             && inactive_point_locus(first).is_some()
                             && inactive_point_locus(second).is_some() =>
                     {
-                        SketchConstraintDefinitionInput::PointSymmetric {
+                        SectionRelationKind::PointSymmetric {
                             first: inactive_point_locus(first)?,
                             second: inactive_point_locus(second)?,
-                            center: SketchLocus::Entity(point_entity(center)?),
+                            center: SectionLocus::Entity(point_entity(center)?),
                         }
                     }
                     (15 | 17 | 30 | 31, [_, _]) => {
@@ -463,11 +413,8 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             active,
                             resolved_points.as_ref(),
                         ) {
-                            SketchConstraintDefinitionInput::SameCoordinate {
-                                relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                                    first, second, axis,
-                                )
-                                .ok()?,
+                            SectionRelationKind::SameCoordinate {
+                                relation: SameCoordinate::try_new(first, second, axis).ok()?,
                             }
                         } else if !active {
                             match skamp.items.as_slice() {
@@ -477,16 +424,9 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                                     section_skamp_same_coordinate_axis(skamp),
                                 ) {
                                     (Some(first), Some(second), Some(axis)) => {
-                                        match cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                                            first,
-                                            second,
-                                            [SketchCoordinateAxis::U, SketchCoordinateAxis::V]
-                                                [axis.index()],
-                                        ) {
+                                        match SameCoordinate::try_new(first, second, axis) {
                                             Ok(relation) => {
-                                                SketchConstraintDefinitionInput::SameCoordinate {
-                                                    relation,
-                                                }
+                                                SectionRelationKind::SameCoordinate { relation }
                                             }
                                             Err(_) => native_constraint(),
                                         }
@@ -503,7 +443,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                         if let Some((point, entity)) =
                             section_skamp_midpoint(definition, sketch, first, second, geometry)
                         {
-                            SketchConstraintDefinitionInput::Midpoint { point, entity }
+                            SectionRelationKind::Midpoint { point, entity }
                         } else {
                             native_constraint()
                         }
@@ -522,29 +462,13 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
             }) {
                 constraint_definition = native_constraint();
             }
+            let id = if unique_skamp_id {
+                sketch_constraint_id(sketch, format_args!("skamp:{}", skamp.id))?
+            } else {
+                sketch_constraint_id(sketch, format_args!("skamp:offset:{}", skamp.offset))?
+            };
             Some((
-                SketchConstraint {
-                    id: if unique_skamp_id {
-                        sketch_constraint_id(sketch, format_args!("skamp:{}", skamp.id))?
-                    } else {
-                        sketch_constraint_id(sketch, format_args!("skamp:offset:{}", skamp.offset))?
-                    },
-                    sketch: sketch.clone(),
-                    definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(
-                        constraint_definition,
-                    )
-                    .ok()?,
-                    name: None,
-                    driving: None,
-                    active: Some(active),
-                    virtual_space: None,
-                    visible: None,
-                    orientation: None,
-                    label_distance: None,
-                    label_position: None,
-                    metadata: None,
-                    native_ref: Some(sketch_native_ref(sketch)),
-                },
+                SectionRelation::new(id, constraint_definition, Some(active))?,
                 skamp.offset,
             ))
         })();
@@ -557,159 +481,102 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
 
 #[cfg(test)]
 pub(in super::super) fn sketch_constraint_loci_compatible(
-    definition: &SketchConstraintDefinitionInput,
-    geometry: &BTreeMap<SketchEntityId, SketchGeometry>,
+    definition: &SectionRelationKind,
+    geometry: &BTreeMap<SketchEntityId, SectionGeometry>,
 ) -> bool {
     sketch_constraint_loci_compatible_with_policy(definition, geometry, false)
 }
 
 fn sketch_constraint_loci_compatible_with_policy(
-    definition: &SketchConstraintDefinitionInput,
-    geometry: &BTreeMap<SketchEntityId, SketchGeometry>,
+    definition: &SectionRelationKind,
+    geometry: &BTreeMap<SketchEntityId, SectionGeometry>,
     allow_unknown_native_endpoints: bool,
 ) -> bool {
     let native_line_center_allowed = matches!(
         definition,
-        SketchConstraintDefinitionInput::Midpoint {
-            point: SketchLocus::Center(_),
+        SectionRelationKind::Midpoint {
+            point: SectionLocus::Center(_),
             ..
         }
     );
-    let locus_compatible = |locus: &SketchLocus| {
-        let entity = match locus {
-            SketchLocus::Entity(entity)
-            | SketchLocus::Start(entity)
-            | SketchLocus::End(entity)
-            | SketchLocus::Center(entity) => entity,
-        };
-        geometry.get(entity).is_some_and(|geometry| match locus {
-            SketchLocus::Entity(_) => true,
-            SketchLocus::Start(_) | SketchLocus::End(_) => {
-                !matches!(
-                    geometry.definition(),
-                    SketchGeometryDefinition::Point { .. }
-                        | SketchGeometryDefinition::Circle { .. }
-                ) && !matches!((
-                        geometry).definition(),
-                        SketchGeometryDefinition::Native { native_kind }
-                            if !(matches!(
-                                native_kind.as_str(),
-                                "bounded_curve" | "line_or_arc" | "line" | "arc" | "spline"
-                            ) || allow_unknown_native_endpoints
-                                && native_kind == "solver_only_section_entity")
-                )
-            }
-            SketchLocus::Center(_) => {
-                matches!(
-                    geometry.definition(),
-                    SketchGeometryDefinition::Circle { .. }
-                        | SketchGeometryDefinition::Arc { .. }
-                        | SketchGeometryDefinition::Ellipse { .. }
-                ) || matches!((
-                    geometry).definition(),
-                    SketchGeometryDefinition::Native { native_kind }
-                        if matches!(native_kind.as_str(), "circle" | "arc")
-                            // A centered type-47 row retains its center on a native line.
-                            || native_line_center_allowed && native_kind == "line"
-                )
-            }
-        })
+    let locus_compatible = |locus: &SectionLocus| {
+        geometry
+            .get(locus.entity())
+            .is_some_and(|geometry| match locus {
+                SectionLocus::Entity(_) => true,
+                SectionLocus::Start(_) | SectionLocus::End(_) => {
+                    !matches!(
+                        geometry,
+                        SectionGeometry::Point { .. } | SectionGeometry::Circle { .. }
+                    ) && !matches!(geometry,
+                            SectionGeometry::Native { native_kind }
+                                if !(matches!(
+                                    native_kind.as_str(),
+                                    "bounded_curve" | "line_or_arc" | "line" | "arc" | "spline"
+                                ) || allow_unknown_native_endpoints
+                                    && native_kind == "solver_only_section_entity")
+                    )
+                }
+                SectionLocus::Center(_) => {
+                    matches!(
+                        geometry,
+                        SectionGeometry::Circle { .. }
+                            | SectionGeometry::Arc { .. }
+                            | SectionGeometry::Ellipse { .. }
+                    ) || matches!(geometry,
+                        SectionGeometry::Native { native_kind }
+                            if matches!(native_kind.as_str(), "circle" | "arc")
+                                // A centered type-47 row retains its center on a native line.
+                                || native_line_center_allowed && native_kind == "line"
+                    )
+                }
+            })
     };
-    let loci_compatible = match definition {
-        SketchConstraintDefinitionInput::CoincidentLoci { loci }
-        | SketchConstraintDefinitionInput::Group { elements: loci }
-        | SketchConstraintDefinitionInput::Text { elements: loci, .. } => {
-            loci.iter().all(locus_compatible)
+    let loci_compatible = matches!(definition, SectionRelationKind::Native { .. })
+        || definition.loci().into_iter().all(locus_compatible)
+            && definition
+                .entities()
+                .into_iter()
+                .all(|entity| geometry.contains_key(entity));
+    // A relation whose entity kind the IR refuses retains its native form.
+    let kind_compatible = match definition {
+        SectionRelationKind::Midpoint { entity, .. } => {
+            geometry.get(entity).is_some_and(|geometry| {
+                matches!(
+                    geometry,
+                    SectionGeometry::Line { .. }
+                        | SectionGeometry::Arc { .. }
+                        | SectionGeometry::Ellipse {
+                            bounds: Some(_),
+                            ..
+                        }
+                        | SectionGeometry::Nurbs { .. }
+                        | SectionGeometry::Native { .. }
+                )
+            })
         }
-        SketchConstraintDefinitionInput::SameCoordinate { relation } => {
-            locus_compatible(relation.first()) && locus_compatible(relation.second())
-        }
-        SketchConstraintDefinitionInput::TangentLoci { first, second }
-        | SketchConstraintDefinitionInput::DistanceLoci { first, second, .. }
-        | SketchConstraintDefinitionInput::DistanceLociValue { first, second, .. }
-        | SketchConstraintDefinitionInput::MidpointCoordinate { first, second, .. }
-        | SketchConstraintDefinitionInput::HorizontalDistance { first, second, .. }
-        | SketchConstraintDefinitionInput::VerticalDistance { first, second, .. } => {
-            locus_compatible(first) && locus_compatible(second)
-        }
-        SketchConstraintDefinitionInput::Midpoint { point, entity }
-        | SketchConstraintDefinitionInput::PointOnObject { point, entity } => {
-            locus_compatible(point) && geometry.contains_key(entity)
-        }
-        SketchConstraintDefinitionInput::PointCoordinateValues { point, .. } => {
-            locus_compatible(point)
-        }
-        SketchConstraintDefinitionInput::Symmetric {
-            first,
-            second,
-            axis,
-        } => locus_compatible(first) && locus_compatible(second) && geometry.contains_key(axis),
-        SketchConstraintDefinitionInput::PointSymmetric {
-            first,
-            second,
-            center,
-        } => locus_compatible(first) && locus_compatible(second) && locus_compatible(center),
-        SketchConstraintDefinitionInput::SnellsLaw {
-            incident,
-            refracted,
-            interface,
-            ..
-        } => {
-            locus_compatible(incident)
-                && locus_compatible(refracted)
-                && geometry.contains_key(interface)
-        }
-        SketchConstraintDefinitionInput::Concentric { first, second }
-        | SketchConstraintDefinitionInput::Coradial { first, second }
-        | SketchConstraintDefinitionInput::Collinear { first, second }
-        | SketchConstraintDefinitionInput::ProjectedCopy {
-            source: first,
-            result: second,
-        }
-        | SketchConstraintDefinitionInput::Parallel { first, second }
-        | SketchConstraintDefinitionInput::Perpendicular { first, second }
-        | SketchConstraintDefinitionInput::Tangent { first, second }
-        | SketchConstraintDefinitionInput::Equal { first, second }
-        | SketchConstraintDefinitionInput::Angle { first, second, .. } => {
-            geometry.contains_key(first) && geometry.contains_key(second)
-        }
-        SketchConstraintDefinitionInput::Horizontal { entity }
-        | SketchConstraintDefinitionInput::Vertical { entity }
-        | SketchConstraintDefinitionInput::Fixed { entity }
-        | SketchConstraintDefinitionInput::Radius { entity, .. }
-        | SketchConstraintDefinitionInput::Diameter { entity, .. }
-        | SketchConstraintDefinitionInput::ArcAngle { entity, .. }
-        | SketchConstraintDefinitionInput::EllipseAngle { entity, .. } => {
-            geometry.contains_key(entity)
-        }
-        SketchConstraintDefinitionInput::AtIntersection {
-            point,
-            first,
-            second,
-        } => {
-            locus_compatible(point) && geometry.contains_key(first) && geometry.contains_key(second)
+        SectionRelationKind::ArcAngle { entity, .. } => {
+            geometry.get(entity).is_some_and(|geometry| {
+                matches!(
+                    geometry,
+                    SectionGeometry::Arc { .. } | SectionGeometry::Native { .. }
+                )
+            })
         }
         _ => true,
     };
-    // A relation whose entity kind the IR refuses retains its native form.
-    loci_compatible
-        && definition
-            .entity_kind_restriction()
-            .is_none_or(|(entity, restriction)| {
-                geometry
-                    .get(entity)
-                    .is_some_and(|geometry| restriction.admits(geometry.definition()))
-            })
+    loci_compatible && kind_compatible
 }
 
 #[cfg(test)]
 mod tests {
     use super::sketch_constraint_loci_compatible_with_policy;
+    use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+    use crate::decode::section::SectionGeometry;
+    use crate::test_support::test_design::entity_kind;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand, PlanarCurve, SketchRelation};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput, SketchEntityId, SketchGeometry, SketchGeometryDefinition,
-        SketchLocus,
-    };
+    use cadmpeg_ir::sketches::SketchEntityId;
     use std::collections::BTreeMap;
 
     fn make_definition(duplicate: bool) -> crate::feature::definitions::FeatureDefinition {
@@ -748,10 +615,12 @@ mod tests {
             section_3d: None,
             dimensions: None,
             relations: Some(crate::feature::definitions::FeatureRelationTable {
+                rows_end: None,
                 declared_count: u32::try_from(rows.len()).expect("fixture value fits u32"),
                 entity_ref: None,
                 rows: Vec::new(),
                 skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
+                    rows_end: None,
                     header: crate::feature::definitions::FeatureSolverTableHeader {
                         declared_count: u32::try_from(rows.len()).expect("fixture value fits u32"),
                         entity_ref: 1,
@@ -819,8 +688,8 @@ mod tests {
             .expect("compute the section SKAMP constraints for geometry");
             assert_eq!(constraints.len(), 1);
             assert!(matches!(
-                constraints[0].0.definition.kind(),
-                SketchConstraintDefinitionInput::SameCoordinate { .. }
+                &constraints[0].0.kind,
+                SectionRelationKind::SameCoordinate { .. }
             ));
         }
     }
@@ -833,10 +702,7 @@ mod tests {
             crate::decode::sketch_ids::sketch_entity_id(&sketch, 7).expect("valid entity identity");
         let geometry = BTreeMap::from([(
             entity,
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 0.0),
-            })
-            .expect("valid point geometry"),
+            SectionGeometry::point(Point2::new(0.0, 0.0)).expect("valid point geometry"),
         )]);
         for duplicate in [false, true] {
             let definition = make_definition(duplicate);
@@ -871,10 +737,12 @@ mod tests {
             section_3d: None,
             dimensions: None,
             relations: Some(crate::feature::definitions::FeatureRelationTable {
+                rows_end: None,
                 declared_count: 1,
                 entity_ref: None,
                 rows: Vec::new(),
                 skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
+                    rows_end: None,
                     header: crate::feature::definitions::FeatureSolverTableHeader {
                         declared_count: 1,
                         entity_ref: 1,
@@ -904,10 +772,7 @@ mod tests {
             crate::decode::sketch_ids::sketch_entity_id(&sketch, 7).expect("valid entity identity");
         let mut geometry = BTreeMap::from([(
             entity,
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 0.0),
-            })
-            .expect("valid point geometry"),
+            SectionGeometry::point(Point2::new(0.0, 0.0)).expect("valid point geometry"),
         )]);
         let constraints = crate::decode::with_service_context(|ctx| {
             super::section_skamp_constraints_for_geometry(
@@ -940,10 +805,7 @@ mod tests {
             crate::decode::sketch_ids::sketch_entity_id(&sketch, 8).expect("valid entity identity");
         geometry.insert(
             second_entity,
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(1.0, 0.0),
-            })
-            .expect("valid point geometry"),
+            SectionGeometry::point(Point2::new(1.0, 0.0)).expect("valid point geometry"),
         );
         let constraints = crate::decode::with_service_context(|ctx| {
             super::section_skamp_constraints_for_geometry(
@@ -977,10 +839,12 @@ mod tests {
             section_3d: None,
             dimensions: None,
             relations: Some(crate::feature::definitions::FeatureRelationTable {
+                rows_end: None,
                 declared_count: 1,
                 entity_ref: None,
                 rows: Vec::new(),
                 skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
+                    rows_end: None,
                     header: crate::feature::definitions::FeatureSolverTableHeader {
                         declared_count: 1,
                         entity_ref: 1,
@@ -1013,10 +877,7 @@ mod tests {
         let geometry = BTreeMap::from([7, 8].map(|external_id| {
             (
                 crate::decode::sketch_ids::sketch_entity_id(&sketch, external_id).expect("entity"),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(f64::from(external_id), 0.0),
-                })
-                .expect("point"),
+                SectionGeometry::point(Point2::new(f64::from(external_id), 0.0)).expect("point"),
             )
         }));
         let constraints = crate::decode::with_service_context(|ctx| {
@@ -1042,29 +903,23 @@ mod tests {
         let geometry = BTreeMap::from([
             (
                 first.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(0.0, 0.0),
-                })
-                .expect("valid test fixture"),
+                SectionGeometry::point(Point2::new(0.0, 0.0)).expect("valid test fixture"),
             ),
             (
                 second.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(1.0, 0.0),
-                })
-                .expect("valid test fixture"),
+                SectionGeometry::point(Point2::new(1.0, 0.0)).expect("valid test fixture"),
             ),
         ]);
-        let symmetry = SketchConstraintDefinitionInput::Symmetric {
-            first: SketchLocus::Entity(first.clone()),
-            second: SketchLocus::Entity(second.clone()),
+        let symmetry = SectionRelationKind::Symmetric {
+            first: SectionLocus::Entity(first.clone()),
+            second: SectionLocus::Entity(second.clone()),
             axis: axis.clone(),
         };
         assert!(!sketch_constraint_loci_compatible_with_policy(
             &symmetry, &geometry, false,
         ));
 
-        let projected = SketchConstraintDefinitionInput::ProjectedCopy {
+        let projected = SectionRelationKind::ProjectedCopy {
             source: first.clone(),
             result: axis.clone(),
         };
@@ -1075,11 +930,8 @@ mod tests {
         let mut complete = geometry;
         complete.insert(
             axis.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-                origin: Point2::new(0.0, 0.0),
-                direction: Point2::new(0.0, 1.0),
-            })
-            .expect("valid test fixture"),
+            SectionGeometry::reference_line(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0))
+                .expect("valid test fixture"),
         );
         assert!(sketch_constraint_loci_compatible_with_policy(
             &symmetry, &complete, false,
@@ -1099,102 +951,87 @@ mod tests {
         };
         let target = entity("target");
         let point = entity("point");
-        let with_target = |definition: SketchGeometryDefinition| {
+        let with_target = |geometry: SectionGeometry| {
             BTreeMap::from([
                 (
                     point.clone(),
-                    SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                        position: Point2::new(0.0, 0.0),
-                    })
-                    .expect("valid test fixture"),
+                    SectionGeometry::point(Point2::new(0.0, 0.0)).expect("valid test fixture"),
                 ),
-                (
-                    target.clone(),
-                    SketchGeometry::try_from(definition).expect("valid test fixture"),
-                ),
+                (target.clone(), geometry),
             ])
         };
-        let ellipse = |bounds| SketchGeometryDefinition::Ellipse {
-            center: Point2::new(0.0, 0.0),
-            major_angle: Angle::ZERO,
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: Length::new(2.0).expect("valid test fixture"),
-                minor_radius: Length::new(1.0).expect("valid test fixture"),
-            },
-            bounds,
+        let ellipse = |bounds| {
+            SectionGeometry::ellipse(
+                Point2::new(0.0, 0.0),
+                Angle::ZERO,
+                [
+                    Length::new(2.0).expect("valid test fixture"),
+                    Length::new(1.0).expect("valid test fixture"),
+                ],
+                bounds,
+            )
+            .expect("valid test fixture")
         };
-        let point_target = with_target(SketchGeometryDefinition::Point {
-            position: Point2::new(1.0, 0.0),
-        });
-        let line = with_target(SketchGeometryDefinition::Line {
-            start: Point2::new(-1.0, 0.0),
-            end: Point2::new(1.0, 0.0),
-        });
-        let reference_line = with_target(SketchGeometryDefinition::ReferenceLine {
-            origin: Point2::new(-1.0, 0.0),
-            direction: Point2::new(2.0, 0.0),
-        });
-        let native_line = with_target(SketchGeometryDefinition::Native {
+        let point_target =
+            with_target(SectionGeometry::point(Point2::new(1.0, 0.0)).expect("valid test fixture"));
+        let line = with_target(
+            SectionGeometry::line(Point2::new(-1.0, 0.0), Point2::new(1.0, 0.0))
+                .expect("valid test fixture"),
+        );
+        let reference_line = with_target(
+            SectionGeometry::reference_line(Point2::new(-1.0, 0.0), Point2::new(2.0, 0.0))
+                .expect("valid test fixture"),
+        );
+        let native_line = with_target(SectionGeometry::Native {
             native_kind: cadmpeg_core::text::NonBlankString::new("reference_line")
                 .expect("valid test fixture"),
         });
-        let arc = with_target(SketchGeometryDefinition::Arc {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(1.0).expect("valid test fixture"),
-            start_angle: Angle::new(0.0).expect("valid test fixture"),
-            end_angle: Angle::new(1.0).expect("valid test fixture"),
-        });
-        let circle = with_target(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(1.0).expect("valid test fixture"),
-        });
+        let arc = with_target(
+            SectionGeometry::arc(
+                Point2::new(0.0, 0.0),
+                Length::new(1.0).expect("valid test fixture"),
+                Angle::new(0.0).expect("valid test fixture"),
+                Angle::new(1.0).expect("valid test fixture"),
+            )
+            .expect("valid test fixture"),
+        );
+        let circle = with_target(
+            SectionGeometry::circle(
+                Point2::new(0.0, 0.0),
+                Length::new(1.0).expect("valid test fixture"),
+            )
+            .expect("valid test fixture"),
+        );
         let full_ellipse = with_target(ellipse(None));
         let bounded_ellipse = with_target(ellipse(Some([
             Angle::ZERO,
             Angle::new(1.0).expect("valid test fixture"),
         ])));
 
-        let midpoint = SketchConstraintDefinitionInput::Midpoint {
-            point: SketchLocus::Entity(point.clone()),
+        let midpoint = SectionRelationKind::Midpoint {
+            point: SectionLocus::Entity(point.clone()),
             entity: target.clone(),
         };
-        let arc_angle = SketchConstraintDefinitionInput::ArcAngle {
-            entity: target.clone(),
-            angle: PositiveAngle::QUARTER_TURN,
-        };
-        let ellipse_angle = SketchConstraintDefinitionInput::EllipseAngle {
+        let arc_angle = SectionRelationKind::ArcAngle {
             entity: target.clone(),
             angle: PositiveAngle::QUARTER_TURN,
         };
-        // Each row states whether the midpoint, arc-angle and ellipse-angle
+        // Each row states whether the midpoint and arc-angle
         // relations admit the target geometry.
         for (geometry, admitted) in [
-            (&point_target, [false, false, false]),
-            (&line, [true, false, false]),
-            (&reference_line, [false, false, false]),
-            (&native_line, [true, true, true]),
-            (&arc, [true, true, false]),
-            (&circle, [false, false, false]),
-            (&full_ellipse, [false, false, false]),
-            (&bounded_ellipse, [true, false, true]),
+            (&point_target, [false, false]),
+            (&line, [true, false]),
+            (&reference_line, [false, false]),
+            (&native_line, [true, true]),
+            (&arc, [true, true]),
+            (&circle, [false, false]),
+            (&full_ellipse, [false, false]),
+            (&bounded_ellipse, [true, false]),
         ] {
-            for (relation, admitted) in [&midpoint, &arc_angle, &ellipse_angle]
-                .into_iter()
-                .zip(admitted)
-            {
+            for (relation, admitted) in [&midpoint, &arc_angle].into_iter().zip(admitted) {
                 let compatible =
                     sketch_constraint_loci_compatible_with_policy(relation, geometry, false);
                 assert_eq!(compatible, admitted, "{relation:?} on {geometry:?}");
-                let (restricted, restriction) = relation
-                    .entity_kind_restriction()
-                    .expect("a restricted relation");
-                assert_eq!(restricted, &target);
-                let target_geometry = geometry.get(&target).expect("target geometry");
-                assert_eq!(
-                    compatible,
-                    restriction.admits(target_geometry.definition()),
-                    "the Creo gate and the IR rule disagree on {relation:?} on {geometry:?}"
-                );
             }
         }
     }
@@ -1257,35 +1094,36 @@ mod tests {
         result: &cadmpeg_ir::codec::DecodeResult,
         target: &SketchEntityId,
     ) {
-        let model = &result.ir().model;
-        let point = model
+        let design = &result.ir().design;
+        let point = design
             .sketch_entities
             .iter()
             .find(|entity| {
                 matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Point { .. }
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Point(_))
                 )
             })
             .expect("solved point");
-        let [relation] = model
+        let [relation] = design
             .sketch_constraints
             .iter()
             .filter(|constraint| constraint.id.as_str().ends_with(":skamp:5"))
             .collect::<Vec<_>>()[..]
         else {
-            panic!("one type-35 relation: {:#?}", model.sketch_constraints);
+            panic!("one type-35 relation: {:#?}", design.sketch_constraints);
         };
-        let SketchConstraintDefinitionInput::Native {
-            native_kind,
-            entities,
-            ..
-        } = relation.definition.kind()
-        else {
+        let SketchRelation::Native { kind, operands, .. } = &relation.relation else {
             panic!("a native type-35 relation: {relation:#?}");
         };
-        assert_eq!(native_kind, "creo:skamp:35");
-        assert_eq!(entities, &vec![target.clone(), point.id().clone()]);
+        assert_eq!(kind.as_str(), "creo:skamp:35");
+        assert_eq!(
+            operands,
+            &[
+                Operand::Entity(target.clone()),
+                Operand::Entity(point.id.clone())
+            ]
+        );
         let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
             .expect("validate the neutral model");
         assert!(validation.is_ok(), "{validation:#?}");
@@ -1305,53 +1143,46 @@ mod tests {
             REFERENCE_LINE_ROW,
             &[],
         );
-        let model = &result.ir().model;
-        let reference_line = model
+        let design = &result.ir().design;
+        let reference_line = design
             .sketch_entities
             .iter()
             .find(|entity| {
                 matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::ReferenceLine { .. }
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::InfiniteLine { .. })
                 )
             })
             .expect("solved reference line");
-        let point = model
+        let point = design
             .sketch_entities
             .iter()
             .find(|entity| {
                 matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Point { .. }
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Point(_))
                 )
             })
             .expect("solved point");
-        let [relation] = model
-            .sketch_constraints
+        let [relation] = design.sketch_constraints
             .iter()
             .filter(|constraint| {
-                !matches!(
-                    constraint.definition.kind(),
-                    SketchConstraintDefinitionInput::Native { native_kind, .. }
-                        if native_kind == "creo:segtab:verhor"
-                )
+                !matches!(&constraint.relation, SketchRelation::Native { kind, .. } if kind.as_str() == "creo:segtab:verhor")
             })
             .collect::<Vec<_>>()[..]
         else {
-            panic!("one solver relation: {:#?}", model.sketch_constraints);
+            panic!("one solver relation: {:#?}", design.sketch_constraints);
         };
-        let SketchConstraintDefinitionInput::Native {
-            native_kind,
-            entities,
-            ..
-        } = relation.definition.kind()
-        else {
+        let SketchRelation::Native { kind, operands, .. } = &relation.relation else {
             panic!("type-35 relation on a reference line: {relation:#?}");
         };
-        assert_eq!(native_kind, "creo:skamp:35");
+        assert_eq!(kind.as_str(), "creo:skamp:35");
         assert_eq!(
-            entities,
-            &vec![reference_line.id().clone(), point.id().clone()]
+            operands,
+            &[
+                Operand::Entity(reference_line.id.clone()),
+                Operand::Entity(point.id.clone())
+            ]
         );
         let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
             .expect("validate the neutral model");
@@ -1373,18 +1204,12 @@ mod tests {
         );
         let reference_line = result
             .ir()
-            .model
+            .design
             .sketch_entities
             .iter()
-            .find(|entity| {
-                matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Native { native_kind }
-                        if native_kind == "reference_line"
-                )
-            })
+            .find(|entity| entity_kind(entity) == Some("creo:reference_line"))
             .expect("unresolved reference line");
-        assert_type35_retains_its_native_form(&result, reference_line.id());
+        assert_type35_retains_its_native_form(&result, &reference_line.id);
     }
 
     #[test]
@@ -1403,17 +1228,12 @@ mod tests {
         );
         let axis_line = result
             .ir()
-            .model
+            .design
             .sketch_entities
             .iter()
-            .find(|entity| {
-                matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Native { native_kind } if native_kind == "line"
-                )
-            })
+            .find(|entity| entity_kind(entity) == Some("creo:line"))
             .expect("unresolved axis line");
-        assert_type35_retains_its_native_form(&result, axis_line.id());
+        assert_type35_retains_its_native_form(&result, &axis_line.id);
     }
 
     /// An opaque `segtab` row with the unknown type 99 and external identifier
@@ -1437,14 +1257,14 @@ mod tests {
 
     /// The decoded sketch entity with external identifier 42.
     fn entity_42(result: &cadmpeg_ir::codec::DecodeResult) -> &SketchEntityId {
-        result
+        &result
             .ir()
-            .model
+            .design
             .sketch_entities
             .iter()
-            .find(|entity| entity.id().as_str().ends_with(":42"))
+            .find(|entity| entity.id.as_str().ends_with(":42"))
             .expect("entity 42")
-            .id()
+            .id
     }
 
     const POINT_9: [(u8, u8, &[u8]); 2] = [(1, 9, &X), (2, 9, &[0xe4])];
@@ -1491,28 +1311,25 @@ mod tests {
         assert!(validation.is_ok(), "{validation:#?}");
         let entity = result
             .ir()
-            .model
+            .design
             .sketch_entities
             .iter()
-            .find(|entity| entity.id().as_str().ends_with(":42"))
+            .find(|entity| entity.id.as_str().ends_with(":42"))
             .expect("entity 42");
-        let SketchGeometryDefinition::Native { native_kind } = entity.geometry.definition() else {
-            panic!("a native entity 42: {entity:#?}");
-        };
-        native_kind.as_str()
+        entity_kind(entity).expect("a native entity 42")
     }
 
     #[test]
     fn a_type35_target_role_labels_an_opaque_row_line_or_arc() {
         let result = decode_type35_section(&POINT_9, opaque_row(42), &[]);
-        assert_eq!(native_kind_42(&result), "line_or_arc");
+        assert_eq!(native_kind_42(&result), "creo:line_or_arc");
     }
 
     #[test]
     fn a_type35_target_role_labels_a_solver_only_entity_line_or_arc() {
         // Entity 42 has no `segtab` row; the row is entity 44.
         let result = decode_type35_section(&POINT_9, opaque_row(44), &[]);
-        assert_eq!(native_kind_42(&result), "line_or_arc");
+        assert_eq!(native_kind_42(&result), "creo:line_or_arc");
     }
 
     #[test]
@@ -1523,19 +1340,19 @@ mod tests {
             opaque_row(42),
             &[b"\x06\x02\x00\x00\xf8\x01\xf7\x6c\xfb\xe2\x2a\x00"],
         );
-        let model = &result.ir().model;
-        let [relation] = model
+        let design = &result.ir().design;
+        let [relation] = design
             .sketch_constraints
             .iter()
             .filter(|constraint| constraint.id.as_str().ends_with(":skamp:5"))
             .collect::<Vec<_>>()[..]
         else {
-            panic!("one type-35 relation: {:#?}", model.sketch_constraints);
+            panic!("one type-35 relation: {:#?}", design.sketch_constraints);
         };
-        let SketchConstraintDefinitionInput::Midpoint {
-            point: SketchLocus::Entity(point),
-            entity,
-        } = relation.definition.kind()
+        let SketchRelation::Midpoint {
+            point,
+            of: Operand::Entity(entity),
+        } = &relation.relation
         else {
             panic!("a midpoint relation: {relation:#?}");
         };

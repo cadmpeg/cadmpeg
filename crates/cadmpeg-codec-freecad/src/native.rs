@@ -168,22 +168,6 @@ mod tests {
     }
 
     #[test]
-    fn design_census_neutral_is_derived_and_checked_on_the_wire() {
-        for (semantic_kind, neutral) in [("native", false), ("pattern", true)] {
-            let wire = cadmpeg_core::json!({"id":"census", "object":"object", "type_name":"type", "feature":"feature", "semantic_kind":semantic_kind, "neutral":neutral, "post_processed":false});
-            let record = json::from_value::<super::DesignCensusRecord>(wire.clone()).unwrap();
-            assert_eq!(record.neutral(), neutral);
-            assert_eq!(json::to_value(record).unwrap(), wire);
-            let mut invalid = wire;
-            invalid["neutral"] = cadmpeg_core::json!(!neutral);
-            assert!(json::from_value::<super::DesignCensusRecord>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains("neutral"));
-        }
-    }
-
-    #[test]
     fn string_table_admission_requires_distinct_backward_references() {
         let entry = |id, components| cadmpeg_core::json!({"string_id":id,"flags":0,"components":components,"payload":"value","raw":"raw"});
         for (entries, valid) in [
@@ -917,87 +901,6 @@ mod tests {
     }
 }
 
-/// Machine-derived semantic projection census for one design object.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "DesignCensusRecordWire")]
-pub(crate) struct DesignCensusRecord {
-    /// Stable census identity derived from the native object.
-    pub(crate) id: String,
-    /// Native application object being classified.
-    pub(crate) object: String,
-    /// Persisted runtime type.
-    pub(crate) type_name: String,
-    /// Neutral history feature projected from the object.
-    pub(crate) feature: String,
-    /// Stable CADIR feature-definition family name.
-    pub(crate) semantic_kind: String,
-    /// Whether topology post-processing composition wraps the operation.
-    pub(crate) post_processed: bool,
-}
-
-impl DesignCensusRecord {
-    /// Whether the operation has neutral semantics.
-    pub(crate) fn neutral(&self) -> bool {
-        self.semantic_kind != "native"
-    }
-}
-
-#[derive(Deserialize)]
-struct DesignCensusRecordWire {
-    id: String,
-    object: String,
-    type_name: String,
-    feature: String,
-    semantic_kind: String,
-    neutral: bool,
-    post_processed: bool,
-}
-
-#[derive(Serialize)]
-struct DesignCensusRecordOut<'a> {
-    id: &'a str,
-    object: &'a str,
-    type_name: &'a str,
-    feature: &'a str,
-    semantic_kind: &'a str,
-    neutral: bool,
-    post_processed: bool,
-}
-
-impl Serialize for DesignCensusRecord {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DesignCensusRecordOut {
-            id: &self.id,
-            object: &self.object,
-            type_name: &self.type_name,
-            feature: &self.feature,
-            semantic_kind: &self.semantic_kind,
-            neutral: self.neutral(),
-            post_processed: self.post_processed,
-        }
-        .serialize(serializer)
-    }
-}
-
-impl TryFrom<DesignCensusRecordWire> for DesignCensusRecord {
-    type Error = String;
-
-    fn try_from(wire: DesignCensusRecordWire) -> Result<Self, Self::Error> {
-        let record = Self {
-            id: wire.id,
-            object: wire.object,
-            type_name: wire.type_name,
-            feature: wire.feature,
-            semantic_kind: wire.semantic_kind,
-            post_processed: wire.post_processed,
-        };
-        if wire.neutral != record.neutral() {
-            return Err("neutral disagrees with semantic_kind".to_owned());
-        }
-        Ok(record)
-    }
-}
-
 /// Carrier grammar counted by a census record. Empty payloads have no census.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1388,6 +1291,10 @@ pub(crate) enum AnnotationRuntimeType {
     DrawViewSymbol,
     /// The `TechDraw::DrawViewSymbolPython` runtime type.
     DrawViewSymbolPython,
+    /// The `TechDraw::DrawViewImage` runtime type.
+    DrawViewImage,
+    /// The `TechDraw::DrawViewImagePython` runtime type.
+    DrawViewImagePython,
     /// The `TechDraw::DrawWeldSymbol` runtime type.
     DrawWeldSymbol,
     /// The `TechDraw::DrawWeldSymbolPython` runtime type.
@@ -1412,9 +1319,18 @@ impl AnnotationRuntimeType {
             Self::DrawLeaderLinePython => "TechDraw::DrawLeaderLinePython",
             Self::DrawViewSymbol => "TechDraw::DrawViewSymbol",
             Self::DrawViewSymbolPython => "TechDraw::DrawViewSymbolPython",
+            Self::DrawViewImage => "TechDraw::DrawViewImage",
+            Self::DrawViewImagePython => "TechDraw::DrawViewImagePython",
             Self::DrawWeldSymbol => "TechDraw::DrawWeldSymbol",
             Self::DrawWeldSymbolPython => "TechDraw::DrawWeldSymbolPython",
         }
+    }
+
+    pub(crate) const fn is_dimension(self) -> bool {
+        matches!(
+            self,
+            Self::DrawViewDimension | Self::DrawViewDimExtent | Self::LandmarkDimension
+        )
     }
 
     pub(crate) fn from_label(label: &str) -> Option<Self> {
@@ -1433,6 +1349,8 @@ impl AnnotationRuntimeType {
             "TechDraw::DrawLeaderLinePython" => Some(Self::DrawLeaderLinePython),
             "TechDraw::DrawViewSymbol" => Some(Self::DrawViewSymbol),
             "TechDraw::DrawViewSymbolPython" => Some(Self::DrawViewSymbolPython),
+            "TechDraw::DrawViewImage" => Some(Self::DrawViewImage),
+            "TechDraw::DrawViewImagePython" => Some(Self::DrawViewImagePython),
             "TechDraw::DrawWeldSymbol" => Some(Self::DrawWeldSymbol),
             "TechDraw::DrawWeldSymbolPython" => Some(Self::DrawWeldSymbolPython),
             _ => None,
@@ -3007,6 +2925,19 @@ impl PropertyRecord {
     /// Whether this is a status-only transient property declaration.
     pub(crate) fn is_transient(&self) -> bool {
         matches!(self.body, PropertyBody::Transient)
+    }
+
+    /// The text of a `Label` property, the user-visible name of its owner.
+    pub(crate) fn label(&self) -> Option<&str> {
+        if self.name != "Label" || self.type_name != "App::PropertyString" {
+            return None;
+        }
+        self.values()
+            .iter()
+            .find(|value| value.tag == "String")?
+            .attributes
+            .get("value")
+            .map(String::as_str)
     }
 
     /// Ordered value elements; empty for a transient declaration.

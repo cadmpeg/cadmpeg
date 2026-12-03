@@ -12,7 +12,7 @@
 //! transformation whose steps bind a dependent parameter. An override with
 //! no expression whose value it clears states nothing, so it is removed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::eval::{
     cache_value, check_types, evaluate, kind_type, kind_value, EvalError, ExpressionSite, Type,
@@ -52,12 +52,15 @@ enum Attempt {
 fn references(expression: &Expression) -> Result<Vec<ParameterRef>, EditError> {
     Ok(match expression {
         Expression::Neutral(Neutral(node)) => print(node).map_err(super::malformed)?.refs,
-        Expression::Source { tokens, .. } => tokens
+        Expression::Source {
+            dialect: _,
+            tokens,
+            unplaced,
+        } => tokens
             .iter()
-            .filter_map(|token| match token {
-                ExpressionToken::Reference(reference) => Some(reference.clone()),
-                ExpressionToken::Text(_) => None,
-            })
+            .filter_map(ExpressionToken::reference)
+            .chain(unplaced)
+            .cloned()
             .collect(),
     })
 }
@@ -85,17 +88,17 @@ fn literal_node(literal: Literal) -> Result<ExprNode<ParameterRef>, String> {
     })
 }
 
-/// Evaluates an expression of the declared kind. `value_of` gives a
-/// reference's cache; a reference to a parameter of `pending` blocks. A
-/// reference `through` an occurrence path has no value: the edit resolves no
-/// path, so it clears what reads one.
+/// Evaluates an expression of the declared kind, which has no value where no
+/// kind is declared. `value_of` gives a reference's cache; a reference to a
+/// parameter of `pending` blocks. A reference `through` an occurrence path
+/// has no value: the edit resolves no path, so it clears what reads one.
 fn attempt(
     expression: &Expression,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     pending: &BTreeSet<ParameterId>,
     value_of: &dyn Fn(&ParameterId) -> Option<Value>,
 ) -> Attempt {
-    let Expression::Neutral(Neutral(node)) = expression else {
+    let (Expression::Neutral(Neutral(node)), Some(kind)) = (expression, kind) else {
         return Attempt::Done(None);
     };
     let mut blocked = false;
@@ -118,14 +121,14 @@ fn attempt(
 }
 
 /// Whether a new expression refuses its kind outright: its tree does not
-/// type-check, or its root or the value it evaluates to is not of the kind;
-/// as opposed to lacking a value it reads. An integer-kind value that is not
-/// whole is not refused: that rule is a Warning, and the value has no cache
-/// (§4, §5.13).
+/// type-check, or its root or the value it evaluates to is not of the kind,
+/// or no kind is declared; as opposed to lacking a value it reads. An
+/// integer-kind value that is not whole is not refused: that rule is a
+/// Warning, and the value has no cache (§4, §5.13).
 fn kind_refusal(
     parameter: &ParameterId,
     expression: &Expression,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     type_of: &dyn Fn(&ParameterRef) -> Result<Type, String>,
     value_of: &dyn Fn(&ParameterId) -> Option<Value>,
 ) -> Result<(), EditError> {
@@ -135,6 +138,11 @@ fn kind_refusal(
     let refusal = |reason: String| EditError::KindMismatch {
         parameter: parameter.clone(),
         reason,
+    };
+    let Some(kind) = kind else {
+        return Err(refusal(
+            "the parameter states no kind, so its expression is `source`".into(),
+        ));
     };
     check_types(node, ExpressionSite::Parameter, type_of)
         .and_then(|found| kind_type(kind, found))
@@ -173,7 +181,7 @@ impl CadIr {
     ) -> Option<Value> {
         let record = self.design_parameter(parameter).ok()?;
         let cache = self.parameter_cache(parameter, configuration).ok()??;
-        cache_value(&record.kind, cache)
+        cache_value(record.kind.as_ref()?, cache)
     }
 
     /// A parameter's cache as an expression value, where `levels` are the
@@ -186,7 +194,10 @@ impl CadIr {
         stated: Stated,
     ) -> Option<Value> {
         let record = self.design_parameter(parameter).ok()?;
-        cache_value(&record.kind, self.cache_over(record, levels, stated)?)
+        cache_value(
+            record.kind.as_ref()?,
+            self.cache_over(record, levels, stated)?,
+        )
     }
 
     /// A configuration and its ancestors, nearest first; none for the base.
@@ -218,7 +229,7 @@ impl CadIr {
         let record = self.design_parameter(parameter).ok()?;
         let prototype = &record.scope;
         let configuration = match self.occurrence_configuration(scope, occurrence).ok()? {
-            None => self.active_configuration_of(prototype).cloned(),
+            None => self.active_configuration_of(prototype).ok()?.cloned(),
             Some(ConfigurationRef::Local(configuration)) => {
                 self.design.configurations.iter().find(|candidate| {
                     candidate.id == configuration && &candidate.scope == prototype
@@ -247,7 +258,7 @@ impl CadIr {
         {
             if !in_force[..own]
                 .iter()
-                .any(|held| held.kind == arrangement.kind)
+                .any(|held| held.replaces(arrangement))
             {
                 in_force.push(arrangement);
             }
@@ -299,7 +310,7 @@ impl CadIr {
             parameter: parameter.clone(),
             reason,
         };
-        if record.kind == ValueKind::Integer {
+        if record.kind == Some(ValueKind::Integer) {
             if let Literal::Number { value, unit } = &value {
                 if !unit.0.is_empty() {
                     return Err(refusal("an integer takes a number with no unit".into()));
@@ -332,12 +343,17 @@ impl CadIr {
                     .design_parameter(target)
                     .map_err(|error| error.to_string())?
                     .kind;
-                Type::of_kind(kind)
-                    .ok_or_else(|| format!("{target} has the kind {kind:?}, with no neutral value"))
+                kind.as_ref()
+                    .ok_or_else(|| format!("{target} states no kind"))
+                    .and_then(|kind| {
+                        Type::of_kind(kind).ok_or_else(|| {
+                            format!("{target} has the kind {kind:?}, with no neutral value")
+                        })
+                    })
             }
             RefTarget::External { .. } => Ok(Type::Unknown),
         };
-        kind_refusal(parameter, &expression, &kind, &type_of, &|target| {
+        kind_refusal(parameter, &expression, kind.as_ref(), &type_of, &|target| {
             if target == parameter {
                 None
             } else {
@@ -363,6 +379,7 @@ impl CadIr {
             .find(|candidate| &candidate.id == feature)
             .ok_or_else(|| EditError::UnknownFeature(feature.clone()))?;
         record.definition = definition;
+        record.unstated = None;
         self.after_edit([Node::Feature(feature.clone())])
     }
 
@@ -578,7 +595,7 @@ impl CadIr {
                 let record = &self.design.parameters[index[parameter]];
                 let outcome = match &record.definition {
                     ParameterDefinition::Expression(expression) => {
-                        attempt(expression, &record.kind, &pending, &|target| {
+                        attempt(expression, record.kind.as_ref(), &pending, &|target| {
                             self.cache_in(target, None)
                         })
                     }
@@ -600,6 +617,63 @@ impl CadIr {
         }
         for parameter in pending {
             self.design.parameters[index[&parameter]].value = None;
+        }
+    }
+
+    /// The value each design parameter with no cache and a neutral
+    /// expression evaluates to in the base, in dependency order: a
+    /// reference reads the cache of its parameter or the value this
+    /// evaluation gave it. A parameter it cannot evaluate has no entry.
+    pub(crate) fn uncached_values(
+        &self,
+        written: &HashSet<&str>,
+    ) -> BTreeMap<ParameterId, ParameterValue> {
+        let index = self
+            .design
+            .parameters
+            .iter()
+            .filter(|parameter| written.contains(parameter.id.as_str()))
+            .map(|parameter| (&parameter.id, parameter))
+            .collect::<BTreeMap<_, _>>();
+        let mut pending: BTreeSet<ParameterId> = index
+            .values()
+            .filter(|parameter| {
+                parameter.value.is_none()
+                    && matches!(
+                        parameter.definition,
+                        ParameterDefinition::Expression(Expression::Neutral(_))
+                    )
+            })
+            .map(|parameter| parameter.id.clone())
+            .collect();
+        let mut values = BTreeMap::new();
+        loop {
+            let mut done = Vec::new();
+            for parameter in &pending {
+                let record = index[parameter];
+                let ParameterDefinition::Expression(expression) = &record.definition else {
+                    continue;
+                };
+                let value_of = |target: &ParameterId| {
+                    let target_record = index.get(target)?;
+                    let value = values.get(target).or(target_record.value.as_ref())?;
+                    cache_value(target_record.kind.as_ref()?, value)
+                };
+                if let Attempt::Done(value) =
+                    attempt(expression, record.kind.as_ref(), &pending, &value_of)
+                {
+                    done.push((parameter.clone(), value));
+                }
+            }
+            if done.is_empty() {
+                return values;
+            }
+            for (parameter, value) in done {
+                pending.remove(&parameter);
+                if let Some(value) = value {
+                    values.insert(parameter, value);
+                }
+            }
         }
     }
 
@@ -688,7 +762,7 @@ impl CadIr {
             .filter_map(|parameter| {
                 Some((
                     parameter.clone(),
-                    self.design_parameter(parameter).ok()?.kind.clone(),
+                    self.design_parameter(parameter).ok()?.kind.clone()?,
                 ))
             })
             .collect();
@@ -707,7 +781,7 @@ impl CadIr {
                     continue;
                 };
                 let value_of = |target: &ParameterId| cache(target, &map);
-                if let Attempt::Done(value) = attempt(expression, kind, &pending, &value_of) {
+                if let Attempt::Done(value) = attempt(expression, Some(kind), &pending, &value_of) {
                     done.push((parameter.clone(), value));
                 }
             }

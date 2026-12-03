@@ -91,7 +91,7 @@ fn read<'a>(
 }
 
 #[test]
-fn fillet_operands_and_validator_keep_each_constant_radius_edge_set() {
+fn fillet_operands_keep_each_constant_radius_edge_set() {
     let (source, mut properties) = fixture();
     change(&mut properties[1], |kind| {
         if let PmDcFeaturePropertyKind::References { items, .. } = kind {
@@ -125,23 +125,6 @@ fn fillet_operands_and_validator_keep_each_constant_radius_edge_set() {
         vec![2.0, 3.0]
     );
     assert_eq!(expected.len(), 2);
-    let mut groups = expected
-        .iter()
-        .map(|operand| FilletGroup {
-            edges: cadmpeg_ir::features::selections::EdgeSelection::Native(operand.collection.id()),
-            radius: RadiusSpec::Constant {
-                radius: operand.radius,
-            },
-            tangency_weight: None,
-        })
-        .collect::<Vec<_>>();
-    assert!(matches(&expected, &groups));
-    groups[1].radius = RadiusSpec::Constant {
-        radius: PositiveLength::new(4.0).expect("radius"),
-    };
-    assert!(!matches(&expected, &groups));
-    groups.pop();
-    assert!(!matches(&expected, &groups));
 }
 
 #[test]
@@ -372,14 +355,6 @@ fn fillet_operands_omit_an_edge_set_whose_items_are_all_empty() {
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].radius.get(), 2.0);
     assert_eq!(empty_sets(&source, property_at(&properties)), 1);
-    let groups = [FilletGroup {
-        edges: cadmpeg_ir::features::selections::EdgeSelection::Native(read[0].collection.id()),
-        radius: RadiusSpec::Constant {
-            radius: read[0].radius,
-        },
-        tangency_weight: None,
-    }];
-    assert!(matches(&read, &groups));
 }
 
 #[test]
@@ -391,14 +366,35 @@ fn fillet_operands_keep_an_edge_set_with_listed_items() {
 }
 
 #[test]
-fn fillet_operands_refuse_a_partly_empty_set_and_a_fillet_without_listed_edges() {
-    // One empty and one listed item in the same set.
+fn fillet_operands_keep_the_listed_items_of_a_partly_empty_set() {
+    // One empty and one listed item in the same set: the empty item selects no edge.
     let (source, properties) = two_set_fixture(&[vec![9], vec![]]);
-    assert_eq!(
-        read_two(&source, &properties).err(),
-        Some(NativeReason::EmptyItems)
-    );
+    let read = read_two(&source, &properties).expect("partly empty set");
+    assert_eq!(read.len(), 2);
     assert_eq!(empty_sets(&source, property_at(&properties)), 0);
+    assert_eq!(
+        listed_set_forms(&source, property_at(&properties)),
+        vec![false, true]
+    );
+    let collection = property_at(&properties)(reference(10)).expect("second edge collection");
+    assert_eq!(
+        crate::feature::edge_selection::historical::listed_sources(
+            collection,
+            property_at(&properties)
+        ),
+        Some(vec![(11, 9)])
+    );
+    assert_eq!(
+        crate::feature::edge_selection::historical::selection_sources(
+            collection,
+            property_at(&properties)
+        ),
+        None
+    );
+}
+
+#[test]
+fn fillet_operands_refuse_a_fillet_without_listed_edges() {
     // Every set is empty.
     let (source, mut properties) = two_set_fixture(&[vec![]]);
     change(&mut properties[6], |kind| {
@@ -414,6 +410,7 @@ fn fillet_operands_refuse_a_partly_empty_set_and_a_fillet_without_listed_edges()
         Some(NativeReason::EmptyItems)
     );
     assert_eq!(empty_sets(&source, property_at(&properties)), 2);
+    assert!(listed_set_forms(&source, property_at(&properties)).is_empty());
 }
 
 #[test]
@@ -561,7 +558,7 @@ pub(crate) fn project_inventory_fixture(
         &inventory,
         &design,
         &sketch,
-        parameters,
+        &crate::test_support::records::read_parameters(parameters),
         &crate::feature::ProjectedSketches {
             sketches: &[],
             entities: &[],
@@ -582,7 +579,7 @@ fn fillet_projection_emits_the_first_refusal_loss() {
         }
     });
     let projected = project_native_fixture(source, properties, false);
-    assert_eq!(projected.features.len(), 1);
+    assert_eq!(projected.nodes.len(), 1);
     let [loss] = projected.edge_treatment_losses.as_slice() else {
         panic!("one fillet refusal loss")
     };

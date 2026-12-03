@@ -218,6 +218,7 @@ pub enum FaceSelection {
 /// reader has to ask whether a member is there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{T}NonEmptyMembers"))]
 #[serde(transparent)]
 #[cfg_attr(feature = "schema", schemars(extend("minItems" = 1)))]
 pub struct NonEmptyMembers<T>(pub(super) Vec<T>);
@@ -1026,6 +1027,19 @@ pub enum BodySelection {
     GeneratedSet {
         /// Checked rows in native member order.
         members: BodyMembers<GeneratedBodyRef>,
+    },
+    /// Bodies of the prototype of a placed occurrence, in the occurrence's frame.
+    Occurrence {
+        /// Placed occurrence whose prototype owns the bodies.
+        occurrence: OccurrenceId,
+        /// Native keys of nested occurrences, outermost first; empty when the
+        /// occurrence's prototype owns the bodies.
+        occurrence_path: Vec<String>,
+        /// Selected bodies.
+        #[cfg_attr(feature = "schema", schemars(with = "Vec<BodyId>"))]
+        bodies: DistinctMembers<BodyId>,
+        /// Format-native selection expression.
+        native: String,
     },
     /// Persistent bodies in the consuming feature's regeneration input state.
     Local {

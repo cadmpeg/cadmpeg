@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP geometry, pcurve, NURBS, unit, replica, and trim tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use crate::ids::kind;
@@ -33,7 +32,7 @@ fn assert_tessellated_curve_polyline(curve: &Curve, expected: &[(f64, f64, f64)]
         panic!("expected tessellated curve to transfer as a polyline");
     };
     assert!(polyline.parameters().is_none());
-    assert!(polyline.chordal_deflection().get().abs() < EPS_TESSELLATED_CURVE_POINT);
+    assert!(polyline.chordal_deflection().is_none());
     assert_eq!(polyline.point_count(), expected.len());
     for (point, &(x, y, z)) in polyline.points().zip(expected) {
         assert!((point.x - x).abs() < EPS_TESSELLATED_CURVE_POINT);

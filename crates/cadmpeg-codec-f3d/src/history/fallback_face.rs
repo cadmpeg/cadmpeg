@@ -247,8 +247,6 @@ pub(super) fn check_fallback_faces<'a>(
         return;
     };
     let fallback = std::mem::take(&mut operand.resolved_face_slots);
-    // A withdrawn face is no candidate of the operand: a binder that reads the
-    // candidate lanes must not bind it.
     for lane in [
         &mut operand.preceding_candidate_faces,
         &mut operand.changed_candidate_faces,

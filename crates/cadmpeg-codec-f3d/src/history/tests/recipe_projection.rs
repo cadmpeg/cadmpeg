@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History-module unit tests.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -83,7 +82,11 @@ fn projection_caches_end_after_history_consumers() {
             &mut namespace,
         )
         .expect("store native history");
-    native = crate::native::F3dNative::load(&namespace).expect("load native history");
+    native = crate::native::F3dNative::load_inner(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &namespace,
+    )
+    .expect("load native history");
     assert!(crate::history::projection_was_finalized(
         &native.asm_histories
     ));

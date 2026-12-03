@@ -791,6 +791,7 @@ fn complete_nurbs_surface_starts(
     fit_tolerance: Option<f64>,
     budget: &WorkBudget,
 ) -> Result<Option<Vec<FinitePoint2>>, ResourceLimit> {
+    // resource-cap: MAX_PATCHES = 4
     const MAX_PATCHES: usize = 1_000_000;
 
     let Some(mut patches) = rational_surface_residual_patches(surface, point, budget) else {
@@ -1202,7 +1203,9 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
 ) -> Result<Option<FinitePoint2>, ResourceLimit> {
     const COARSE_GRID: usize = 8;
     const COARSE_GRID_F64: f64 = 8.0;
+    // resource-cap: MAX_ITERATIONS = 4
     const MAX_ITERATIONS: usize = 24;
+    // resource-cap: MAX_LINE_SEARCH_STEPS = 4
     const MAX_LINE_SEARCH_STEPS: usize = 12;
     let admission = admission.into();
     (|| -> Result<Option<FinitePoint2>, EvaluationRefusal> {
@@ -2081,22 +2084,13 @@ pub fn nurbs_pcurve_uv(
 /// the boundary-frame invariant of a fitted offset relation; it does not assert
 /// pointwise equality between independently fitted interior parameterizations.
 pub fn fitted_nurbs_offset_frame_distance(
-    source: &crate::sketches::SketchGeometry,
-    result: &crate::sketches::SketchGeometry,
+    source: &crate::geometry::pcurve::PcurveNurbs,
+    result: &crate::geometry::pcurve::PcurveNurbs,
     linear_tolerance: f64,
 ) -> Option<FiniteReal> {
-    use crate::sketches::SketchGeometryDefinition;
-
     if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let (
-        SketchGeometryDefinition::Nurbs { curve: source },
-        SketchGeometryDefinition::Nurbs { curve: result },
-    ) = (source.definition(), result.definition())
-    else {
-        return None;
-    };
     if source.periodic() || result.periodic() {
         return None;
     }
@@ -4628,11 +4622,11 @@ fn native_revolution_carrier(
 /// construction of `surface` meets a knot of its NURBS directrix, rail or
 /// summand curve, along each surface parameter, in increasing order.
 pub(crate) fn procedural_surface_breaks(
+    admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
     surface: &crate::ids::SurfaceId,
     ranges: [[f64; 2]; 2],
 ) -> Result<[Vec<f64>; 2], ResourceLimit> {
-    let admission = admission::EvaluationAdmission::Standard;
     let mut breaks = [Vec::new(), Vec::new()];
     let Some(procedural) =
         index.procedural_surface_for_surface(surface.as_str(), crate::index::StandardIndex)
@@ -4872,6 +4866,7 @@ fn model_curve_point_by_id_inner(
         }
         ProceduralCurveDefinition::SurfaceCurve {
             family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
+            ..
         } if curve.geometry.solved_cache().is_none() => {
             let mut sides = context
                 .sides()
@@ -5981,6 +5976,7 @@ pub fn rolling_ball_jet_extended_point(
     s: f64,
     max_gap_mm: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
+    // resource-cap: MAX_TRANSVERSE_EXTENSION = N
     const MAX_TRANSVERSE_EXTENSION: f64 = 0.01;
     if !(-MAX_TRANSVERSE_EXTENSION..=1.0 + MAX_TRANSVERSE_EXTENSION).contains(&s)
         || !max_gap_mm.is_finite()
@@ -7109,7 +7105,11 @@ fn cacheless_law_sweep_differentials(
 > {
     let no_value = EvaluationFailure::NoValue;
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
-    let form = construction.cache.form().ok_or(no_value)?;
+    let form = construction
+        .cache
+        .as_ref()
+        .and_then(crate::geometry::legacy_cache::CacheContract::form)
+        .ok_or(no_value)?;
     let parameterization = form.cache.parameterization().ok_or(no_value)?;
     let path_origin = straight_sweep_path_origin(admission, index, spine).map_err(unreached)?;
     let SweepSurfaceLayout::LawDriven {
@@ -7430,7 +7430,8 @@ fn sweep_has_current_cache(
 ) -> bool {
     construction
         .cache
-        .form()
+        .as_ref()
+        .and_then(crate::geometry::legacy_cache::CacheContract::form)
         .is_some_and(|form| revision_surface_tail_has_current_cache(&form.cache))
 }
 

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The current geometry of a part holds the active configuration's bodies;
 //! the bodies another configuration stores are its evaluation's.
-#![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeSet;
 
@@ -27,7 +26,7 @@ fn two_configurations() -> Vec<u8> {
 fn two_configurations_of(mut source: Vec<u8>) -> Vec<u8> {
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords Name="Bracket">
     <Configuration Name="First" SourceIndex="0"/>
     <Configuration Name="Second" SourceIndex="1"/>
@@ -49,6 +48,35 @@ fn two_configurations_of(mut source: Vec<u8>) -> Vec<u8> {
 
 fn ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> BTreeSet<&'a str> {
     ids.into_iter().collect()
+}
+
+fn configuration_read(
+    ir: &cadmpeg_ir::CadIr,
+) -> Vec<crate::design_read::configurations::Configuration> {
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut configurations =
+        crate::design_read::configurations::read(&native.feature_histories).unwrap();
+    let active = ir.design.scopes[0].active_configuration.as_ref().unwrap();
+    let current = configurations
+        .iter_mut()
+        .find(|configuration| &configuration.id == active)
+        .unwrap();
+    current.active = true;
+    current.bodies = Some(
+        ir.geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap(),
+    );
+    configurations
 }
 
 #[test]
@@ -82,9 +110,8 @@ fn the_current_geometry_holds_the_active_configuration_alone() {
         .map(|face| face.id.as_str())
         .chain(stored.points.iter().map(|point| point.id.as_str()))
         .all(|id| !geometry.contains(id)));
-    let first = ir
-        .model
-        .configurations
+    let configurations = configuration_read(ir);
+    let first = configurations
         .iter()
         .find(|configuration| configuration.name.as_deref() == Some("First"))
         .unwrap();
@@ -167,9 +194,8 @@ fn a_display_table_binds_to_the_active_copy_of_a_stored_face() {
 fn a_stored_configuration_state_writes_its_partition() {
     let result = decode(native_envelope_fixture(&two_configurations()));
     let ir = result.ir();
-    let first = ir
-        .model
-        .configurations
+    let configurations = configuration_read(ir);
+    let first = configurations
         .iter()
         .find(|configuration| configuration.name.as_deref() == Some("First"))
         .unwrap();
@@ -180,8 +206,11 @@ fn a_stored_configuration_state_writes_its_partition() {
     let stored = &evaluation.content.as_ref().unwrap().delta.records;
     let sections = crate::writer::configuration_partitions(
         ir,
-        0.001,
-        cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
+        &configurations,
+        (
+            0.001,
+            cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
+        ),
     )
     .unwrap()
     .sections;
@@ -206,10 +235,10 @@ fn a_stored_configuration_state_writes_its_partition() {
 fn write_without_source(
     ir: &cadmpeg_ir::CadIr,
 ) -> (Vec<cadmpeg_ir::report::loss::LossNote>, Vec<u8>) {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     let mut written = Vec::new();
     let report = crate::SldprtCodec
-        .plan(EncodeInput::new(ir, None), TargetRequest::Unnamed)
+        .plan(EncodeInput::new(ir, None))
         .unwrap()
         .write_to(&mut written)
         .unwrap();
@@ -240,26 +269,57 @@ fn bodiless_note(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Option<&str> 
         .map(|loss| loss.message.as_str())
 }
 
-/// A part with two configurations written with no retained source reads
-/// back with the active configuration's bodies in the geometry and the
-/// other configuration's bodies in its evaluation.
+/// A part written with no retained source holds one configuration, the
+/// active one with its bodies; the loss of the design records names the other
+/// configuration and the state it stores.
 #[test]
-fn a_part_written_without_its_source_keeps_every_configuration_state() {
+fn a_part_written_without_its_source_holds_the_active_configuration_alone() {
     let result = decode(two_configurations());
     let ir = result.ir();
-    assert!(matches!(stored_states(ir).as_slice(), [(1, faces)] if *faces > 0));
     let (losses, written) = write_without_source(ir);
-    assert!(
-        !losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "writer.bodies-omitted"),
-        "{losses:#?}"
-    );
+    assert!(bodies_omitted(&losses).is_none(), "{losses:#?}");
     let reread = decode(written);
     let back = reread.ir();
     assert_eq!(back.geometry.bodies.len(), ir.geometry.bodies.len());
     assert_eq!(back.geometry.faces.len(), ir.geometry.faces.len());
-    assert_eq!(stored_states(back), stored_states(ir));
+    assert!(stored_states(back).is_empty());
+    let active = ir.design.scopes[0].active_configuration.clone();
+    let name = |ir: &cadmpeg_ir::CadIr| {
+        ir.design
+            .configurations
+            .iter()
+            .filter(|configuration| {
+                Some(&configuration.id) == ir.design.scopes[0].active_configuration.as_ref()
+            })
+            .filter_map(|configuration| configuration.name.as_ref())
+            .map(|name| name.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(name(ir), ["Second"]);
+    assert_eq!(name(back), ["Second"]);
+    assert_eq!(back.design.configurations.len(), 1);
+    for id in ir
+        .design
+        .configurations
+        .iter()
+        .map(|configuration| &configuration.id)
+        .filter(|id| Some(*id) != active.as_ref())
+        .map(ToString::to_string)
+        .chain(
+            ir.design
+                .evaluations
+                .iter()
+                .map(|evaluation| evaluation.id.to_string()),
+        )
+    {
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code.local_code() == "writer.design-records-omitted"
+                    && loss.message.contains(&id)
+            }),
+            "{id}: {losses:#?}"
+        );
+    }
 }
 
 /// The two configurations of [`two_configurations`], with the partition of
@@ -293,47 +353,27 @@ fn faceless_active_configuration(stored: bool) -> Vec<u8> {
     two_configurations_of(partitions)
 }
 
-/// Where the active configuration holds no face, a write with no retained
-/// source still writes the state another configuration stores, and its note
-/// names only the partition that holds no body.
+/// Where the active configuration holds no face, the one partition a write
+/// with no retained source writes holds no body, whatever another
+/// configuration stores.
 #[test]
-fn a_faceless_active_configuration_keeps_the_stored_state_of_another() {
-    let result = decode(faceless_active_configuration(true));
-    let ir = result.ir();
-    assert!(ir.geometry.faces.is_empty());
-    assert!(matches!(stored_states(ir).as_slice(), [(1, faces)] if *faces > 0));
-    let (losses, written) = write_without_source(ir);
-    let note = bodiless_note(&losses).unwrap_or_else(|| panic!("{losses:#?}"));
-    assert!(note.contains("Contents/Config-1-Partition"), "{note}");
-    assert!(!note.contains("Contents/Config-0-Partition"), "{note}");
-    assert!(
-        !losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "output.empty"),
-        "{losses:#?}"
-    );
-    let reread = decode(written);
-    assert_eq!(stored_states(reread.ir()), stored_states(ir));
-}
-
-/// Where no configuration stores a body, every partition is written with
-/// no body, and the note names each of them.
-#[test]
-fn a_part_with_no_face_writes_every_partition_bodiless() {
-    let result = decode(faceless_active_configuration(false));
-    let ir = result.ir();
-    assert!(ir.geometry.faces.is_empty());
-    assert!(stored_states(ir).iter().all(|(bodies, _)| *bodies == 0));
-    let (losses, _) = write_without_source(ir);
-    let note = bodiless_note(&losses).unwrap_or_else(|| panic!("{losses:#?}"));
-    assert!(note.contains("Contents/Config-0-Partition"), "{note}");
-    assert!(note.contains("Contents/Config-1-Partition"), "{note}");
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "output.empty"),
-        "{losses:#?}"
-    );
+fn a_faceless_active_configuration_is_written_bodiless() {
+    for stored in [true, false] {
+        let result = decode(faceless_active_configuration(stored));
+        let ir = result.ir();
+        assert!(ir.geometry.faces.is_empty());
+        let (losses, written) = write_without_source(ir);
+        let note = bodiless_note(&losses).unwrap_or_else(|| panic!("{losses:#?}"));
+        assert!(note.contains("Contents/Config-0-Partition"), "{note}");
+        assert!(!note.contains("Contents/Config-1-Partition"), "{note}");
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code.local_code() == "output.empty"),
+            "{losses:#?}"
+        );
+        assert!(decode(written).ir().geometry.bodies.is_empty());
+    }
 }
 
 /// A part written without its source reads back at the linear tolerance it
@@ -476,69 +516,21 @@ fn bodies_omitted(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Option<&str>
         .map(|loss| loss.message.as_str())
 }
 
-/// A current body the encoder cannot write is left out with a note, and the
-/// stored state of the other configuration is still written.
+/// A body the encoder cannot write is left out with a note.
 #[test]
 fn a_current_body_the_encoder_cannot_write_is_left_out_with_a_note() {
     let result = decode(two_configurations());
     let ir = with_wire_bodies(result.ir(), true, false);
-    let (losses, written) = write_without_source(&ir);
+    let (losses, _) = write_without_source(&ir);
     let note = bodies_omitted(&losses).unwrap_or_else(|| panic!("{losses:#?}"));
     assert!(note.contains(ir.geometry.bodies[0].id.as_str()), "{note}");
-    let reread = decode(written);
-    assert_eq!(stored_states(reread.ir()), stored_states(&ir));
-}
-
-/// A body of a stored state that the encoder cannot write is left out and
-/// named with its configuration; the rest of the part is written. Through
-/// the configuration partitions, and through the partitions of a part whose
-/// current geometry holds no face.
-#[test]
-fn a_stored_body_the_encoder_cannot_write_is_left_out_with_its_configuration() {
-    for source in [two_configurations(), faceless_active_configuration(true)] {
-        let result = decode(source);
-        let ir = with_wire_bodies(result.ir(), false, true);
-        let first = ir
-            .model
-            .configurations
-            .iter()
-            .find(|configuration| configuration.name.as_deref() == Some("First"))
-            .unwrap();
-        let stored = ir
-            .design
-            .evaluations
-            .iter()
-            .find_map(|evaluation| evaluation.content.as_ref())
-            .unwrap();
-        let [body] = stored.delta.records.bodies.as_slice() else {
-            panic!("one stored body");
-        };
-        let (losses, written) = write_without_source(&ir);
-        let note = bodies_omitted(&losses).unwrap_or_else(|| panic!("{losses:#?}"));
-        assert!(note.contains(body.id.as_str()), "{note}");
-        assert!(note.contains(first.id.as_str()), "{note}");
-        let bodiless = bodiless_note(&losses).unwrap_or_else(|| panic!("{losses:#?}"));
-        assert!(
-            bodiless.contains(&format!(
-                "Contents/Config-{}-Partition",
-                first.source_index.unwrap()
-            )),
-            "{bodiless}"
-        );
-        let reread = decode(written);
-        assert_eq!(reread.ir().geometry.bodies.len(), ir.geometry.bodies.len());
-        assert!(stored_states(reread.ir())
-            .iter()
-            .all(|(bodies, _)| *bodies == 0));
-    }
 }
 
 /// Two configurations: `First`, not active, whose partition holds a triangle
-/// whose face names `Boss` as its producer in `FACE_ID_2001`, and, with
-/// `modified`, whose body names `Cut` as the last feature that modified it;
-/// and `Second`, active, with a triangle of its own whose face names `Boss`.
+/// whose face names `Boss` as its producer in `FACE_ID_2001`, and whose body
+/// names `Cut` as the last feature that modified it; and `Second`, active, with a triangle of its own whose face names `Boss`.
 /// Both lanes list `Boss` and `Cut`.
-fn stored_producers(modified: bool) -> Vec<u8> {
+fn stored_producers() -> Vec<u8> {
     use crate::test_support::history::resolved_feature_classes_with_ids;
     use crate::test_support::parasolid::{int_list_attribute, triangle_body};
     let mut stored = triangle_body();
@@ -549,15 +541,13 @@ fn stored_producers(modified: bool) -> Vec<u8> {
         10,
         &[36, 7, 0x6523_4178, 0],
     ));
-    if modified {
-        stored.extend(int_list_attribute(
-            "LAST_BODY_MODIFYING_FEATURE_ID",
-            &[9, 1],
-            1120,
-            900,
-            &[9],
-        ));
-    }
+    stored.extend(int_list_attribute(
+        "LAST_BODY_MODIFYING_FEATURE_ID",
+        &[9, 1],
+        1120,
+        900,
+        &[9],
+    ));
     let mut active = triangle_body();
     active.extend(int_list_attribute(
         "FACE_ID_2001",
@@ -579,7 +569,7 @@ fn stored_producers(modified: bool) -> Vec<u8> {
     ));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords Name="Bracket">
     <Configuration Name="First" SourceIndex="0"/>
     <Configuration Name="Second" SourceIndex="1"/>
@@ -605,71 +595,59 @@ fn stored_producers(modified: bool) -> Vec<u8> {
     source
 }
 
-fn outputs_unstated(result: &cadmpeg_test_support::EditableDecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::ConfigStateOutputsUnstated.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
-
-/// An output of a stored state whose feature a face of the body names in
-/// the configuration's evaluation is stated there, and charges no loss.
+/// The last feature that modified a body of a stored state, which no name of
+/// its faces states, is named with its configuration.
 #[test]
-fn a_stored_output_a_face_name_states_charges_no_loss() {
-    let result = decode(stored_producers(false));
-    assert!(matches!(stored_states(result.ir()).as_slice(), [(1, 1)]));
+fn a_last_modifying_feature_that_no_face_names_is_named() {
+    let result = decode(stored_producers());
+    let design = &result.ir().design;
+    let mut features = design.features.iter();
+    let cut = features.find(|feature| feature.name.as_deref() == Some("Cut"));
+    let mut configurations = design.configurations.iter();
+    let first = configurations.find(|own| own.name.as_ref().is_some_and(|name| *name == "First"));
+    let named = format!("of {} by {}", first.unwrap().id, cut.unwrap().id);
+    let losses = &result.report().losses;
+    let notes = losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "design.body-modifier-unstated")
+        .collect::<Vec<_>>();
+    let [note] = notes[..] else {
+        panic!("one note: {losses:#?}");
+    };
     assert!(
-        outputs_unstated(&result).is_empty(),
-        "{:#?}",
-        result.report().losses
+        note.message.starts_with("1 bodies") && note.message.ends_with(&named),
+        "{note:#?}"
     );
 }
 
-/// An output of a stored state that only the last-modifying-feature
-/// attribute gives, for a feature that names no face of the body, is
-/// charged, once for its configuration.
+/// A face of a stored state keeps the name that gives its producer, in the
+/// evaluation of its configuration.
 #[test]
-fn a_stored_output_no_face_name_states_is_charged() {
-    let result = decode(stored_producers(true));
-    let configuration = result
-        .ir()
-        .design
-        .evaluations
-        .iter()
-        .find_map(|evaluation| {
-            evaluation
-                .content
-                .as_ref()
-                .and(evaluation.configuration.as_ref())
-        })
-        .unwrap();
-    let [message] = outputs_unstated(&result)[..] else {
-        panic!("one loss: {:#?}", result.report().losses);
-    };
-    assert!(message.contains(configuration.as_str()), "{message}");
-    assert!(message.contains(": 1 feature output(s)"), "{message}");
-}
-
-/// The document feature outputs, configuration feature-state outputs, and
-/// face and body names of the current state and the stored states of `ir`.
-fn producers_and_names(ir: &cadmpeg_ir::CadIr) -> [usize; 4] {
-    use cadmpeg_ir::design::refs::EntityRef;
-    let feature_outputs = ir
-        .model
+fn a_face_of_a_stored_state_keeps_the_name_of_its_producer() {
+    use cadmpeg_ir::design::names::TopoName;
+    let result = decode(stored_producers());
+    let design = &result.ir().design;
+    let boss = design
         .features
         .iter()
-        .map(|feature| feature.evaluation.outputs().len())
-        .sum();
-    let state_outputs = ir
-        .model
-        .configurations
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap();
+    let names = design
+        .evaluations
         .iter()
-        .flat_map(|configuration| configuration.feature_states.values())
-        .map(|state| state.evaluation.outputs().len())
-        .sum();
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .flat_map(|content| content.delta.names.values().flatten())
+        .filter_map(|entry| entry.name.as_ref())
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(names[..], [TopoName::Generated { feature, .. }] if *feature == boss.id),
+        "{names:#?}"
+    );
+}
+
+/// The face and body names of the current state and stored states of `ir`.
+fn producer_names(ir: &cadmpeg_ir::CadIr) -> [usize; 2] {
+    use cadmpeg_ir::design::refs::EntityRef;
     let names = ir.design.names.entries().keys().chain(
         ir.design
             .evaluations
@@ -687,55 +665,63 @@ fn producers_and_names(ir: &cadmpeg_ir::CadIr) -> [usize; 4] {
             _ => {}
         }
     }
-    [feature_outputs, state_outputs, faces, bodies]
+    [faces, bodies]
 }
 
-/// A write with no retained source generates partitions without the
-/// attributes the feature outputs and the face and body names are read from,
-/// and reports that it could not tell the part's edits.
-/// Its note counts what the document states of them, and the written part
-/// reads back with none of them.
+/// A write with no retained source generates a partition without the
+/// attributes the face and body names are read from. Its note counts what the
+/// document states of them, the features that produced them are named, and
+/// the written part reads back with none of them.
 #[test]
 fn a_part_written_without_its_source_counts_the_outputs_and_names_it_drops() {
-    let result = decode(stored_producers(true));
+    let result = decode(stored_producers());
     let ir = result.ir();
-    let [feature_outputs, state_outputs, faces, bodies] = producers_and_names(ir);
-    assert!(feature_outputs > 0 && state_outputs > 0 && faces > 0);
+    let [faces, _] = producer_names(ir);
+    assert!(faces > 0);
     let (losses, written) = write_without_source(ir);
     let note = losses
         .iter()
         .find(|loss| loss.code.local_code() == "writer.producer-attributes-omitted")
         .unwrap_or_else(|| panic!("{losses:#?}"));
-    // With no sidecar the writer cannot tell the part's edits, reads it as
-    // unedited, and says so.
+    let named = ir
+        .design
+        .names
+        .entries()
+        .keys()
+        .filter(|entity| matches!(entity, cadmpeg_ir::design::refs::EntityRef::Face(_)))
+        .count();
     assert!(
-        losses
-            .iter()
-            .any(|loss| loss.code.namespace() == "export"
-                && loss.code.local_code() == "edit.unverified"),
-        "{losses:#?}"
+        note.message.contains(&format!("{named} face name(s)")),
+        "{}",
+        note.message
     );
-    let counts = format!(
-        "{feature_outputs} document feature output(s), {state_outputs} configuration \
-         feature-state output(s), {faces} face name(s) and {bodies} body name(s)"
-    );
-    assert!(note.message.contains(&counts), "{}", note.message);
+    let features = losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "writer.features-omitted")
+        .unwrap_or_else(|| panic!("{losses:#?}"));
+    for feature in &ir.design.features {
+        assert!(
+            features.message.contains(feature.id.as_str()),
+            "{}",
+            features.message
+        );
+    }
     let reread = decode(written);
-    assert_eq!(producers_and_names(reread.ir()), [0; 4]);
+    assert_eq!(producer_names(reread.ir()), [0; 2]);
 }
 
 /// A write that keeps the source's partition writes no generated partition,
 /// and charges no such note.
 #[test]
 fn a_part_written_with_its_partition_charges_no_producer_note() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-    let result = decode(native_envelope_fixture(&stored_producers(true)));
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+    let result = decode(native_envelope_fixture(&stored_producers()));
     let mut written = Vec::new();
     let report = crate::SldprtCodec
-        .plan(
-            EncodeInput::new(result.ir(), Some(result.source_fidelity())),
-            TargetRequest::Unnamed,
-        )
+        .plan(EncodeInput::new(
+            result.ir(),
+            Some(result.source_fidelity()),
+        ))
         .unwrap()
         .write_to(&mut written)
         .unwrap();

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Crate-wide IR tests with no single production owner.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::redundant_closure_for_method_calls)]
 #![allow(clippy::ignored_unit_patterns)]
 
@@ -66,7 +65,6 @@ fn source_association_is_a_free_carrier_root() {
             .expect("nonempty source identity"),
             instance_path: Vec::new(),
         }),
-        native_ref: None,
     });
     crate::examples::add_document_root(&mut ir);
     let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
@@ -131,7 +129,6 @@ fn insert_free_vertex_shell(
             id: VertexId::mint(vertex_id).expect("valid identity"),
             point: PointId::mint(point_id).expect("valid identity"),
             tolerance: None,
-            native_ref: None,
         })
         .unwrap();
     draft
@@ -143,7 +140,6 @@ fn insert_free_vertex_shell(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
         })
         .unwrap();
     draft
@@ -221,7 +217,6 @@ proptest! {
                 id: "prop:test:vertex#dangling".try_into().expect("valid identity"),
                 point: PointId::mint("x:y:z#missing").expect("valid identity"),
                 tolerance: None,
-                native_ref: None,
             });
             broken.finalize();
             let report = validate_neutral(&broken, Vec::new()).expect("validate the neutral model");
@@ -261,7 +256,6 @@ proptest! {
                 id: vertex_id.clone().try_into().expect("valid identity"),
                 point: missing.try_into().expect("valid identity"),
                 tolerance: None,
-                native_ref: None,
             })
             .unwrap();
         let mut base = CadIr::empty();
@@ -312,6 +306,3 @@ mod wire_form_census;
 mod repro;
 
 mod give_up;
-
-#[cfg(feature = "schema")]
-mod json_schema;

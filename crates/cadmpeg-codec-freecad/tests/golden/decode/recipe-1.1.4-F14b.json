@@ -20,6 +20,7 @@
                 "value": "fcstd:design:feature#Sketch"
               }
             ],
+            "name": "Body",
             "rollback": {
               "kind": "before",
               "value": {
@@ -30,1961 +31,7 @@
           }
         }
       ],
-      "evaluations": [
-        {
-          "content": {
-            "base": {
-              "kind": "empty"
-            },
-            "delta": {
-              "instance_bodies": [],
-              "members": {},
-              "names": [],
-              "owners": {},
-              "poses": [],
-              "records": {
-                "bodies": [
-                  {
-                    "id": "fcstd:model:body#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:34",
-                    "kind": "solid",
-                    "visible": false
-                  }
-                ],
-                "coedges": [
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:8",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:8%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A4",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:7",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:7%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A4",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:5",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:5%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A1",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:3",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:3%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A1",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:13",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:13%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A3",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:15",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:15%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A3",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:17",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:17%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A2",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:18",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:18%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A2",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:3",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:3%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A4",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:22",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:22%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A4",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:13",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:13%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A1",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:21",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:21%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A1",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:25",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:25%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A3",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:17",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:17%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A3",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:26",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:26%3A2%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A2",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:7",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:7%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A2",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:21",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:21%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A4",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:18",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:18%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A4",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:25",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:25%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A1",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:8",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:8%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A1",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:5",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:5%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A3",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:26",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:26%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A3",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:15",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:15%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A2",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:22",
-                    "id": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1",
-                    "pcurves": [
-                      {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ],
-                        "pcurve": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:22%3A3%3A1"
-                      }
-                    ],
-                    "radial_next": "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A2",
-                    "sense": "forward"
-                  }
-                ],
-                "curves": [
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:1",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 10.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 0.0,
-                          "y": 30.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:11",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 0.0,
-                          "y": 30.0,
-                          "z": 10.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:12",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 1.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 10.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:2",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 0.0,
-                          "y": 30.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:3",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 1.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:4",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 20.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:5",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 1.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 20.0,
-                          "y": 0.0,
-                          "z": 10.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:6",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 20.0,
-                          "y": 30.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:7",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 1.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 20.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:8",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:9",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  }
-                ],
-                "edges": [
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:5",
-                      "param_range": [
-                        0.0,
-                        10.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:11",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:12"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:13",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:6",
-                      "param_range": [
-                        0.0,
-                        30.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:14",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:11"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:15",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:7",
-                      "param_range": [
-                        0.0,
-                        10.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:14",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:16"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:17",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:8",
-                      "param_range": [
-                        0.0,
-                        30.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:16",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:12"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:18",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:9",
-                      "param_range": [
-                        0.0,
-                        20.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:12",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:2"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:21",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10",
-                      "param_range": [
-                        0.0,
-                        20.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:11",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:1"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:22",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:11",
-                      "param_range": [
-                        0.0,
-                        20.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:16",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:6"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:25",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:12",
-                      "param_range": [
-                        0.0,
-                        20.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:14",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:4"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:26",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:1",
-                      "param_range": [
-                        0.0,
-                        10.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:1",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:2"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:3",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:2",
-                      "param_range": [
-                        0.0,
-                        30.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:4",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:1"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:5",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:3",
-                      "param_range": [
-                        0.0,
-                        10.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:4",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:6"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:7",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:4",
-                      "param_range": [
-                        0.0,
-                        30.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:6",
-                      "start": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:2"
-                    },
-                    "id": "fcstd:model:edge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:8",
-                    "tolerance": 1e-7
-                  }
-                ],
-                "faces": [
-                  {
-                    "id": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1"
-                      ]
-                    },
-                    "sense": "reversed",
-                    "shell": "fcstd:model:shell#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:33",
-                    "surface": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:1",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1"
-                      ]
-                    },
-                    "sense": "forward",
-                    "shell": "fcstd:model:shell#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:33",
-                    "surface": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:6",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1"
-                      ]
-                    },
-                    "sense": "reversed",
-                    "shell": "fcstd:model:shell#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:33",
-                    "surface": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:2",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1"
-                      ]
-                    },
-                    "sense": "forward",
-                    "shell": "fcstd:model:shell#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:33",
-                    "surface": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1"
-                      ]
-                    },
-                    "sense": "reversed",
-                    "shell": "fcstd:model:shell#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:33",
-                    "surface": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:5",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1"
-                      ]
-                    },
-                    "sense": "forward",
-                    "shell": "fcstd:model:shell#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:33",
-                    "surface": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:3",
-                    "tolerance": 1e-7
-                  }
-                ],
-                "loops": [
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A1",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A4",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A3",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1%3A2"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10",
-                    "id": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:10%3A1"
-                  },
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A1",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A4",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A3",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1%3A2"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20",
-                    "id": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:20%3A1"
-                  },
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A1",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A4",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A3",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1%3A2"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24",
-                    "id": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:24%3A1"
-                  },
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A1",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A4",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A3",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1%3A2"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28",
-                    "id": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:28%3A1"
-                  },
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A1",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A4",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A3",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1%3A2"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30",
-                    "id": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:30%3A1"
-                  },
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A1",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A4",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A3",
-                        "fcstd:model:coedge#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1%3A2"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32",
-                    "id": "fcstd:model:loop#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:32%3A1"
-                  }
-                ],
-                "pcurves": [
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:13%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 20.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:13%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": -1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 10.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:15%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": 1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 20.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:15%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": -30.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:17%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 20.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:17%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": -1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:18%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": 1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 20.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:18%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": 1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:21%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:21%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": 1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 10.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:22%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:22%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": 1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:25%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 30.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:25%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": 1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 10.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:26%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 30.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:26%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          20.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:3%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:3%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": -1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 10.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:5%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": 1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:5%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": -30.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:7%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 1.0,
-                        "v": 0.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:7%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          10.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": -1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:8%3A2%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "direction": {
-                        "u": 0.0,
-                        "v": 1.0
-                      },
-                      "kind": "line",
-                      "origin": {
-                        "u": 0.0,
-                        "v": 0.0
-                      }
-                    },
-                    "id": "fcstd:model:pcurve#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:8%3A3%3A1",
-                    "metadata": {
-                      "form": {
-                        "parameter_range": [
-                          0.0,
-                          30.0
-                        ]
-                      },
-                      "kind": "general"
-                    }
-                  }
-                ],
-                "points": [
-                  {
-                    "id": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:1",
-                    "position": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 10.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:11",
-                    "position": {
-                      "x": 20.0,
-                      "y": 0.0,
-                      "z": 10.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:12",
-                    "position": {
-                      "x": 20.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:14",
-                    "position": {
-                      "x": 20.0,
-                      "y": 30.0,
-                      "z": 10.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:16",
-                    "position": {
-                      "x": 20.0,
-                      "y": 30.0,
-                      "z": 0.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:2",
-                    "position": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:4",
-                    "position": {
-                      "x": 0.0,
-                      "y": 30.0,
-                      "z": 10.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:6",
-                    "position": {
-                      "x": 0.0,
-                      "y": 30.0,
-                      "z": 0.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  }
-                ],
-                "procedural_curves": [],
-                "procedural_surfaces": [],
-                "regions": [
-                  {
-                    "body": "fcstd:model:body#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:34",
-                    "id": "fcstd:model:region#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:34",
-                    "shells": [
-                      "fcstd:model:shell#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:33"
-                    ]
-                  }
-                ],
-                "shells": [
-                  {
-                    "id": "fcstd:model:shell#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:33",
-                    "members": [],
-                    "region": "fcstd:model:region#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:34"
-                  }
-                ],
-                "subds": [],
-                "surfaces": [
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "kind": "plane",
-                        "normal": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "u_axis": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:1",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "kind": "plane",
-                        "normal": {
-                          "x": 0.0,
-                          "y": 1.0,
-                          "z": 0.0
-                        },
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "u_axis": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:2",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "kind": "plane",
-                        "normal": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 10.0
-                        },
-                        "u_axis": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:3",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "kind": "plane",
-                        "normal": {
-                          "x": 0.0,
-                          "y": 1.0,
-                          "z": 0.0
-                        },
-                        "origin": {
-                          "x": 0.0,
-                          "y": 30.0,
-                          "z": 0.0
-                        },
-                        "u_axis": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:4",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "kind": "plane",
-                        "normal": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "u_axis": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:5",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "kind": "plane",
-                        "normal": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "origin": {
-                          "x": 20.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "u_axis": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:surface#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:6",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#AdditiveBox"
-                    }
-                  }
-                ],
-                "vertices": [
-                  {
-                    "id": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:1",
-                    "point": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:1",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:11",
-                    "point": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:11",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:12",
-                    "point": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:12",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:14",
-                    "point": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:14",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:16",
-                    "point": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:16",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:2",
-                    "point": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:2",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:4",
-                    "point": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:6",
-                    "point": "fcstd:model:point#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp:6",
-                    "tolerance": 1e-7
-                  }
-                ]
-              },
-              "removed": []
-            }
-          },
-          "id": "fcstd:design:evaluation#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp",
-          "native_ref": "fcstd:native:shape-payload#AdditiveBox:AddSubShape:AdditiveBox.AddSubShape.brp",
-          "of": {
-            "kind": "tool",
-            "value": "fcstd:design:feature#AdditiveBox"
-          },
-          "scope": "fcstd:model:product_definition#document:root",
-          "status": "current"
-        }
-      ],
+      "evaluations": [],
       "features": [
         {
           "definition": {
@@ -1992,9 +39,102 @@
               "kind": "automatic"
             },
             "operation": {
-              "kind": "unresolved",
+              "kind": "primitive",
               "value": {
-                "family": "primitive"
+                "native_options": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "placement": {
+                  "after": [],
+                  "inputs": [
+                    {
+                      "reference": {
+                        "kind": "picks",
+                        "value": {
+                          "at": {
+                            "kind": "input"
+                          },
+                          "picks": {
+                            "kind": "named",
+                            "value": [
+                              {
+                                "native": {
+                                  "codec": "fcstd",
+                                  "value": {
+                                    "kind": "text",
+                                    "value": "Sketch.Vertex1"
+                                  }
+                                },
+                                "target": {
+                                  "kind": "native",
+                                  "value": {}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "mode": {
+                    "codec": "fcstd",
+                    "method": {
+                      "kind": "text",
+                      "value": "Translate"
+                    },
+                    "native_options": {},
+                    "source_settings": {}
+                  },
+                  "resolved": {
+                    "origin": {
+                      "x": 5.0,
+                      "y": -7.0,
+                      "z": 0.0
+                    },
+                    "x_axis": {
+                      "x": 1.0,
+                      "y": 0.0,
+                      "z": 0.0
+                    },
+                    "y_axis": {
+                      "x": 0.0,
+                      "y": 1.0,
+                      "z": 0.0
+                    },
+                    "z_axis": {
+                      "x": 0.0,
+                      "y": 0.0,
+                      "z": 1.0
+                    }
+                  },
+                  "resolved_in": {}
+                },
+                "shape": {
+                  "kind": "box",
+                  "value": {
+                    "size": [
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#AdditiveBox:Length"
+                      },
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#AdditiveBox:Width"
+                      },
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#AdditiveBox:Height"
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {}
               }
             },
             "refine": true
@@ -2010,10 +150,8 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
-              "value": {
-                "family": "sketch"
-              }
+              "kind": "sketch",
+              "value": "fcstd:design:sketch#Sketch"
             }
           },
           "id": "fcstd:design:feature#Sketch",
@@ -2023,6 +161,43 @@
       ],
       "names": [],
       "parameters": [
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "10[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#AdditiveBox:Height",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Height",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#AdditiveBox:Height",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#AdditiveBox"
+          },
+          "position": 8,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 10.0
+          }
+        },
         {
           "definition": {
             "kind": "expression",
@@ -2052,11 +227,49 @@
             "kind": "feature",
             "value": "fcstd:design:feature#AdditiveBox"
           },
+          "position": 11,
           "scope": "fcstd:model:product_definition#document:root",
           "source_settings": {},
           "value": {
             "kind": "number",
             "value": 20.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "30[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#AdditiveBox:Width",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Width",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#AdditiveBox:Width",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#AdditiveBox"
+          },
+          "position": 22,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 30.0
           }
         },
         {
@@ -2088,6 +301,7 @@
             "kind": "feature",
             "value": "fcstd:design:feature#Sketch"
           },
+          "position": 0,
           "scope": "fcstd:model:product_definition#document:root",
           "source_settings": {},
           "value": {
@@ -2124,6 +338,7 @@
             "kind": "feature",
             "value": "fcstd:design:feature#Sketch"
           },
+          "position": 1,
           "scope": "fcstd:model:product_definition#document:root",
           "source_settings": {},
           "value": {
@@ -2163,9 +378,232 @@
         }
       ],
       "sheet_metal_rules": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
+      "sketch_constraints": [
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:1",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "distance",
+            "value": {
+              "a": {
+                "kind": "frame",
+                "value": "origin"
+              },
+              "along": {
+                "kind": "horizontal"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:1"
+              },
+              "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Sketch:constraint:1"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:visible": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:2",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "distance",
+            "value": {
+              "a": {
+                "kind": "frame",
+                "value": "origin"
+              },
+              "along": {
+                "kind": "vertical"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:1"
+              },
+              "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Sketch:constraint:2"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:visible": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          }
+        }
+      ],
+      "sketch_entities": [
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 5.0,
+                "v": -7.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:1",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Geometry",
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "fcstd:design:sketch#Sketch",
+          "native_options": {},
+          "native_ref": "fcstd:native:object#Sketch",
+          "owner": "fcstd:design:feature#Sketch",
+          "plane": {
+            "after": [],
+            "inputs": [
+              {
+                "reference": {
+                  "kind": "picks",
+                  "value": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "target": {
+                            "kind": "principal",
+                            "value": {
+                              "container": "fcstd:design:container#Body",
+                              "entity": "xy_plane"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "role": {
+                  "relation": {
+                    "kind": "coincident"
+                  },
+                  "subject": "whole"
+                }
+              }
+            ],
+            "kind": "placed",
+            "mode": {
+              "codec": "fcstd",
+              "method": {
+                "kind": "text",
+                "value": "FlatFace"
+              },
+              "native_options": {},
+              "source_settings": {}
+            },
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "state": {
+              "kind": "full"
+            },
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
@@ -3372,7 +1810,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -3383,7 +1820,6 @@
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -3391,10 +1827,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "__arena_counts": {
@@ -3404,7 +1838,6 @@
           "attachments": 11,
           "byte_coverage": 1,
           "carrier_census": 4,
-          "design_census": 3,
           "document": 1,
           "drawings": 0,
           "element_maps": 2,
@@ -3429,7 +1862,6 @@
           "applications": "1809f27c5817ee35c6ebef4d375f848b78eb08116703f11668abfbd0748794cb",
           "byte_coverage": "7a111ba08221dcb901dd39d6e2efa91d668d7f610ae1905efec34a7bfc2306aa",
           "carrier_census": "cb035d7183c062c5fcddc03a843064b0921f861500dedf6fb1b41e5f760700e4",
-          "design_census": "52e0eabe0284adf123d7dd955435616dc5fddf0a63a7850daca5055a79f9b524",
           "document": "7c4f12a223361f333f615c7d560d598761641809039c2652c596fe5d0fe558ef",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4fde89fa53b047687287c3f26117ec6eb6ee3664967151a385341e562ec15e9e",
@@ -4189,7 +2621,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -4246,7 +2678,20 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.operand-not-transferred",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "feature fcstd:design:feature#AdditiveBox is attached to an object that no design pick restates in a state the feature reads; its support is the native pick of each reference",
+        "severity": "warning"
+      }
+    ],
     "notes": [
       "SchemaVersion=4",
       "FileVersion=1",
@@ -4258,7 +2703,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

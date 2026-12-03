@@ -182,7 +182,12 @@ pub struct UnitSystem {
     /// The length unit.
     pub length: UnitSymbol,
     /// The angle unit.
-    pub angle: UnitSymbol,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_angle"
+    )]
+    pub angle: Option<UnitSymbol>,
     /// The mass unit.
     #[serde(
         default,
@@ -338,5 +343,6 @@ checked_quantity!(
     PositiveArea, value, value > 0.0, "a PositiveArea is finite and positive"
 );
 
+cadmpeg_core::named_optional_field!(deserialize_angle, UnitSymbol, "angle");
 cadmpeg_core::named_optional_field!(deserialize_mass, UnitSymbol, "mass");
 cadmpeg_core::named_optional_field!(deserialize_time, UnitSymbol, "time");

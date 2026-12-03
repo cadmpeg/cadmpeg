@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Material and face-color decode tests.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -322,7 +321,6 @@ fn unresolved_feature_scope_keeps_source_bound_display_colour() {
         binding.channels.get("packed_color_hex").map(String::as_str),
         Some("00808080")
     );
-    assert_eq!(binding.object_type.as_deref(), Some("DisplayFace"));
     assert!(result
         .ir()
         .geometry

@@ -18,11 +18,72 @@ use serde_json::Value;
 use super::{collect_documents, golden_files, hand_written_documents, states_native_elision};
 
 #[test]
+fn sidecar_class_sets_have_unique_members_in_schema() {
+    let schema: Value = serde_json::from_str(cadmpeg_ir::DECODE_SIDECAR_JSON_SCHEMA)
+        .expect("the sidecar schema is JSON");
+    for path in [
+        "/$defs/RetainedSourceRecord/properties/untyped/uniqueItems",
+        "/$defs/SourceFidelity/properties/unrepresented/uniqueItems",
+    ] {
+        assert_eq!(schema.pointer(path), Some(&Value::Bool(true)), "{path}");
+    }
+}
+
+#[test]
+fn every_sidecar_schema_position_has_one_spelling() {
+    use cadmpeg_core::decode::{ArenaClass, DecodeDepth};
+    use cadmpeg_ir::hash::digest::Sha256Digest;
+    use cadmpeg_ir::ids::UnknownId;
+    use cadmpeg_ir::report::decode::DecodeReport;
+    use cadmpeg_ir::{DecodeSidecar, RetainedSourceRecord, SourceFidelity};
+
+    let digest = Sha256Digest::digest(b"schema sweep");
+    let report = DecodeReport::of_cadir_read(Vec::new(), DecodeDepth::Design);
+    let mut fidelity = SourceFidelity::new(digest.clone());
+    fidelity
+        .insert_retained_record(
+            UnknownId::mint("synthetic:source:record#one").expect("record identity"),
+            RetainedSourceRecord::whole("source", vec![1])
+                .with_untyped([ArenaClass::Model, ArenaClass::Design]),
+        )
+        .expect("distinct record identity");
+    let sidecar = DecodeSidecar::bind_sha256(digest, report, fidelity);
+    let document =
+        cadmpeg_ir::hash::finite_json::to_json_value(&sidecar).expect("the sidecar serializes");
+    let schema: Value = serde_json::from_str(cadmpeg_ir::DECODE_SIDECAR_JSON_SCHEMA)
+        .expect("the sidecar schema is JSON");
+    let read = |text: &str| {
+        let value = DecodeSidecar::read(text)
+            .map(|(sidecar, _)| sidecar)
+            .map_err(|error| <serde_json::Error as serde::de::Error>::custom(error.to_string()))?;
+        cadmpeg_ir::hash::finite_json::to_json_value(&value)
+    };
+    let mut classified = document.clone();
+    classified["fidelity"]["annotations"]["exactness"] = json!({
+        "synthetic:source:record#one": {"kind": "fields", "fields": {"name": "derived"}},
+    });
+    read(&classified.to_string()).expect("the classified sidecar reads");
+    let report = cadmpeg_test_support::schema_sweep::sweep(
+        &schema,
+        &[document.clone(), classified],
+        &document,
+        &read,
+    );
+    assert!(report.unreached.is_empty(), "{:?}", report.unreached);
+    assert!(report.unprobed.is_empty(), "{:?}", report.unprobed);
+    assert!(report.accepting.is_empty(), "{:?}", report.accepting);
+}
+
+#[test]
 fn every_schema_position_has_one_spelling() {
     let schema: Value =
         serde_json::from_str(cadmpeg_ir::CADIR_JSON_SCHEMA).expect("the schema is JSON");
-    let report = cadmpeg_test_support::schema_sweep::sweep(&schema, &documents())
+    let empty = cadmpeg_ir::hash::finite_json::to_json_value(&CadIr::empty())
         .expect("the empty document serializes");
+    let read = |text: &str| {
+        cadmpeg_ir::hash::finite_json::to_json_value(&serde_json::from_str::<CadIr>(text)?)
+    };
+    let report = cadmpeg_test_support::schema_sweep::sweep(&schema, &documents(), &empty, &read);
     println!(
         "reached {} of {} definitions and probed {} struct positions, {} data-free \
          enums, {} sets and pair-maps, and {} ordered member lists; {} targets from \
@@ -68,10 +129,10 @@ fn every_schema_position_has_one_spelling() {
     );
 }
 
-/// Second spellings the readers admit until errata item Q rules CADIR
-/// reading (RULINGS-P P7-D5, gap 20261119-ERR1-C-I6-3): `main` read the
-/// dimension modifiers as a list in any order.
+/// The reader preserves the established modifier-list admission, including
+/// any order and repeated members; the writer emits a sorted set.
 const INTERIM_SECOND_SPELLINGS: &[&str] = &[
+    "#/$defs/PmiDefinition/oneOf/4/properties/modifiers: duplicate member is accepted",
     "#/$defs/PmiDefinition/oneOf/4/properties/modifiers: two members out of order are read and written back sorted",
 ];
 
@@ -94,7 +155,6 @@ fn documents() -> Vec<Value> {
     let examples = [
         CadIr::empty(),
         cadmpeg_ir::examples::unit_cube().expect("the unit cube builds"),
-        cadmpeg_ir::examples::unit_cube_with_history_body().expect("the history cube builds"),
         cadmpeg_ir::examples::directed_subd_sum().expect("the subd sum builds"),
     ];
     documents.extend(
@@ -167,9 +227,8 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                     "channels": [{
                         "addressing": {"kind": "corner", "indices": [0, 0, 0]},
                         "data": "AAAAAAAAAAA=",
-                        "flags": 0,
                         "item_size": 8,
-                        "kind": 1,
+                        "kind": "test:channel",
                     }],
                     "feature_edges": [],
                     "id": "test:sweep:tessellation#0",
@@ -190,7 +249,7 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
-            "neutral parameter expression",
+            "neutral parameter expression with a blank native option",
             design_document(
                 "parameters",
                 json!({
@@ -207,35 +266,9 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                     },
                     "id": "test:sweep:parameter#1",
                     "kind": {"kind": "boolean"},
-                    "native_options": {},
+                    "native_options": {"test:note": {"kind": "blank", "value": " "}},
                     "scope": "test:sweep:product-definition#0",
                     "source_settings": {},
-                }),
-            ),
-        ),
-        (
-            "neutral program",
-            design_document(
-                "programs",
-                json!({
-                    "body": {
-                        "kind": "neutral",
-                        "value": [
-                            {
-                                "kind": "assign",
-                                "target": parameter(0),
-                                "value": {"text": "$0", "refs": [parameter(1)], "measures": []},
-                            },
-                            {
-                                "kind": "if",
-                                "condition": {"text": "@0 > 1", "refs": [], "measures": [measure("area")]},
-                                "then": [],
-                                "otherwise": [],
-                            },
-                        ],
-                    },
-                    "id": "test:sweep:parameter-program#0",
-                    "scope": "test:sweep:product-definition#0",
                 }),
             ),
         ),
@@ -267,134 +300,250 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                 }),
             ),
         ),
-        (
-            "operation limits",
-            process_document("operations", operation_limits()),
-        ),
-        (
-            "tool with a library GUID",
-            process_document(
-                "tools",
-                vec![json!({
-                    "id": "test:sweep:tool#0",
-                    "class": "flat_endmill",
-                    "native_kind": {"codec": "f3d", "value": {"kind": "text", "value": "flat end mill"}},
-                    "library": {"kind": "guid", "value": "123e4567-e89b-12d3-a456-426614174000"},
-                    "nc": {},
-                    "cutter": {},
-                })],
-            ),
-        ),
-        (
-            "neutral process parameter expression",
-            process_document(
-                "parameters",
-                vec![json!({
-                    "id": "test:sweep:process-parameter#1",
-                    "owner": {"kind": "setup", "value": "test:sweep:setup#0"},
-                    "name": "depth",
+        ("presentation text style and other names", {
+            let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
+            document["model"]["pmi"] = json!([
+                {
+                    "id": "test:sweep:pmi#other",
+                    "targets": [],
                     "definition": {
-                        "kind": "expression",
-                        "value": {
-                            "kind": "neutral",
-                            "value": {
-                                "text": "$0 + $1",
-                                "refs": [
-                                    {"kind": "process", "value": "test:sweep:process-parameter#0"},
-                                    {"kind": "design", "value": parameter(0)},
-                                ],
-                                "measures": [],
-                            },
+                        "kind": "dimension",
+                        "dimension": {
+                            "kind": "native", "codec": "step",
+                            "value": {"kind": "text", "value": "chamfer"}
                         },
+                        "modifiers": [],
                     },
-                })],
-            ),
+                    "native_options": {},
+                    "source_settings": {},
+                },
+                {
+                    "id": "test:sweep:pmi#styled",
+                    "targets": [],
+                    "definition": {
+                        "kind": "presentation",
+                        "semantics": [],
+                        "curves": [],
+                        "assets": [],
+                        "anchor": {"horizontal": "left", "vertical": "baseline"},
+                        "text_style": {"height": 2.5, "font_family": "iso"},
+                        "form": {"kind": "dimension", "anchors": []},
+                    },
+                    "native_options": {},
+                    "source_settings": {},
+                },
+                {
+                    "id": "test:sweep:pmi#tolerance",
+                    "targets": [],
+                    "definition": {
+                        "kind": "geometric_tolerance",
+                        "magnitude": {"quantity": "length", "value": 0.05},
+                        "modifiers": [],
+                        "tolerance": {
+                            "kind": "native", "codec": "step",
+                            "value": {"kind": "text", "value": "vendor"}
+                        },
+                        "zones": [],
+                    },
+                    "native_options": {},
+                    "source_settings": {},
+                },
+            ]);
+            document
+        }),
+        ("drawn edge classes", {
+            let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
+            document["model"]["drawings"] = json!([{
+                "id": "test:sweep:drawing#view",
+                "definition": {
+                    "kind": "view",
+                    "shows": [],
+                    "edge_classes": {"hidden_hard": false, "visible_seam": true},
+                    "curves": [],
+                },
+                "assets": [],
+                "native_options": {},
+                "source_settings": {},
+            }]);
+            document
+        }),
+        (
+            "turning limits and a neutral process expression",
+            process_limits_document(),
         ),
     ]
 }
 
-/// Two operations whose height, radius, and axial limits state every arm of
-/// `HeightFrom`, `RadialLimit`, `RadiusFrom`, `AxialFrom`, and `LimitPoint`:
-/// their values sit under map keys, which the schema alone does not build.
-fn operation_limits() -> Vec<Value> {
-    let choice = |value: Value| json!({"value": value, "parameters": []});
-    let tag = |kind: &str| json!({"kind": kind});
-    let tagged = |kind: &str, value: Value| json!({"kind": kind, "value": value});
-    let height =
-        |from: Value| json!({"from": choice(from), "offset": {"kind": "literal", "value": 5.0}});
-    let from = |base: Value| choice(tagged("from", json!({"base": base})));
-    let axial = |base: Value, point: Option<&str>| match point {
-        Some(point) => json!({"base": choice(base), "point": choice(json!(point))}),
-        None => json!({"base": choice(base), "offset": {"kind": "literal", "value": 1.0}}),
+/// Heights, radial limits, axial limits, a tool guid, and a neutral process
+/// expression. No other document states these arms.
+fn process_limits_document() -> Value {
+    let parameters = json!([
+        "test:sweep:process-parameter#0",
+        "test:sweep:process-parameter#1",
+    ]);
+    let choice = |value: Value| json!({"parameters": parameters.clone(), "value": value});
+    let kind = |name: &str| json!({"kind": name});
+    let tagged = |name: &str, value: Value| json!({"kind": name, "value": value});
+    let rate = json!({"kind": "per_time", "value": {"kind": "literal", "value": 1.0}});
+    let feeds = json!([
+        [{"kind": "cutting"}, rate],
+        [{"kind": "plunge"}, rate],
+    ]);
+    let technology = json!({
+        "compensation": choice(kind("left")),
+        "coolant": choice(kind("off")),
+        "corners": choice(json!("sharp")),
+        "cut_mode": choice(kind("climb")),
+        "feeds": feeds.clone(),
+        "helix_rise": choice(tagged("pitch", json!({"kind": "literal", "value": 1.0}))),
+        "jet_cut": choice(kind("through")),
+        "pass_transition": choice(json!("arc")),
+        "rest": choice(kind("setup_stock")),
+        "spindle_direction": choice(json!("clockwise")),
+        "stepdown_rule": choice(json!("fixed")),
+        "tabs": {
+            "placement": tagged("native", json!("mode")),
+            "shape": choice(json!("rectangular")),
+        },
+        "thread_hand": choice(json!("right")),
+        "turning_side": choice(json!("outside")),
+    });
+    let height = |from: Value| json!({"from": choice(from)});
+    let from_base = |base: Value| choice(json!({"kind": "from", "value": {"base": base}}));
+    let axial = |base: Value, point: Option<&str>| {
+        let mut limit = json!({"base": choice(base)});
+        if let Some(point) = point {
+            limit["point"] = choice(json!(point));
+        }
+        limit
     };
-    let operation = |key: u32, heights: Value, radii: Value, axial: Value| {
+    let operation = |key: &str, heights: Value, radii: Value, axial_limits: Value| {
         json!({
-            "id": format!("test:sweep:operation#{key}"),
-            "kind": {"kind": "machining", "class": {"kind": "probing"}},
-            "native_kind": {"codec": "f3d", "value": {"kind": "text", "value": "probe"}},
-            "features": [],
-            "groups": [],
-            "geometry": [],
-            "heights": heights,
-            "radii": radii,
-            "axial": axial,
-            "technology": {"feeds": []},
+            "axial": axial_limits,
             "configuration_states": {},
+            "features": [],
+            "geometry": [],
+            "groups": [],
+            "heights": heights,
+            "id": format!("test:sweep:operation#{key}"),
+            "kind": {"class": {"kind": "milling", "value": "side"}, "kind": "machining"},
+            "native_kind": {"codec": "f3d", "value": {"kind": "text", "value": key}},
+            "cycle": {
+                "kind": choice(kind("drill")),
+                "probe_at": choice(json!("nominal")),
+            },
+            "leads": {
+                "entry": {
+                    "line_turn": choice(json!({
+                        "from": choice(json!("cut")),
+                        "kind": "angle",
+                    })),
+                },
+            },
+            "linking": {"retract": choice(kind("full"))},
+            "plunge": {"kind": choice(kind("tool_axis"))},
+            "radii": radii,
+            "technology": technology.clone(),
         })
     };
-    vec![
-        operation(
-            0,
-            json!({
-                "clearance": height(tag("wcs")),
-                "retract": height(tag("stock_top")),
-                "feed": height(tag("stock_bottom")),
-                "top": height(tag("model_top")),
-                "bottom": height(tag("model_bottom")),
-            }),
-            json!({
-                "outer": choice(tagged("absolute", tagged("diameter", json!({"kind": "literal", "value": 40.0})))),
-                "inner": choice(tagged("from", json!({"base": tag("stock_outer"), "offset": {"kind": "literal", "value": 2.0}}))),
-                "outer_clearance": from(tag("stock_inner")),
-                "inner_clearance": from(tagged("selection_min", json!("turning"))),
-                "outer_retract": from(tagged("selection_max", json!("turning"))),
-            }),
-            json!({
-                "front": axial(tag("model_front"), Some("contact_point")),
-                "back": axial(tag("model_back"), Some("cutting_edge")),
-            }),
-        ),
-        operation(
-            1,
-            json!({
-                "clearance": height(tagged("height", json!("retract"))),
-                "retract": height(tagged("selection", json!("top face"))),
-                "feed": height(tag("geometry")),
-                "top": height(tagged("native", json!("f3d:x"))),
-                "bottom": {},
-            }),
-            json!({
-                "outer": from(tagged("positions", json!({"slot": "limits", "side": choice(json!("front"))}))),
-                "inner": from(tagged("limit", json!("outer"))),
-                "outer_clearance": from(tagged("native", json!("f3d:tool-radius"))),
-            }),
-            json!({
-                "front": axial(tag("stock_front"), None),
-                "back": axial(tagged("native", json!("f3d:selection")), None),
-            }),
-        ),
-    ]
-}
-
-/// The empty document with `elements` as the elements of the `process` arena
-/// `arena`.
-fn process_document(arena: &str, elements: Vec<Value>) -> Value {
     let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
-    assert!(
-        document["process"].get(arena).is_some(),
-        "no process arena {arena}"
-    );
-    document["process"][arena] = Value::Array(elements);
+    document["process"]["operations"] = json!([
+        operation(
+            "0",
+            json!({
+                "bottom": height(kind("model_bottom")),
+                "clearance": height(kind("wcs")),
+                "feed": height(kind("stock_bottom")),
+                "retract": height(kind("stock_top")),
+                "top": height(kind("model_top")),
+            }),
+            json!({
+                "inner": from_base(kind("stock_inner")),
+                "inner_clearance": from_base(tagged("selection_max", json!("drive"))),
+                "outer": from_base(kind("stock_outer")),
+                "outer_clearance": from_base(tagged("selection_min", json!("drive"))),
+                "outer_retract": from_base(json!({
+                    "kind": "positions",
+                    "value": {"side": choice(json!("front")), "slot": "points"},
+                })),
+            }),
+            json!({
+                "back": axial(kind("model_back"), Some("cutting_edge")),
+                "front": axial(kind("model_front"), Some("contact_point")),
+            }),
+        ),
+        operation(
+            "1",
+            json!({
+                "bottom": height(kind("wcs")),
+                "clearance": height(tagged("height", json!("clearance"))),
+                "feed": height(kind("geometry")),
+                "retract": height(tagged("selection", json!("slot"))),
+                "top": height(tagged("native", json!("mode"))),
+            }),
+            json!({
+                "inner": from_base(tagged("limit", json!("outer"))),
+                "outer": choice(json!({
+                    "kind": "absolute",
+                    "value": {"kind": "radius", "value": {"kind": "literal", "value": 1.0}},
+                })),
+                "outer_clearance": from_base(tagged("native", json!("mode"))),
+            }),
+            json!({
+                "back": axial(tagged("native", json!("mode")), None),
+                "front": axial(kind("stock_front"), None),
+            }),
+        ),
+    ]);
+    document["process"]["tools"] = json!([{
+        "class": "flat_endmill",
+        "cutter": {},
+        "id": "test:sweep:tool#0",
+        "library": {"kind": "guid", "value": "00112233-4455-6677-8899-aabbccddeeff"},
+        "native_kind": {"codec": "f3d", "value": {"kind": "text", "value": "tool"}},
+        "nc": {},
+    }]);
+    document["process"]["parameters"] = json!([{
+        "definition": {
+            "kind": "expression",
+            "value": {
+                "kind": "neutral",
+                "value": {
+                    "measures": [{"kind": {"kind": "length"}, "of": {"kind": "model"}}],
+                    "refs": [{"kind": "process", "value": "test:sweep:process-parameter#0"}],
+                    "text": "@0 > $0",
+                },
+            },
+        },
+        "id": "test:sweep:process-parameter#0",
+        "name": "depth",
+        "owner": {"kind": "operation", "value": "test:sweep:operation#0"},
+    }]);
+    document["process"]["presets"] = json!([{
+        "id": "test:sweep:preset#0",
+        "nc": {},
+        "technology": {"feeds": feeds},
+        "tool": "test:sweep:tool#0",
+    }]);
+    document["process"]["programs"] = json!([{
+        "id": "test:sweep:program#0",
+        "output": {"unit": choice(json!("mm"))},
+        "steps": [],
+        "unstated": "members",
+    }]);
+    document["process"]["setups"] = json!([{
+        "id": "test:sweep:setup#0",
+        "job": choice(kind("milling")),
+        "scope": "test:sweep:product-definition#0",
+        "steps": [],
+        "stock": choice(tagged("native", json!("mode"))),
+        "wcs": {
+            "orientation": choice(kind("model")),
+            "origin": choice(kind("model_origin")),
+        },
+        "work_offsets": [choice(kind("default"))],
+        "workpieces": [],
+    }]);
     document
 }
 

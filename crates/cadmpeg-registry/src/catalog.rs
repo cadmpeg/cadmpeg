@@ -199,6 +199,7 @@ pub enum ResolvedSource<'a> {
 /// Each message states the fact and nothing else. The remedy is the caller's:
 /// a CLI names its own override flag, and an embedder has no flag to name.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ResolveSourceError {
     /// Detection resource or codec refusal.
     #[error(transparent)]
@@ -264,6 +265,7 @@ impl InputCatalog {
                             feature = "sat",
                             feature = "pvz",
                             feature = "edrawings",
+                            feature = "alibre",
                             feature = "usd",
                             feature = "onshape"
                         ))]

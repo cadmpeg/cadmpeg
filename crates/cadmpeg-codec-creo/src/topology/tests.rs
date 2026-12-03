@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 use crate::test_support::build_prt;
 use crate::test_support::push_generated_plane_row;
 use crate::test_support::push_generated_topology_row;
@@ -510,7 +509,7 @@ fn decode_transfers_closed_plane_intersection_brep() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let model = &result.ir().model;
+
     let geometry = &result.ir().geometry;
     let namespace = result.ir().native.namespace("creo").unwrap();
     assert_eq!(namespace.arenas()["half_edges"].len(), 12);
@@ -646,38 +645,13 @@ fn decode_transfers_closed_plane_intersection_brep() {
         geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::Solid
     );
-    let feature = model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("feature 4");
-    assert_eq!(
-        *feature.evaluation.outputs(),
-        vec![geometry.bodies[0].id.clone()]
-    );
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Fillet { groups },
-    ) = feature.evaluation.definition()
-    else {
-        panic!("round definition: {:#?}", feature.evaluation.definition());
+    let feature = crate::test_support::test_design::feature(result.ir(), 4);
+    let (picks, native, _) = crate::test_support::test_design::round(feature);
+    let cadmpeg_ir::design::selection::Picks::Named(picks) = picks else {
+        panic!("named edges: {picks:#?}");
     };
-    let [cadmpeg_ir::features::edge_treatments::FilletGroup { edges, .. }] = groups.as_slice()
-    else {
-        panic!("round groups: {groups:#?}");
-    };
-    let cadmpeg_ir::features::selections::EdgeSelection::Resolved { edges, native } = edges else {
-        panic!("round edges: {edges:#?}");
-    };
-    assert_eq!(
-        edges,
-        &[
-            cadmpeg_ir::ids::EdgeId::mint("creo:visibgeom:edge#10".to_string())
-                .expect("identity grammar"),
-            cadmpeg_ir::ids::EdgeId::mint("creo:visibgeom:edge#11".to_string())
-                .expect("identity grammar"),
-        ]
-    );
-    assert_eq!(native, "creo:allfeatur:edgs_affected#4:10,11");
+    assert_eq!(picks.as_slice().len(), 2);
+    assert_eq!(native, ["creo:allfeatur:edgs_affected#4:10,11"]);
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
@@ -703,6 +677,96 @@ fn decode_withholds_native_brep_when_declared_body_count_disagrees() {
     assert!(geometry.shells.is_empty());
     assert!(geometry.regions.is_empty());
     assert!(geometry.bodies.is_empty());
+}
+
+#[test]
+fn faces_withheld_by_the_component_gate_are_given_up() {
+    let admitted = CreoCodec
+        .decode(
+            &mut Cursor::new(closed_plane_intersection_data(None)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    let faces: BTreeSet<String> = admitted
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.to_string())
+        .collect();
+    assert!(!faces.is_empty());
+
+    let data = closed_plane_intersection_data(Some(b"n_bodies\0\x02"));
+    let result = CreoCodec
+        .decode(&mut Cursor::new(data.clone()), &DecodeOptions::default())
+        .expect("a permissive decode reports the withheld faces");
+    assert!(result.ir().geometry.faces.is_empty());
+    let charges: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
+        .map(|loss| loss.message.clone())
+        .collect();
+    let charged: BTreeSet<String> = charges
+        .iter()
+        .filter_map(|message| message.split_whitespace().nth(1).map(str::to_owned))
+        .collect();
+    assert_eq!(charged, faces, "{charges:#?}");
+    assert_eq!(charges.len(), faces.len(), "{charges:#?}");
+    assert!(
+        charges.iter().all(|message| message.contains(
+            "the component admission gate withheld the face: 1 admitted component(s), \
+             selected body count 2; selected body count mismatch; dropped=["
+        )),
+        "{charges:#?}"
+    );
+    let mut dropped = Vec::new();
+    for message in &charges {
+        let list = message
+            .split_once("dropped=[")
+            .and_then(|(_, tail)| tail.split_once(']'))
+            .map(|(list, _)| list)
+            .expect("each charge lists its dropped records");
+        dropped.extend(
+            list.split(", ")
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
+        );
+    }
+    let named: BTreeSet<String> = dropped.iter().cloned().collect();
+    assert_eq!(named.len(), dropped.len(), "one charge names each record");
+    let geometry = &admitted.ir().geometry;
+    let withheld: BTreeSet<String> = geometry
+        .loops
+        .iter()
+        .map(|record| record.id.to_string())
+        .chain(geometry.coedges.iter().map(|record| record.id.to_string()))
+        .chain(geometry.edges.iter().map(|record| record.id.to_string()))
+        .chain(geometry.vertices.iter().map(|record| record.id.to_string()))
+        .chain(geometry.shells.iter().map(|record| record.id.to_string()))
+        .chain(geometry.regions.iter().map(|record| record.id.to_string()))
+        .chain(geometry.bodies.iter().map(|record| record.id.to_string()))
+        .collect();
+    assert!(!withheld.is_empty());
+    assert!(
+        withheld.is_subset(&named),
+        "{:?}",
+        withheld.difference(&named).collect::<Vec<_>>()
+    );
+    let kept = &result.ir().geometry;
+    assert!(named.iter().all(|id| {
+        !kept.curves.iter().any(|record| record.id.as_str() == id)
+            && !kept.surfaces.iter().any(|record| record.id.as_str() == id)
+            && !kept.pcurves.iter().any(|record| record.id.as_str() == id)
+            && !kept.points.iter().any(|record| record.id.as_str() == id)
+    }));
+
+    let mut options = DecodeOptions::default();
+    options.strictness.pinned = true;
+    CreoCodec
+        .decode(&mut Cursor::new(data), &options)
+        .expect("a pinned decode accepts the undecoded faces");
 }
 
 #[test]

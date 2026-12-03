@@ -51,7 +51,7 @@ fn refused_dimension_part(opening: &[u8]) -> Vec<u8> {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -241,7 +241,7 @@ fn token_dimension_part(reach: f64, stream: LaneStream, linear_resolution: f64) 
     let mut source = sldprt_with_body(&triangle_body_with_resolution(linear_resolution));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     match stream {
@@ -307,12 +307,13 @@ fn a_refused_sketch_dimension_of_a_configuration_stream_lane_reaches_the_decode_
             LaneStream::Configuration,
             DEFAULT_LINEAR_RESOLUTION,
         ));
-        let native = SldprtNative::load(
+        let native = crate::test_support::native::load_under(
             decoded
                 .ir()
                 .native
                 .namespace("sldprt")
                 .expect("native records"),
+            cadmpeg_core::decode::ResourceLimits::default(),
             decoded.ir().tolerances.linear,
         )
         .unwrap();
@@ -338,10 +339,9 @@ fn a_refused_sketch_dimension_of_a_configuration_stream_lane_reaches_the_decode_
     }
 }
 
-/// A part decoded with a refused sketch dimension and written unchanged, with
-/// and without its decode sidecar, keeps its native records and the linear
-/// tolerance its body stores: the write states the tolerance the native
-/// records load at.
+/// A part decoded with a refused sketch dimension and written unchanged keeps
+/// the linear tolerance its body stores, and with its decode sidecar its
+/// native records: the write states the tolerance they load at.
 #[test]
 fn a_part_written_unchanged_keeps_its_native_records_and_linear_tolerance() {
     const OFF_VALUE_METRES: f64 = 1.0e-4;
@@ -359,15 +359,16 @@ fn a_part_written_unchanged_keeps_its_native_records_and_linear_tolerance() {
     for fidelity in [Some(decoded.source_fidelity()), None] {
         let mut output = Vec::new();
         let report = SldprtCodec
-            .plan(EncodeInput::new(ir, fidelity), TargetRequest::Inherit)
+            .plan(EncodeInput::new(ir, fidelity).with_target(TargetRequest::Inherit))
             .unwrap()
             .write_to(&mut output)
             .unwrap();
-        assert!(
-            !report
+        assert_eq!(
+            report
                 .losses
                 .iter()
                 .any(|loss| loss.code.local_code() == "native.records-omitted"),
+            fidelity.is_none(),
             "{:?}",
             report.losses
         );
@@ -381,7 +382,12 @@ fn a_part_written_unchanged_keeps_its_native_records_and_linear_tolerance() {
         if fidelity.is_some() {
             assert_eq!(Some(namespace), ir.native.namespace("sldprt"));
         }
-        assert!(SldprtNative::load(namespace, read_back.ir().tolerances.linear).is_ok());
+        assert!(crate::test_support::native::load_under(
+            namespace,
+            cadmpeg_core::decode::ResourceLimits::default(),
+            read_back.ir().tolerances.linear,
+        )
+        .is_ok());
     }
 }
 
@@ -403,14 +409,22 @@ fn a_part_written_under_another_linear_tolerance_omits_its_stale_native_records(
     let mut ir = decoded.ir().clone();
     ir.tolerances.linear = PositiveLength::new(WRITE_TOLERANCE_MM).unwrap();
     let namespace = ir.native.namespace("sldprt").expect("native records");
-    assert!(SldprtNative::load(namespace, decoded.ir().tolerances.linear).is_ok());
-    assert!(SldprtNative::load(namespace, ir.tolerances.linear).is_err());
+    let limits = cadmpeg_core::decode::ResourceLimits::default();
+    assert!(crate::test_support::native::load_under(
+        namespace,
+        limits,
+        decoded.ir().tolerances.linear
+    )
+    .is_ok());
+    assert!(
+        crate::test_support::native::load_under(namespace, limits, ir.tolerances.linear).is_err()
+    );
 
     crate::test_support::plan_inherited_write_declined(&ir, decoded.source_fidelity());
 
     let mut output = Vec::new();
     let report = SldprtCodec
-        .plan(EncodeInput::new(&ir, None), TargetRequest::Inherit)
+        .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Inherit))
         .unwrap()
         .write_to(&mut output)
         .unwrap();

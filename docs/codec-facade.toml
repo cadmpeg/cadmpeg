@@ -56,12 +56,11 @@ fuzz = "required"
 [[crate]]
 id = "nx"
 names = ["NxCodec"]
-hidden = [
-    "saved_body_census_evidence",
-    "BodyCensusEvaluation",
-    "FeatureBoundary",
-    "UnsupportedBodyCensusReason",
-]
+fuzz = "required"
+
+[[crate]]
+id = "alibre"
+names = ["AlibreCodec"]
 fuzz = "required"
 
 [[crate]]
@@ -87,7 +86,8 @@ fuzz_reason = "focused targets call SatCodec"
 
 [[crate]]
 id = "sldprt"
-names = ["SldprtCodec", "exact_ledger"]
+names = ["SldprtCodec"]
+hidden = ["transmit"]
 fuzz = "required"
 
 [[crate]]
@@ -107,8 +107,7 @@ fuzz = "required"
 [[crate]]
 id = "ironcad"
 names = ["IronCadCodec"]
-fuzz = "absent"
-fuzz_reason = "the codec target calls IronCadCodec directly"
+fuzz = "required"
 
 [[crate]]
 id = "solidedge"

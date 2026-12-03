@@ -7,34 +7,25 @@ use super::axes::model_feature_ids;
 use super::dependencies::{surface_merge_quilt_ids, surface_merge_quilt_state_offset};
 use super::outputs::CommaList;
 use super::round::unique_positive_length;
-use super::selections::feature_result_edge_ids_by_feature;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
+use crate::decode::operation::{Faces, FillBoundary, Operation, ThickenSide};
+use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::direct_edit::ThickenSide;
-use cadmpeg_ir::features::evaluation::FeatureResultTopology;
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection, GeneratedFaceRef};
-use cadmpeg_ir::features::surface_inputs::{SurfaceBoundary, SurfaceContinuity};
-use cadmpeg_ir::features::{
-    FeatureDefinition as IrFeatureDefinition, FeatureId as IrFeatureId,
-    FeatureOperation as IrFeatureOperation,
-};
-use cadmpeg_ir::ids::FeatureResultTopologyId;
+use cadmpeg_ir::features::FeatureId as IrFeatureId;
+use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_NORMAL_ALIGNMENT: f64 = 1.0e-9;
 const EPS_OFFSET_AGREEMENT: f64 = 1.0e-9;
 
-pub(in super::super) fn filled_surface_feature_definition(
+pub(in super::super) fn fill_operation(
     scan: &ContainerScan,
-    ir: &CadIr,
+    source_carriers: &SourceUnitCarriers,
     feature_id: u32,
-) -> IrFeatureDefinition {
+) -> Operation {
     let sketch = match unique_feature_profile_definition(
         &scan.features.definitions,
         &scan.features.section_transforms,
@@ -43,29 +34,11 @@ pub(in super::super) fn filled_surface_feature_definition(
         Some(definition) => model_sketch_id(scan, definition),
         None => None,
     };
-    let boundary = sketch
-        .filter(|sketch| {
-            ir.model
-                .sketches
-                .iter()
-                .any(|candidate| candidate.id == *sketch)
-        })
-        .map_or(
-            SurfaceBoundary::Edges(EdgeSelection::Unresolved),
-            |sketch| SurfaceBoundary::Path(PathRef::Sketch(sketch)),
-        );
-    IrFeatureDefinition::Operation(IrFeatureOperation::FilledSurface {
-        boundary,
-        support_faces: FaceSelection::Faces(Vec::new()),
-        continuity: Some(
-            cadmpeg_ir::features::surface_inputs::FilledSurfaceContinuity::one(
-                SurfaceContinuity::Contact,
-            ),
-        ),
-        merge_result: Some(false),
-        interior_constraints: Vec::new(),
-        reverse_normal: None,
-    })
+    Operation::Fill(
+        sketch
+            .filter(|sketch| source_carriers.section(sketch).is_some())
+            .map_or(FillBoundary::Unread, FillBoundary::Sketch),
+    )
 }
 
 pub(in super::super) fn knit_class_100_operand_entity_ids(
@@ -195,10 +168,10 @@ pub(in super::super) fn knit_operand_surface_ids(
     Some(surface_ids)
 }
 
-pub(super) fn knit_surface_feature_definition(
+pub(super) fn merge_operation(
     scan: &ContainerScan,
     feature_id: u32,
-) -> Result<IrFeatureDefinition, CodecError> {
+) -> Result<Operation, CodecError> {
     let faces = if let Some((quilt_ids, namespace)) = knit_operand_entity_ids(scan, feature_id) {
         let native = format!(
             "creo:allfeatur:{namespace}#{feature_id}:{}",
@@ -219,21 +192,13 @@ pub(super) fn knit_surface_feature_definition(
             None => None,
         };
         match generated {
-            Some(faces) => FaceSelection::generated(faces, native.clone())
-                .unwrap_or(FaceSelection::Native(native)),
-            None => FaceSelection::Native(native),
+            Some(faces) => Faces::generated(faces, native),
+            None => Faces::Native(native),
         }
     } else {
-        FaceSelection::Unresolved
+        Faces::Unread
     };
-    Ok(IrFeatureDefinition::Operation(
-        IrFeatureOperation::KnitSurface {
-            faces,
-            merge_entities: Some(true),
-            create_solid: Some(false),
-            gap_tolerance: None,
-        },
-    ))
+    Ok(Operation::Merge { faces })
 }
 
 /// Select the neutral plane carried by a Draft feature's class-209 entity.
@@ -244,7 +209,7 @@ pub(super) fn knit_surface_feature_definition(
 pub(in super::super) fn draft_neutral_plane_selection(
     scan: &ContainerScan,
     feature_id: u32,
-) -> FaceSelection {
+) -> Faces {
     let Some((table, entry)) = exactly_one(
         scan.features
             .entity_tables
@@ -258,7 +223,7 @@ pub(in super::super) fn draft_neutral_plane_selection(
                     .map(move |entry| (table, entry))
             }),
     ) else {
-        return FaceSelection::Unresolved;
+        return Faces::Unread;
     };
     if table
         .surface_ids_iter()
@@ -266,16 +231,16 @@ pub(in super::super) fn draft_neutral_plane_selection(
         .count()
         != 1
     {
-        return FaceSelection::Unresolved;
+        return Faces::Unread;
     }
     let Some(surface) = crate::surface::unique_surface_row(&scan.surfaces.rows, entry.entity_id)
         .filter(|surface| {
             surface.feature_id == feature_id && surface.kind == crate::surface::SurfaceKind::Plane
         })
     else {
-        return FaceSelection::Unresolved;
+        return Faces::Unread;
     };
-    FaceSelection::Native(format!("creo:visibgeom:surface#{}", surface.id))
+    Faces::Native(format!("creo:visibgeom:surface#{}", surface.id))
 }
 
 pub(in super::super) fn feature_surface_transitions(
@@ -380,7 +345,7 @@ pub(in super::super) fn thicken_plane_offset(
     transitions: &[(u32, u32)],
     planes: &BTreeMap<u32, PlaneEquation>,
     rows: &[crate::surface::SurfaceRow],
-) -> Option<(f64, ThickenSide)> {
+) -> Option<(PositiveLength, ThickenSide)> {
     let mut offsets = Vec::new();
     for &(source_id, output_id) in transitions {
         let (Some(source), Some(output)) = (planes.get(&source_id), planes.get(&output_id)) else {
@@ -409,8 +374,8 @@ pub(in super::super) fn thicken_plane_offset(
     for offset in &offsets {
         magnitudes.push(offset.abs());
     }
-    let magnitude =
-        unique_positive_length(&magnitudes).map(cadmpeg_ir::scalar::PositiveLength::get)?;
+    let thickness = unique_positive_length(&magnitudes)?;
+    let magnitude = thickness.get();
     let tolerance = EPS_OFFSET_AGREEMENT * magnitude.max(1.0);
     let side = if offsets
         .iter()
@@ -425,7 +390,7 @@ pub(in super::super) fn thicken_plane_offset(
     } else {
         return None;
     };
-    Some((magnitude, side))
+    Some((thickness, side))
 }
 
 /// Return the materialized surface identities that one feature can expose as
@@ -474,56 +439,12 @@ pub(super) fn feature_result_surface_ids_by_feature(
     by_feature
 }
 
-pub(in super::super) fn feature_result_topology(
-    tables: &[crate::feature::entity::FeatureEntityTable],
-    surface_rows: &[crate::surface::SurfaceRow],
-    edge_ids: &[u32],
-    feature_id: u32,
-) -> Result<Option<FeatureResultTopology>, CodecError> {
-    let mut faces = Vec::new();
-    for surface_id in
-        feature_result_surface_ids(tables, surface_rows, feature_id).unwrap_or_default()
-    {
-        let text = format!("surface#{surface_id}");
-        let id = NonBlankString::new(text)
-            .ok_or_else(|| CodecError::Malformed("constructed face local ID is blank".into()))?;
-        faces.push(id);
-    }
-    let mut edges = Vec::new();
-    for curve_id in edge_ids {
-        let text = format!("curve#{curve_id}");
-        let id = NonBlankString::new(text)
-            .ok_or_else(|| CodecError::Malformed("constructed edge local ID is blank".into()))?;
-        edges.push(id);
-    }
-    if faces.is_empty() && edges.is_empty() {
-        return Ok(None);
-    }
-    let Ok(members) = cadmpeg_ir::features::evaluation::FeatureResultMembers::new(
-        Vec::new(),
-        faces,
-        edges,
-        Vec::new(),
-    ) else {
-        return Ok(None);
-    };
-    let id = FeatureResultTopologyId::mint(format!(
-        "creo:model:feature-result-topology#{feature_id}"
-    ))
-    .map_err(|_| CodecError::Malformed("constructed result topology ID is invalid".into()))?;
-    let output_of = IrFeatureId::mint(format!("creo:model:feature#{feature_id}"))
-        .map_err(|_| CodecError::Malformed("constructed result owner ID is invalid".into()))?;
-    Ok(Some(FeatureResultTopology::new(
-        id, output_of, members, None,
-    )))
-}
-
 pub(in super::super) fn generated_surface_face_refs(
     source_ids: &[u32],
     rows: &[crate::surface::SurfaceRow],
     result_surface_ids: &BTreeMap<u32, Vec<u32>>,
     available_features: &BTreeSet<IrFeatureId>,
-) -> Result<Option<Vec<GeneratedFaceRef>>, CodecError> {
+) -> Result<Option<Vec<(IrFeatureId, u32)>>, CodecError> {
     let mut generated = Vec::new();
     for surface_id in source_ids {
         let Some(row) = crate::surface::unique_surface_row(rows, *surface_id) else {
@@ -539,45 +460,9 @@ pub(in super::super) fn generated_surface_face_refs(
         {
             return Ok(None);
         }
-        let local_id = format!("surface#{surface_id}");
-        let Some(face) = GeneratedFaceRef::new(feature, local_id).ok() else {
-            return Ok(None);
-        };
-        generated.push(face);
+        generated.push((feature, *surface_id));
     }
     Ok(Some(generated))
-}
-
-pub(in super::super) fn emit_feature_result_topologies(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    ir: &mut CadIr,
-) -> Result<usize, cadmpeg_core::CodecError> {
-    let result_edges = feature_result_edge_ids_by_feature(&scan.curves.topology_rows);
-    let mut emitted = 0;
-    for feature in &ir.model.features {
-        let Some(feature_id) = feature
-            .id
-            .as_str()
-            .strip_prefix("creo:model:feature#")
-            .and_then(|value| value.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Some(state) = feature_result_topology(
-            &scan.features.entity_tables,
-            &scan.surfaces.rows,
-            result_edges.get(&feature_id).map_or(&[], Vec::as_slice),
-            feature_id,
-        )?
-        else {
-            continue;
-        };
-        ctx.charge_entities(1, "admit Creo model feature_result_topologies")?;
-        ir.model.feature_result_topologies.push(state);
-        emitted += 1;
-    }
-    Ok(emitted)
 }
 
 #[cfg(test)]

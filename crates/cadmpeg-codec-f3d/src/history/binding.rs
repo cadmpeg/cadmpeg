@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind historical snapshots by replacing the dependency closure of each delta.
 
-use super::topology_rows::historical_topology_with_tags;
+use super::topology_rows::{historical_topology, historical_topology_with_tags};
 use super::{
     archived_active_record_count, decode_record_archive_with_preframed,
     insert_only_active_record_count, walk_entity_versions_hashed, HistoricalRecordArchive,
@@ -67,6 +67,7 @@ use indexed::IndexedTopology;
 /// work grows with the state count times the live record count. A stream
 /// that reaches the cap keeps its bulletin boards and history records
 /// without historical topology.
+// resource-cap: MAX_HISTORY_BINDING_WORK = 4
 pub(crate) const MAX_HISTORY_BINDING_WORK: usize = 1 << 23;
 
 #[derive(Debug, Default)]
@@ -436,8 +437,11 @@ impl FaceUnit {
         }
     }
 
-    fn contains(&self, slot: i64) -> bool {
-        self.parts.values().any(|own| own.contains(&slot))
+    /// Every slot of every part of `units`.
+    fn slots<'a>(units: impl Iterator<Item = &'a Self>) -> FastSlots {
+        units
+            .flat_map(|unit| unit.parts.values().flatten().copied())
+            .collect()
     }
 
     fn is_subset(&self, slots: &FastSlots) -> bool {
@@ -962,17 +966,16 @@ fn container_rows(
         &mut out,
         ContainerInputs {
             records: &records,
-            bytes,
+            shell_bytes: Some(bytes),
             by_index: &by_index,
             reach: &reach,
             wire: &WireShellTopology::default(),
             stream: "",
-            header_scale: 1.0,
             format: crate::ids::ID_FORMAT,
         },
     )?;
     emit_attributes(&mut out, &records, &by_index, &reach, crate::ids::ID_FORMAT)?;
-    Ok(super::topology_rows::historical_topology(&out)?.filter(IndexedTopology::ordered))
+    Ok(historical_topology(&out)?.filter(IndexedTopology::ordered))
 }
 
 fn container_rows_precollected(
@@ -1002,17 +1005,16 @@ fn container_rows_precollected(
         &mut out,
         ContainerInputs {
             records: &owned,
-            bytes,
+            shell_bytes: Some(bytes),
             by_index: &by_index,
             reach: &reach,
             wire: &WireShellTopology::default(),
             stream: "",
-            header_scale: 1.0,
             format: crate::ids::ID_FORMAT,
         },
     )?;
     emit_attributes(&mut out, &owned, &by_index, &reach, crate::ids::ID_FORMAT)?;
-    Ok(super::topology_rows::historical_topology(&out)?.filter(IndexedTopology::ordered))
+    Ok(historical_topology(&out)?.filter(IndexedTopology::ordered))
 }
 
 fn decode_record_refs(
@@ -1252,7 +1254,7 @@ fn try_bind_parallel(
     let order_ref = &order;
     let cursor_ref = &next_cursor;
 
-    let worker_results = std::thread::scope(|scope| {
+    let worker_results = crate::scoped::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 let cp = checkpoint.clone();
@@ -1269,8 +1271,14 @@ fn try_bind_parallel(
                         let res = match &plans_ref[plan_idx] {
                             ParallelStepPlan::Initial { records, .. }
                             | ParallelStepPlan::ReplaceFull { records, .. } => {
-                                decode_record_refs(&local_ctx, records, bytes, header, source_subtypes)
-                                    .map(|opt| opt.map(|t| ParallelStepOutput::Full(Box::new(t))))
+                                decode_record_refs(
+                                    &local_ctx,
+                                    records,
+                                    bytes,
+                                    header,
+                                    source_subtypes,
+                                )
+                                .map(|opt| opt.map(|t| ParallelStepOutput::Full(Box::new(t))))
                             }
                             ParallelStepPlan::Incremental {
                                 input_records,
@@ -1350,8 +1358,7 @@ fn try_bind_parallel(
             return None;
         }
         for (idx, item) in produced {
-            let item = item?;
-            outputs[idx] = Some(item);
+            outputs[idx] = Some(item?);
         }
         traces.push(trace);
     }
@@ -1539,7 +1546,7 @@ fn try_bind_parallel(
             let num_threads = workers.min(full_transition_jobs.len());
             let mut results: Vec<Option<(usize, AsmHistoricalTransition)>> =
                 (0..full_transition_jobs.len()).map(|_| None).collect();
-            let batches = std::thread::scope(|scope| {
+            let batches = crate::scoped::scope(|scope| {
                 let handles: Vec<_> = (0..num_threads)
                     .map(|_| {
                         scope.spawn(move || {
@@ -2131,11 +2138,14 @@ impl<'a> Binder<'a> {
             self.wires = wire_slots(&self.live);
             wire_changed |= changed.iter().any(|slot| self.wires.contains(slot));
         }
+        let mut rebuilt_slots = None;
         let old_covered = changed.iter().all(|slot| {
             self.units.reverse.contains_key(slot)
                 || old_container_covered.contains(slot)
                 || self.container_reverse.contains_key(slot)
-                || next_units.values().any(|unit| unit.contains(*slot))
+                || rebuilt_slots
+                    .get_or_insert_with(|| FaceUnit::slots(next_units.values()))
+                    .contains(slot)
         });
         let old_edge_ownership: FastMap<_, _> = rebuilt
             .iter()
@@ -2510,11 +2520,14 @@ impl<'a> Binder<'a> {
             self.wires = wire_slots(&self.live);
             wire_changed |= changed.iter().any(|slot| self.wires.contains(slot));
         }
+        let mut rebuilt_slots = None;
         let old_covered = changed.iter().all(|slot| {
             self.units.reverse.contains_key(slot)
                 || old_container_covered.contains(slot)
                 || self.container_reverse.contains_key(slot)
-                || next_units.values().any(|unit| unit.contains(*slot))
+                || rebuilt_slots
+                    .get_or_insert_with(|| FaceUnit::slots(next_units.values()))
+                    .contains(slot)
         });
         // Only a rebuilt face unit can change an edge's face ownership.
         let old_edge_ownership: FastMap<_, _> = rebuilt

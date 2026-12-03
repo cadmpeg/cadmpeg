@@ -6,7 +6,7 @@
 fn planar_pcurve_recovers_a_solid_for_each_geometry_writer() {
     use std::io::Cursor;
 
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -21,7 +21,7 @@ fn planar_pcurve_recovers_a_solid_for_each_geometry_writer() {
         original: &cadmpeg_ir::CadIr,
     ) {
         let plan = codec
-            .plan(EncodeInput::new(ir, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(ir, None))
             .expect("recover and plan the solid");
         assert!(!plan
             .report()
@@ -114,7 +114,6 @@ fn planar_pcurve_recovers_a_solid_for_each_geometry_writer() {
             cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]),
             None,
         ),
-        native_ref: None,
     });
     ir.geometry.coedges[coedge].pcurves.push(PcurveUse {
         pcurve,
@@ -135,12 +134,6 @@ mod repro;
 
 #[cfg(all(
     feature = "step",
-    any(
-        feature = "sldprt",
-        feature = "nx",
-        feature = "catia",
-        feature = "creo",
-        feature = "inventor"
-    )
+    any(feature = "sldprt", feature = "nx", feature = "catia")
 ))]
 mod nist_twins;

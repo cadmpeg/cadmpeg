@@ -222,11 +222,27 @@ struct ReportProbe {
     #[serde(default)]
     decode_report: Option<DecodeReportProbe>,
     #[serde(default)]
+    read_report: Option<DecodeReportProbe>,
+    #[serde(default)]
+    sidecar_stale: Option<LossProbe>,
+    #[serde(default)]
+    inputs: Vec<LoadReportProbe>,
+    #[serde(default)]
     check_report: Option<CheckReportProbe>,
     #[serde(default)]
     export: Option<ExportReportProbe>,
     #[serde(default)]
     measure: Option<MeasureProbe>,
+}
+
+#[derive(Deserialize)]
+struct LoadReportProbe {
+    #[serde(default)]
+    decode_report: Option<DecodeReportProbe>,
+    #[serde(default)]
+    read_report: Option<DecodeReportProbe>,
+    #[serde(default)]
+    sidecar_stale: Option<LossProbe>,
 }
 
 /// Lenient measure body: rows are counted, not parsed; unavailable counts
@@ -291,12 +307,33 @@ struct RefusalProbe {
     target: Option<Value>,
 }
 
+/// Lenient format identity: a classified one states its layers, and an
+/// unclassified one its format.
+#[derive(Default, Deserialize)]
+struct IdentityProbe {
+    #[serde(default, deserialize_with = "deserialize_identity_format")]
+    format: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_identity_dialects")]
+    dialects: Option<DialectLayers>,
+}
+
+cadmpeg_core::named_optional_field!(deserialize_identity_format, String, "format");
+cadmpeg_core::named_optional_field!(deserialize_identity_dialects, DialectLayers, "dialects");
+
+impl IdentityProbe {
+    fn format(&self) -> Option<&str> {
+        let classified = self
+            .dialects
+            .as_ref()
+            .map(|layers| layers.primary().format());
+        classified.or(self.format.as_deref())
+    }
+}
+
 #[derive(Deserialize)]
 struct ContainerSummaryProbe {
     #[serde(default)]
-    format: Option<String>,
-    #[serde(default)]
-    dialects: Option<DialectLayers>,
+    identity: IdentityProbe,
     #[serde(default)]
     losses: Vec<LossProbe>,
 }
@@ -309,7 +346,7 @@ struct ExportReportProbe {
     losses: Vec<LossProbe>,
 }
 
-#[derive(Deserialize)]
+#[derive(cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum ExportIdentityProbe {
     Cadir {},
@@ -321,15 +358,13 @@ enum ExportIdentityProbe {
 #[derive(Deserialize)]
 struct DecodeReportProbe {
     #[serde(default)]
-    format: Option<String>,
+    identity: IdentityProbe,
     #[serde(default)]
     transfer: Option<DecodeTransferProbe>,
     #[serde(default)]
     coverage: BTreeMap<String, u64>,
     #[serde(default)]
     losses: Vec<LossProbe>,
-    #[serde(default)]
-    dialects: Option<DialectLayers>,
 }
 
 /// Lenient decode-transfer state: the tag reads as a string so a future state
@@ -366,7 +401,7 @@ struct FindingProbe {
     entity: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct LossProbe {
     #[serde(default)]
     code: Option<LossCodeProbe>,
@@ -378,12 +413,12 @@ struct LossProbe {
 
 /// Wire loss code: `{ kind, value: { namespace, code, kind } }`; the loss
 /// kind is not projected.
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct LossCodeProbe {
     value: NamespacedLossCodeProbe,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct NamespacedLossCodeProbe {
     namespace: String,
     code: String,
@@ -418,18 +453,21 @@ mod tests {
     #[test]
     fn decode_summary_names_every_extra_dialect_layer() {
         let decode: DecodeReportProbe = json::from_value(cadmpeg_core::json!({
-            "dialects": {
-                "primary": {
-                    "dialect": "f3d:archive-2",
-                    "declared": {"manifest_version": "2"},
-                    "admission": {"kind": "admitted"}
-                },
-                "extra": [{
-                    "dialect": "acis:sab-22300",
-                    "declared": {"save_format": "22300"},
-                    "admission": {"kind": "unverified", "using": "sab-22200"},
-                    "instance": "member:model.sab"
-                }]
+            "identity": {
+                "kind": "classified",
+                "dialects": {
+                    "primary": {
+                        "dialect": "f3d:archive-2",
+                        "declared": {"manifest_version": "2"},
+                        "admission": {"kind": "admitted"}
+                    },
+                    "extra": [{
+                        "dialect": "acis:sab-22300",
+                        "declared": {"save_format": "22300"},
+                        "admission": {"kind": "unverified", "using": "sab-22200"},
+                        "instance": "member:model.sab"
+                    }]
+                }
             }
         }))
         .unwrap();
@@ -594,7 +632,9 @@ fn run_aggregate(view: &AggregateView) -> Result<()> {
     }
 }
 
+// resource-cap: MAX_QUERY_INPUT_BYTES = N
 const MAX_QUERY_INPUT_BYTES: u64 = 256 * 1024 * 1024;
+// resource-cap: MAX_COUNTS_INPUT_BYTES = N
 const MAX_COUNTS_INPUT_BYTES: u64 = 1024 * 1024 * 1024;
 
 fn counts_large_file(args: &QueryArgs) -> Result<()> {
@@ -712,8 +752,12 @@ fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
             Ok(Artifact::Cadir(cadir))
         }
         ArtifactKind::Sidecar => {
-            let sidecar: SidecarProbe = json::from_slice(bytes)
-                .with_context(|| format!("parsing the decode sidecar {}", path.display()))?;
+            let sidecar: SidecarProbe = json::from_slice(bytes).with_context(|| {
+                format!(
+                    "decode sidecar report is unread by this build: {}",
+                    path.display()
+                )
+            })?;
             Ok(Artifact::Sidecar(sidecar))
         }
     }
@@ -807,14 +851,18 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                 rows.push(("generator".to_owned(), cell(generator).into()));
             }
             if let Some(summary) = &report.summary {
-                if let Some(format) = &summary.format {
+                if let Some(format) = summary.identity.format() {
                     rows.push(("inspect_format".to_owned(), cell(format).into()));
                 }
-                push_dialect_layers_summary(&mut rows, "inspect", summary.dialects.as_ref())?;
+                push_dialect_layers_summary(
+                    &mut rows,
+                    "inspect",
+                    summary.identity.dialects.as_ref(),
+                )?;
             }
             match &report.decode_report {
                 Some(decode) => {
-                    if let Some(format) = &decode.format {
+                    if let Some(format) = decode.identity.format() {
                         rows.push(("decode_format".to_owned(), cell(format).into()));
                     }
                     if let Some(transfer) = decode
@@ -937,7 +985,7 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
             ));
             match &sidecar.report {
                 Some(decode) => {
-                    if let Some(format) = &decode.format {
+                    if let Some(format) = decode.identity.format() {
                         rows.push(("decode_format".to_owned(), cell(format).into()));
                     }
                     rows.push((
@@ -1032,7 +1080,7 @@ fn push_decode_dialect_summary(
     rows: &mut Vec<(String, SummaryCell)>,
     decode: &DecodeReportProbe,
 ) -> Result<()> {
-    push_dialect_layers_summary(rows, "decode", decode.dialects.as_ref())
+    push_dialect_layers_summary(rows, "decode", decode.identity.dialects.as_ref())
 }
 
 struct DialectLayersOutput<'a>(&'a DialectLayers);
@@ -1243,38 +1291,64 @@ fn findings(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
 
 fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
     note_unvalidated_sidecar_fidelity(artifact);
-    let (rows, export_losses, note): (&[LossProbe], &[LossProbe], Option<&str>) = match artifact {
+    let mut rows: Vec<&LossProbe> = Vec::new();
+    let note = match artifact {
         Artifact::Report(report) => {
-            let (rows, note): (&[LossProbe], Option<&str>) =
-                match (&report.check_report, &report.decode_report, &report.summary) {
-                    (Some(validation), _, _) => (&validation.losses, None),
-                    (None, Some(decode), _) => (&decode.losses, None),
-                    (None, None, Some(summary)) => (&summary.losses, None),
-                    (None, None, None) if report.measure.is_some() => (
-                        &[],
-                        Some(
-                            "(this measure report has no decode stage; `query summary` counts \
-                             its unavailable values)",
-                        ),
-                    ),
-                    (None, None, None) => (
-                        &[],
-                        Some("(this report has no inspect, decode, check, or export stage)"),
-                    ),
-                };
-            let export_losses = report
-                .export
-                .as_ref()
-                .map_or(&[][..], |export| export.losses.as_slice());
-            (
-                rows,
-                export_losses,
-                if report.export.is_some() { None } else { note },
-            )
+            let mut has_stage = false;
+            if let Some(check) = &report.check_report {
+                rows.extend(&check.losses);
+                has_stage = true;
+            } else {
+                for (decode, read, stale) in std::iter::once((
+                    &report.decode_report,
+                    &report.read_report,
+                    &report.sidecar_stale,
+                ))
+                .chain(report.inputs.iter().map(|input| {
+                    (
+                        &input.decode_report,
+                        &input.read_report,
+                        &input.sidecar_stale,
+                    )
+                })) {
+                    for section in [decode, read].into_iter().flatten() {
+                        rows.extend(&section.losses);
+                        has_stage = true;
+                    }
+                    if let Some(loss) = stale {
+                        if ![decode, read]
+                            .into_iter()
+                            .flatten()
+                            .any(|section| section.losses.contains(loss))
+                        {
+                            rows.push(loss);
+                        }
+                        has_stage = true;
+                    }
+                }
+                if let Some(summary) = &report.summary {
+                    rows.extend(&summary.losses);
+                    has_stage = true;
+                }
+            }
+            if let Some(export) = &report.export {
+                rows.extend(&export.losses);
+                has_stage = true;
+            }
+            if has_stage {
+                None
+            } else if report.measure.is_some() {
+                Some("(this measure report has no decode stage; `query summary` counts its unavailable values)")
+            } else {
+                Some("(this report has no inspect, decode, check, or export stage)")
+            }
         }
         Artifact::Sidecar(sidecar) => match &sidecar.report {
-            Some(decode) => (&decode.losses, &[], None),
-            None => (&[], &[], Some("(this sidecar has no decode report)")),
+            Some(decode) => {
+                rows.extend(&decode.losses);
+                None
+            }
+            None => Some("(this sidecar has no decode report)"),
         },
         Artifact::Cadir(_) => bail!(
             "a CADIR document has no loss notes; losses are in the report written \
@@ -1284,7 +1358,6 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
     if args.json {
         let payload = rows
             .iter()
-            .chain(export_losses)
             .map(|loss| {
                 cadmpeg_core::json!({
                     "code": loss.code.as_ref().map(LossCodeProbe::display),
@@ -1296,7 +1369,7 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
         print_json("losses", serde_json::Value::Array(payload))?;
     } else {
         println!("severity\tcode\tmessage");
-        for loss in rows.iter().chain(export_losses) {
+        for loss in rows {
             println!(
                 "{}\t{}\t{}",
                 opt(loss.severity.as_ref()),

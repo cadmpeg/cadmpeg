@@ -440,11 +440,11 @@ impl<Storage: AnnotationStorage> AnnotationBuilder<Storage> {
         &mut self,
         key: impl Into<AnnotationKey>,
         stream: impl Display,
-        offset: u64,
+        offset: impl Into<Option<u64>>,
         tag: &str,
         exactness: Exactness,
     ) -> Result<(), CodecError> {
-        self.update(|state| state.annotate(key.into(), stream, offset, tag, exactness))
+        self.update(|state| state.annotate(key.into(), stream, offset.into(), tag, exactness))
     }
 
     /// Record provenance.
@@ -452,11 +452,11 @@ impl<Storage: AnnotationStorage> AnnotationBuilder<Storage> {
         &mut self,
         key: impl Into<AnnotationKey>,
         stream: &StreamHandle,
-        offset: u64,
+        offset: impl Into<Option<u64>>,
         tag: Option<&str>,
     ) {
         self.state
-            .insert_provenance(key.into(), stream, offset, tag);
+            .insert_provenance(key.into(), stream, offset.into(), tag);
     }
 
     /// Set entity exactness.
@@ -543,7 +543,7 @@ impl AnnotationState {
         &mut self,
         key: AnnotationKey,
         stream: impl Display,
-        offset: u64,
+        offset: Option<u64>,
         tag: &str,
         exactness: Exactness,
     ) -> Result<(), CodecError> {
@@ -561,7 +561,7 @@ impl AnnotationState {
         &mut self,
         key: AnnotationKey,
         stream: &StreamHandle,
-        offset: u64,
+        offset: Option<u64>,
         tag: Option<&str>,
     ) {
         let provenance =
@@ -675,6 +675,30 @@ impl Annotations {
     pub fn retain_entities(&mut self, mut keep: impl FnMut(&str) -> bool) {
         self.provenance.retain(|key, _| keep(key.owner()));
         self.exactness.retain(|key, _| keep(key.owner()));
+    }
+
+    /// The annotations of each entity that `keep` selects, keyed as the
+    /// record of that id in the delta of `qualifier` (§3.2).
+    #[must_use]
+    pub fn in_delta(&self, qualifier: &impl Qualifier, mut keep: impl FnMut(&str) -> bool) -> Self {
+        let mut out = Self::default();
+        let mut moved = |key: &AnnotationKey| match key.target() {
+            AnnotationTarget::Entity(id) if keep(id) => {
+                Some(AnnotationKey::qualified(qualifier.as_qualifier(), id))
+            }
+            _ => None,
+        };
+        for (key, provenance) in &self.provenance {
+            if let Some(key) = moved(key) {
+                out.provenance.insert(key, provenance.clone());
+            }
+        }
+        for (key, note) in &self.exactness {
+            if let Some(key) = moved(key) {
+                out.exactness.insert(key, note.clone());
+            }
+        }
+        out
     }
 
     /// Replace each id that a key of either table holds by `map` of that id,
@@ -840,34 +864,10 @@ mod tests {
 
     use std::collections::BTreeMap;
 
-    #[cfg(feature = "schema")]
-    use super::NonEmptyMap;
     use super::{
         AnnotationBuilder, Annotations, ExactnessNote, FieldName, Inexactness, StreamHandle,
     };
     use crate::provenance::Exactness;
-
-    #[cfg(feature = "schema")]
-    #[test]
-    fn exactness_schemas_preserve_field_and_population_admission() {
-        let schema = json::to_value(schemars::schema_for!(NonEmptyMap)).unwrap();
-        assert_eq!(schema["minProperties"], 1);
-        assert_eq!(schema["additionalProperties"], false);
-        assert!(schema["patternProperties"].get("[\\s\\S]").is_some());
-        let schema = json::to_value(schemars::schema_for!(FieldName)).unwrap();
-        assert_eq!(schema["type"], "string");
-        assert_eq!(schema["minLength"], 1);
-
-        // Whitespace and line breaks are legal field text; only absence is refused.
-        for field in [" ", "\n", "geometry.radius"] {
-            let key = FieldName::try_from(field.to_owned()).unwrap();
-            let map = NonEmptyMap::try_from(BTreeMap::from([(key, Exactness::Derived)])).unwrap();
-            let wire = json::to_value(&map).unwrap();
-            assert_eq!(json::from_value::<NonEmptyMap>(wire).unwrap(), map);
-        }
-        assert!(FieldName::try_from(String::new()).is_err());
-        assert!(NonEmptyMap::try_from(BTreeMap::new()).is_err());
-    }
 
     #[test]
     fn builder_names_streams_and_records_provenance() {
@@ -882,7 +882,7 @@ mod tests {
         assert_eq!(annotations.stream_count(), 1);
         let provenance = &annotations.provenance["f3d:body#0"];
         assert_eq!(provenance.stream(), "f3d:Breps.BlobParts/body.smbh");
-        assert_eq!(provenance.offset, 42);
+        assert_eq!(provenance.offset, Some(42));
         assert_eq!(provenance.tag.as_deref(), Some("body"));
     }
 
@@ -895,7 +895,7 @@ mod tests {
             builder.exactness("entity", exactness);
         }
         let annotations = builder.build();
-        assert_eq!(annotations.provenance["entity"].offset, 11);
+        assert_eq!(annotations.provenance["entity"].offset, Some(11));
         assert_eq!(annotations.provenance["entity"].tag.as_deref(), Some("tag"));
         assert!(annotations.exactness().is_empty());
     }
@@ -912,7 +912,7 @@ mod tests {
         let annotations = builder.build();
         let provenance = &annotations.provenance["entity"];
         assert_eq!(provenance.stream(), "second");
-        assert_eq!(provenance.offset, 11);
+        assert_eq!(provenance.offset, Some(11));
         assert_eq!(provenance.tag, None);
 
         let wire = json::to_value(&annotations).expect("serialize annotations");
@@ -1185,7 +1185,10 @@ mod tests {
             builder.derived(id, "position").expect("nonempty field");
             let report = crate::report::decode::DecodeReport::unclassified(
                 crate::codec_id!("test"),
-                crate::report::decode::DecodeTransfer::full(true),
+                crate::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
+                    true,
+                ),
                 BTreeMap::new(),
                 Vec::new(),
                 Vec::new(),
@@ -1201,7 +1204,9 @@ mod tests {
             );
             let text = json::to_string(&sidecar).expect("serialize sidecar");
             assert_eq!(
-                crate::source_fidelity::DecodeSidecar::from_json(&text).unwrap(),
+                crate::source_fidelity::DecodeSidecar::read(&text)
+                    .map(|(sidecar, _)| sidecar)
+                    .unwrap(),
                 sidecar
             );
             assert_eq!(text.matches(r#""position":"derived""#).count(), 1);
@@ -1209,7 +1214,8 @@ mod tests {
                 r#""position":"derived""#,
                 r#""position":"derived","position":"unknown""#,
             );
-            let error = crate::source_fidelity::DecodeSidecar::from_json(&duplicate)
+            let error = crate::source_fidelity::DecodeSidecar::read(&duplicate)
+                .map(|(sidecar, _)| sidecar)
                 .expect_err("a repeated field key cannot replace its first value");
             assert!(
                 error.to_string().contains("duplicate key position"),

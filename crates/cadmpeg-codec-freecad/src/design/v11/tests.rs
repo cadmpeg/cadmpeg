@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::feature::{FeatureOperation, FuzzyTolerance, OperationFamily};
+use cadmpeg_ir::design::feature::{FeatureOperation, FuzzyTolerance};
 use cadmpeg_ir::design::ops::assembly::{Place, PlacementBase};
 use cadmpeg_ir::design::ops::body::ScaleFactors;
 use cadmpeg_ir::design::parameter::ParameterOwner;
@@ -17,6 +17,11 @@ use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
 use crate::FcstdCodec;
+
+mod joints;
+mod native_values;
+mod operations;
+mod stated;
 
 const DESIGN_HISTORY: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -49,6 +54,170 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> CadIr {
     decoded.ir().clone()
 }
 
+#[test]
+fn reports_unstated_feature_outputs_at_decode() {
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(CORE_OPERATIONS),
+            &DecodeOptions {
+                depth: DecodeDepth::Design,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode");
+    let code = crate::loss::FreecadLossCode::FeatureOutputNotStated
+        .note("")
+        .code;
+    assert!(decoded.report().losses.iter().any(|loss| loss.code == code));
+    let empty = archive(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#,
+    );
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(empty), &DecodeOptions::default())
+        .expect("empty document");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code.local_code() != "feature.output-not-stated"));
+}
+
+#[test]
+fn body_names_remain_reachable_through_current_states_after_cadir_write() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3">
+ <Object type="PartDesign::Body" name="Body A" id="1"/>
+ <Object type="PartDesign::Feature" name="First" id="2"/>
+ <Object type="PartDesign::Body" name="Empty B" id="3"/>
+</Objects>
+<ObjectData Count="3">
+ <Object name="Body A"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="First"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="First"/></Property>
+ </Properties></Object>
+ <Object name="First"><Properties Count="0"/></Object>
+ <Object name="Empty B"><Properties Count="1">
+  <Property name="Tip" type="App::PropertyLink"><Link value=""/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let (written, _) = cadir_round_trip(&ir);
+    let objects = written
+        .native
+        .namespace("fcstd")
+        .expect("native namespace")
+        .arena_as::<crate::native::ObjectRecord>("objects")
+        .expect("objects");
+    let scope = written.design.scopes.first().expect("design scope");
+    let body = written
+        .design
+        .containers
+        .iter()
+        .find(|container| container.id().as_str() == "fcstd:design:container#Body%20A")
+        .expect("populated body container");
+    assert!(scope.roots.contains(body.id()));
+    let Container::Ordered { members, .. } = body else {
+        panic!("ordered body")
+    };
+    assert_eq!(members, &[feature("fcstd:design:feature#First")]);
+    for (name, expected_at) in [
+        (
+            "Body A",
+            Position::After(feature("fcstd:design:feature#First")),
+        ),
+        (
+            "Empty B",
+            Position::Start(
+                cadmpeg_ir::design::ids::ContainerId::mint("fcstd:design:container#Empty%20B")
+                    .expect("container"),
+            ),
+        ),
+    ] {
+        let native_id = crate::native::native_id("object", name);
+        let state = scope
+            .current
+            .iter()
+            .find(|state| {
+                state
+                    .native_ref
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == native_id)
+            })
+            .expect("body current state names its native object");
+        assert_eq!(state.at, expected_at);
+        let object = objects
+            .iter()
+            .find(|object| object.id() == &native_id)
+            .expect("body native object");
+        assert_eq!(object.name(), name);
+        assert_eq!(object.type_name, "PartDesign::Body");
+    }
+}
+
+#[test]
+fn constraint_source_is_reachable_from_the_sketch_feature_after_cadir_write() {
+    let bytes =
+        include_bytes!("../../../../../corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd");
+    let ir = decode(bytes, DecodeDepth::Design);
+    let (round_trip, _) = cadir_round_trip(&ir);
+    let constraint = round_trip
+        .design
+        .sketch_constraints
+        .iter()
+        .find(|constraint| constraint.native_ref.is_some())
+        .expect("constraint with source property");
+    let sketch = round_trip
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| sketch.id == constraint.sketch)
+        .expect("owning sketch");
+    let feature = round_trip
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == sketch.owner)
+        .expect("sketch feature");
+    let native = round_trip
+        .native
+        .namespace("fcstd")
+        .expect("native namespace");
+    let properties = native
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("properties");
+    let property = properties
+        .iter()
+        .find(|property| {
+            Some(property.id.as_str())
+                == constraint
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
+        .expect("constraint property");
+    let objects = native
+        .arena_as::<crate::native::ObjectRecord>("objects")
+        .expect("objects");
+    let object = objects
+        .iter()
+        .find(|object| {
+            Some(object.id().as_str())
+                == feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
+        .expect("feature object");
+    assert_eq!(&property.owner, object.id());
+    assert!(property.xml.text().contains("<Constrain"));
+    assert!(object
+        .data
+        .as_ref()
+        .expect("object XML")
+        .text()
+        .contains(property.xml.text()));
+}
+
 fn root_bodies(ir: &CadIr) -> BTreeSet<String> {
     ir.model
         .product_definitions
@@ -69,11 +238,9 @@ const GROUP: &str = "fcstd:design:container#document:group";
 
 /// The CADIR write of `ir` read back, and each record id an `arena.omitted`
 /// loss of the write names.
-fn cadir_round_trip(ir: &CadIr) -> (CadIr, BTreeSet<String>) {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, CadirEncoder, EncodeInput, Encoder};
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, None), TargetRequest::Unnamed)
-        .unwrap();
+pub(super) fn cadir_round_trip(ir: &CadIr) -> (CadIr, BTreeSet<String>) {
+    use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
+    let plan = CadirEncoder.plan(EncodeInput::new(ir, None)).unwrap();
     let omitted = plan
         .report()
         .losses
@@ -107,6 +274,34 @@ fn group_members(ir: &CadIr) -> BTreeSet<Member> {
         .iter()
         .any(|root| root.as_str() == GROUP));
     members.clone()
+}
+
+#[test]
+fn body_container_uses_the_stored_label() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4"><Object type="PartDesign::Body" name="Body" id="1"/><Object type="PartDesign::Body" name="Unnamed" id="2"/><Object type="Part::Feature" name="First" id="3"/><Object type="Part::Feature" name="Second" id="4"/></Objects>
+<ObjectData Count="4">
+ <Object name="Body"><Properties Count="2"><Property name="Label" type="App::PropertyString"><String value="A &amp; B"/></Property><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="First"/></LinkList></Property></Properties></Object>
+ <Object name="Unnamed"><Properties Count="1"><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Second"/></LinkList></Property></Properties></Object>
+ <Object name="First"><Properties Count="0"/></Object>
+ <Object name="Second"><Properties Count="0"/></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    for (id, expected) in [
+        ("fcstd:design:container#Body", Some("A & B")),
+        ("fcstd:design:container#Unnamed", None),
+    ] {
+        let body = ir
+            .design
+            .containers
+            .iter()
+            .find(|container| container.id().as_str() == id)
+            .expect("body");
+        let Container::Ordered { name, .. } = body else {
+            panic!("ordered body")
+        };
+        assert_eq!(name.as_deref(), expected);
+    }
 }
 
 #[test]
@@ -172,12 +367,11 @@ fn a_partdesign_body_is_an_ordered_body_container_at_its_tip() {
         .iter()
         .find(|feature| feature.id.as_str() == "fcstd:design:feature#PadSketch")
         .unwrap();
-    assert_eq!(
-        sketch.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Sketch
-        }
-    );
+    let FeatureOperation::Sketch(sketch) = &sketch.definition.operation else {
+        panic!("{:?}", sketch.definition.operation);
+    };
+    assert_eq!(sketch.as_str(), "fcstd:design:sketch#PadSketch");
+    assert!(design.sketches.iter().any(|record| record.id == *sketch));
 }
 
 #[test]
@@ -283,6 +477,45 @@ fn an_object_of_a_document_with_no_body_is_a_member_of_the_root_group() {
     );
     assert_eq!(written.design.features, ir.design.features);
     assert_eq!(written.design.containers, ir.design.containers);
+}
+
+#[test]
+fn a_feature_is_named_by_its_stored_label() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3">
+ <Object type="Part::Feature" name="Pad" id="1"/>
+ <Object type="Part::Feature" name="Unlabelled" id="2"/>
+ <Object type="App::Link" name="Instance" id="3"/>
+</Objects>
+<ObjectData Count="3">
+ <Object name="Pad"><Properties Count="1">
+  <Property name="Label" type="App::PropertyString"><String value="Boss &amp; Rim"/></Property>
+ </Properties></Object>
+ <Object name="Unlabelled"><Properties Count="0"/></Object>
+ <Object name="Instance"><Properties Count="2">
+  <Property name="Label" type="App::PropertyString"><String value="Spacer"/></Property>
+  <Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Unlabelled"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let name = |id: &str| {
+        ir.design
+            .features
+            .iter()
+            .find(|feature| feature.id.as_str() == id)
+            .unwrap()
+            .name
+            .clone()
+    };
+    assert_eq!(
+        name("fcstd:design:feature#Pad").as_deref(),
+        Some("Boss & Rim")
+    );
+    assert_eq!(name("fcstd:design:feature#Unlabelled"), None);
+    assert_eq!(
+        name("fcstd:design:feature#Instance").as_deref(),
+        Some("Spacer")
+    );
 }
 
 #[test]
@@ -453,9 +686,7 @@ fn a_part_section_states_its_placement() {
         .unwrap_or_else(|| panic!("{:?}", ir.design.features));
     assert!(matches!(
         section.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Curve
-        }
+        FeatureOperation::Curve(_)
     ));
     // A section applies its `Placement` to its result (§5.10).
     let origin = section
@@ -715,9 +946,10 @@ fn objects_outside_a_body_are_group_members_with_their_parameters() {
     };
     assert_eq!(
         operation("fcstd:design:feature#Sheet"),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Spreadsheet
-        }
+        FeatureOperation::Spreadsheet(
+            cadmpeg_ir::spreadsheets::SpreadsheetId::mint("fcstd:design:spreadsheet#Sheet")
+                .unwrap()
+        )
     );
     let length = ir
         .design
@@ -743,6 +975,61 @@ fn objects_outside_a_body_are_group_members_with_their_parameters() {
     assert_eq!(written.design.parameters, ir.design.parameters);
 }
 
+#[test]
+fn a_spreadsheet_is_a_feature_naming_its_sheet_record() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Spreadsheet::Sheet" name="Sheet" id="1"/></Objects>
+<ObjectData Count="1">
+ <Object name="Sheet"><Properties Count="2">
+  <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="3">
+   <Cell address="A1" alias="w" content="12mm"/>
+   <Cell address="A2" content="=w * 2"/>
+   <Cell address="C1" content="'Title" rowSpan="1" colSpan="2"/>
+  </Cells></Property>
+  <Property name="columnWidths" type="Spreadsheet::PropertyColumnWidths"><ColumnInfo Count="1"><Column name="C" width="140"/></ColumnInfo></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let [sheet] = ir.design.spreadsheets.as_slice() else {
+        panic!("{:?}", ir.design.spreadsheets);
+    };
+    assert_eq!(sheet.id.as_str(), "fcstd:design:spreadsheet#Sheet");
+    let cells = sheet
+        .cells()
+        .iter()
+        .map(|cell| (cell.address.a1(), cell.parameter.as_str().to_owned()))
+        .collect::<Vec<_>>();
+    let cell = |address: &str| format!("fcstd:design:parameter#Sheet:cell:{address}");
+    assert_eq!(
+        cells,
+        ["A1", "A2", "C1"].map(|address| (address.to_owned(), cell(address)))
+    );
+    assert_eq!(sheet.column_widths().len(), 1);
+    assert_eq!(sheet.column_widths()[0].pixels, 140);
+    assert_eq!(sheet.merged_ranges().len(), 1);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str() == "fcstd:design:feature#Sheet")
+        .unwrap();
+    assert_eq!(
+        feature.definition.operation,
+        FeatureOperation::Spreadsheet(sheet.id.clone())
+    );
+    let (written, omitted) = cadir_round_trip(&ir);
+    for id in [
+        "fcstd:design:spreadsheet#Sheet".to_owned(),
+        cell("A1"),
+        cell("A2"),
+        cell("C1"),
+    ] {
+        assert!(!omitted.contains(&id), "{id}: {omitted:?}");
+    }
+    assert_eq!(written.design.spreadsheets, ir.design.spreadsheets);
+    assert_eq!(written.design.parameters, ir.design.parameters);
+}
+
 /// The `Place` feature of link `Instance`, a member of the root `Group`.
 fn instance_place(ir: &CadIr) -> Place {
     let instance = feature("fcstd:design:feature#Instance");
@@ -753,7 +1040,7 @@ fn instance_place(ir: &CadIr) -> Place {
         .iter()
         .find(|feature| Member::Feature(feature.id.clone()) == instance)
         .unwrap_or_else(|| panic!("{:?}", ir.design.features));
-    assert_eq!(feature.name.as_deref(), Some("Instance"));
+    assert_eq!(feature.name, None);
     let FeatureOperation::Place(place) = &feature.definition.operation else {
         panic!("{:?}", feature.definition.operation);
     };
@@ -812,7 +1099,7 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     };
     assert_eq!(
         factors.clone().map(|factor| match factor {
-            cadmpeg_ir::design::dimension::Dimension::Literal(value) => value.get(),
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => value.get(),
             other => panic!("{other:?}"),
         }),
         [2.0, 3.0, 4.0]
@@ -889,7 +1176,7 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     };
     assert_eq!(
         factors.clone().map(|factor| match factor {
-            cadmpeg_ir::design::dimension::Dimension::Literal(value) => value.get(),
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => value.get(),
             other => panic!("{other:?}"),
         }),
         [2.0, 3.0, 4.0]
@@ -925,6 +1212,53 @@ fn a_link_that_follows_an_object_with_no_own_occurrence_is_a_loss() {
             .losses
             .iter()
             .any(|loss| loss.code == unresolved.code && loss.message.contains("Instance")),
+        "{:?}",
+        decoded.report().losses
+    );
+}
+
+#[test]
+fn a_joint_with_a_connector_that_names_no_object_is_a_loss() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="Assembly::AssemblyObject" name="Assembly" id="1"/>
+ <Object type="Part::Feature" name="BracketShape" id="2"/>
+ <Object type="App::Link" name="Bracket" id="3"/>
+ <Object type="App::FeaturePython" name="Broken" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="Assembly"><Properties Count="1"><Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Bracket"/><Link value="Broken"/></LinkList></Property></Properties></Object>
+ <Object name="BracketShape"><Properties Count="0"/></Object>
+ <Object name="Bracket"><Properties Count="1"><Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="BracketShape"/></Property></Properties></Object>
+ <Object name="Broken"><Properties Count="3">
+  <Property name="JointType" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Fixed"/></CustomEnumList></Property>
+  <Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name="Bracket"/></Property>
+  <Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name=""/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = decoded.ir();
+    assert_valid_document(ir);
+    assert!(
+        ir.design
+            .features
+            .iter()
+            .all(|feature| !crate::test_support::of_object(feature, "Broken")),
+        "{:?}",
+        ir.design.features
+    );
+    let unresolved = crate::loss::FreecadLossCode::FeatureJointUnresolved.note("");
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == unresolved.code && loss.message.contains("Broken")),
         "{:?}",
         decoded.report().losses
     );
@@ -973,7 +1307,11 @@ fn an_app_link_array_places_its_elements_in_one_feature() {
         .occurrences
         .iter()
         .filter(|occurrence| {
-            occurrence.native_ref.as_deref() == Some("fcstd:native:object#Instance")
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Instance")
         })
         .map(|occurrence| occurrence.id.clone())
         .collect::<Vec<_>>();
@@ -1007,4 +1345,60 @@ fn an_app_link_array_places_its_elements_in_one_feature() {
         (place.placement, place.base, place.scale),
         (None, None, None)
     );
+}
+
+#[test]
+fn missing_unreadable_and_empty_tip_have_distinct_rollback() {
+    let template = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Body" name="Body" id="1"/><Object type="Part::Feature" name="First" id="2"/></Objects><ObjectData Count="2"><Object name="Body"><Properties><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="First"/></LinkList></Property>TIP</Properties></Object><Object name="First"><Properties Count="0"/></Object></ObjectData></Document>"#;
+    for (tip, empty) in [
+        ("", false),
+        (
+            r#"<Property name="Tip" type="App::PropertyLink"><Link/></Property>"#,
+            false,
+        ),
+        (
+            r#"<Property name="Tip" type="App::PropertyLink"><Link value=""/></Property>"#,
+            true,
+        ),
+    ] {
+        let decoded = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&template.replace("TIP", tip))),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let ir = decoded.ir();
+        let Container::Ordered { id, rollback, .. } = ir
+            .design
+            .containers
+            .iter()
+            .find(|c| c.id().as_str() == "fcstd:design:container#Body")
+            .unwrap()
+        else {
+            panic!("body")
+        };
+        if empty {
+            assert_eq!(
+                *rollback,
+                Some(Rollback::Before(feature("fcstd:design:feature#First")))
+            );
+            assert_eq!(
+                ir.design.scopes[0].current[0].at,
+                Position::Start(id.clone())
+            );
+        } else {
+            assert_eq!(*rollback, None);
+            assert_eq!(
+                ir.design.scopes[0].current[0].at,
+                Position::After(Member::Container(id.clone()))
+            );
+        }
+        if tip.contains("<Link/>") {
+            assert!(decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string().contains("persistence")));
+        }
+    }
 }

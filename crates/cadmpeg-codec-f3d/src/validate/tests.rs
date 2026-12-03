@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-validation unit tests for Fusion Design records.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -21,9 +20,9 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use crate::records::{
     feature::scope::DesignScopePayload, topology::extrude_selection::DesignOperandRole,
 };
-use crate::test_support::native_test::f3d_native_mut;
-use crate::test_support::smbh_geometry_test::synthetic_geometry_smbh;
-use crate::test_support::zip_test::f3d_with_smbh_and_protein;
+use crate::test_support::native_fixture::f3d_native_mut;
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
 use crate::F3dCodec;
 
 mod act_document_root;
@@ -1819,7 +1818,11 @@ fn validation_accepts_unindexed_construction_identity_terminal() {
     .iter()
     .any(invalid_identity));
 
-    let mut native = crate::native::F3dNative::load(ir.native.namespace("f3d").unwrap()).unwrap();
+    let mut native = crate::native::F3dNative::load_inner(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        ir.native.namespace("f3d").unwrap(),
+    )
+    .unwrap();
     native.design_record_headers.push(DesignRecordHeader {
         id: format!("{stream}:record-header#1315"),
         record_index: 103,

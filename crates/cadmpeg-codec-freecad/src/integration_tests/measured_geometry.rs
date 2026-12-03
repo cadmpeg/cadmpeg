@@ -5,7 +5,7 @@
 use std::io::Cursor;
 use std::path::Path;
 
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::report::export::WritePath;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use cadmpeg_measure::test_support::round_trip::{measured, measures_agree_with, measures_decide};
@@ -46,20 +46,31 @@ fn authored_box_and_cylinder_have_their_scripted_measures() {
         ),
     ] {
         let bytes = std::fs::read(fixtures.join(format!("{name}.FCStd"))).unwrap();
-        let decoded = FcstdCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let decoded = crate::test_support::cached_full_decode(&bytes).unwrap();
         let report = measured(name, decoded.ir()).unwrap();
         assert_eq!(report.bodies().len(), 1, "{name}");
         let body = &report.bodies()[0];
         if name == "external_component" {
-            let [feature] = decoded.ir().model.features.as_slice() else {
+            let [feature] = decoded.ir().design.features.as_slice() else {
                 panic!("one external prototype feature")
             };
-            assert_eq!(feature.name.as_deref(), Some("ExternalPrototype"));
+            assert_eq!(feature.name.as_deref(), Some("External spacer"));
             let owner = crate::native::native_id("object", "ExternalPrototype");
-            assert_eq!(feature.native_ref.as_deref(), Some(owner.as_str()));
-            let [output] = feature.evaluation.outputs().as_slice() else {
+            assert_eq!(
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
+                Some(owner.as_str())
+            );
+            let cadmpeg_ir::design::feature::FeatureOperation::Stored {
+                bodies: Some(outputs),
+                ..
+            } = &feature.definition.operation
+            else {
+                panic!("stored external prototype")
+            };
+            let [output] = outputs.as_slice() else {
                 panic!("one external prototype body")
             };
             assert_eq!(output.as_str(), body.body());
@@ -159,8 +170,7 @@ fn patched_corpus_documents_keep_measured_geometry() {
                             .expect("fixture name")
                             .to_owned();
                         let bytes = std::fs::read(path).expect("fixture bytes");
-                        let decoded = FcstdCodec
-                            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+                        let decoded = crate::test_support::cached_full_decode(&bytes)
                             .unwrap_or_else(|_| panic!("{label}: the fixture does not decode"));
                         let Some(report) =
                             measures_decide(&label, decoded.ir()).expect("the fixture is measured")
@@ -182,7 +192,7 @@ fn patched_corpus_documents_keep_measured_geometry() {
                             });
                         let mut encoded = Vec::new();
                         let plan = FcstdCodec
-                            .plan(EncodeInput::new(&edited, None), TargetRequest::Unnamed)
+                            .plan(EncodeInput::new(&edited, None))
                             .unwrap_or_else(|_| panic!("{label}: the edit is not planned"));
                         assert!(
                             matches!(plan.report().write_path(), WritePath::Patched { .. }),
@@ -241,12 +251,19 @@ fn authored_geometry_topology_measures_match_dimensions() {
     let row = |name: &str| {
         let feature = decoded
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
-        let [id] = feature.evaluation.outputs().as_slice() else {
+        let cadmpeg_ir::design::feature::FeatureOperation::Stored {
+            bodies: Some(bodies),
+            ..
+        } = &feature.definition.operation
+        else {
+            panic!("{name}: expected stored geometry")
+        };
+        let [id] = bodies.as_slice() else {
             panic!("{name}: expected one result body")
         };
         report
@@ -360,7 +377,6 @@ fn authored_uniform_appearance_binds_every_box_edge_and_vertex() {
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::topology::Color;
 
-    const BOX_OBJECT: &str = "Box";
     let bytes =
         include_bytes!("../../../../corpus/freecad_fcstd/fixtures/uniform_appearance.FCStd");
     let decoded = FcstdCodec
@@ -443,22 +459,4 @@ fn authored_uniform_appearance_binds_every_box_edge_and_vertex() {
     }
     assert_eq!(bound_edge_targets, edge_targets);
     assert_eq!(bound_vertex_targets, vertex_targets);
-
-    let [view] = model.view_presentations.as_slice() else {
-        panic!("one authored box view presentation");
-    };
-    assert_eq!(
-        view.object.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
-        Some(crate::native::native_id("object", BOX_OBJECT).as_str())
-    );
-    assert_eq!(
-        view.line_width
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(3.0)
-    );
-    assert_eq!(
-        view.point_size
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(5.0)
-    );
 }

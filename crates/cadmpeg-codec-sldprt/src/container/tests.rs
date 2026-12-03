@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Outer-container detect, scan, inspect, and partition-selection tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::container::ContainerRole;
 
@@ -354,7 +353,7 @@ fn parasolid_partition_selection_uses_explicit_active_source_index() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First" SourceIndex="0"/><Configuration Name="Second" SourceIndex="1"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -374,7 +373,7 @@ fn parasolid_partition_selection_uses_the_namespaced_manifest_active_id() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First"/><Configuration Name="Second"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -407,7 +406,7 @@ fn parasolid_partition_selection_accepts_utf16_manifest_payloads() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Second"/></Keywords>"#,
     ));
     source.extend(make_block(0x43, "Contents/Features", &payload));
@@ -423,7 +422,7 @@ fn explicit_source_index_conflict_with_manifest_partition_is_unresolved() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First"/><Configuration Name="Second" SourceIndex="0"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -477,7 +476,7 @@ fn modern_deflate_features_suffix_keeps_its_semantic_manifest_identity() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         COMPLETE_CONFIGURATION_KEYWORDS,
     ));
     source.extend(make_block(
@@ -513,7 +512,7 @@ fn compound_features_suffix_requires_a_validated_wrapper_payload() {
             .unwrap();
             let keywords = container::compound_stream(
                 &ctx,
-                "swXmlContents/Keywords",
+                "swXmlswXmlContents/KeyWords",
                 2,
                 0,
                 COMPLETE_CONFIGURATION_KEYWORDS.to_vec(),
@@ -551,7 +550,7 @@ fn unresolved_manifest_does_not_select_a_single_partition_as_active() {
     ));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         COMPLETE_CONFIGURATION_KEYWORDS,
     ));
     let conflicting = String::from_utf8(COMPLETE_CONFIGURATION_MANIFEST.to_vec())
@@ -670,15 +669,21 @@ fn history_zlb_stream_that_does_not_inflate_is_unread() {
     .unwrap();
     let mut annotations = cadmpeg_ir::annotations::Annotations::default();
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
     let histories =
-        crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut Vec::new())
+        crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut given_up)
             .unwrap();
     assert!(histories.is_empty());
-    let unread = losses
+    assert!(losses.is_empty());
+    let unread = given_up
         .iter()
-        .filter(|loss| loss.code == crate::loss::SldprtLossCode::HistoryUnread.kind())
+        .map(cadmpeg_ir::unknown::part::GivenUpPart::loss)
         .collect::<Vec<_>>();
     assert_eq!(unread.len(), 1);
+    assert_eq!(
+        unread[0].code,
+        cadmpeg_ir::unknown::part::record_unreadable_kind()
+    );
     assert!(
         unread[0]
             .message
@@ -961,4 +966,28 @@ fn stock_body_partition_does_not_compete_for_active_geometry() {
         .unwrap();
     let site = container::select_active_parasolid_site(&scan).unwrap();
     assert_eq!(site.name(), "Contents/Config-0-Partition");
+}
+
+/// The writer's envelope read parses in the encode session, so the
+/// session's expanded-bytes ceiling refuses it; a session that admits the
+/// tree reads the envelope.
+#[test]
+fn the_retained_envelope_parses_under_the_session_ceilings() {
+    let envelope = br#"<?xml version="1.0"?><swSolidWorks swVersion="34000"/>"#.as_slice();
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_total = 1;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let Err(CodecError::ResourceLimit(limit)) =
+        container::first_solidworks_envelope(&ctx, [envelope])
+    else {
+        panic!("the ceiling refuses the envelope tree");
+    };
+    assert_eq!(limit.operation, "SLDPRT retained envelope XML tree");
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let read = container::first_solidworks_envelope(&ctx, [envelope]).unwrap();
+    assert_eq!(
+        read.and_then(|envelope| envelope.sw_version).as_deref(),
+        Some("34000")
+    );
 }

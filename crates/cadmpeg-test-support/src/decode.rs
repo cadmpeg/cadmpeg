@@ -10,7 +10,7 @@ pub fn full(
     bytes: &[u8],
     policy: &DecodePolicy,
 ) -> Result<DecodeResult, DecodeFailure> {
-    at_depth(codec, bytes, policy, DecodeDepth::Full)
+    at_depth(codec, bytes, policy, DecodeDepth::Design)
 }
 
 /// Runs decoding at `depth` on a borrowed root so parser limits exclude input

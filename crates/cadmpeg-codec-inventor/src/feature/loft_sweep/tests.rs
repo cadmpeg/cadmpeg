@@ -8,16 +8,33 @@ use cadmpeg_ir::ids::IdentityKey;
 
 #[test]
 fn retained_features_report_unresolved_construction_controls_by_family() {
+    use crate::feature::node::{Node, NodeKind, Nodes};
     use crate::loss::InventorLossCode;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
 
-    let definitions = ["Sweep", "Loft", "LoftSurface", "Sweep", "Revolve"].map(|kind| {
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: NativeFeatureKind::Other(kind.into()),
-            parameters: std::collections::BTreeMap::new(),
-        })
-    });
-    let losses = retained_control_losses(&definitions);
+    let nodes = |kinds: &[&str], record: &str| Nodes {
+        nodes: Box::leak(
+            kinds
+                .iter()
+                .map(|kind| Node {
+                    id: cadmpeg_ir::features::FeatureId::mint("test:model:feature#native")
+                        .expect("feature"),
+                    record: record.to_owned(),
+                    ordinal: 0,
+                    name: None,
+                    suppressed: None,
+                    placed: false,
+                    below_end: false,
+                    flat_pattern: false,
+                    kind: NodeKind::Feature((*kind).to_owned()),
+                })
+                .collect(),
+        ),
+        ..Nodes::EMPTY
+    };
+    let losses = retained_control_losses(
+        nodes(&["Sweep", "Loft", "LoftSurface", "Sweep", "Revolve"], "any"),
+        &std::collections::HashSet::new(),
+    );
     assert_eq!(losses.len(), 3);
     assert_eq!(
         losses[0].code,
@@ -44,8 +61,19 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
     assert!(losses[2]
         .message
         .starts_with("Retained 1 native Inventor surface loft"));
-    assert!(retained_control_losses(std::iter::empty()).is_empty());
-    assert!(retained_control_losses(&definitions[4..]).is_empty());
+    // A surface loft the wrapper guard refused is charged elsewhere.
+    let refused = std::collections::HashSet::from(["surface".to_owned()]);
+    assert!(retained_control_losses(nodes(&["LoftSurface"], "surface"), &refused).is_empty());
+    assert_eq!(
+        retained_control_losses(nodes(&["LoftSurface"], "other"), &refused).len(),
+        1
+    );
+    assert!(retained_control_losses(Nodes::EMPTY, &std::collections::HashSet::new()).is_empty());
+    assert!(retained_control_losses(
+        nodes(&["Revolve"], "any"),
+        &std::collections::HashSet::new()
+    )
+    .is_empty());
 }
 
 fn header(version: u8) -> Vec<u8> {
@@ -397,39 +425,16 @@ fn record_type_validation_rejects_wrong_payload_kinds() {
 }
 
 #[test]
-fn surface_loft_class_keeps_the_native_kind_and_refuses_solid_admission() {
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{LoftSection, PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, LoftGuidance};
+fn surface_loft_class_is_its_own_family_and_refuses_solid_admission() {
     let class = crate::feature::ClassId::try_from("808b00afd41140881000fca5bba647b5".to_owned())
         .expect("surface loft class");
     assert_eq!(
         slots::Family::from_class_id(class),
         Some(slots::Family::SurfaceLoft)
     );
-    assert_eq!(
-        crate::feature::native_kind(Some(class)).as_str(),
-        "LoftSurface"
-    );
-    assert!(crate::feature::FeatureFamily::from_class_id(class).is_none());
-    let definition = FeatureDefinition::Operation(FeatureOperation::Loft {
-        sections: ["first", "last"]
-            .map(|selection| {
-                LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::native(
-                    selection.into(),
-                )))
-            })
-            .to_vec(),
-        guidance: LoftGuidance::default(),
-        op: BooleanOp::NewBody,
-        closed: false,
-        solid: false,
-        ruled: false,
-        linearize: false,
-        max_degree: None,
-        allow_multi_profile_faces: None,
-    });
-    assert!(crate::feature::FeatureFamily::from_definition(&definition).is_none());
-    assert!(!crate::feature::FeatureFamily::Loft.admits_definition(&definition));
-    assert!(!controls::matches_definition(&definition));
+    assert_eq!(crate::feature::native_kind(Some(class)), "LoftSurface");
+    assert!(matches!(
+        crate::feature::FeatureFamily::from_class_id(class),
+        Some(crate::feature::FeatureFamily::SurfaceLoft)
+    ));
 }

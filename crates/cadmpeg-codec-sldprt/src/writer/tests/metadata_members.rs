@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
@@ -183,7 +182,7 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
     let (decoded, original) = shared_member();
     let native = sldprt_native(decoded.ir());
     let lane = &native.feature_input_lanes[0];
-    let renames = [crate::history::write::features::FeatureInputRename {
+    let renames = [crate::writer::patch::FeatureInputRename {
         lane: lane.id.clone(),
         name_index: 0,
         value: cadmpeg_core::nonblank_literal!("RenamedSketchLong1"),
@@ -192,6 +191,7 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
         lane,
         &native.feature_histories,
         &renames,
+        &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
     )
     .unwrap();
@@ -251,7 +251,7 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
 fn identical_outputs_and_both_insertion_orders_reconcile_one_member() {
     for name in [
         MEMBER,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         "Contents/DisplayLists",
         "Contents/Config-0-Partition",
     ] {
@@ -395,7 +395,6 @@ fn unsupported_manager_fields_keep_a_retained_member() {
             Some(AttributeValue::Integer(4)),
             Some(AttributeValue::Integer(132_537_600_000_000_000)),
         ],
-        native_ref: None,
     });
     records.push(crate::SourceRecord {
         id: record_id,
@@ -494,6 +493,13 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
         owners.unpatched(MEMBER),
         Some((Unwritten::OwnerCarried, crate::writer::Held::Source))
     );
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let ctx = cadmpeg_core::decode::DecodeContext::new(
+        &arena,
+        &policy,
+        cadmpeg_core::decode::DecodeDepth::Design,
+    );
     let opaque = crate::writer::opaque_blocks(
         decoded.ir(),
         &records,
@@ -504,8 +510,13 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
         crate::writer::RetainedBlockPatches {
             active_configuration: false,
             edited_parameters: &HashSet::new(),
+            configurations: &[],
+            parameters: &[],
             native: None,
+            source: None,
+            member_reads: &crate::writer::default_properties::PropertyReads::default(),
             stale: &std::collections::BTreeSet::new(),
+            ctx: &ctx,
         },
     )
     .unwrap();
@@ -557,7 +568,6 @@ fn source_unit_code_uses_its_separate_units_route() {
         target: AttributeTarget::Document.into(),
         name: "source_linear_unit_code".into(),
         values: vec![Some(AttributeValue::Integer(1))],
-        native_ref: None,
     });
     let retained = metadata_owners(&ir, &records, &annotations, None, &HashSet::new()).patchable;
     assert_eq!(
@@ -590,6 +600,7 @@ fn legacy_marker_metadata_edits_preserve_the_complete_marker_bytes() {
                 lane,
                 &native.feature_histories,
                 &[],
+                &cadmpeg_core::decode::test_support::service_decode_context(),
                 cadmpeg_ir::units::Tolerances::default().linear
             )
             .unwrap(),
@@ -657,6 +668,7 @@ fn marker_replay_requires_reparsed_membership_identity_and_values() {
                 &changed,
                 &native.feature_histories,
                 &[],
+                &cadmpeg_core::decode::test_support::service_decode_context(),
                 cadmpeg_ir::units::Tolerances::default().linear
             )
             .is_err(),
@@ -720,7 +732,7 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
 </Keywords>"#;
     let (mut decoded, _) = shared_member_with_sections(
         resolved_features_payload(&[0]),
-        &[("Contents/Keywords", history)],
+        &[("swXmlContents/KeyWords", history)],
     );
     let native = sldprt_native(decoded.ir());
     assert_eq!(native.feature_histories.len(), 1);
@@ -737,7 +749,7 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
     let blocks: Vec<_> = scan
         .blocks
         .iter()
-        .filter(|block| block.section.name() == Some("Contents/Keywords"))
+        .filter(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .collect();
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks[0].payload, history);
@@ -746,14 +758,15 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
     let mut losses = Vec::new();
     let regenerated = crate::history::write::keywords::history_member(
         &changed,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         &[(
             &native.feature_histories[0],
-            "Contents/Keywords".into(),
+            "swXmlContents/KeyWords".into(),
             history.to_vec(),
         )],
         &[],
         &mut losses,
+        &cadmpeg_core::decode::test_support::desktop_decode_context(),
     )
     .unwrap()
     .unwrap();
@@ -915,29 +928,25 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
         let (mut decoded, _) = shared_member_with_partition(
             resolved_features_payload(&[0]),
             &[
-                ("Contents/Keywords", history),
+                ("swXmlContents/KeyWords", history),
                 ("swXmlContents/Features", xml),
             ],
             partition,
         );
         let source = decoded.ir().clone();
+        let active = source.design.scopes[0].active_configuration.as_ref();
         let selected = source
-            .model
+            .design
             .configurations
             .iter()
-            .find(|configuration| configuration.active)
+            .find(|configuration| Some(&configuration.id) == active)
             .unwrap();
-        assert_eq!(selected.name.as_deref(), Some("Saved"));
-        assert_eq!(selected.source_index, indexed.then_some(0));
-        let source_intent = crate::writer::active_configuration_intent(&source);
-        let mut indexed = source.clone();
-        crate::writer::assign_configuration_indices(&mut indexed.model.configurations).unwrap();
-        if selected.source_index.is_none() {
-            assert!(selected.bodies.is_none());
-        }
         assert_eq!(
-            crate::writer::active_configuration_intent(&indexed),
-            source_intent
+            selected
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("Saved")
         );
         edit_radius(&mut decoded.ir_mut());
         let mut unchanged = Vec::new();
@@ -959,25 +968,30 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
         // while the untouched complete Keywords bytes must still replay.
         let source_native = sldprt_native(&source);
         assert_eq!(source_native.feature_histories.len(), 1);
+        let native_configuration = &source_native.feature_histories[0].configurations[0];
         assert_eq!(
-            source_native.feature_histories[0].configurations[0].source_index,
-            selected.source_index
+            selected
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some(native_configuration.id.as_str())
         );
+        assert_eq!(native_configuration.source_index, indexed.then_some(0));
         let original_history = scan
             .blocks
             .iter()
-            .find(|block| block.section.name() == Some("Contents/Keywords"))
+            .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
             .unwrap();
         assert_eq!(original_history.payload, history);
         if rename {
             decoded
                 .ir_mut()
-                .model
+                .design
                 .configurations
                 .iter_mut()
-                .find(|configuration| configuration.active)
+                .find(|configuration| configuration.id == selected.id)
                 .unwrap()
-                .name = Some("RenamedSaved".into());
+                .name = Some(cadmpeg_core::nonblank_literal!("RenamedSaved"));
             let mut renamed = Vec::new();
             crate::test_support::plan_inherited_write(
                 decoded.ir(),
@@ -991,29 +1005,35 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
                 .iter()
                 .find(|block| block.section.name() == Some("swXmlContents/Features"))
                 .unwrap();
-            let envelope =
-                crate::container::first_solidworks_envelope([changed_xml.payload.as_slice()])
-                    .unwrap();
+            let envelope = crate::container::first_solidworks_envelope(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                [changed_xml.payload.as_slice()],
+            )
+            .unwrap()
+            .unwrap();
             assert_eq!(envelope.configuration_name.as_deref(), Some("RenamedSaved"));
             let changed_history = scan
                 .blocks
                 .iter()
-                .find(|block| block.section.name() == Some("Contents/Keywords"))
+                .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
                 .unwrap();
             assert_ne!(changed_history.payload, history);
             let readback = SldprtCodec
                 .decode(&mut Cursor::new(renamed), &DecodeOptions::default())
                 .unwrap();
+            let ir = readback.ir();
+            let active = ir.design.scopes[0].active_configuration.as_ref();
+            let selected = ir
+                .design
+                .configurations
+                .iter()
+                .find(|configuration| Some(&configuration.id) == active)
+                .unwrap();
             assert_eq!(
-                readback
-                    .ir()
-                    .model
-                    .configurations
-                    .iter()
-                    .find(|configuration| configuration.active)
-                    .unwrap()
+                selected
                     .name
-                    .as_deref(),
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str),
                 Some("RenamedSaved")
             );
         }
@@ -1100,13 +1120,10 @@ fn digest_only_owner_beside_a_patchable_owner_is_named_without_an_edit() {
     crate::test_support::make_source_image_unavailable(decoded.source_fidelity_mut());
     crate::test_support::make_retained_record_unavailable(decoded.source_fidelity_mut(), &block);
     let plan = SldprtCodec
-        .plan(
-            cadmpeg_ir::codec::write::EncodeInput::new(
-                decoded.ir(),
-                Some(decoded.source_fidelity()),
-            ),
-            cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
-        )
+        .plan(cadmpeg_ir::codec::write::EncodeInput::new(
+            decoded.ir(),
+            Some(decoded.source_fidelity()),
+        ))
         .unwrap();
     let losses: Vec<String> = plan
         .report()

@@ -10,7 +10,8 @@
 //! * a key that another object of the same shape states, and this one leaves
 //!   out, written `null`: an omitted `Option` refuses `null`;
 //! * a key whose value is an empty list or map, deleted: a collection key is
-//!   always written;
+//!   always written. An empty object whose deletion reads as another value is
+//!   an optional record that states no field, and no map;
 //! * the object's first key, stated twice: a repeated key is refused.
 //!
 //! A shape is an object's path with array indices removed, with the `kind` of
@@ -116,6 +117,9 @@ impl SpellingSweep {
                     if is_empty_collection(value) {
                         let mut edited = document.clone();
                         object_at_mut(&mut edited, &path)?.remove(key);
+                        if value.is_object() && states_another_value(&document, &edited) {
+                            continue;
+                        }
                         self.probe(&edited, &mut accepting, || {
                             format!("{at}: empty `{key}` left out")
                         });
@@ -124,7 +128,7 @@ impl SpellingSweep {
             }
             if let Some(key) = fields.keys().next() {
                 let mut text = String::new();
-                write_repeating(&document, &path, &mut text);
+                write_repeating(&document, &path, key, &mut text);
                 self.probes += 1;
                 if serde_json::from_str::<CadIr>(&text).is_ok() {
                     accepting.insert(format!("{at}: `{key}` stated twice"));
@@ -145,6 +149,16 @@ impl SpellingSweep {
             accepting.insert(edit());
         }
     }
+}
+
+/// Whether both documents read and write back as different documents.
+fn states_another_value(document: &Value, edited: &Value) -> bool {
+    let text = |value| {
+        from_json_value::<CadIr>(value)
+            .ok()
+            .and_then(|ir| canonical_text(&ir).ok())
+    };
+    matches!((text(document), text(edited)), (Some(document), Some(edited)) if document != edited)
 }
 
 /// One object of a document: its concrete path and its shape.
@@ -289,16 +303,15 @@ fn is_empty_collection(value: &Value) -> bool {
     }
 }
 
-/// Writes `value` as JSON text, stating the first key of the object at `path`
-/// twice.
-pub(crate) fn write_repeating(value: &Value, path: &[Step], text: &mut String) {
+/// Writes `value` as JSON text, stating `repeated` twice at `path`.
+pub(crate) fn write_repeating(value: &Value, path: &[Step], repeated: &str, text: &mut String) {
     match value {
         Value::Object(fields) => {
             text.push('{');
             let repeat = path.is_empty();
             let mut first = true;
-            for (index, (key, field)) in fields.iter().enumerate() {
-                let times = if repeat && index == 0 { 2 } else { 1 };
+            for (key, field) in fields {
+                let times = if repeat && key == repeated { 2 } else { 1 };
                 for _ in 0..times {
                     if !first {
                         text.push(',');
@@ -311,7 +324,7 @@ pub(crate) fn write_repeating(value: &Value, path: &[Step], text: &mut String) {
                         _ => None,
                     };
                     match rest {
-                        Some(rest) => write_repeating(field, rest, text),
+                        Some(rest) => write_repeating(field, rest, repeated, text),
                         None => text.push_str(&field.to_string()),
                     }
                 }
@@ -326,7 +339,7 @@ pub(crate) fn write_repeating(value: &Value, path: &[Step], text: &mut String) {
                 }
                 match path.split_first() {
                     Some((Step::Index(step), rest)) if *step == index => {
-                        write_repeating(item, rest, text);
+                        write_repeating(item, rest, repeated, text);
                     }
                     _ => text.push_str(&item.to_string()),
                 }

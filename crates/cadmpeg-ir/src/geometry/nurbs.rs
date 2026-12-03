@@ -853,6 +853,7 @@ impl<'de> Deserialize<'de> for BsplineSurface {
 
 /// Structural error in a NURBS knot or pole carrier.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum NurbsError {
     /// A source stated a weight lane that does not cover its pole lane.
     #[error("{field}: {poles} pole(s) against {weights} weight(s)")]
@@ -873,6 +874,14 @@ pub enum NurbsError {
         index: usize,
         /// The refused weight.
         weight: f64,
+    },
+    /// A source stated a pole coordinate that is not finite.
+    #[error("{field}: pole {index} is not finite")]
+    NonFinitePole {
+        /// The carrier field the pole belongs to.
+        field: String,
+        /// Position of the pole in the lane the source stated.
+        index: usize,
     },
     /// A knot vector, degree, grid or coordinate the carrier cannot state.
     #[error("{0}")]

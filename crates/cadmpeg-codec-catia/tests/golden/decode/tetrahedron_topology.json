@@ -724,7 +724,6 @@
           "appearance": "catia:appearance:rgba#d2d2d2d2",
           "channels": {},
           "id": "catia:appearance:binding#0:d2d2d2d2",
-          "object_type": "CATIA V5 display property",
           "target": {
             "entity": {
               "kind": "face",
@@ -736,7 +735,6 @@
           "appearance": "catia:appearance:rgba#d2d2d2d2",
           "channels": {},
           "id": "catia:appearance:binding#1:d2d2d2d2",
-          "object_type": "CATIA V5 display property",
           "target": {
             "entity": {
               "kind": "face",
@@ -748,7 +746,6 @@
           "appearance": "catia:appearance:rgba#d2d2d2d2",
           "channels": {},
           "id": "catia:appearance:binding#2:d2d2d2d2",
-          "object_type": "CATIA V5 display property",
           "target": {
             "entity": {
               "kind": "face",
@@ -760,7 +757,6 @@
           "appearance": "catia:appearance:rgba#d2d2d2d2",
           "channels": {},
           "id": "catia:appearance:binding#3:d2d2d2d2",
-          "object_type": "CATIA V5 display property",
           "target": {
             "entity": {
               "kind": "face",
@@ -795,7 +791,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -806,7 +801,6 @@
           "id": "catia:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -814,10 +808,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "catia": {
@@ -855,6 +847,7 @@
         "e5_nurbs_limit_programs": [],
         "entity_records": [],
         "external_references": [],
+        "feature_containers": [],
         "finjpl_segments": [],
         "inline_fields": [],
         "legacy_entity_runs": [],
@@ -910,7 +903,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {},
@@ -1259,12 +1252,10 @@
       "standard_topology_singleton_endpoint_domain_count": 6,
       "transferred_appearance_asset_count": 1,
       "transferred_appearance_binding_count": 4,
-      "transferred_configuration_count": 0,
       "transferred_consolidated_line_profile_count": 0,
       "transferred_consolidated_revolution_count": 0,
       "transferred_definition_chain_parameter_count": 0,
       "transferred_feature_count": 0,
-      "transferred_feature_parent_count": 0,
       "transferred_formula_design_record_count": 0,
       "transferred_legacy_formula_count": 0,
       "transferred_legacy_parameter_count": 0,
@@ -1274,7 +1265,6 @@
       "transferred_relation_program_input_parameter_count": 0,
       "transferred_sketch_constraint_count": 0,
       "transferred_sketch_count": 0,
-      "transferred_sketch_entity_count": 0,
       "unclassified_constraint_range_source_entity_count": 0,
       "unclassified_design_parallel_reference_cell_count": 0,
       "unclassified_design_parallel_reference_column_count": 0,
@@ -1367,7 +1357,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -1705,243 +1695,108 @@
       "provenance": {
         "catia:payload:unknown#brep-stream": {
           "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "catia:standard-nested"
-        },
-        "catia:standard:body#0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "standard_body"
-        },
-        "catia:standard:coedge#0:0:0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
-        },
-        "catia:standard:coedge#0:0:1": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
-        },
-        "catia:standard:coedge#0:0:2": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
-        },
-        "catia:standard:coedge#1:0:0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
-        },
-        "catia:standard:coedge#1:0:1": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
-        },
-        "catia:standard:coedge#1:0:2": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
-        },
-        "catia:standard:coedge#2:0:0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
-        },
-        "catia:standard:coedge#2:0:1": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
-        },
-        "catia:standard:coedge#2:0:2": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
-        },
-        "catia:standard:coedge#3:0:0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
-        },
-        "catia:standard:coedge#3:0:1": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
-        },
-        "catia:standard:coedge#3:0:2": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_run"
         },
         "catia:standard:curve#290": {
           "offset": 290,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "curve_support_60"
         },
         "catia:standard:curve#301": {
           "offset": 301,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "curve_support_60"
         },
         "catia:standard:curve#312": {
           "offset": 312,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "curve_support_60"
         },
         "catia:standard:curve#323": {
           "offset": 323,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "curve_support_60"
         },
         "catia:standard:curve#334": {
           "offset": 334,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "curve_support_60"
         },
         "catia:standard:curve#345": {
           "offset": 345,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "curve_support_60"
         },
         "catia:standard:edge#0": {
           "offset": 290,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "standard_spine_edge_row"
         },
         "catia:standard:edge#1": {
           "offset": 301,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "standard_spine_edge_row"
         },
         "catia:standard:edge#2": {
           "offset": 312,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "standard_spine_edge_row"
         },
         "catia:standard:edge#3": {
           "offset": 323,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "standard_spine_edge_row"
         },
         "catia:standard:edge#4": {
           "offset": 334,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "standard_spine_edge_row"
         },
         "catia:standard:edge#5": {
           "offset": 345,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "standard_spine_edge_row"
         },
         "catia:standard:face#0": {
-          "offset": 361,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 5,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_face_sense"
         },
         "catia:standard:face#1": {
-          "offset": 426,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 70,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_face_sense"
         },
         "catia:standard:face#2": {
-          "offset": 491,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 135,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_face_sense"
         },
         "catia:standard:face#3": {
-          "offset": 556,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 200,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_face_sense"
         },
-        "catia:standard:loop#0:0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_cycle"
-        },
-        "catia:standard:loop#1:0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_cycle"
-        },
-        "catia:standard:loop#2:0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_cycle"
-        },
-        "catia:standard:loop#3:0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "trim_mesh_boundary_cycle"
-        },
-        "catia:standard:pt#0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:pt#1": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:pt#2": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:pt#3": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:region#0-0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "derived_region"
-        },
-        "catia:standard:shell#0-0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "derived_shell"
-        },
         "catia:standard:surf#0": {
-          "offset": 361,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 5,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_35"
         },
         "catia:standard:surf#1": {
-          "offset": 426,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 70,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_35"
         },
         "catia:standard:surf#2": {
-          "offset": 491,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 135,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_35"
         },
         "catia:standard:surf#3": {
-          "offset": 556,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "offset": 200,
+          "stream": "catia:SurfacicReps",
           "tag": "surfacic_reps_35"
-        },
-        "catia:standard:v#0": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:v#1": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:v#2": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
-        },
-        "catia:standard:v#3": {
-          "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
-          "tag": "vertex_05_08_01"
         }
       }
     },
@@ -1956,7 +1811,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::attach::feature_projection::hole_body_projection;
-use crate::native::attach::feature_projection::simple_hole_operations;
+use crate::native::attach::feature_projection::{
+    label_definition, simple_hole_operations, LabelSources,
+};
+use crate::native::operation::Definition;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::Length;
@@ -37,6 +40,14 @@ fn simple_hole_diameters(
     hole_diameters_for_operations(ir, &operations, outputs)
 }
 
+fn labeled(label: &str) -> Definition {
+    label_definition(label, LabelSources::default())
+}
+
+fn body_written() -> crate::native::features::FeatureOperationBodyWrite {
+    body_writes::native_body_write("write")
+}
+
 mod blend;
 mod body_writes;
 mod brep;
@@ -58,7 +69,6 @@ mod material_assets;
 mod mirror_face;
 mod move_face;
 mod move_object;
-mod operation_sources;
 mod operations_and_holes;
 mod part_attributes;
 mod recognition_floor;

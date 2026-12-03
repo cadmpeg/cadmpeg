@@ -8,12 +8,12 @@ use super::{
 };
 
 rewrite_record!(AnchoredVertexUse, []; {vertex, after, pcurves});
-rewrite_record!(Body, []; {id, kind, transform, name, color, visible, unstated, native_ref});
+rewrite_record!(Body, []; {id, kind, transform, name, color, visible, unstated});
 rewrite_scalar!(BodyKind);
-rewrite_record!(Coedge, []; {id, owner_loop, edge, radial_next, sense, pcurves, use_curve, native_ref});
+rewrite_record!(Coedge, []; {id, owner_loop, edge, radial_next, sense, pcurves, use_curve});
 rewrite_record!(CoedgeUseCurve, []; {curve, parameter_range});
 rewrite_scalar!(Color);
-rewrite_record!(Edge, []; {id, carrier, ends, tolerance, native_ref});
+rewrite_record!(Edge, []; {id, carrier, ends, tolerance});
 rewrite_record!(EdgeEnds, []; {start, end});
 rewrite_enum!(EdgeCarrier, []; {
     Free,
@@ -21,7 +21,7 @@ rewrite_enum!(EdgeCarrier, []; {
     Curve(field0),
     Bounded(field0, field1),
 });
-rewrite_record!(Face, []; {id, shell, surface, sense, loops, name, color, tolerance, native_ref});
+rewrite_record!(Face, []; {id, shell, surface, sense, loops, name, color, tolerance});
 rewrite_enum!(FaceLoops, []; {
     Unspecified {loops},
     Classified {outer, inner},
@@ -29,7 +29,7 @@ rewrite_enum!(FaceLoops, []; {
     PartialClassified {outer, inner},
 });
 rewrite_scalar!(IncreasingParameterInterval);
-rewrite_record!(Loop, []; {id, face, boundary, native_ref});
+rewrite_record!(Loop, []; {id, face, boundary});
 rewrite_enum!(LoopBoundary, []; {
     Vertex {vertex, pcurves},
     Ring(field0),
@@ -37,19 +37,19 @@ rewrite_enum!(LoopBoundary, []; {
 rewrite_record!(LoopRing, []; {coedges, vertex_uses});
 rewrite_scalar!(ParameterInterval);
 rewrite_record!(PcurveUse, []; {pcurve, isoparametric, parameter_range});
-rewrite_record!(Point, []; {id, position, source_object, native_ref});
-rewrite_record!(Region, []; {id, body, shells, unstated, native_ref});
+rewrite_record!(Point, []; {id, position, source_object});
+rewrite_record!(Region, []; {id, body, shells, unstated});
 rewrite_enum!(RegionUnstated, []; {
     Voids,
     Exterior {voids},
     Unclassified {shells},
 });
 rewrite_scalar!(Sense);
-rewrite_record!(Shell, []; {id, region, members, unstated, native_ref});
+rewrite_record!(Shell, []; {id, region, members, unstated});
 rewrite_scalar!(Unstated);
 rewrite_enum!(ShellMember, []; {
     WireEdge {id},
     FreeVertex {id},
     Subd {id},
 });
-rewrite_record!(Vertex, []; {id, point, tolerance, native_ref});
+rewrite_record!(Vertex, []; {id, point, tolerance});

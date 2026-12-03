@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP writer cone chart and apex tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use std::io::Cursor;
@@ -161,8 +160,9 @@ fn zero_angle_elliptical_cone_round_trips_as_an_extruded_ellipse() {
 pub(super) fn assert_first_surface_faces_omitted(ir: &CadIr) {
     let plan = StepCodec::default()
         .plan(
-            EncodeInput::new(ir, None),
-            TargetRequest::Explicit(StepSchema::Ap214.descriptor().id.as_str()),
+            EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(
+                StepSchema::Ap214.descriptor().id.as_str(),
+            )),
         )
         .expect("a face on a surface STEP cannot hold is left out");
     let surface = &ir.geometry.surfaces[0].id;
@@ -228,7 +228,6 @@ fn point_edge_ring_is_written_as_vertex_loop() {
                 .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let edge = &mut ir.geometry.edges[0];
     edge.carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(point_curve));
@@ -388,8 +387,9 @@ fn circular_cone_plan(
     half_angle: f64,
 ) -> Result<cadmpeg_ir::codec::write::ExportPlan, cadmpeg_ir::codec::write::EncodeError> {
     crate::StepCodec::default().plan(
-        EncodeInput::new(&circular_cone_cube(half_angle), None),
-        TargetRequest::Explicit(crate::StepSchema::Ap214.descriptor().id.as_str()),
+        EncodeInput::new(&circular_cone_cube(half_angle), None).with_target(
+            TargetRequest::Explicit(crate::StepSchema::Ap214.descriptor().id.as_str()),
+        ),
     )
 }
 

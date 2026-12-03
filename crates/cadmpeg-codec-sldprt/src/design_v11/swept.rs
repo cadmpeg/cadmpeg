@@ -1,106 +1,156 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What the extrude and revolve projections share: the member walk that
-//! finds each `Unresolved` feature of a family with the sketches and bodies
-//! before it, and the profile check.
+//! What the readers of the operations read besides the feature, and the
+//! check of a profile against its stored loops.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::geometry::Surface;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
+use super::names::Names;
 use super::parameters::Entries;
 use super::profile_check::{self, Difference, Unchecked};
+use super::read::Read;
+use super::sketch::{pick, selection, Stored};
+use crate::history::extrude_direction::Evidence;
 
-/// What the projections read besides the feature.
+/// What the readers read besides the feature.
 pub(super) struct Context<'a> {
-    pub(super) model: &'a cadmpeg_ir::document::Model,
-    pub(super) histories: &'a [crate::records::FeatureHistory],
+    pub(super) read: &'a Read<'a>,
+    /// Whether Keywords describes this lane's configuration.
+    pub(super) compare_keywords: bool,
+    pub(super) sweep_paths: &'a HashMap<String, crate::design_read::SweepPath>,
     pub(super) entries: &'a Entries<'a>,
-    /// The sketches the design states.
-    pub(super) sketches: &'a HashSet<SketchId>,
+    pub(super) names: &'a Names<'a>,
+    /// The feature each member's native record became.
+    pub(super) features: &'a HashMap<String, FeatureId>,
+    /// The position of each feature in the timeline.
+    pub(super) order: HashMap<FeatureId, usize>,
+    /// Each feature that a record names, with the feature of that record.
+    pub(super) named: RefCell<Vec<(FeatureId, FeatureId)>>,
+    /// The sketch of each planar sketch feature.
+    pub(super) sketch_of: HashMap<FeatureId, SketchId>,
+    /// Sketch features that repeat a unique earlier sketch.
+    pub(super) sketch_aliases: HashMap<FeatureId, FeatureId>,
+    /// Spatial sketches and their restated entities.
+    pub(super) spatial: &'a [super::sketch::spatial::Restated],
+    /// The profile that each swept feature's decoded node names.
+    pub(super) stated_profiles: HashMap<String, crate::design_read::nodes::Profile>,
     /// The entities of those sketches.
     pub(super) entities: &'a [SketchEntity<Planar>],
+    /// What the decoder read of those sketches besides their records.
+    pub(super) stored: &'a HashMap<SketchId, Stored>,
+    pub(super) surfaces: &'a [Surface],
+    /// What the solid says of an extrude's travel.
+    pub(super) solid: Evidence<'a>,
+    pub(super) outside_profile: &'a HashSet<SketchEntityId>,
+    /// The profile of each sketch, for a solid and for a sheet.
+    pub(super) profiles: RefCell<HashMap<(SketchId, bool), Profiled>>,
 }
 
-/// What the timeline holds before a feature.
-pub(super) struct Before<'a> {
-    /// The sketch of each sketch feature, `None` where the sketch stays
-    /// `Unresolved`.
-    pub(super) sketch_of: &'a HashMap<FeatureId, Option<SketchId>>,
-    /// The sketches of the earlier members.
-    pub(super) preceding: &'a HashSet<SketchId>,
-    /// Whether an earlier unsuppressed member makes or changes a body.
-    pub(super) body: bool,
-}
+impl Context<'_> {
+    /// Records that the record of `other` names `feature`.
+    pub(super) fn name(&self, feature: &FeatureId, other: &FeatureId) {
+        let named = (feature.clone(), other.clone());
+        self.named.borrow_mut().push(named);
+    }
 
-/// Visit each `Unresolved` feature of `family` in `features`, in member
-/// order, with what the timeline holds before it.
-pub(super) fn walk(
-    features: &mut [Feature],
-    family: OperationFamily,
-    mut visit: impl FnMut(&mut Feature, &Before<'_>),
-) {
-    let sketch_of = features
-        .iter()
-        .filter_map(|feature| match &feature.definition.operation {
-            FeatureOperation::Sketch(sketch) => Some((feature.id.clone(), Some(sketch.clone()))),
-            FeatureOperation::Unresolved {
-                family: OperationFamily::Sketch,
-            } => Some((feature.id.clone(), None)),
-            _ => None,
-        })
-        .collect::<HashMap<_, _>>();
-    let mut body = false;
-    let mut preceding = HashSet::new();
-    for feature in features.iter_mut() {
-        if let FeatureOperation::Sketch(sketch) = &feature.definition.operation {
-            preceding.insert(sketch.clone());
-        }
-        let unresolved = match &feature.definition.operation {
-            FeatureOperation::Unresolved { family } => Some(*family),
-            FeatureOperation::Datum(_) | FeatureOperation::Sketch(_) => None,
-            _ => {
-                body |= !suppressed(feature);
-                continue;
-            }
-        };
-        match unresolved {
-            Some(found) if found == family => visit(
-                feature,
-                &Before {
-                    sketch_of: &sketch_of,
-                    preceding: &preceding,
-                    body,
-                },
-            ),
-            Some(
-                OperationFamily::Datum | OperationFamily::Sketch | OperationFamily::SpatialSketch,
-            )
-            | None => continue,
-            Some(_) => {}
-        }
-        body |= !suppressed(feature);
+    /// Whether `feature`, which the record of `other` names, precedes it in
+    /// the timeline.
+    pub(super) fn precedes(&self, feature: &FeatureId, other: &FeatureId) -> bool {
+        self.name(feature, other);
+        self.order.get(feature) < self.order.get(other)
     }
 }
 
-fn suppressed(feature: &Feature) -> bool {
+/// Whether `feature` is an unsuppressed feature that makes or changes a body.
+pub(super) fn makes_body(feature: &Feature) -> bool {
+    let reference = match &feature.definition.operation {
+        FeatureOperation::Unresolved { family, .. } => matches!(
+            family,
+            OperationFamily::Curve
+                | OperationFamily::Datum
+                | OperationFamily::Sketch
+                | OperationFamily::SpatialSketch
+        ),
+        FeatureOperation::Curve(_)
+        | FeatureOperation::Datum(_)
+        | FeatureOperation::Sketch(_)
+        | FeatureOperation::SpatialSketch(_) => true,
+        _ => false,
+    };
+    !reference && !suppressed(feature)
+}
+
+pub(super) fn suppressed(feature: &Feature) -> bool {
     matches!(feature.suppressed, Some(Dimension::Literal(true)))
 }
 
-/// How the closed regions of `sketch` differ from the profile loops the
-/// decoder resolved for it.
-pub(super) fn differences(
-    sketch: &SketchId,
-    context: &Context<'_>,
-) -> Result<Vec<Difference>, Unchecked> {
-    let loops = context
-        .model
-        .sketches
-        .iter()
-        .find(|record| &record.id == sketch)
-        .map_or(&[][..], |record| &record.profiles[..]);
-    profile_check::check(loops, &profile_check::curves(sketch, context.entities)?)
+type Profiled = Result<Profile, &'static str>;
+
+#[derive(Clone)]
+pub(super) struct Profile {
+    pub(super) picks: OrderedSelection,
+    pub(super) differences: Result<Vec<Difference>, Unchecked>,
+}
+
+/// The pick of the profile `sketch` of a solid or a sheet, and what the check
+/// of it finds.
+pub(super) fn profile(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
+    let mut profiles = context.profiles.borrow_mut();
+    profiles
+        .entry((sketch.clone(), solid))
+        .or_insert_with(|| check(sketch, context, solid))
+        .clone()
+}
+
+fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
+    let stored = context.stored.get(sketch);
+    let loops = stored.map_or(&[][..], |stored| &stored.loops[..]);
+    let inspection = (|| {
+        let mut curves = profile_check::curves(sketch, context.entities)?;
+        let differences = profile_check::check(sketch, loops, &curves)?;
+        if !solid || differences.is_empty() || context.outside_profile.is_empty() {
+            return Ok((differences, None));
+        }
+        let count = curves.len();
+        curves.retain(|id, _| !context.outside_profile.contains(id));
+        if curves.len() == count
+            || !profile_check::check(sketch, loops, &curves).is_ok_and(|after| after.is_empty())
+        {
+            return Ok((differences, None));
+        }
+        Ok((
+            differences,
+            profile_check::stored_regions(sketch, loops, &curves),
+        ))
+    })();
+    let (picks, differences) = match inspection {
+        Ok((_, Some(regions))) => (
+            regions
+                .into_iter()
+                .map(|region| {
+                    pick(PickTarget::SketchRegion {
+                        sketch: sketch.clone(),
+                        region,
+                    })
+                })
+                .collect(),
+            Ok(Vec::new()),
+        ),
+        other => (
+            vec![pick(PickTarget::Sketch(sketch.clone()))],
+            other.map(|(differences, _)| differences),
+        ),
+    };
+    Ok(Profile {
+        picks: selection(picks)?,
+        differences,
+    })
 }

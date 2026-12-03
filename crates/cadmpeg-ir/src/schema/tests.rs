@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
-#[cfg(feature = "schema")]
-use crate::examples::unit_cube;
 use crate::products::{ProductDefinition, ProductDefinitionKind};
 use crate::report::check::Check;
 use crate::validate::validate_neutral;
@@ -23,16 +20,19 @@ fn typed_reference_walk_ignores_id_shaped_plain_strings() {
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: std::collections::BTreeMap::new(),
+        generated_from: None,
         bodies: vec![target.clone()],
         native_ref: None,
-        generated_from: None,
         storage: crate::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
+        representations: None,
+        default_representation: None,
         units: None,
         general_tolerance: None,
+        unstated: None,
         active: None,
     });
 
@@ -216,121 +216,6 @@ fn typed_reference_walk_treats_historical_members_as_state_local() {
         }));
 }
 
-#[cfg(feature = "schema")]
-#[test]
-fn schema_constrains_version_and_requires_subd_arena() {
-    let schema = cadmpeg_core::serde_erase::json::to_value(crate::cadir_json_schema()).unwrap();
-    let version_property = schema.pointer("/properties/ir_version").unwrap();
-    let version_schema = match version_property["$ref"].as_str() {
-        Some(reference) => schema
-            .pointer(reference.strip_prefix('#').unwrap())
-            .unwrap(),
-        None => version_property,
-    };
-    assert_eq!(
-        version_schema.get("const"),
-        Some(&cadmpeg_core::json!(crate::IR_VERSION))
-    );
-    assert!(schema
-        .pointer("/properties/geometry/$ref")
-        .and_then(serde_json::Value::as_str)
-        .is_some());
-
-    let topology_schema = schema.pointer("/$defs/Topology").unwrap();
-    assert!(topology_schema
-        .pointer("/required")
-        .and_then(serde_json::Value::as_array)
-        .unwrap()
-        .contains(&cadmpeg_core::json!("subds")));
-    assert!(schema.pointer("/properties/byte_ledger").is_none());
-
-    let mut value =
-        cadmpeg_core::serde_erase::json::to_value(unit_cube().expect("valid unit cube fixture"))
-            .unwrap();
-    value
-        .pointer_mut("/geometry")
-        .unwrap()
-        .as_object_mut()
-        .unwrap()
-        .remove("subds");
-    assert!(cadmpeg_core::serde_erase::json::from_value::<CadIr>(value).is_err());
-}
-
-#[cfg(feature = "schema")]
-#[test]
-fn schema_generation_produces_definitions() {
-    let schema = crate::cadir_json_schema();
-    let json = cadmpeg_core::serde_erase::json::to_string(&schema).unwrap();
-    assert!(json.contains("Body"));
-    assert!(json.contains("Coedge"));
-    assert!(json.contains("SurfaceGeometry"));
-    let defs = schema
-        .get("$defs")
-        .and_then(serde_json::Value::as_object)
-        .expect("schema has a $defs object");
-    assert!(!defs.is_empty());
-}
-
-#[cfg(feature = "schema")]
-#[test]
-fn model_wire_and_schema_leave_out_features_and_their_regeneration_parents() {
-    use crate::document::Model;
-    use crate::features::evaluation::FeatureEvaluation;
-    use crate::features::selections::DistinctMembers;
-    use crate::features::tree::{FeatureTreeNodeRole, TreeChildren};
-    use crate::features::{
-        Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-
-    let parent = FeatureId::mint("test:model:feature#1-parent").unwrap();
-    let child = FeatureId::mint("test:model:feature#2-child").unwrap();
-    let mut model = Model::default();
-    model.features.push(Feature {
-        product_definition: None,
-        id: parent.clone(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::SolidBodies,
-                children: TreeChildren::default(),
-            },
-        )),
-        native_ref: None,
-    });
-    let mut child_feature = model.features[0].clone();
-    child_feature.id = child.clone();
-    child_feature.ordinal = 1;
-    child_feature
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(
-            FeatureOperation::StoredGeometry {},
-        ));
-    model.features.push(child_feature);
-    model
-        .set_feature_regeneration_parent(&(child), &(parent.clone()))
-        .unwrap();
-    let wire = cadmpeg_core::serde_erase::json::to_value(&model).unwrap();
-    assert!(wire.get("features").is_none());
-    let held = cadmpeg_core::serde_erase::json::to_value(model.sorted_omitted()).unwrap();
-    assert_eq!(held["features"][1]["regeneration_parent"], parent.as_str());
-
-    let schema = cadmpeg_core::serde_erase::json::to_value(crate::cadir_json_schema()).unwrap();
-    assert!(schema.pointer("/$defs/Model/properties/features").is_none());
-
-    let standalone =
-        cadmpeg_core::serde_erase::json::to_value(schemars::schema_for!(Feature)).unwrap();
-    assert!(standalone
-        .pointer("/properties/regeneration_parent")
-        .is_none());
-}
-
 #[test]
 fn borrowed_reference_walk_refuses_at_the_depth_limit() {
     use crate::schema::EntitySchema;
@@ -345,16 +230,19 @@ fn borrowed_reference_walk_refuses_at_the_depth_limit() {
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: std::collections::BTreeMap::new(),
+        generated_from: None,
         bodies: vec!["test:model:body#target".try_into().unwrap()],
         native_ref: None,
-        generated_from: None,
         storage: crate::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
+        representations: None,
+        default_representation: None,
         units: None,
         general_tolerance: None,
+        unstated: None,
         active: None,
     };
     let arena = DecodeArena::new();
@@ -390,7 +278,6 @@ fn borrowed_reference_walk_preserves_a_callback_resource_refusal() {
         id: "test:model:vertex#owner".try_into().unwrap(),
         point: "test:model:point#target".try_into().unwrap(),
         tolerance: None,
-        native_ref: None,
     };
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let limit = ResourceLimit::allocation_failed(

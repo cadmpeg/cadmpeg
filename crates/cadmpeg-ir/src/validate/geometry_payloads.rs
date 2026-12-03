@@ -7,7 +7,20 @@ use crate::report::{
     Severity,
 };
 
-pub(super) fn check_tessellations(index: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+#[cfg(test)]
+fn check_tessellations(index: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+    check_tessellations_with(
+        index,
+        &super::design::states::States::new(index.ir()),
+        findings,
+    );
+}
+
+pub(super) fn check_tessellations_with(
+    index: &ModelIndex<'_>,
+    states: &super::design::states::States<'_>,
+    findings: &mut Vec<Finding>,
+) {
     let ir = index.ir();
     if ir.model.tessellations.is_empty() {
         return;
@@ -51,9 +64,41 @@ pub(super) fn check_tessellations(index: &ModelIndex<'_>, findings: &mut Vec<Fin
         .iter()
         .map(|annotation| (annotation.id.as_str(), annotation))
         .collect();
-    for mesh in &ir.model.tessellations {
-        if let Some(message) = meshed_error(mesh, &bodies, &faces, &face_bodies, &definitions, &pmi)
+    let mut evaluations = std::collections::HashMap::new();
+    if ir
+        .model
+        .tessellations
+        .iter()
+        .any(|mesh| mesh.state.is_some())
+    {
+        for evaluation in ir
+            .design
+            .evaluations
+            .iter()
+            .filter(|evaluation| evaluation.content.is_some())
         {
+            evaluations
+                .entry(crate::design::refs::StateRef {
+                    configuration: evaluation.configuration.clone(),
+                    of: evaluation.of.clone(),
+                })
+                .or_insert(evaluation.id.as_str());
+        }
+    }
+    for mesh in &ir.model.tessellations {
+        let state = mesh.state.as_ref().and_then(|state| {
+            evaluations
+                .get(state)
+                .map(|evaluation| (states, *evaluation))
+        });
+        let meshed = match (&mesh.of, &mesh.state, state) {
+            (crate::tessellation::Meshed::Body { .. }, Some(_), Some((states, evaluation))) => {
+                meshed_state_error(mesh, states, evaluation)
+            }
+            (crate::tessellation::Meshed::Body { .. }, Some(_), None) => None,
+            _ => meshed_error(mesh, &bodies, &faces, &face_bodies, &definitions, &pmi),
+        };
+        if let Some(message) = meshed {
             super::record_finding(
                 findings,
                 Check::Tessellation,
@@ -62,7 +107,14 @@ pub(super) fn check_tessellations(index: &ModelIndex<'_>, findings: &mut Vec<Fin
                 crate::rule!("geometry_payloads.tessellation-targets", "{message}"),
             );
         }
-        if let Some(message) = triangle_group_face_error(mesh, &face_bodies) {
+        let group = match (&mesh.state, state) {
+            (Some(_), Some((states, evaluation))) => {
+                triangle_group_state_error(mesh, states, evaluation)
+            }
+            (Some(_), None) => None,
+            (None, _) => triangle_group_face_error(mesh, &face_bodies),
+        };
+        if let Some(message) = group {
             super::record_finding(
                 findings,
                 Check::Tessellation,
@@ -92,9 +144,63 @@ pub(super) fn check_tessellations(index: &ModelIndex<'_>, findings: &mut Vec<Fin
     }
 }
 
+fn meshed_state_error(
+    mesh: &crate::tessellation::Tessellation,
+    states: &super::design::states::States<'_>,
+    evaluation: &str,
+) -> Option<&'static str> {
+    let crate::tessellation::Meshed::Body { body, faces } = &mesh.of else {
+        return None;
+    };
+    if states.holds_id(evaluation, "bodies", body.as_str()) == Some(false) {
+        return Some("references a missing tessellation body");
+    }
+    if faces
+        .iter()
+        .any(|face| states.holds_id(evaluation, "faces", face.as_str()) == Some(false))
+    {
+        return Some("references a missing tessellation face");
+    }
+    faces
+        .iter()
+        .any(|face| {
+            states.holds_id(evaluation, "faces", face.as_str()) == Some(true)
+                && states.body_of_face(evaluation, face.as_str()) != Some(body.as_str())
+        })
+        .then_some("covers a face outside the tessellation body")
+}
+
+fn triangle_group_state_error(
+    mesh: &crate::tessellation::Tessellation,
+    states: &super::design::states::States<'_>,
+    evaluation: &str,
+) -> Option<&'static str> {
+    for face in mesh
+        .triangle_groups()
+        .iter()
+        .filter_map(|group| group.face.as_ref())
+    {
+        let Some(body) = mesh.of.body() else {
+            return Some("has a triangle group face and no tessellation body");
+        };
+        if states
+            .holds_id(evaluation, "faces", face.as_str())
+            .is_some_and(|held| {
+                !held || states.body_of_face(evaluation, face.as_str()) != Some(body.as_str())
+            })
+        {
+            return Some("has a triangle group face outside the tessellation body");
+        }
+        if !mesh.of.faces().is_empty() && !mesh.of.faces().contains(face) {
+            return Some("has a triangle group face outside the tessellation faces");
+        }
+    }
+    None
+}
+
 /// The first rule of part 10 that what a tessellation is breaks: a `Body`
 /// mesh names a body and faces of it; a `Display` or `Definition` mesh names a
-/// definition whose storage is not `External`; a `Pmi` mesh names a
+/// definition whose storage is not `External`; a `Presentation` mesh names a
 /// presentation annotation; an `Unresolved` mesh states no `state`.
 fn meshed_error(
     mesh: &crate::tessellation::Tessellation,
@@ -130,15 +236,12 @@ fn meshed_error(
                 Some(_) => None,
             }
         }
-        Meshed::Pmi { pmi: annotation } => match pmi.get(annotation.as_str()) {
-            None => Some("references a missing tessellation PMI annotation"),
+        Meshed::Presentation { presentation } => match pmi.get(presentation.as_str()) {
+            None => Some("references a missing presentation"),
             Some(found)
-                if !matches!(
-                    found.definition,
-                    crate::pmi::PmiDefinition::Presentation { .. }
-                ) =>
+                if !matches!(found.definition, crate::pmi::PmiDefinition::Presentation(_)) =>
             {
-                Some("references a tessellation PMI annotation that is not a presentation")
+                Some("references a PMI annotation that is not a presentation")
             }
             Some(_) => None,
         },

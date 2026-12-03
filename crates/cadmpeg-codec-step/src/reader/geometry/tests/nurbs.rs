@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP geometry, pcurve, NURBS, unit, replica, and trim tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
@@ -289,7 +288,6 @@ fn unknown_recursive_curve_dependency_is_refused_without_panicking() {
         id: CurveId::mint("test:model:curve#unknown").expect("identity grammar"),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.curves.push(Curve {
         parameter_range: None,
@@ -306,7 +304,6 @@ fn unknown_recursive_curve_dependency_is_refused_without_panicking() {
             self_intersect: Some(false),
         }),
         source_object: None,
-        native_ref: None,
     });
     let output = export(&ir);
     assert!(!output.contains("COMPOSITE_CURVE("));
@@ -314,6 +311,7 @@ fn unknown_recursive_curve_dependency_is_refused_without_panicking() {
         &ir,
         StepSchema::Ap242Edition3,
         std::collections::HashSet::new(),
+        crate::test_support::write_context(),
     )
     .unwrap();
     assert!(builder.emit_curve("composite").is_none());
@@ -343,12 +341,10 @@ fn a_weight_lane_shorter_than_its_pole_lane_is_stated_as_a_loss() {
         "a refused carrier states no curve"
     );
     assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("B_SPLINE_CURVE #7")
-                && loss.message.contains("pole(s) against")),
+        result.report().losses.iter().any(|loss| loss
+            .message
+            .contains("CURVE #7 has invalid geometry")
+            && loss.message.contains("3 pole(s) against 2 weight(s)")),
         "the refusal names the record and both lane counts: {:#?}",
         result.report().losses
     );

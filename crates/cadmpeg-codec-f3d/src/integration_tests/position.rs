@@ -1,6 +1,5 @@
+use crate::test_support::design_facts::{operation, rows, wire};
 use crate::test_support::{lp_ascii, push_reference_u64};
-use cadmpeg_ir::features::tree::CapturedPositionTransform;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::transform::Transform;
 use std::io::{Cursor, Read, Write};
 
@@ -29,7 +28,7 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         &[],
     );
     let placement_at = bulk.len();
-    let role = crate::test_support::assembly_test::XREF_ROLE;
+    let role = crate::test_support::assembly_fixture::XREF_ROLE;
     let mut placement =
         crate::test_support::legacy_attributed_external_placement(role, false, None);
     placement[4..7].copy_from_slice(b"256");
@@ -42,7 +41,7 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     push_reference_u64(&mut bulk, 500);
     bulk.extend_from_slice(&1_u32.to_le_bytes());
     push_reference_u64(&mut bulk, 500);
-    let meta = crate::test_support::streams_test::design_metastream_with_records(
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[
             (PLACEMENT, "", 2, "Component", &[10]),
             (POSITION, "", 6, "Fusion", &[500]),
@@ -60,7 +59,7 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
             (35, u64::try_from(timeline_at).unwrap()),
         ],
     );
-    let base = crate::test_support::assembly_test::f3d_without_brep(
+    let base = crate::test_support::assembly_fixture::f3d_without_brep(
         "assembly-design",
         "root.f3d",
         &[("part.f3d", role)],
@@ -81,8 +80,9 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
             .unwrap();
         zip.write_all(&bytes).unwrap();
     }
-    let decoded = super::decode(zip.finish().unwrap().into_inner());
-    let native = crate::test_support::native_test::f3d_native(decoded.ir());
+    let position_member = zip.finish().unwrap().into_inner();
+    let decoded = super::decode(position_member.clone());
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     let scope = native
         .design_parameter_scopes
         .iter()
@@ -94,55 +94,85 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         native.design_feature_timelines[0].frame().items()[0].value,
         500
     );
-    let feature = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-        .unwrap();
-    assert_eq!(feature.ordinal, 0);
-    let FeatureDefinition::Operation(FeatureOperation::CapturedComponentPositions { positions }) =
-        feature.evaluation.definition()
-    else {
-        panic!("captured positions")
+    let wire = wire(decoded.ir());
+    let [timeline] = rows(&wire["design"]["containers"]) else {
+        panic!("one timeline");
     };
-    assert_eq!(positions.len(), 2);
+    let [feature] = rows(&wire["design"]["features"]) else {
+        panic!("one feature");
+    };
+    assert_eq!(feature["native_ref"], scope.id.as_str());
+    let [member] = rows(&timeline["value"]["members"]) else {
+        panic!("one timeline member");
+    };
+    assert_eq!(member["value"], feature["id"]);
+    assert_eq!(operation(feature, "native")["kind"], "f3d:Position");
+    let scope_rows = &rows(&wire["native"]["f3d"]["design_parameter_scopes"])
+        .iter()
+        .find(|row| row["id"] == scope.id.as_str())
+        .unwrap()["captured_positions"]["rows"];
+    let [placed, identity] = rows(scope_rows) else {
+        panic!("two captured rows: {scope_rows}");
+    };
+    assert_eq!(placed["target"]["value"], 700);
     assert_eq!(
-        positions[0].transform,
-        CapturedPositionTransform::Affine {
-            transform: Transform::affine([
-                [1.0, 0.0, 0.0, 20.0],
-                [0.0, 1.0, 0.0, -30.0],
-                [0.0, 0.0, 1.0, 40.0]
-            ])
-            .unwrap(),
-        }
+        placed["matrix"]["value"],
+        cadmpeg_core::json!(matrix.concat())
     );
+    assert_eq!(identity["target"]["value"], 703);
+    assert!(identity["matrix"].is_null());
+    let captured = scope.captured_positions.as_ref().unwrap();
+    let [placed_row, identity_row] = captured.rows.as_slice() else {
+        panic!("two captured position rows");
+    };
     let occurrence = decoded
         .ir()
         .model
         .occurrences
         .iter()
-        .find(|occurrence| Some(&occurrence.id) == positions[0].occurrence.as_ref())
-        .unwrap();
+        .find(|occurrence| Some(&occurrence.id) == placed_row.occurrence.as_ref())
+        .expect("bound occurrence");
+    assert_eq!(placed["occurrence"], occurrence.id.as_str());
     assert_eq!(occurrence.transform, Some(Transform::identity()));
-    assert!(positions[0]
-        .selector
-        .as_str()
-        .ends_with(":design-record#700"));
-    assert!(positions[1]
-        .selector
-        .as_str()
-        .ends_with(":design-record#703"));
-    assert!(positions[1].occurrence.is_none());
-    let losses = decoded
+    assert!(identity_row.occurrence.is_none());
+    assert!(identity["occurrence"].is_null());
+    assert!(decoded
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::F3dLossCode::PositionOccurrenceUnresolved.kind())
-        .collect::<Vec<_>>();
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains("row 1"));
+        .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()));
     super::assert_valid(&decoded);
+
+    let root = crate::test_support::assembly_fixture::f3d_with_identity_xrefs(
+        "assembly-design",
+        "assembly.f3d",
+        &[("root.f3d", role)],
+    );
+    let part =
+        crate::test_support::assembly_fixture::f3d_without_brep("part-design", "part.f3d", &[]);
+    let archive = crate::test_support::assembly_fixture::f3z_archive(
+        "assembly.f3d",
+        &[
+            ("assembly.f3d", &root),
+            ("root.f3d", &position_member),
+            ("part.f3d", &part),
+        ],
+    );
+    let merged = super::decode(archive);
+    let native = crate::test_support::native_fixture::f3d_native(merged.ir());
+    let scope = native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| scope.kind_name() == "Position")
+        .expect("merged position scope");
+    let row = &scope.captured_positions.as_ref().unwrap().rows[0];
+    let occurrence = row.occurrence.as_ref().expect("merged occurrence binding");
+    assert!(merged
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .any(|held| &held.id == occurrence));
+    assert!(occurrence.as_str().contains("root.f3d@"));
+    super::assert_valid(&merged);
 }

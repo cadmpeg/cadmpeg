@@ -24,8 +24,8 @@ use crate::{IgesCodec, IgesVersion};
 fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
     let plan = IgesCodec
         .plan(
-            EncodeInput::new(ir, None),
-            TargetRequest::Explicit(version.descriptor().id.as_str()),
+            EncodeInput::new(ir, None)
+                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
         )
         .expect("the document is written");
     let losses = plan.report().losses.clone();
@@ -92,7 +92,6 @@ fn open_cylinder(side_curves: [(&str, [f64; 2], [f64; 2], f64); 4]) -> CadIr {
                 .expect("a unit direction"),
             ),
             metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, length]), None),
-            native_ref: None,
         });
         geometry
             .coedges
@@ -376,7 +375,6 @@ fn bind_the_body(
             base_color: color,
             properties: std::collections::BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
     ir.model
         .appearance_bindings
@@ -389,7 +387,6 @@ fn bind_the_body(
             appearance,
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible,
             channels: std::collections::BTreeMap::new(),
             native_ref: None,
@@ -616,7 +613,6 @@ fn seamless_cylinder() -> CadIr {
             boundary: LoopBoundary::Ring(
                 LoopRing::new(vec![coedge.id.clone()], Vec::new()).expect("a ring"),
             ),
-            native_ref: None,
         });
         side_loops.push(loop_id);
     }

@@ -13,7 +13,6 @@ const NEAR_CAP: i64 = 42;
 const NEAR_EDGE: i64 = 10;
 const FAR_EDGE: i64 = 20;
 
-/// A cylinder: the wall holds both circular edges; each cap holds one.
 fn cylinder() -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
         faces: vec![WALL, FAR_CAP, NEAR_CAP],
@@ -86,8 +85,6 @@ fn reference(face: Option<i64>, edge: Option<i64>) -> DesignRecipeReference {
     }
 }
 
-/// A bounded-face operand with no parsed nodes that names `cap`, `edge` and
-/// `wall`, whose history fallback offers `fallback`.
 fn operand(cap: i64, edge: i64, wall: i64, fallback: i64) -> DesignFaceOperand {
     let mut operand: DesignFaceOperand = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "id": "f3d:test:face-operand#21", "scope_record_index": 10, "scope_reference_ordinal": 2,
@@ -114,7 +111,6 @@ fn operand(cap: i64, edge: i64, wall: i64, fallback: i64) -> DesignFaceOperand {
     operand
 }
 
-/// The slots of the faces that the history fallback offers.
 fn fallback_of(operand: &DesignFaceOperand) -> Vec<i64> {
     operand
         .preceding_candidate_faces
@@ -143,13 +139,11 @@ fn the_named_face_bounded_by_the_named_edge_replaces_a_fallback_that_shares_no_e
 fn a_fallback_face_on_a_named_edge_is_kept() {
     let topology = cylinder();
     let mut queries = TopologyQueryCache::default();
-    // The fallback cap holds the named edge, so the fallback stands.
     let operand = operand(NEAR_CAP, NEAR_EDGE, WALL, NEAR_CAP);
     assert_eq!(
         unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
         None
     );
-    // The wall holds the named edge as well.
     let operand = self::operand(NEAR_CAP, NEAR_EDGE, WALL, WALL);
     assert_eq!(
         unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
@@ -161,14 +155,11 @@ fn a_fallback_face_on_a_named_edge_is_kept() {
 fn no_face_bounded_by_exactly_the_named_edges_selects_nothing() {
     let topology = cylinder();
     let mut queries = TopologyQueryCache::default();
-    // The wall's boundary is both edges, and no other named face holds only
-    // the named edge.
     let mut operand = operand(WALL, NEAR_EDGE, WALL, FAR_CAP);
     assert_eq!(
         unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
         None
     );
-    // Without a named edge the recipe bounds no face.
     operand.recipe_references.remove(1);
     assert_eq!(
         unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),

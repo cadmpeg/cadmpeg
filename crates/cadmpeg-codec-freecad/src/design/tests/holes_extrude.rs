@@ -1,37 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design holes-extrude transfer unit tests.
 
-use cadmpeg_ir::features::holes::{HoleConstruction, HoleSpecification};
-
-use crate::design::tests::{definition, extrusion_definition};
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::{test_support::non_placement_losses, FcstdCodec};
-use cadmpeg_ir::features::extents::{
-    ExtrudeExtent, ExtrudeSide, ExtrusionDirectionSource, LinearTermination,
-};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::sweeps::InnerWireTaper;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
-/// Definition of the single `Hole` feature.
-fn hole_definition(result: &cadmpeg_ir::codec::DecodeResult) -> &FeatureDefinition {
-    result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Hole"))
-        .expect("hole feature")
-        .evaluation
-        .definition()
-}
-
 #[test]
 pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::dressup::{
+        DepthTo, HoleBottom, HoleHead, HolePositions, HoleShape, ThreadLength,
+    };
+    use cadmpeg_ir::design::ops::shared::Limit;
+    use cadmpeg_ir::design::options::{Hand, NativeOption};
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
  <Object type="Sketcher::SketchObject" name="Locations" id="1"/>
@@ -77,111 +61,122 @@ pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
             &DecodeOptions::default(),
         )
         .expect("hole");
-    let hole = result
+    let feature = result
         .ir()
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Hole"))
-        .expect("hole feature");
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Hole {
-            profile,
-            profile_filter,
-            direction,
-            shape,
-            extent,
-            bottom,
-            taper_angle,
-            allow_multi_profile_faces,
-            ..
-        },
-    ) = hole.evaluation.definition()
-    else {
-        panic!("typed hole");
+        .find(|feature| crate::test_support::of_object(feature, "Hole"))
+        .unwrap();
+    let Operation::Hole(hole) = &feature.definition.operation else {
+        panic!("hole")
     };
-    let construction = shape.construction();
-    let HoleConstruction::Form {
-        kind,
-        specification: Some(specification),
-    } = construction
-    else {
-        panic!("standard hole construction");
+    let HolePositions::Points { points, centers } = &hole.positions else {
+        panic!("positions")
     };
-    assert!(matches!(
-        profile,
-        Some(cadmpeg_ir::features::profiles::PlanarProfileRef::Sketch(_))
-    ));
-    assert_eq!(
-        *profile_filter,
-        Some(cadmpeg_ir::features::holes::HoleProfileFilter::All)
+    assert!(
+        matches!(&points.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id.as_str().ends_with("#Locations"))))
     );
+    assert_eq!(centers.as_ref().unwrap().len(), 3);
+    assert!(matches!(hole.extent, Some(Limit::ThroughAll)));
+    let HoleShape::Bore(bore) = &hole.shape else {
+        panic!("bore")
+    };
+    assert!(matches!(bore.head, Some(HoleHead::Counterdrill { .. })));
     assert!(matches!(
-        kind, cadmpeg_ir::features::holes::HoleKind::Counterdrill {
-            diameters,
-
-            depth: actual_depth,
-            angle,
-        } if matches!((&diameters.diameter(), &diameters.entry_diameter(),), (actual_diameter, None,) if ((angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12) && actual_diameter.get() == 12.0 && actual_depth.get() == 2.0)));
-    assert!(matches!(
-        extent,
-        Some(cadmpeg_ir::features::extents::LinearTermination::ThroughAll {})
-    ));
-    assert!(matches!(
-        bottom,
-        Some(cadmpeg_ir::features::holes::HoleBottom::Angled {
-            depth_to_tip: true,
+        bore.bottom,
+        Some(HoleBottom::DrillPoint {
+            depth_to: Some(DepthTo::Tip),
             ..
         })
     ));
-    assert!(taper_angle.is_some());
-    assert_eq!(*allow_multi_profile_faces, Some(true));
-    // The profile's normal is +z; the hole drills against it unless reversed.
-    assert_eq!(direction.map(|d| d.get().z), Some(-1.0));
-    let reversed = archive(&document.replace(
-        r#"Count="26">"#,
-        r#"Count="27"><Property name="Reversed" type="App::PropertyBool"><Bool value="true"/></Property>"#,
+    assert!(bore.taper.is_some());
+    assert!(matches!(
+        hole.native_options.get("fcstd:AllowMultiFace"),
+        Some(NativeOption::Bool(Dimension::Literal(true)))
     ));
-    let reversed = FcstdCodec.decode(&mut Cursor::new(reversed), &DecodeOptions::default());
-    let reversed = reversed.expect("reversed hole");
-    let reversed_hole = reversed
+    assert!(
+        hole.direction
+            .as_ref()
+            .unwrap()
+            .resolved
+            .as_ref()
+            .unwrap()
+            .as_raw()
+            .z
+            < 0.0
+    );
+    let thread = hole.thread.as_ref().unwrap();
+    let standard = thread.standard.as_ref().unwrap();
+    assert_eq!(standard.standard.as_str(), "ISO metric");
+    assert!(matches!(&standard.size, Some(Dimension::Literal(value)) if value.as_str() == "M8"));
+    assert_eq!(standard.class.as_ref().unwrap().as_str(), "6H");
+    assert_eq!(thread.hand, Some(Hand::Left));
+    assert!(matches!(thread.modeled, Some(Dimension::Literal(true))));
+    assert!(matches!(thread.length, Some(ThreadLength::Blind(_))));
+    assert!(matches!(
+        hole.native_options.get("fcstd:CosmeticThread"),
+        Some(NativeOption::Bool(Dimension::Literal(false)))
+    ));
+    for (name, expected) in [
+        ("HoleCutDiameter", 12.0),
+        ("HoleCutDepth", 2.0),
+        ("HoleCutCountersinkAngle", std::f64::consts::FRAC_PI_2),
+        ("ThreadDepth", 12.0),
+    ] {
+        let parameter = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter.owner
+                    == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                        feature.id.clone(),
+                    ))
+                    && parameter
+                        .name
+                        .as_ref()
+                        .is_some_and(|actual| actual.as_str() == name)
+            })
+            .unwrap();
+        assert!(
+            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12),
+            "{name}"
+        );
+    }
+    let reversed = archive(&document.replace(r#"Count="26">"#, r#"Count="27"><Property name="Reversed" type="App::PropertyBool"><Bool value="true"/></Property>"#));
+    let reversed = FcstdCodec
+        .decode(&mut Cursor::new(reversed), &DecodeOptions::default())
+        .expect("reversed hole");
+    let feature = reversed
         .ir()
-        .model
+        .design
         .features
         .iter()
-        .find(|f| f.name.as_deref() == Some("Hole"));
-    assert!(matches!(
-        reversed_hole.expect("hole feature").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Hole { direction: Some(d), .. },
-        ) if d.get().z == 1.0
-    ));
-    let HoleSpecification::Threaded {
-        standard,
-        designation,
-        class,
-        modeled,
-        cosmetic,
-        hand,
-        depth,
-        ..
-    } = specification.as_ref()
-    else {
-        panic!("thread specification");
+        .find(|feature| crate::test_support::of_object(feature, "Hole"))
+        .unwrap();
+    let Operation::Hole(hole) = &feature.definition.operation else {
+        panic!("reversed hole")
     };
-    assert_eq!(standard, "ISO metric");
-    assert_eq!(designation.as_deref(), Some("M8"));
-    assert_eq!(class.as_deref(), Some("6H"));
-    assert!(*modeled && !cosmetic);
-    assert_eq!(*hand, cadmpeg_ir::features::holes::ThreadHand::Left);
-    assert!(matches!(
-        depth,
-        cadmpeg_ir::features::holes::HoleThreadDepth::Blind {
-            depth: actual_depth
-        } if actual_depth.get() == 12.0
-    ));
-    assert_eq!(hole.dependencies.len(), 1);
-    assert!(result.report().losses.is_empty());
+    assert!(
+        hole.direction
+            .as_ref()
+            .unwrap()
+            .resolved
+            .as_ref()
+            .unwrap()
+            .as_raw()
+            .z
+            > 0.0
+    );
+    assert_eq!(result.report().losses.len(), 1);
+    assert_eq!(
+        result.report().losses[0].code,
+        crate::loss::FreecadLossCode::FeatureOperandNotTransferred
+            .note("")
+            .code
+    );
     let findings = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
         .expect("validate the neutral model")
         .findings;
@@ -195,6 +190,12 @@ pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
 
 #[test]
 fn distinguishes_absent_and_malformed_hole_enumerations() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::dressup::{
+        CenterSource, HoleBottom, HoleHead, HolePositions, HoleShape,
+    };
+    use cadmpeg_ir::design::ops::shared::Limit;
     let hole_document = |target: &str, type_name: &str, value: &str| {
         let property = if target.is_empty() {
             String::new()
@@ -225,19 +226,38 @@ fn distinguishes_absent_and_malformed_hole_enumerations() {
     };
 
     let absent = decode(&hole_document("", "", ""));
+    let feature = absent
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| crate::test_support::of_object(feature, "Hole"))
+        .unwrap();
+    let Operation::Hole(hole) = &feature.definition.operation else {
+        panic!("hole")
+    };
+    let HolePositions::Points {
+        centers: Some(centers),
+        ..
+    } = &hole.positions
+    else {
+        panic!("centers")
+    };
+    assert_eq!(
+        centers.iter().copied().collect::<Vec<_>>(),
+        [CenterSource::Circles, CenterSource::Arcs]
+    );
     assert!(matches!(
-        definition(&absent, "Hole"), FeatureDefinition::Operation(FeatureOperation::Hole {
-            profile_filter: Some(cadmpeg_ir::features::holes::HoleProfileFilter::CirclesAndArcs),
-            shape,
-            extent: Some(LinearTermination::Blind {
-                length: actual_length,
-            }),
-            bottom: Some(cadmpeg_ir::features::holes::HoleBottom::Angled { .. }),
-            ..
-        }) if matches!((shape.construction(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: cadmpeg_ir::features::holes::HoleKind::Simple,
-                specification: None,
-            },) if actual_length.get() == 25.0)));
+        hole.extent,
+        Some(Limit::Amount(Dimension::Parameter(_)))
+    ));
+    let HoleShape::Bore(bore) = &hole.shape else {
+        panic!("bore")
+    };
+    assert!(matches!(bore.head, Some(HoleHead::Plain)));
+    assert!(matches!(bore.bottom, Some(HoleBottom::DrillPoint { .. })));
+    assert!(hole.thread.is_none() && hole.standard.is_none());
+    assert!(absent.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "Depth") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 25.0)));
     assert!(absent.report().losses.is_empty());
 
     let malformed_values = [
@@ -265,16 +285,22 @@ fn distinguishes_absent_and_malformed_hole_enumerations() {
     ] {
         for (type_name, value) in malformed_values {
             let result = decode(&hole_document(target, type_name, value));
-            assert!(matches!(
-                definition(&result, "Hole"),
-                FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::Hole"
-            ));
-            assert_eq!(result.report().losses.len(), 1);
-            assert!(result.report().losses.iter().all(|loss| {
-                loss.code.namespace() == "fcstd"
-                    && loss.code.local_code() == "feature.native-kind-retained"
-                    && loss.severity == cadmpeg_ir::report::Severity::Blocking
-            }));
+            let feature = result
+                .ir()
+                .design
+                .features
+                .iter()
+                .find(|feature| crate::test_support::of_object(feature, "Hole"))
+                .unwrap();
+            assert!(
+                matches!(&feature.definition.operation, Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Hole")
+            );
+            crate::test_support::assert_native_feature_losses(
+                &result,
+                &["Hole"],
+                "feature.native-kind-retained",
+                false,
+            );
         }
     }
 }
@@ -381,23 +407,29 @@ fn uses_only_direct_custom_hole_enumeration_labels() {
 
     for (case, type_name, value, expected) in cases {
         let result = decode(type_name, value);
-        let FeatureDefinition::Operation(FeatureOperation::Hole { shape, .. }) =
-            hole_definition(&result)
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Hole"))
+            .unwrap();
+        let cadmpeg_ir::design::feature::FeatureOperation::Hole(hole) =
+            &feature.definition.operation
         else {
-            panic!("{case}: expected typed hole");
+            panic!("{case}: expected typed hole")
         };
-        let HoleConstruction::Form {
-            specification: Some(specification),
-            ..
-        } = shape.construction()
-        else {
-            panic!("{case}: expected typed hole");
+        let size = hole
+            .thread
+            .as_ref()
+            .and_then(|thread| thread.standard.as_ref())
+            .and_then(|standard| standard.size.as_ref());
+        let designation = match size {
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => Some(value.as_str()),
+            None => None,
+            _ => panic!("{case}: unexpected bound designation"),
         };
-        let designation = match specification.as_ref() {
-            HoleSpecification::Clearance { designation, .. }
-            | HoleSpecification::Threaded { designation, .. } => designation,
-        };
-        assert_eq!(designation.as_deref(), expected, "{case}: label selection");
+        assert_eq!(designation, expected, "{case}: label selection");
         assert!(result.report().losses.is_empty(), "{case}");
         assert!(
             retains_thread_size_property(&result, value),
@@ -480,16 +512,22 @@ fn distinguishes_absent_and_malformed_hole_flags() {
             .expect("hole flag document")
     };
     let assert_native = |result: &cadmpeg_ir::codec::DecodeResult| {
-        assert!(matches!(
-            hole_definition(result),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::Hole"
-        ));
-        assert_eq!(result.report().losses.len(), 1);
-        assert!(result.report().losses.iter().all(|loss| {
-            loss.code.namespace() == "fcstd"
-                && loss.code.local_code() == "feature.native-kind-retained"
-                && loss.severity == cadmpeg_ir::report::Severity::Blocking
-        }));
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Hole"))
+            .unwrap();
+        assert!(
+            matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Hole")
+        );
+        crate::test_support::assert_native_feature_losses(
+            result,
+            &["Hole"],
+            "feature.native-kind-retained",
+            false,
+        );
     };
 
     let targets = [
@@ -503,63 +541,51 @@ fn distinguishes_absent_and_malformed_hole_flags() {
         "BaseProfileType",
     ];
     for target in targets {
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+        use cadmpeg_ir::design::ops::dressup::{
+            CenterSource, DepthTo, HoleBottom, HolePositions, HoleShape,
+        };
+        use cadmpeg_ir::design::options::NativeOption;
         let result = decode(&hole_document(target, None));
         assert!(result.report().losses.is_empty(), "{target}");
-        let FeatureDefinition::Operation(FeatureOperation::Hole {
-            profile_filter,
-            bottom,
-            taper_angle,
-            shape,
-            allow_multi_profile_faces,
-            ..
-        }) = hole_definition(&result)
-        else {
-            panic!("{target} absent carrier");
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Hole"))
+            .unwrap();
+        let Operation::Hole(hole) = &feature.definition.operation else {
+            panic!("{target}")
         };
-        let construction = shape.construction();
-        let specification = match construction {
-            HoleConstruction::Form { specification, .. } => specification,
-            HoleConstruction::NativeThread { .. } => {
-                panic!("{target} native thread")
-            }
-        };
-        let Some(specification) = specification.as_deref() else {
-            panic!("{target} thread specification");
-        };
-        let (modeled, cosmetic, clearance) = match specification {
-            HoleSpecification::Clearance {
-                modeled,
-                cosmetic,
-                clearance,
-                ..
-            }
-            | HoleSpecification::Threaded {
-                modeled,
-                cosmetic,
-                clearance,
-                ..
-            } => (*modeled, *cosmetic, *clearance),
+        let HoleShape::Bore(bore) = &hole.shape else {
+            panic!("bore")
         };
         match target {
-            "Threaded" => assert!(matches!(
-                specification,
-                cadmpeg_ir::features::holes::HoleSpecification::Clearance { .. }
+            "Threaded" => assert!(hole.standard.is_some() && hole.thread.is_none()),
+            "ModelThread" => assert!(matches!(
+                hole.native_options.get("fcstd:ModelThread"),
+                Some(NativeOption::Bool(Dimension::Literal(false)))
             )),
-            "ModelThread" => assert!(!modeled),
-            "CosmeticThread" => assert!(!cosmetic),
+            "CosmeticThread" => assert!(matches!(
+                hole.native_options.get("fcstd:CosmeticThread"),
+                Some(NativeOption::Bool(Dimension::Literal(false)))
+            )),
             "DrillForDepth" => assert!(matches!(
-                bottom,
-                Some(cadmpeg_ir::features::holes::HoleBottom::Angled {
-                    depth_to_tip: false,
+                bore.bottom,
+                Some(HoleBottom::DrillPoint {
+                    depth_to: Some(DepthTo::Shoulder),
                     ..
                 })
             )),
-            "Tapered" => assert!(taper_angle.is_none()),
-            "UseCustomThreadClearance" => assert!(clearance.is_none()),
-            "AllowMultiFace" => assert_eq!(*allow_multi_profile_faces, Some(false)),
-            "BaseProfileType" => assert_eq!(
-                *profile_filter,
-                Some(cadmpeg_ir::features::holes::HoleProfileFilter::CirclesAndArcs)
+            "Tapered" => assert!(bore.taper.is_none()),
+            "UseCustomThreadClearance" => assert!(!hole
+                .native_options
+                .contains_key("fcstd:CustomThreadClearance")),
+            "AllowMultiFace" => assert!(!hole.native_options.contains_key("fcstd:AllowMultiFace")),
+            "BaseProfileType" => assert!(
+                matches!(&hole.positions, HolePositions::Points { centers: Some(centers), .. } if centers.iter().copied().collect::<Vec<_>>() == [CenterSource::Circles, CenterSource::Arcs])
             ),
             _ => unreachable!(),
         }
@@ -600,63 +626,66 @@ fn distinguishes_absent_and_malformed_hole_flags() {
         ),
     ];
     for (target, replacement) in valid {
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+        use cadmpeg_ir::design::ops::dressup::{
+            CenterSource, DepthTo, HoleBottom, HolePositions, HoleShape,
+        };
+        use cadmpeg_ir::design::options::NativeOption;
         let result = decode(&hole_document(target, Some(replacement)));
-        assert!(result.report().losses.is_empty(), "{target}");
-        let FeatureDefinition::Operation(FeatureOperation::Hole {
-            profile_filter,
-            bottom,
-            taper_angle,
-            shape,
-            allow_multi_profile_faces,
-            ..
-        }) = hole_definition(&result)
-        else {
-            panic!("{target} valid carrier");
+        if target == "Tapered" {
+            assert_eq!(result.report().losses.len(), 1);
+            assert_eq!(
+                result.report().losses[0].code.local_code(),
+                "feature.operand-not-transferred"
+            );
+        } else {
+            assert!(result.report().losses.is_empty(), "{target}");
+        }
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Hole"))
+            .unwrap();
+        let Operation::Hole(hole) = &feature.definition.operation else {
+            panic!("{target}")
         };
-        let construction = shape.construction();
-        let specification = match construction {
-            HoleConstruction::Form { specification, .. } => specification,
-            HoleConstruction::NativeThread { .. } => {
-                panic!("{target} native thread")
-            }
-        };
-        let Some(specification) = specification.as_deref() else {
-            panic!("{target} thread specification");
-        };
-        let (modeled, cosmetic, clearance) = match specification {
-            HoleSpecification::Clearance {
-                modeled,
-                cosmetic,
-                clearance,
-                ..
-            }
-            | HoleSpecification::Threaded {
-                modeled,
-                cosmetic,
-                clearance,
-                ..
-            } => (*modeled, *cosmetic, *clearance),
+        let HoleShape::Bore(bore) = &hole.shape else {
+            panic!("bore")
         };
         match target {
-            "Threaded" => assert!(matches!(
-                specification,
-                cadmpeg_ir::features::holes::HoleSpecification::Threaded { .. }
+            "Threaded" => assert!(hole.thread.is_some() && hole.standard.is_none()),
+            "ModelThread" => assert!(matches!(
+                hole.native_options.get("fcstd:ModelThread"),
+                Some(NativeOption::Bool(Dimension::Literal(true)))
             )),
-            "ModelThread" => assert!(modeled),
-            "CosmeticThread" => assert!(cosmetic),
+            "CosmeticThread" => assert!(matches!(
+                hole.native_options.get("fcstd:CosmeticThread"),
+                Some(NativeOption::Bool(Dimension::Literal(true)))
+            )),
             "DrillForDepth" => assert!(matches!(
-                bottom,
-                Some(cadmpeg_ir::features::holes::HoleBottom::Angled {
-                    depth_to_tip: true,
+                bore.bottom,
+                Some(HoleBottom::DrillPoint {
+                    depth_to: Some(DepthTo::Tip),
                     ..
                 })
             )),
-            "Tapered" => assert!(taper_angle.is_some()),
-            "UseCustomThreadClearance" => assert_eq!(clearance, Some(Length::new(0.2).unwrap())),
-            "AllowMultiFace" => assert_eq!(*allow_multi_profile_faces, Some(false)),
-            "BaseProfileType" => assert_eq!(
-                *profile_filter,
-                Some(cadmpeg_ir::features::holes::HoleProfileFilter::Points)
+            "Tapered" => assert!(bore.taper.is_some()),
+            "UseCustomThreadClearance" => {
+                assert!(matches!(
+                    hole.native_options.get("fcstd:CustomThreadClearance"),
+                    Some(NativeOption::Length(_))
+                ));
+                assert!(result.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "CustomThreadClearance") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 0.2)));
+            }
+            "AllowMultiFace" => assert!(matches!(
+                hole.native_options.get("fcstd:AllowMultiFace"),
+                Some(NativeOption::Bool(Dimension::Literal(false)))
+            )),
+            "BaseProfileType" => assert!(
+                matches!(&hole.positions, HolePositions::Points { centers: Some(centers), .. } if centers.iter().copied().collect::<Vec<_>>() == [CenterSource::Points])
             ),
             _ => unreachable!(),
         }
@@ -731,17 +760,27 @@ fn distinguishes_absent_and_malformed_hole_flags() {
         ),
     ));
     assert!(high_bits.report().losses.is_empty());
-    assert!(matches!(
-        hole_definition(&high_bits),
-        FeatureDefinition::Operation(FeatureOperation::Hole {
-            profile_filter: Some(cadmpeg_ir::features::holes::HoleProfileFilter::PointsAndCircles),
-            ..
-        })
-    ));
+    let feature = high_bits
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| crate::test_support::of_object(feature, "Hole"))
+        .unwrap();
+    let cadmpeg_ir::design::feature::FeatureOperation::Hole(hole) = &feature.definition.operation
+    else {
+        panic!("hole")
+    };
+    assert!(
+        matches!(&hole.positions, cadmpeg_ir::design::ops::dressup::HolePositions::Points { centers: Some(centers), .. } if centers.iter().copied().collect::<Vec<_>>() == [cadmpeg_ir::design::ops::dressup::CenterSource::Points, cadmpeg_ir::design::ops::dressup::CenterSource::Circles])
+    );
 }
 
 #[test]
 fn resolves_deprecated_fcstd_hole_cut_indices() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::dressup::{HoleHead, HoleShape};
     let document = r#"<Document SchemaVersion="4" FileVersion="1" ProgramVersion="0.18R4">
 <Objects Count="2"><Object type="Sketcher::SketchObject" name="Locations"/><Object type="PartDesign::Hole" name="Hole"/></Objects>
 <ObjectData Count="2">
@@ -763,29 +802,39 @@ fn resolves_deprecated_fcstd_hole_cut_indices() {
             &DecodeOptions::default(),
         )
         .expect("legacy hole");
-    let hole = result
+    let feature = result
         .ir()
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Hole"))
-        .expect("hole feature");
+        .find(|feature| crate::test_support::of_object(feature, "Hole"))
+        .unwrap();
+    let Operation::Hole(hole) = &feature.definition.operation else {
+        panic!("hole")
+    };
+    let HoleShape::Bore(bore) = &hole.shape else {
+        panic!("bore")
+    };
     assert!(matches!(
-        hole.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-            ..
-        }) if matches!((shape.construction(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: cadmpeg_ir::features::holes::HoleKind::Counterbore {
-                    diameter: actual_diameter,
-                    depth: actual_depth,
-                },
-                ..
-            },) if actual_diameter.get() == 6.0 && actual_depth.get() == 5.0)));
+        &bore.head,
+        Some(HoleHead::Counterbore {
+            diameter: Some(Dimension::Parameter(_)),
+            depth: Some(Dimension::Parameter(_))
+        })
+    ));
+    for (name, expected) in [("HoleCutDiameter", 6.0), ("HoleCutDepth", 5.0)] {
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature.id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == expected)));
+    }
     assert!(result.report().losses.is_empty());
 }
 
 #[test]
 pub(crate) fn transfers_non_default_extrusion_termination_branches() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, HoleDraft};
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp as DesignBoolean};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="9">
   <Object type="Sketcher::SketchObject" name="Sketch" id="1"/>
@@ -859,151 +908,143 @@ pub(crate) fn transfers_non_default_extrusion_termination_branches() {
             &DecodeOptions::default(),
         )
         .expect("extrusion termination branches");
-    let definition = |name: &str| {
+    let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
-            .evaluation
-            .definition()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap()
     };
+    let extrude = |name: &str| {
+        let Operation::Extrude(extrude) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        extrude
+    };
+    for name in ["ToLast", "ToFirst", "ToFace", "ToShape", "ThroughAll"] {
+        let Some(Span::Between { end, .. }) = &extrude(name).span else {
+            panic!("{name}")
+        };
+        match (name, end.as_ref()) {
+            ("ToLast", Limit::Last)
+            | ("ToFirst", Limit::Next)
+            | ("ToFace" | "ToShape", Limit::ToGeometry { .. })
+            | ("ThroughAll", Limit::ThroughAll) => (),
+            _ => panic!("{name}: {end:?}"),
+        }
+    }
     assert!(matches!(
-        definition("ToLast"),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::ToLast {},
-                    ..
-                }
-            },
+        extrude("ThroughAll").output.boolean,
+        Some(Boolean::Apply {
+            op: DesignBoolean::Cut,
+            ..
+        })
+    ));
+    let symmetric = extrude("Symmetric");
+    assert!(matches!(
+        symmetric.span,
+        Some(Span::Symmetric {
+            amount: Some(_),
             ..
         })
     ));
     assert!(matches!(
-        definition("ToFirst"),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::ToFirst {},
-                    ..
-                }
-            },
-            ..
+        symmetric.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true))
         })
     ));
+    assert!(symmetric.draft.as_ref().unwrap().end.is_some());
+    let part = extrude("PartExtrusion");
+    assert!(
+        matches!(&part.direction, Some(ExtrudeDirection::Along { direction, .. }) if direction.resolved.as_ref().unwrap().as_raw().y == 1.0 && !direction.inputs.is_empty())
+    );
+    assert!(
+        matches!(&part.span, Some(Span::Between { start, end }) if matches!(start.as_ref(), Limit::Amount(_)) && matches!(end.as_ref(), Limit::Amount(_)))
+    );
+    let draft = part.draft.as_ref().unwrap();
+    assert!(draft.end.is_some() && draft.start.is_some());
+    assert!(matches!(draft.holes, Some(HoleDraft::WithOuter)));
+    assert!(matches!(part.output.boolean, Some(Boolean::NewBody)));
+    let negative = extrude("NegativeProfileNormal");
     assert!(matches!(
-        definition("ToFace"),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::ToFace {
-                        offset: Some(actual_offset),
-                        ..
-                    },
-                    ..
-                }
-            },
-            ..
-        }) if actual_offset.get() == 2.5
-    ));
-    assert!(matches!(
-        definition("ToShape"),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::ToShape { .. },
-                    ..
-                }
-            },
-            ..
+        negative.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true))
         })
     ));
-    assert!(matches!(
-        definition("ThroughAll"),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::ThroughAll {},
-                    ..
-                }
-            },
-            op: BooleanOp::Cut,
-            ..
-        })
-    ));
-    assert!(matches!(
-        definition("Symmetric"),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: direction,
-                ..
-            },
-            extent: ExtrudeExtent::Symmetric {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind { length },
-                    draft: Some(draft),
-                    ..
-                }
-            },
-            ..
-        }) if direction.z == -1.0 && length.get() == 12.0 && (draft.get() - 5_f64.to_radians()).abs() < 1.0e-12
-    ));
-    assert!(matches!(
-        definition("PartExtrusion"),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: _,
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: direction,
-                source: Some(ExtrusionDirectionSource::Edge {
-                    reference: PathRef::Native(reference),
-                }),
-            },
-            extent: ExtrudeExtent::TwoSided {
-                first: ExtrudeSide {
-                    termination: LinearTermination::Blind { length: first },
-                    draft: Some(draft),
-                    ..
-                },
-                second: ExtrudeSide {
-                    termination: LinearTermination::Blind { length: second },
-                    draft: Some(reverse_draft),
-                    ..
-                },
-            },
-            solid: Some(true),
-            face_maker: Some(face_maker),
-            inner_wire_taper: Some(InnerWireTaper::SameAsOuter),
-            op: BooleanOp::NewBody,
-            ..
-        }) if direction.y == 1.0 && first.get() == 7.0 && second.get() == 3.0
-            && (draft.get() - 2_f64.to_radians()).abs() < 1.0e-12
-            && (reverse_draft.get() - 4_f64.to_radians()).abs() < 1.0e-12
-            && reference.ends_with(":DirLink")
-            && *face_maker == cadmpeg_ir::features::sweeps::FaceMaker::Unified
-    ));
-    assert!(matches!(
-        definition("NegativeProfileNormal"),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: direction,
-                source: Some(ExtrusionDirectionSource::ProfileNormal {}),
-            },
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind { length },
-                    ..
-                }
-            },
-            ..
-        }) if direction.z == -1.0 && length.get() == 5.0
-    ));
+    assert!(
+        matches!(&negative.span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::Amount(_)))
+    );
+    for (owner, name, expected) in [
+        ("ToFace", "Offset", 2.5),
+        ("Symmetric", "Length", 12.0),
+        ("Symmetric", "TaperAngle", 5_f64.to_radians()),
+        ("PartExtrusion", "LengthFwd", 7.0),
+        ("PartExtrusion", "LengthRev", 3.0),
+        ("PartExtrusion", "TaperAngle", 2_f64.to_radians()),
+        ("PartExtrusion", "TaperAngleRev", 4_f64.to_radians()),
+        ("NegativeProfileNormal", "LengthFwd", 5.0),
+    ] {
+        let parameter = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter.owner
+                    == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                        feature(owner).id.clone(),
+                    ))
+                    && parameter
+                        .name
+                        .as_ref()
+                        .is_some_and(|value| value.as_str() == name)
+            })
+            .unwrap();
+        assert!(
+            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12),
+            "{owner}.{name}"
+        );
+    }
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    for (owner, name, selector) in [
+        ("ToFace", "UpToFace", "Face1"),
+        ("ToShape", "UpToShape", "Face2"),
+        ("PartExtrusion", "DirLink", "Edge1"),
+    ] {
+        let property = properties
+            .iter()
+            .find(|property| {
+                property.owner.ends_with(&format!("#{owner}")) && property.name == name
+            })
+            .unwrap();
+        assert_eq!(
+            property.links()[0].as_ref().unwrap().subelements(),
+            [selector]
+        );
+    }
+    assert!(properties
+        .iter()
+        .any(|property| property.owner.ends_with("#PartExtrusion")
+            && property.name == "FaceMakerClass"
+            && property.xml.text().contains("Part::FaceMakerUnified")));
 }
 
 #[test]
 fn derives_extrusion_direction_from_a_non_sketch_profile_frame() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2"><Object type="Part::Part2DObjectPython" name="Profile"/><Object type="PartDesign::Pocket" name="Pocket"/></Objects>
 <ObjectData Count="2">
@@ -1016,53 +1057,58 @@ fn derives_extrusion_direction_from_a_non_sketch_profile_frame() {
             &DecodeOptions::default(),
         )
         .expect("non-sketch profile extrusion");
-    let pocket = result
+    let feature = result
         .ir()
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Pocket"))
-        .expect("pocket feature");
+        .find(|feature| crate::test_support::of_object(feature, "Pocket"))
+        .unwrap();
+    let Operation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("pocket")
+    };
     assert!(matches!(
-        pocket.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Native(_)),
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: direction,
-                source: Some(cadmpeg_ir::features::extents::ExtrusionDirectionSource::ProfileNormal {}),
-            },
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut,
-            ..
-        }) if (direction.x - 1.0).abs() < 1.0e-12
-            && direction.y.abs() < 1.0e-12
-            && direction.z.abs() < 1.0e-12
+        extrude.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true))
+        })
     ));
+    assert!(matches!(
+        extrude.output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            ..
+        })
+    ));
+    assert!(extrude
+        .profile
+        .native
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|id| id.ends_with(":Profile")));
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    assert!(properties
+        .iter()
+        .any(|property| property.owner.ends_with("#Profile")
+            && property.name == "Placement"
+            && property.xml.text().contains("0.7071067811865476")));
     assert!(result.report().losses.is_empty());
     assert_valid_document(result.ir());
 }
 
 #[test]
-fn refuses_malformed_non_sketch_profile_frame_before_design_transfer() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2"><Object type="Part::Part2DObjectPython" name="Profile"/><Object type="PartDesign::Pocket" name="Pocket"/></Objects>
-<ObjectData Count="2">
- <Object name="Profile"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0"/></Property></Properties></Object>
- <Object name="Pocket"><Properties Count="3"><Property name="Profile" type="App::PropertyLinkSub"><LinkSub value="Profile" count="0"/></Property><Property name="Length" type="App::PropertyLength"><Float value="5"/></Property><Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/></Property></Properties></Object>
-</ObjectData></Document>"#;
-    let error = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect_err("malformed non-sketch profile placement");
-    assert!(matches!(
-        error,
-        cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-    ));
-}
-
-#[test]
 fn transfers_part_extrusion_symmetric_direction_magnitude() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::Span;
+    use cadmpeg_ir::design::options::BodyForm;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
  <Object type="Part::Extrusion" name="Extrusion" id="2"/>
@@ -1085,34 +1131,30 @@ fn transfers_part_extrusion_symmetric_direction_magnitude() {
             &DecodeOptions::default(),
         )
         .expect("symmetric Part extrusion");
-    let definition = result
+    let feature = result
         .ir()
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Extrusion"))
-        .expect("extrusion")
-        .evaluation
-        .definition();
-    assert!(matches!(
-        definition,
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Extrude {
-            extent: cadmpeg_ir::features::extents::ExtrudeExtent::Symmetric {
-                side: cadmpeg_ir::features::extents::ExtrudeSide {
-                    termination: cadmpeg_ir::features::extents::LinearTermination::Blind { length },
-                    draft: Some(draft),
-                    ..
-                }
-            },
-            solid: Some(false),
-            ..
-        }) if length.get() == 12.0 && (draft.get() - 3_f64.to_radians()).abs() < 1.0e-12
-    ));
+        .find(|feature| crate::test_support::of_object(feature, "Extrusion"))
+        .unwrap();
+    let Operation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("extrude")
+    };
+    assert!(
+        matches!(&extrude.span, Some(Span::Symmetric { amount: Some(Dimension::Literal(length)), .. }) if length.get() == 12.0)
+    );
+    assert_eq!(extrude.output.body, Some(BodyForm::Sheet));
+    assert!(extrude.draft.as_ref().unwrap().end.is_some());
+    assert!(result.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "TaperAngle") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 3_f64.to_radians()).abs() < 1e-12)));
     assert!(result.report().losses.is_empty());
 }
 
 #[test]
 fn distinguishes_absent_and_malformed_part_extrusion_direction_mode() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
     let malformed_values = [
         "<Integer value=\"bad\"/>",
         "<String value=\"0\"/>",
@@ -1131,24 +1173,23 @@ fn distinguishes_absent_and_malformed_part_extrusion_direction_mode() {
             &DecodeOptions::default(),
         )
         .expect("absent direction mode");
-    assert!(matches!(
-        extrusion_definition(&result),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: direction,
-                source: Some(ExtrusionDirectionSource::Custom {}),
-            },
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length
-                    },
-                    ..
-                }
-            },
-            ..
-        }) if (direction.z == 1.0) && actual_length.get() == 5.0
-    ));
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| crate::test_support::of_object(feature, "Extrusion"))
+        .unwrap();
+    let Operation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("extrusion")
+    };
+    assert!(
+        matches!(&extrude.direction, Some(ExtrudeDirection::Along { direction, .. }) if direction.resolved.as_ref().unwrap().as_raw().z == 1.0)
+    );
+    assert!(
+        matches!(&extrude.span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::Amount(_)))
+    );
+    assert!(result.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "LengthFwd") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 5.0)));
     assert!(result.report().losses.is_empty());
     assert_valid_document(result.ir());
 
@@ -1172,16 +1213,27 @@ fn distinguishes_absent_and_malformed_part_extrusion_direction_mode() {
                 &DecodeOptions::default(),
             )
             .expect("malformed direction mode");
-        assert!(matches!(
-            extrusion_definition(&result),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "Part::Extrusion"
-        ));
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Extrusion"))
+            .unwrap();
+        assert!(
+            matches!(&feature.definition.operation, Operation::Native { kind, .. } if kind.as_str() == "fcstd:Part::Extrusion")
+        );
         assert_valid_document(result.ir());
     }
 }
 
 #[test]
 fn preserves_linkless_partdesign_extrusion_profile_and_direction() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::Span;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::design::selection::Picks;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="PartDesign::Pad" name="Pad" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Pad"><Properties Count="4">
@@ -1196,22 +1248,39 @@ fn preserves_linkless_partdesign_extrusion_profile_and_direction() {
             &DecodeOptions::default(),
         )
         .expect("linkless pad");
-    let definition = result.ir().model.features[0].evaluation.definition();
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| crate::test_support::of_object(feature, "Pad"))
+        .unwrap();
+    let Operation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("pad")
+    };
+    assert!(matches!(extrude.profile.picks, Picks::Unread));
+    assert!(extrude
+        .profile
+        .native
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|id| id.ends_with(":Sketch")));
     assert!(matches!(
-        definition,
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Native(profile)),
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-            extent: ExtrudeExtent::OneSided { .. },
-            ..
-        }) if profile.ends_with(":Sketch")
+        extrude.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(false))
+        })
     ));
+    assert!(matches!(extrude.span, Some(Span::Between { .. })));
     assert!(result.report().losses.is_empty());
     assert_valid_document(result.ir());
 }
 
 #[test]
 fn rejects_ambiguous_profile_carriers_without_selecting_a_sketch() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::selection::Picks;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">
  <Object type="Sketcher::SketchObject" name="SketchA" id="1"/>
@@ -1241,18 +1310,22 @@ fn rejects_ambiguous_profile_carriers_without_selecting_a_sketch() {
     for name in ["MultipleTargets", "CompetingAliases"] {
         let feature = result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("pad feature");
-        assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Native(profile)),
-                ..
-            }) if profile.ends_with(":Profile")
-        ));
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap();
+        let Operation::Extrude(extrude) = &feature.definition.operation else {
+            panic!("{name}")
+        };
+        assert!(matches!(extrude.profile.picks, Picks::Unread));
+        assert!(extrude
+            .profile
+            .native
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|id| id.ends_with(":Profile")));
     }
     assert!(result.report().losses.is_empty());
     assert_valid_document(result.ir());
@@ -1260,6 +1333,11 @@ fn rejects_ambiguous_profile_carriers_without_selecting_a_sketch() {
 
 #[test]
 fn transfers_partdesign_mixed_extrusion_side_controls() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::design::options::LoopNesting;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="5">
  <Object type="Part::Box" name="Target" id="2"/>
@@ -1308,95 +1386,85 @@ fn transfers_partdesign_mixed_extrusion_side_controls() {
             &DecodeOptions::default(),
         )
         .expect("mixed extrusion controls");
-    let definition = |name: &str| {
+    let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
-            .evaluation
-            .definition()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap()
     };
-    assert!(matches!(
-        definition("Mixed"),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::TwoSided {
-                first: ExtrudeSide {
-                    termination: LinearTermination::Blind { length: actual_length },
-                    draft: Some(first_draft),
-                },
-                second: ExtrudeSide {
-                    termination: LinearTermination::ToShape { .. },
-                    draft: Some(second_draft),
-                },
-            },
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: direction,
-                source: Some(ExtrusionDirectionSource::Edge {
-                    reference: PathRef::Native(reference),
-                }),
-            },
-            length_along_profile_normal: Some(false),
-            allow_multi_profile_faces: Some(true),
-            ..
-        }) if (direction.y == 1.0
-            && reference.ends_with(":ReferenceAxis")
-            && (first_draft.get() - 2_f64.to_radians()).abs() < 1.0e-12
-            && (second_draft.get() + 3_f64.to_radians()).abs() < 1.0e-12) && actual_length.get() == -5.0
-    ));
-    assert!(matches!(
-        definition("Symmetric"),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::Symmetric {
-                side: ExtrudeSide {
-                    termination: LinearTermination::ThroughAll {},
-                    ..
-                }
-            },
-            ..
-        })
-    ));
-    assert!(matches!(
-        definition("LegacyTwoLengths"),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::TwoSided {
-                first: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length
-                    },
-                    ..
-                },
-                second: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length_2
-                    },
-                    ..
-                },
-            },
-            ..
-        }) if actual_length.get() == 6.0 && actual_length_2.get() == 2.0
-    ));
+    let extrude = |name: &str| {
+        let Operation::Extrude(extrude) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        extrude
+    };
+    let mixed = extrude("Mixed");
+    assert!(
+        matches!(&mixed.span, Some(Span::Between { start, end }) if matches!(start.as_ref(), Limit::ToGeometry { .. }) && matches!(end.as_ref(), Limit::Amount(_)))
+    );
+    assert!(
+        matches!(&mixed.direction, Some(ExtrudeDirection::Along { direction, lengths_along_normal: Some(Dimension::Literal(false)) }) if direction.resolved.as_ref().unwrap().as_raw().y == 1.0 && !direction.inputs.is_empty())
+    );
+    assert_eq!(mixed.loops, Some(LoopNesting::Alternate));
+    assert!(
+        mixed.draft.as_ref().unwrap().start.is_some()
+            && mixed.draft.as_ref().unwrap().end.is_some()
+    );
+    let symmetric = extrude("Symmetric");
+    assert!(
+        matches!(&symmetric.span, Some(Span::Between { start, end }) if matches!(start.as_ref(), Limit::ThroughAll) && matches!(end.as_ref(), Limit::ThroughAll))
+    );
+    let legacy = extrude("LegacyTwoLengths");
+    assert!(
+        matches!(&legacy.span, Some(Span::Between { start, end }) if matches!(start.as_ref(), Limit::Amount(_)) && matches!(end.as_ref(), Limit::Amount(_)))
+    );
+    for (owner, name, expected) in [
+        ("Mixed", "Length", -5.0),
+        ("Mixed", "TaperAngle", 2_f64.to_radians()),
+        ("Mixed", "TaperAngle2", -3_f64.to_radians()),
+        ("LegacyTwoLengths", "Length", 6.0),
+        ("LegacyTwoLengths", "Length2", 2.0),
+    ] {
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|value| value.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{owner}.{name}");
+    }
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    for (name, selector) in [("ReferenceAxis", "Edge1"), ("UpToShape2", "Face2")] {
+        let property = properties
+            .iter()
+            .find(|property| property.owner.ends_with("#Mixed") && property.name == name)
+            .unwrap();
+        assert_eq!(
+            property.links()[0].as_ref().unwrap().subelements(),
+            [selector]
+        );
+    }
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
 #[test]
 fn distinguishes_absent_and_malformed_partdesign_extrusion_selectors() {
-    fn pad_definition(
+    fn pad_operation(
         result: &cadmpeg_ir::codec::DecodeResult,
-    ) -> &cadmpeg_ir::features::FeatureDefinition {
-        result
+    ) -> &cadmpeg_ir::design::feature::FeatureOperation {
+        &result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Pad"))
-            .expect("pad feature")
-            .evaluation
-            .definition()
+            .find(|feature| crate::test_support::of_object(feature, "Pad"))
+            .unwrap()
+            .definition
+            .operation
     }
-
     let malformed_values = [
         "<Integer value=\"bad\"/>",
         "<String value=\"4\"/>",
@@ -1434,30 +1502,31 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_selectors() {
                 &DecodeOptions::default(),
             )
             .expect("absent extrusion selector");
+        let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
+            pad_operation(&result)
+        else {
+            panic!("pad")
+        };
+        let Some(cadmpeg_ir::design::ops::shared::Span::Between { start, end }) = &extrude.span
+        else {
+            panic!("span")
+        };
+        assert!(matches!(
+            end.as_ref(),
+            cadmpeg_ir::design::ops::shared::Limit::Amount(_)
+        ));
         if target == "SideType" {
             assert!(matches!(
-                pad_definition(&result),
-                FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    extent: ExtrudeExtent::OneSided {
-                        side: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: actual_length
-                            },
-                            ..
-                        }
-                    },
-                    ..
-                }) if actual_length.get() == 6.0
+                start.as_ref(),
+                cadmpeg_ir::design::ops::shared::Limit::AtOrigin
             ));
         } else {
             assert!(matches!(
-                pad_definition(&result),
-                FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    extent: ExtrudeExtent::TwoSided { .. },
-                    ..
-                })
+                start.as_ref(),
+                cadmpeg_ir::design::ops::shared::Limit::Amount(_)
             ));
         }
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "Length") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 6.0)));
         assert_valid_document(result.ir());
 
         for value in malformed_values {
@@ -1501,10 +1570,9 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_selectors() {
                     &DecodeOptions::default(),
                 )
                 .expect("malformed extrusion selector");
-            assert!(matches!(
-                pad_definition(&result),
-                FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::Pad"
-            ));
+            assert!(
+                matches!(pad_operation(&result), cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Pad")
+            );
             assert_valid_document(result.ir());
         }
     }
@@ -1549,13 +1617,29 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
         )
     }
 
-    fn assert_typed(result: &cadmpeg_ir::codec::DecodeResult, name: &str) {
-        assert!(matches!(
-            definition(result, name),
-            FeatureDefinition::Operation(FeatureOperation::Extrude { .. })
-        ));
-        assert_valid_document(result.ir());
+    fn extrude<'a>(
+        result: &'a cadmpeg_ir::codec::DecodeResult,
+        name: &str,
+    ) -> &'a cadmpeg_ir::design::ops::swept::Extrude {
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap();
+        let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
+            &feature.definition.operation
+        else {
+            panic!("{name}")
+        };
+        extrude
     }
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::design::options::LoopNesting;
 
     let malformed_values = [
         r#"<Property name="TARGET" type="App::PropertyString"><String value="true"/></Property>"#,
@@ -1578,72 +1662,29 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
             )
             .expect("absent extrusion flag");
         for name in ["Pad", "Pocket"] {
-            assert_typed(&absent, name);
+            let value = extrude(&absent, name);
+            match target {
+                "Midplane" => assert!(
+                    matches!(&value.span, Some(Span::Between { start, .. }) if matches!(start.as_ref(), Limit::AtOrigin))
+                ),
+                "AlongSketchNormal" => assert!(matches!(
+                    &value.direction,
+                    Some(ExtrudeDirection::Along {
+                        lengths_along_normal: Some(Dimension::Literal(true)),
+                        ..
+                    })
+                )),
+                "AllowMultiFace" => assert_eq!(value.loops, Some(LoopNesting::OneLevel)),
+                "Reversed" => assert!(
+                    matches!(&value.direction, Some(ExtrudeDirection::Along { direction, .. }) if direction.resolved.as_ref().unwrap().as_raw().x == 1.0)
+                ),
+                "UseCustomVector" => assert!(
+                    matches!(&value.direction, Some(ExtrudeDirection::ProfileNormal { reversed: Some(Dimension::Literal(reversed)) }) if *reversed == (name == "Pocket"))
+                ),
+                _ => unreachable!(),
+            }
         }
-        match target {
-            "Midplane" => {
-                for name in ["Pad", "Pocket"] {
-                    assert!(matches!(
-                        definition(&absent, name),
-                        FeatureDefinition::Operation(FeatureOperation::Extrude {
-                            extent: ExtrudeExtent::OneSided { .. },
-                            ..
-                        })
-                    ));
-                }
-            }
-            "AlongSketchNormal" => {
-                for name in ["Pad", "Pocket"] {
-                    assert!(matches!(
-                        definition(&absent, name),
-                        FeatureDefinition::Operation(FeatureOperation::Extrude {
-                            length_along_profile_normal: Some(true),
-                            ..
-                        })
-                    ));
-                }
-            }
-            "AllowMultiFace" => {
-                for name in ["Pad", "Pocket"] {
-                    assert!(matches!(
-                        definition(&absent, name),
-                        FeatureDefinition::Operation(FeatureOperation::Extrude {
-                            allow_multi_profile_faces: Some(false),
-                            ..
-                        })
-                    ));
-                }
-            }
-            "Reversed" => {
-                for name in ["Pad", "Pocket"] {
-                    assert!(matches!(
-                        definition(&absent, name),
-                        FeatureDefinition::Operation(FeatureOperation::Extrude {
-                            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                                vector: direction,
-                                ..
-                            },
-                            ..
-                        }) if direction.x == 1.0
-                    ));
-                }
-            }
-            "UseCustomVector" => {
-                for name in ["Pad", "Pocket"] {
-                    assert!(matches!(
-                        definition(&absent, name),
-                        FeatureDefinition::Operation(FeatureOperation::Extrude {
-                            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                                vector: direction,
-                                ..
-                            },
-                            ..
-                        }) if direction.z == 1.0
-                    ));
-                }
-            }
-            _ => unreachable!(),
-        }
+        assert_valid_document(absent.ir());
 
         let valid_value = if target == "Midplane" {
             "true"
@@ -1662,72 +1703,27 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
             )
             .expect("valid extrusion flag");
         for name in ["Pad", "Pocket"] {
-            assert_typed(&valid, name);
+            let value = extrude(&valid, name);
+            match target {
+                "Midplane" => assert!(matches!(value.span, Some(Span::Symmetric { .. }))),
+                "AlongSketchNormal" => assert!(matches!(
+                    &value.direction,
+                    Some(ExtrudeDirection::Along {
+                        lengths_along_normal: Some(Dimension::Literal(false)),
+                        ..
+                    })
+                )),
+                "AllowMultiFace" => assert_eq!(value.loops, Some(LoopNesting::Alternate)),
+                "Reversed" => assert!(
+                    matches!(&value.direction, Some(ExtrudeDirection::Along { direction, .. }) if direction.resolved.as_ref().unwrap().as_raw().x == -1.0)
+                ),
+                "UseCustomVector" => assert!(
+                    matches!(&value.direction, Some(ExtrudeDirection::Along { direction, .. }) if direction.resolved.as_ref().unwrap().as_raw().x == 1.0)
+                ),
+                _ => unreachable!(),
+            }
         }
-        match target {
-            "Midplane" => {
-                for name in ["Pad", "Pocket"] {
-                    assert!(matches!(
-                        definition(&valid, name),
-                        FeatureDefinition::Operation(FeatureOperation::Extrude {
-                            extent: ExtrudeExtent::Symmetric { .. },
-                            ..
-                        })
-                    ));
-                }
-            }
-            "AlongSketchNormal" => {
-                for name in ["Pad", "Pocket"] {
-                    assert!(matches!(
-                        definition(&valid, name),
-                        FeatureDefinition::Operation(FeatureOperation::Extrude {
-                            length_along_profile_normal: Some(false),
-                            ..
-                        })
-                    ));
-                }
-            }
-            "AllowMultiFace" => {
-                for name in ["Pad", "Pocket"] {
-                    assert!(matches!(
-                        definition(&valid, name),
-                        FeatureDefinition::Operation(FeatureOperation::Extrude {
-                            allow_multi_profile_faces: Some(true),
-                            ..
-                        })
-                    ));
-                }
-            }
-            "Reversed" => {
-                for name in ["Pad", "Pocket"] {
-                    assert!(matches!(
-                        definition(&valid, name),
-                        FeatureDefinition::Operation(FeatureOperation::Extrude {
-                            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                                vector: direction,
-                                ..
-                            },
-                            ..
-                        }) if direction.x == -1.0
-                    ));
-                }
-            }
-            "UseCustomVector" => {
-                for name in ["Pad", "Pocket"] {
-                    assert!(matches!(
-                        definition(&valid, name),
-                        FeatureDefinition::Operation(FeatureOperation::Extrude {
-                            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                                vector: direction,
-                                ..
-                            },
-                            ..
-                        }) if direction.x == 1.0
-                    ));
-                }
-            }
-            _ => unreachable!(),
-        }
+        assert_valid_document(valid.ir());
 
         for malformed in malformed_values {
             let replacement = malformed.replace("TARGET", target);
@@ -1738,10 +1734,16 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
                 )
                 .expect("malformed extrusion flag");
             for name in ["Pad", "Pocket"] {
-                assert!(matches!(
-                    definition(&result, name),
-                    FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == format!("PartDesign::{name}")
-                ));
+                let feature = result
+                    .ir()
+                    .design
+                    .features
+                    .iter()
+                    .find(|feature| crate::test_support::of_object(feature, name))
+                    .unwrap();
+                assert!(
+                    matches!(&feature.definition.operation, Operation::Native { kind, .. } if kind.as_str() == format!("fcstd:PartDesign::{name}"))
+                );
             }
             assert_eq!(result.report().losses.len(), 2);
             assert_valid_document(result.ir());
@@ -1751,6 +1753,14 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
 
 #[test]
 fn transfers_sketch_pad_and_pocket_design_history() {
+    use cadmpeg_ir::design::container::{Container, Rollback};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::sketch::{SketchPlane, SketchRelation};
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4" Dependencies="1">
   <ObjectDeps Name="Body" Count="0"/>
@@ -1798,117 +1808,114 @@ fn transfers_sketch_pad_and_pocket_design_history() {
             &DecodeOptions::default(),
         )
         .expect("design history");
-    assert_eq!(result.ir().model.sketches.len(), 1);
-    assert_eq!(result.ir().model.sketch_entities.len(), 4);
-    let profiles = &result.ir().model.sketches[0].profiles;
-    assert_eq!(profiles.len(), 4);
-    assert!(profiles.iter().all(|profile| profile.len() == 1));
-    let (origin, normal, _) = result.ir().model.sketches[0]
-        .resolved_placement()
-        .expect("resolved sketch placement");
-    assert_eq!(origin.x, 1.0);
-    assert!((normal.y + 1.0).abs() < 1.0e-12);
-    assert_eq!(result.ir().model.features.len(), 4);
-    assert_eq!(result.ir().model.sketch_constraints.len(), 2);
-    assert_eq!(result.ir().model.parameters.len(), 3);
-    assert!(result
-        .ir()
-        .model
+    let design = &result.ir().design;
+    let [sketch] = design.sketches.as_slice() else {
+        panic!("sketch")
+    };
+    assert_eq!(
+        design
+            .sketch_entities
+            .iter()
+            .filter(|entity| matches!(
+                entity.definition,
+                cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. }
+                )
+            ))
+            .count(),
+        4
+    );
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("sketch plane")
+    };
+    let frame = plane.resolved.as_ref().unwrap();
+    assert_eq!(frame.origin.get().x, 1.0);
+    assert!((frame.z_axis.as_raw().y + 1.0).abs() < 1e-12);
+    assert_eq!(design.sketch_constraints.len(), 2);
+    assert!(design
         .sketch_constraints
         .iter()
-        .any(|constraint| {
-            matches!(
-                constraint.definition.kind(),
-                cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Horizontal { .. }
-            )
-        }));
-    assert!(result
-        .ir()
-        .model
+        .any(|constraint| matches!(constraint.relation, SketchRelation::Horizontal { .. })));
+    assert!(design
         .sketch_constraints
         .iter()
-        .any(|constraint| {
-            matches!(
-                constraint.definition.kind(),
-                cadmpeg_ir::sketches::SketchConstraintDefinitionInput::HorizontalDistance { .. }
-            )
-        }));
-    let pad = result
-        .ir()
-        .model
-        .features
+        .any(|constraint| matches!(constraint.relation, SketchRelation::Distance { .. })));
+    let feature = |name: &str| {
+        design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap()
+    };
+    let pad = feature("Pad");
+    let pocket = feature("Pocket");
+    let body = design
+        .containers
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Pad"))
-        .expect("pad");
-    let pocket = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Pocket"))
-        .expect("pocket");
-    let body = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Body"))
-        .expect("body");
-    assert_eq!(result.ir().model.feature_parent(&pad.id), Some(&body.id));
-    assert_eq!(result.ir().model.feature_parent(&pocket.id), Some(&body.id));
-    assert_eq!(
-        body.source_properties.get("Tip").map(String::as_str),
-        Some("fcstd:native:object#Pocket")
+        .find(|container| container.id().as_str() == "fcstd:design:container#Body")
+        .unwrap();
+    let Container::Ordered {
+        members, rollback, ..
+    } = body
+    else {
+        panic!("body")
+    };
+    assert!(
+        matches!(members.as_slice(), [Member::Feature(first), Member::Feature(second), Member::Feature(third)] if first == &sketch.owner && second == &pad.id && third == &pocket.id)
     );
-    assert_eq!(pocket.suppressed, Some(true));
+    assert_eq!(*rollback, Some(Rollback::End));
+    assert_eq!(pocket.suppressed, Some(Dimension::Literal(true)));
+    let parameter = |id: &cadmpeg_ir::features::FeatureId| {
+        design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter.owner
+                    == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                        id.clone(),
+                    ))
+                    && parameter
+                        .name
+                        .as_ref()
+                        .is_some_and(|name| name.as_str() == "Length")
+            })
+            .unwrap()
+    };
+    let pad_length = parameter(&pad.id);
+    let pocket_length = parameter(&pocket.id);
+    let expression = cadmpeg_core::serde_erase::json::to_value(&pocket_length.definition).unwrap();
+    assert_eq!(expression["value"]["value"]["text"], "$0 / 4");
     assert_eq!(
-        pocket
-            .source_properties
-            .get("Suppressed")
-            .map(String::as_str),
-        Some("true")
+        expression["value"]["value"]["refs"][0]["target"]["value"],
+        pad_length.id.as_str()
     );
-    let pocket_length = result
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter.owner.as_ref() == Some(&pocket.id) && parameter.name == "Length"
+    for (feature, parameter, expected) in [(pad, pad_length, 10.0), (pocket, pocket_length, 2.5)] {
+        let Operation::Extrude(extrude) = &feature.definition.operation else {
+            panic!("extrusion")
+        };
+        assert!(
+            matches!(&extrude.profile.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id == &sketch.id)))
+        );
+        assert!(
+            matches!(&extrude.span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::Amount(Dimension::Parameter(id)) if id == &parameter.id))
+        );
+        assert!(
+            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == expected)
+        );
+    }
+    let Operation::Extrude(pad_op) = &pad.definition.operation else {
+        unreachable!()
+    };
+    assert!(matches!(pad_op.output.boolean, Some(Boolean::NewBody)));
+    let Operation::Extrude(pocket_op) = &pocket.definition.operation else {
+        unreachable!()
+    };
+    assert!(matches!(
+        pocket_op.output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            ..
         })
-        .expect("pocket length");
-    assert_eq!(pocket_length.expression, "Pad.Length / 4");
-    assert_eq!(pocket_length.dependencies.len(), 1);
-    assert!(matches!(
-        pad.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Extrude {
-            profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Sketch(_)),
-            extent: cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-                side: cadmpeg_ir::features::extents::ExtrudeSide {
-                    termination: cadmpeg_ir::features::extents::LinearTermination::Blind {
-                        length: actual_length
-                    },
-                    ..
-                }
-            },
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::NewBody,
-            ..
-        }) if actual_length.get() == 10.0
-    ));
-    assert!(matches!(
-        pocket.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Extrude {
-            extent: cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-                side: cadmpeg_ir::features::extents::ExtrudeSide {
-                    termination: cadmpeg_ir::features::extents::LinearTermination::Blind {
-                        length: actual_length
-                    },
-                    ..
-                }
-            },
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut,
-            ..
-        }) if actual_length.get() == 2.5
     ));
     let native_findings = crate::test_support::validate_native(result.ir());
     assert!(native_findings.is_empty(), "{native_findings:#?}");
@@ -1930,68 +1937,4 @@ fn transfers_sketch_pad_and_pocket_design_history() {
 /// `TaperAngle2` states the draft of a second, independent side. A one-sided
 /// pad has no second side, so a malformed value there maps nowhere and the
 /// feature decodes; a two-sided pad carries it, so the same value refuses.
-#[test]
-fn a_second_side_draft_is_read_only_by_the_extent_that_carries_one() {
-    let document = |side_type: u32| {
-        format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2">
- <Object type="PartDesign::Pad" name="Pad" id="3"/>
- <Object type="Sketcher::SketchObject" name="Profile" id="1"/>
-</Objects>
-<ObjectData Count="2">
- <Object name="Profile"><Properties Count="0"/></Object>
- <Object name="Pad"><Properties Count="6">
-  <Property name="Profile" type="App::PropertyLink"><Link value="Profile"/></Property>
-  <Property name="SideType" type="App::PropertyEnumeration"><Integer value="{side_type}"/></Property>
-  <Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/></Property>
-  <Property name="Length" type="App::PropertyLength"><Float value="5"/></Property>
-  <Property name="Type2" type="App::PropertyEnumeration"><Integer value="0"/></Property>
-  <Property name="TaperAngle2" type="App::PropertyAngle"><Float value="120"/></Property>
- </Properties></Object>
-</ObjectData></Document>"#
-        )
-    };
-
-    let one_sided = FcstdCodec.decode(
-        &mut Cursor::new(archive(&document(0))),
-        &DecodeOptions::default(),
-    );
-    assert!(
-        one_sided.is_ok(),
-        "a one-sided pad states no second side to receive TaperAngle2"
-    );
-
-    let two_sided = FcstdCodec.decode(
-        &mut Cursor::new(archive(&document(1))),
-        &DecodeOptions::default(),
-    );
-    let error = two_sided
-        .expect_err("a two-sided pad carries the second side's draft")
-        .to_string();
-    assert!(error.contains("TaperAngle2"), "{error}");
-}
-
-#[test]
-fn implicit_extrusion_length_preserves_a_large_finite_direction() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2"><Object type="Part::Feature" name="Profile"/><Object type="Part::Extrusion" name="Extrusion"/></Objects>
-<ObjectData Count="2"><Object name="Profile"><Properties Count="0"/></Object>
-<Object name="Extrusion"><Properties Count="4">
-<Property name="Base" type="App::PropertyLink"><Link value="Profile"/></Property>
-<Property name="Dir" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1e200"/></Property>
-<Property name="LengthFwd" type="App::PropertyDistance"><Float value="0"/></Property>
-<Property name="LengthRev" type="App::PropertyDistance"><Float value="0"/></Property>
-</Properties></Object></ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(matches!(extrusion_definition(&result),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided { side: ExtrudeSide {
-                termination: LinearTermination::Blind { length }, .. } }, ..
-        }) if length.get() == 1e200));
-}
+mod remaining;

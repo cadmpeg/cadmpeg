@@ -3,10 +3,13 @@
 //!
 //! Each feature node of the Keywords tree is a member, in regeneration order:
 //! a node's nested nodes (an absorbed sketch) precede it. A `FeatureManager`
-//! folder is a `Folder` over the run of its members. The other tree nodes
+//! folder is a `Folder` over the run of its members; the run holds the nodes
+//! nested under each of its nodes, so the folder node's children are the
+//! nodes of the run that no other node of the run holds. The other tree nodes
 //! (annotations, lights, body folders, the equations folder) have no design
 //! meaning, so neither they nor the nodes under them are members; the origin
-//! is a datum feature (§6.2).
+//! is a datum feature (§6.2). A feature node under such a node is listed, so
+//! that a loss names it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,16 +18,17 @@ use cadmpeg_ir::design::container::Folder;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
 use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::native::native_record_id;
 
+use crate::classification::TreeNodeRole;
 use crate::history::classify::{feature_tree_node_role, HistoryMetadata};
 use crate::history::project::neutral_feature_id;
 use crate::records::{self, FeatureHistory, FeatureSource};
 
 /// The members of a part's timeline and what the parameter projection needs
 /// to know of the tree.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Timeline {
     /// The features, in member order.
     pub(super) features: Vec<Feature>,
@@ -35,6 +39,13 @@ pub(super) struct Timeline {
     /// The native records of the equations folders, whose dimensions are the
     /// part's global variables.
     pub(super) equation_records: HashSet<String>,
+    /// The feature nodes under a tree node that is no member, by native
+    /// record, with the feature each would have become.
+    pub(super) skipped: Vec<(String, FeatureId)>,
+    /// The features outside the timeline that own a sketch no member
+    /// restates: members of the scope's root `Group`, which own their
+    /// dimensions.
+    pub(super) grouped: HashSet<FeatureId>,
 }
 
 impl Timeline {
@@ -56,6 +67,55 @@ enum Step<'a> {
     CloseFolder { first: usize, name: &'a str },
 }
 
+struct NativeTree<'a> {
+    roots: Vec<&'a records::Feature>,
+    children: HashMap<&'a str, Vec<&'a records::Feature>>,
+}
+
+impl<'a> NativeTree<'a> {
+    fn new(features: &'a [records::Feature]) -> Self {
+        let mut tree = Self {
+            roots: Vec::new(),
+            children: HashMap::new(),
+        };
+        for feature in features {
+            match feature.tree_parent_record_id() {
+                Some(parent) => tree.children.entry(parent).or_default().push(feature),
+                None => tree.roots.push(feature),
+            }
+        }
+        tree
+    }
+}
+
+/// Whether any native tree has a reachable timeline member.
+pub(super) fn has_members(histories: &[FeatureHistory]) -> bool {
+    histories.iter().any(|history| {
+        let metadata = HistoryMetadata::new(&history.features);
+        let NativeTree { roots, children } = NativeTree::new(&history.features);
+        let mut pending = roots;
+        while let Some(feature) = pending.pop() {
+            if metadata.contains(feature) {
+                continue;
+            }
+            match feature_tree_node_role(feature, &history.features) {
+                Some(TreeNodeRole::FeatureFolder) => {
+                    pending.extend(
+                        children
+                            .get(feature.id.as_str())
+                            .into_iter()
+                            .flatten()
+                            .copied(),
+                    );
+                }
+                Some(TreeNodeRole::ModelOrigin) | None => return true,
+                Some(_) => {}
+            }
+        }
+        false
+    })
+}
+
 /// The timeline of every history, in history order.
 pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecError> {
     let mut timeline = Timeline::default();
@@ -67,14 +127,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
             .iter()
             .filter_map(|feature| Some((feature.source_id?, feature)))
             .collect::<HashMap<FeatureSource, &records::Feature>>();
-        let mut children = HashMap::<&str, Vec<&records::Feature>>::new();
-        let mut roots = Vec::new();
-        for feature in &history.features {
-            match feature.tree_parent_record_id() {
-                Some(parent) => children.entry(parent).or_default().push(feature),
-                None => roots.push(feature),
-            }
-        }
+        let NativeTree { roots, children } = NativeTree::new(&history.features);
         let mut stack = roots
             .iter()
             .rev()
@@ -83,26 +136,30 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
         while let Some(step) = stack.pop() {
             match step {
                 Step::Enter(feature) => {
-                    if metadata.contains(feature) {
-                        continue;
-                    }
                     let nested = children.get(feature.id.as_str());
                     let nested = nested.map(Vec::as_slice).unwrap_or_default();
+                    if metadata.contains(feature) {
+                        skip(nested, &children, &metadata, history, &mut timeline)?;
+                        continue;
+                    }
                     match feature_tree_node_role(feature, &history.features) {
-                        Some(FeatureTreeNodeRole::FeatureFolder) => {
+                        Some(TreeNodeRole::FeatureFolder) => {
                             stack.push(Step::CloseFolder {
                                 first: timeline.features.len(),
                                 name: &feature.name,
                             });
                         }
-                        Some(FeatureTreeNodeRole::ModelOrigin) => {
+                        Some(TreeNodeRole::ModelOrigin) => {
                             stack.push(Step::Emit(feature, true));
                         }
-                        Some(FeatureTreeNodeRole::Equations) => {
+                        Some(TreeNodeRole::Equations) => {
                             timeline.equation_records.insert(feature.id.clone());
                             continue;
                         }
-                        Some(_) => continue,
+                        Some(_) => {
+                            skip(nested, &children, &metadata, history, &mut timeline)?;
+                            continue;
+                        }
                         None => stack.push(Step::Emit(feature, false)),
                     }
                     stack.extend(nested.iter().rev().map(|child| Step::Enter(child)));
@@ -121,6 +178,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         .features_by_record
                         .insert(feature.id.clone(), id.clone());
                     timeline.features.push(Feature {
+                        unstated: None,
                         id,
                         name: (!feature.name.is_empty()).then(|| feature.name.clone()),
                         suppressed: Some(Dimension::Literal(feature.suppressed)),
@@ -133,7 +191,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         placement: None,
                         component: None,
                         driven_by: None,
-                        native_ref: Some(feature.id.clone()),
+                        native_ref: native_record_id(feature.id.clone()),
                     });
                 }
                 Step::CloseFolder { first, name } => {
@@ -158,4 +216,29 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
         }
     }
     Ok(timeline)
+}
+
+/// Lists in `timeline.skipped` the feature nodes among `nested`, the nodes
+/// under a tree node that is no member, and the nodes under them.
+fn skip<'a>(
+    nested: &[&'a records::Feature],
+    children: &HashMap<&str, Vec<&'a records::Feature>>,
+    metadata: &HistoryMetadata<'_>,
+    history: &FeatureHistory,
+    timeline: &mut Timeline,
+) -> Result<(), CodecError> {
+    let mut stack = nested.iter().rev().copied().collect::<Vec<_>>();
+    while let Some(feature) = stack.pop() {
+        if !metadata.contains(feature)
+            && feature_tree_node_role(feature, &history.features).is_none()
+        {
+            timeline
+                .skipped
+                .push((feature.id.clone(), neutral_feature_id(&feature.id)?));
+        }
+        if let Some(nested) = children.get(feature.id.as_str()) {
+            stack.extend(nested.iter().rev().copied());
+        }
+    }
+    Ok(())
 }

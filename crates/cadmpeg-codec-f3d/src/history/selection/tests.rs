@@ -64,7 +64,6 @@ fn faces(selection: &FaceSelection) -> Option<Vec<String>> {
 fn a_start_face_without_a_candidate_binds_the_resolved_slot() {
     let group = group("start");
     let mut operand = operand();
-    // The fallback face was withdrawn, so no candidate lane names a face.
     assert_eq!(
         bind(&group, &operand),
         FaceSelection::Native(group.id.clone())
