@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Linear and circular Part Studio patterns.
 
-use super::*;
+use super::{
+    axis_construction, features, pick, picks, selection, Angle, BTreeMap, Construction, Context,
+    Dimension, FeatureOperation, FiniteVector3, Length, NativeOptions, PickTarget, Reading, Source,
+    SymmetricMeasure, UnitVector3, Value, FULL_TURN_TOLERANCE_RAD,
+};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternMethod, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, InstanceOrientation, LinearLayout, LinearRun, PatternLayout, PatternRun,
@@ -139,7 +143,9 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
 
 fn count(source: &Source<'_>, key: &'static str) -> Reading<u32> {
     source.quantity(key, |n| {
-        (n >= 1.0 && n <= u32::MAX as f64 && n.fract() == 0.0).then_some(n as u32)
+        (n >= 1.0 && n.fract() == 0.0)
+            .then(|| cadmpeg_core::convert::truncate_f64_to_u32(n))
+            .flatten()
     })
 }
 
