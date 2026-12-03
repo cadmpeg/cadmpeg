@@ -1763,6 +1763,7 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.extrude-through-next-unmapped",
+                "design.extrude-termination-unread",
                 "design.operand-unread",
                 "design.operand-native",
                 "design.extrude-sketch-empty",
