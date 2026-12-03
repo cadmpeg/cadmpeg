@@ -3,7 +3,8 @@
 use super::read;
 
 fn text(bytes: &mut Vec<u8>, value: &str) {
-    bytes.extend([0xff, 0xfe, 0xff, value.encode_utf16().count() as u8]);
+    let units = u8::try_from(value.encode_utf16().count()).expect("short test string");
+    bytes.extend([0xff, 0xfe, 0xff, units]);
     for unit in value.encode_utf16() {
         bytes.extend(unit.to_le_bytes());
     }
