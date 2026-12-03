@@ -794,13 +794,12 @@ impl<'a> Walk<'_, 'a> {
                 self.native.push_link(native::AssemblyLink {
                     id: format!("sldprt:assembly:link#{model}"),
                     definition: id.clone(),
-                    document: cadmpeg_ir::products::ExternalDocument::path(path)
-                        .with_object(
-                            self.models
-                                .get(model)
-                                .and_then(|model| model.configuration)
-                                .unwrap_or_default(),
-                        ),
+                    document: cadmpeg_ir::products::ExternalDocument::path(path).with_object(
+                        self.models
+                            .get(model)
+                            .and_then(|model| model.configuration)
+                            .unwrap_or_default(),
+                    ),
                 });
             }
             self.native.push_definition(definition);

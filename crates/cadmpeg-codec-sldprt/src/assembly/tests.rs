@@ -1432,18 +1432,30 @@ fn subassembly_link_keeps_path_configuration_and_children() {
     let projection = project(&ctx(), &tree()).unwrap();
     assert_eq!(projection.links.len(), 1);
     let link = &projection.links[0];
-    assert_eq!(link.document, ExternalDocument::path(r"C:\work\Sub.SLDASM").with_object("Default"));
+    assert_eq!(
+        link.document,
+        ExternalDocument::path(r"C:\work\Sub.SLDASM").with_object("Default")
+    );
     let subassembly = definition(&projection, link.definition.as_str());
     assert_eq!(subassembly.occurrences.len(), 1);
-    assert!(projection.losses().iter().any(|loss| loss.code == SldprtLossCode::AssemblyDocumentLinkNative.kind()));
+    assert!(projection
+        .losses()
+        .iter()
+        .any(|loss| loss.code == SldprtLossCode::AssemblyDocumentLinkNative.kind()));
 }
 
 #[test]
 fn subassembly_link_without_configuration_keeps_path() {
-    let xml = tree().replace("swConfigurationName=\"Default\" swFileRef=\"6\"", "swFileRef=\"6\"");
+    let xml = tree().replace(
+        "swConfigurationName=\"Default\" swFileRef=\"6\"",
+        "swFileRef=\"6\"",
+    );
     let projection = project(&ctx(), &xml).unwrap();
     assert_eq!(projection.links.len(), 1);
-    assert_eq!(projection.links[0].document, ExternalDocument::path(r"C:\work\Sub.SLDASM"));
+    assert_eq!(
+        projection.links[0].document,
+        ExternalDocument::path(r"C:\work\Sub.SLDASM")
+    );
 }
 
 #[test]
