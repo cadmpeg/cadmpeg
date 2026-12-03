@@ -68,13 +68,14 @@ pub(super) fn project(
             })?;
         let target = &mut ir.design.features[index];
         ctx.charge_entities(1, "project Inventor v11 operation")?;
-        let (mut operation, reason, partial) = recorded::stated(
+        let (mut operation, reason, partial) = recorded::stated_with_nodes(
             recorded,
             selections::SketchData {
                 sketches: &reads.sketches.sketches,
                 entities: &reads.sketches.entities,
                 arrangements: Some(&arrangements),
             },
+            reads.nodes,
         );
         if withhold_planes(&mut operation, &tolerances) {
             losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(

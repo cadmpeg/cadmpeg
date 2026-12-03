@@ -34,11 +34,20 @@ const DRAFT: &str = "the extrusion draft sign and neutral plane require a source
 
 /// The design operation this record states, the loss reason, and whether an
 /// absent operand is unknown rather than a default.
+#[cfg(test)]
 pub(super) fn stated(
     operation: &Operation,
     sketches: SketchData<'_>,
 ) -> (FeatureOperation, Option<&'static str>, bool) {
-    let reason = match project(operation, sketches) {
+    stated_with_nodes(operation, sketches, crate::feature::node::Nodes::EMPTY)
+}
+
+pub(super) fn stated_with_nodes(
+    operation: &Operation,
+    sketches: SketchData<'_>,
+    nodes: crate::feature::node::Nodes<'_>,
+) -> (FeatureOperation, Option<&'static str>, bool) {
+    let reason = match project(operation, sketches, nodes) {
         Ok(stated) => {
             let missing = missing(operation);
             return (
@@ -52,7 +61,7 @@ pub(super) fn stated(
     if reason == DRAFT || reason == sheet_metal::NEUTRAL {
         let mut retry = operation.clone();
         if retry.clear_partial() {
-            if let Ok(stated) = project(&retry, sketches) {
+            if let Ok(stated) = project(&retry, sketches, nodes) {
                 return (stated, Some(reason), true);
             }
         }
@@ -95,6 +104,10 @@ fn stored(bodies: &[cadmpeg_ir::ids::BodyId]) -> FeatureOperation {
 /// The operand of the record that its typed operation leaves out.
 fn missing(operation: &Operation) -> Option<&'static str> {
     match operation {
+        Operation::AttachedPlate {
+            attachment: crate::feature::operation::operands::EdgeRead::Native(_),
+            ..
+        } => Some("the attached plate has an attachment edge outside the v11 wall contract"),
         Operation::Chamfer {
             size: ChamferSize::Unread { .. },
             ..
@@ -110,14 +123,15 @@ fn missing(operation: &Operation) -> Option<&'static str> {
         Operation::MirrorBodies { .. } => {
             Some("the mirror source has no v11 copy or replacement disposition")
         }
-        Operation::AttachedPlate { .. } => {
-            Some("the attached plate has an attachment edge outside the v11 wall contract")
-        }
         _ => None,
     }
 }
 
-fn project(operation: &Operation, sketches: SketchData<'_>) -> Projected<FeatureOperation> {
+fn project(
+    operation: &Operation,
+    sketches: SketchData<'_>,
+    nodes: crate::feature::node::Nodes<'_>,
+) -> Projected<FeatureOperation> {
     Ok(match operation {
         Operation::Combine {
             target,
@@ -364,7 +378,7 @@ fn project(operation: &Operation, sketches: SketchData<'_>) -> Projected<Feature
         | Operation::Corner { .. }
         | Operation::Unfold { .. }
         | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: sheet_metal::kind(operation, sketches)?,
+            kind: sheet_metal::kind(operation, sketches, nodes)?,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
