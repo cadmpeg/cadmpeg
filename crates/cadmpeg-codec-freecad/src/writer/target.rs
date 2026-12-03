@@ -106,8 +106,8 @@ const PATCH_ONLY: &str =
     "this writer patches the retained FCStd Document.xml and regenerates none, so it writes \
      the dialect the retained document declares";
 
-/// Patch an available FCStd graph, or construct schema 4 from neutral topology
-/// when the input has no retained FCStd graph.
+/// Patch an available `FCStd` graph, or construct schema 4 from neutral topology
+/// when the input has no retained `FCStd` graph.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,

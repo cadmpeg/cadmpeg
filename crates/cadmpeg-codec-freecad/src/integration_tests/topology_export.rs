@@ -86,7 +86,22 @@ fn topology_export_round_trips_two_bodies_assembly_and_colors() {
         .iter()
         .find(|body| body.color.is_some_and(|color| color.b.get() == 1.0))
         .unwrap();
-    for (actual, expected) in placed_body
+    assert!(placed_body.transform.is_none());
+    let placed_definition = decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.bodies.contains(&placed_body.id))
+        .unwrap();
+    let placed_occurrence = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.prototype == placed_definition.id)
+        .unwrap();
+    for (actual, expected) in placed_occurrence
         .transform
         .unwrap()
         .affine_rows()
