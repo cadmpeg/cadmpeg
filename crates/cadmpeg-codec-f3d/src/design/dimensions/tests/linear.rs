@@ -43,28 +43,28 @@ fn dimension_proofs_require_the_evaluated_measurement() {
         ))
         .expect("generated dimension parameter is canonical")
     };
-    assert!(crate::design::feature_project::design_dimension_unit(
+    assert!(crate::design::parameters::design_dimension_unit(
         &dimension("Linear Dimension-2", "mm")
     ));
-    assert!(crate::design::feature_project::design_dimension_unit(
+    assert!(crate::design::parameters::design_dimension_unit(
         &dimension("Radial Dimension-3", "mm")
     ));
-    assert!(!crate::design::feature_project::design_dimension_unit(
+    assert!(!crate::design::parameters::design_dimension_unit(
         &dimension("Linear Dimension-2", "deg")
     ));
-    assert!(crate::design::feature_project::design_dimension_unit(
+    assert!(crate::design::parameters::design_dimension_unit(
         &dimension("Angular Dimension-2", "rad")
     ));
-    assert!(crate::design::feature_project::design_dimension_unit(
+    assert!(crate::design::parameters::design_dimension_unit(
         &dimension("Tangent Dimension-2", "mm")
     ));
-    assert!(!crate::design::feature_project::design_dimension_unit(
+    assert!(!crate::design::parameters::design_dimension_unit(
         &dimension("Tangent Dimension-2", "deg")
     ));
-    assert!(!crate::design::feature_project::design_dimension_unit(
+    assert!(!crate::design::parameters::design_dimension_unit(
         &dimension("Angular Dimension-2", "mm")
     ));
-    assert!(!crate::design::feature_project::design_dimension_unit(
+    assert!(!crate::design::parameters::design_dimension_unit(
         &dimension("Radius Dimension-2", "native-unit")
     ));
 

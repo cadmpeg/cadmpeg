@@ -952,6 +952,7 @@ fn a_container_carries_the_model_owner_when_written() {
         [],
     );
     ir.design.containers.push(Container::Unordered {
+        name: None,
         id: container,
         kind: UnorderedKind::Group,
         members: BTreeSet::new(),

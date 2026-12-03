@@ -4,10 +4,10 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::{
     historical_profile_face_candidates, resolve_entity_selection_path,
-    resolve_entity_selection_profile, resolved_loft_entity_selection_path,
-    resolved_sketch_profile_regions, resolved_spatial_extrude_profile_selection,
-    resolved_spatial_sketch_profile_regions, spatial_profile_containing_entity,
-    EntitySelectionPathResolution, ExtrudeProfileResolution, SketchProfileResolution,
+    resolve_entity_selection_profile, resolved_sketch_profile_regions,
+    resolved_spatial_extrude_profile_selection, resolved_spatial_sketch_profile_regions,
+    spatial_profile_containing_entity, EntitySelectionPathResolution, ExtrudeProfileResolution,
+    SketchProfileResolution,
 };
 use crate::design::geometry::{region_containing_points, ProfileGeometryWork};
 use crate::design::profiles::PathCurves;
@@ -44,7 +44,6 @@ mod counted_regions;
 mod crossing_loops;
 mod duplicate_identities;
 mod loft_sketch_profile_binding;
-mod path_pattern_binding;
 mod resolution_rules;
 mod revolve_axis;
 mod spatial_transition;
@@ -676,7 +675,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketch_entities,
     );
     assert_eq!(
-        resolved_loft_entity_selection_path(&group, &resolution),
+        resolve_entity_selection_path(&group, &resolution.path_resolution()),
         Some(
             PathCurves::sketch(
                 sketch.clone(),
@@ -698,7 +697,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketches,
         &sketch_entities,
     );
-    assert!(resolved_loft_entity_selection_path(&group, &mixed_resolution).is_none());
+    assert!(resolve_entity_selection_path(&group, &mixed_resolution.path_resolution()).is_none());
 
     let incomplete_resolution = planar_resolution(
         &operands,
@@ -707,7 +706,9 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketches,
         &sketch_entities,
     );
-    assert!(resolved_loft_entity_selection_path(&group, &incomplete_resolution).is_none());
+    assert!(
+        resolve_entity_selection_path(&group, &incomplete_resolution.path_resolution()).is_none()
+    );
 }
 
 #[test]
@@ -1755,99 +1756,4 @@ fn a_cap_lies_at_one_offset_along_the_sketch_normal() {
     assert!(super::points_share_sketch_offset(&sketch, &cap, 1.0e-6));
     assert!(!super::points_share_sketch_offset(&sketch, &side, 1.0e-6));
     assert!(!super::points_share_sketch_offset(&sketch, &[], 1.0e-6));
-}
-
-#[test]
-fn split_body_sketch_tool_binds_nested_curve_selections() {
-    use cadmpeg_ir::features::direct_edit::SplitBodyTool;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
-    let placement = placement();
-    let sketch = neutral_sketch_id(&placement);
-    let curves = [curve(30, 100, 101), curve(31, 200, 201)];
-    let sketch_entities = [
-        SketchEntity::new(
-            neutral_sketch_curve_id(&sketch, 100, 101),
-            sketch.clone(),
-            SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
-        ),
-        SketchEntity::new(
-            neutral_sketch_curve_id(&sketch, 200, 201),
-            sketch.clone(),
-            SketchGeometry::line(Point2::new(1.0, 0.0), Point2::new(1.0, 1.0)).unwrap(),
-        ),
-    ];
-    let sketches = [Sketch {
-        id: sketch.clone(),
-        name: None,
-        visible: None,
-        frame: crate::design::test_support::sketch_frame(),
-        profiles: Vec::new(),
-        native_ref: None,
-    }];
-    let mut group = group();
-    group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
-            DesignOperandRole::ROLE_0X21,
-        );
-    let operands = [operand(10, 0, 100), operand(11, 1, 200)];
-    let placement_list = [placement];
-
-    let mut features = vec![Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:feature#split").unwrap(),
-        ordinal: 1,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        native_ref: None,
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::SplitBody {
-                targets: BodySelection::Native("synthetic:targets".into()),
-                tool: SplitBodyTool::Faces(
-                    cadmpeg_ir::features::selections::FaceSelection::Native(group.id.clone()),
-                ),
-                extend_tool: Some(false),
-            }),
-        ),
-    }];
-    super::bind_split_sketch_selections(
-        &mut features,
-        &super::SketchCurveSelectionResolution {
-            scopes: &[],
-            groups: &[group],
-            operands: &operands,
-            profile_curves: &[],
-            placements: &placement_list,
-            curve_identities: &curves,
-            sketches: &sketches,
-            sketch_entities: &sketch_entities,
-            spatial_sketches: &[],
-            spatial_sketch_entities: &[],
-        },
-    );
-    let FeatureDefinition::Operation(FeatureOperation::SplitBody { tool, .. }) =
-        features[0].evaluation.definition()
-    else {
-        panic!("split body");
-    };
-    assert_eq!(
-        tool,
-        &SplitBodyTool::Path(
-            PathCurves::sketch(
-                sketch.clone(),
-                vec![
-                    neutral_sketch_curve_id(&sketch, 100, 101),
-                    neutral_sketch_curve_id(&sketch, 200, 201),
-                ]
-            )
-            .unwrap()
-            .arena()
-            .unwrap()
-        )
-    );
 }

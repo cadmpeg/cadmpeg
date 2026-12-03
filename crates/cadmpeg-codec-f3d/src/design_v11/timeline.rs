@@ -135,6 +135,7 @@ pub(super) fn project(
             let id = container_id(timeline.id());
             let rollback = rollback(&id, &members, &rolled_back, losses);
             projected.containers.push(Container::Ordered {
+                name: None,
                 id,
                 kind: OrderedKind::Timeline,
                 members,

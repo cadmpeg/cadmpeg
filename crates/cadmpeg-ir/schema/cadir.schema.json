@@ -7786,6 +7786,10 @@
                   "description": "The container's identity.",
                   "$ref": "#/$defs/ContainerId"
                 },
+                "name": {
+                  "description": "The user-visible name the source stores, `None` where the source\nstores none or the decoder reads none.",
+                  "type": "string"
+                },
                 "kind": {
                   "description": "What the ordered container is.",
                   "$ref": "#/$defs/OrderedKind"
@@ -7842,6 +7846,10 @@
                 "id": {
                   "description": "The container's identity.",
                   "$ref": "#/$defs/ContainerId"
+                },
+                "name": {
+                  "description": "The user-visible name the source stores, `None` where the source\nstores none or the decoder reads none.",
+                  "type": "string"
                 },
                 "kind": {
                   "description": "What the unordered container is.",
