@@ -401,7 +401,7 @@ fn extrude(
     if drafted(extent) {
         reasons.push(format!("draft: {DRAFT}"));
     }
-    let span = match extrude_span(extent) {
+    let span = match extrude_span(extent, &mut reasons) {
         Ok(span) => Some(span),
         Err(reason) => {
             reasons.push(format!("extent: {reason}"));
@@ -441,15 +441,23 @@ fn drafted(extent: &Extent) -> bool {
     }
 }
 
-fn extrude_span(extent: &Extent) -> Projected<Span<Length>> {
+fn extrude_span(extent: &Extent, reasons: &mut Vec<String>) -> Projected<Span<Length>> {
+    let mut side_limit =
+        |side: &crate::feature::operation::Side| match termination(&side.termination) {
+            Err(NEXT_EXIT) => {
+                reasons.push(format!("extent: {NEXT_EXIT}"));
+                Ok(Limit::Unread)
+            }
+            other => other,
+        };
     Ok(match extent {
         Extent::One(side) => Span::Between {
             start: Box::new(Limit::AtOrigin),
-            end: Box::new(termination(&side.termination)?),
+            end: Box::new(side_limit(side)?),
         },
         Extent::Two { first, second } => Span::Between {
-            start: Box::new(termination(&second.termination)?),
-            end: Box::new(termination(&first.termination)?),
+            start: Box::new(side_limit(second)?),
+            end: Box::new(side_limit(first)?),
         },
         Extent::Symmetric(side) => match termination(&side.termination)? {
             Limit::Amount(amount) => Span::Symmetric {

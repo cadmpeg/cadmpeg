@@ -1300,11 +1300,38 @@ fn next_material_exit_keeps_the_extrusion_and_marks_its_unstated_span() {
     };
     assert!(extrude.direction.is_some());
     assert!(extrude.origin.is_some());
-    assert!(extrude.span.is_none());
+    assert!(
+        matches!(&extrude.span, Some(Span::Between { start, end }) if matches!(**start, Limit::AtOrigin) && matches!(**end, Limit::Unread))
+    );
     assert_eq!(
         feature.unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
+}
+
+#[test]
+fn next_material_exit_keeps_the_other_side_of_a_two_sided_extrusion() {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    **extent = operation::Extent::Two {
+        first: operation::Side {
+            termination: operation::Termination::ThroughNext,
+            draft: None,
+        },
+        second: blind(3.0),
+    };
+    let (ir, losses) = projected(&recorded);
+    let FeatureOperation::Extrude(extrude) = &ir.design.features[0].definition.operation else {
+        panic!("extrude");
+    };
+    let Some(Span::Between { start, end }) = &extrude.span else {
+        panic!("span");
+    };
+    assert!(matches!(**start, Limit::Amount(Dimension::Literal(value)) if value.get() == 3.0));
+    assert!(matches!(**end, Limit::Unread));
+    assert!(losses[0].message.contains("extent"));
 }
 
 #[test]
@@ -1485,7 +1512,9 @@ fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
     let FeatureOperation::Extrude(extrude) = &ir.design.features[0].definition.operation else {
         panic!("extrude");
     };
-    assert!(extrude.span.is_none());
+    assert!(
+        matches!(&extrude.span, Some(Span::Between { start, end }) if matches!(**start, Limit::AtOrigin) && matches!(**end, Limit::Unread))
+    );
     assert!(matches!(
         extrude.profile.picks,
         cadmpeg_ir::design::selection::Picks::Unread
