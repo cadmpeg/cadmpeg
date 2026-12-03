@@ -106,7 +106,7 @@ fn hole(
         sketch
     };
     let feature = timeline_feature(&timeline, "Hole1");
-    unread(feature, &typed);
+    let unread_operands = unread(feature, &typed);
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
         panic!("expected hole")
     };
@@ -115,12 +115,8 @@ fn hole(
         inferred("definition.operation.value.extent"),
         hole.extent.is_some()
     );
-    assert!(typed
-        .unread
-        .contains(&(feature.id.clone(), "the end condition of a hole")));
-    assert!(typed
-        .unread
-        .contains(&(feature.id.clone(), "the start face of a hole")));
+    assert!(unread_operands.contains("the end condition of a hole"));
+    assert!(unread_operands.contains("the start face of a hole"));
     let bottom = match &hole.shape {
         HoleShape::Bore(bore) => bore.bottom.as_ref(),
         _ => None,
