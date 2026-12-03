@@ -58,3 +58,29 @@ fn a_base_body_is_named() {
     let message = &note.unwrap().message;
     assert!(message.contains(base.id.as_str()), "{message}");
 }
+
+#[test]
+fn an_imported_kind_without_an_archive_class_is_named() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords><Feature Name="Base" Type="Imported" id="11"/></Keywords>"#,
+        &[],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let feature = feature_named(result.ir(), "Base");
+    assert!(matches!(
+        feature.definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    let note = noted(
+        &result.report().losses,
+        SldprtLossCode::FeatureNativeKindRetained,
+    )
+    .unwrap();
+    assert!(note.message.contains(feature.id.as_str()));
+}
