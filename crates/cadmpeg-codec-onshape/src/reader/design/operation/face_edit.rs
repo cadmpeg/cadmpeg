@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! In-place face offsets and rigid face motion.
 
-use super::*;
+use super::{
+    axis_construction, features, picks, Angle, Construction, Context, Dimension, FeatureOperation,
+    Length, NativeOptions, Reading, Source,
+};
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
+use std::collections::BTreeMap;
 
 pub(super) fn move_face(
     source: &Source<'_>,
