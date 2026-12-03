@@ -490,6 +490,8 @@ pub(crate) enum SldprtLossCode {
     AssemblyEmbeddedDocumentsNotTransferred,
     /// An occurrence's exclusion from the bill of materials is not transferred.
     AssemblyBomExclusionNotTransferred,
+    /// A linked assembly keeps its document identity only in native records.
+    AssemblyDocumentLinkNative,
     /// Design features whose operation the decoder typed in its own records
     /// state their family without operands.
     DesignFeatureUnresolved,
@@ -858,6 +860,7 @@ impl SldprtLossCode {
                 "assembly.embedded-documents-not-transferred"
             }
             Self::AssemblyBomExclusionNotTransferred => "assembly.bom-exclusion-not-transferred",
+            Self::AssemblyDocumentLinkNative => "assembly.document-link-native",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
@@ -1128,6 +1131,7 @@ impl SldprtLossCode {
             Self::AssemblyComponentsExternal
             | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyConfigurationsNotTransferred
+            | Self::AssemblyDocumentLinkNative
             | Self::AssemblyBomExclusionNotTransferred
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
@@ -1209,6 +1213,7 @@ impl SldprtLossCode {
             | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
+            | Self::AssemblyDocumentLinkNative
             | Self::AssemblyBomExclusionNotTransferred => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }

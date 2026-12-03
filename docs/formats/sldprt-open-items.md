@@ -1540,3 +1540,11 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The decoder stamps one codec digest over each kind of record: the neutral features (`sldprt_neutral_feature_local_sha256`), the neutral parameters (`sldprt_neutral_parameter_local_sha256`), the neutral configurations (`sldprt_neutral_configuration_local_sha256`), the native feature-history records (`sldprt_native_history_sha256`) and the native parameter entries (`sldprt_native_parameter_sha256`). A moved digest isolates the kind of record that the edit changes. The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-190. Linked sub-assembly storage
+
+**Question.** Which neutral storage form can retain the link to an unread sub-assembly and the child instances recorded by its parent?
+
+**Known.** The component instance tree joins `swModel/swFileRef` to `swFile/id`. `swFile/swPath` holds the document path and `swModel/swConfigurationName` holds its configuration. The model can own `swReference` children. The decoder retains the link in `native.sldprt/assembly_links`, keyed by product definition identity. Neutral `Embedded` storage retains the child occurrences. The loss `assembly.document-link-native` reports the storage gap. Neutral `External` storage forbids child occurrences.
+
+**Need.** Save an assembly with two instances of a linked sub-assembly in different configurations. Change one configuration and compare the model links and child references. Define neutral storage that retains both without stating that the linked document was read.

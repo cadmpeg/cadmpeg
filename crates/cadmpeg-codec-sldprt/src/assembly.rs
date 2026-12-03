@@ -56,6 +56,7 @@ const EPS_HOMOGENEOUS_COLUMN: f64 = 1e-9;
 #[derive(Debug)]
 pub(crate) struct AssemblyProjection {
     definitions: Vec<ProductDefinition>,
+    links: Vec<native::AssemblyLink>,
     occurrences: Vec<Occurrence>,
     losses: Vec<LossNote>,
     /// The component tree sections the decode gives up.
@@ -134,6 +135,13 @@ impl AssemblyProjection {
                 .retain(|loss| !absent.contains(&loss.code));
         }
         decoded.ir.model.occurrences.extend(self.occurrences);
+        if !self.links.is_empty() {
+            decoded
+                .ir
+                .native
+                .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
+                .set_arena(ctx, "assembly_links", &self.links)?;
+        }
         if !self.mates.is_empty() {
             decoded
                 .ir
@@ -782,6 +790,18 @@ impl<'a> Walk<'_, 'a> {
         if self.definitions.insert(model) {
             self.ctx
                 .charge_entities(1, "project SolidWorks assembly model")?;
+            if let Some(path) = self.file_path(model).filter(|path| !path.trim().is_empty()) {
+                self.native.push_link(native::AssemblyLink {
+                    definition: id.clone(),
+                    document: cadmpeg_ir::products::ExternalDocument::path(path)
+                        .with_object(
+                            self.models
+                                .get(model)
+                                .and_then(|model| model.configuration)
+                                .unwrap_or_default(),
+                        ),
+                });
+            }
             self.native.push_definition(definition);
         }
         Ok(Some(id))

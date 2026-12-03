@@ -280,6 +280,7 @@ fn suppressed_virtual_hidden_and_inactive_states_are_reported() {
     assert_eq!(virtual_part.visible, Some(false));
     let mut expected = vec![
         SldprtLossCode::AssemblyConfigurationsNotTransferred,
+        SldprtLossCode::AssemblyDocumentLinkNative,
         SldprtLossCode::AssemblyComponentsExternal,
         SldprtLossCode::AssemblyVirtualComponentsNotTransferred,
         SldprtLossCode::AssemblySuppressedComponentsOmitted,
@@ -1421,4 +1422,30 @@ fn an_active_model_whose_id_is_not_a_decimal_is_given_up_as_unreadable() {
         &[super::TREE_SECTION],
         cadmpeg_ir::unknown::part::Cause::Unreadable,
     );
+}
+
+#[test]
+fn subassembly_link_keeps_path_configuration_and_children() {
+    let projection = project(&ctx(), &tree()).unwrap();
+    assert_eq!(projection.links.len(), 1);
+    let link = &projection.links[0];
+    assert_eq!(link.document, ExternalDocument::path(r"C:\work\Sub.SLDASM").with_object("Default"));
+    let subassembly = definition(&projection, link.definition.as_str());
+    assert_eq!(subassembly.occurrences.len(), 1);
+    assert!(projection.losses().iter().any(|loss| loss.code == SldprtLossCode::AssemblyDocumentLinkNative.kind()));
+}
+
+#[test]
+fn subassembly_link_without_configuration_keeps_path() {
+    let xml = tree().replace("swConfigurationName=\"Default\" swFileRef=\"6\"", "swFileRef=\"6\"");
+    let projection = project(&ctx(), &xml).unwrap();
+    assert_eq!(projection.links.len(), 1);
+    assert_eq!(projection.links[0].document, ExternalDocument::path(r"C:\work\Sub.SLDASM"));
+}
+
+#[test]
+fn subassembly_without_path_has_no_native_link() {
+    let xml = tree().replace(r#"swPath="C:\work\Sub.SLDASM""#, r#"swPath=" ""#);
+    let projection = project(&ctx(), &xml).unwrap();
+    assert!(projection.links.is_empty());
 }

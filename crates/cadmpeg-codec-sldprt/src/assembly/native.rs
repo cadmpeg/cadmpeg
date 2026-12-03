@@ -38,9 +38,16 @@ pub(crate) struct TreeSection<'a> {
 #[derive(Debug, Default)]
 pub(super) struct NativeAssembly {
     definitions: Vec<NativeDefinition>,
+    links: Vec<AssemblyLink>,
     placements: Vec<NativePlacement>,
     losses: Vec<LossNote>,
     given_up: Vec<GivenUpPart>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub(super) struct AssemblyLink {
+    pub(super) definition: ProductDefinitionId,
+    pub(super) document: ExternalDocument,
 }
 
 impl NativeAssembly {
@@ -81,6 +88,13 @@ impl NativeAssembly {
             )?);
         }
         Ok(assembly)
+    }
+
+    pub(super) fn push_link(&mut self, link: AssemblyLink) {
+        self.losses.push(SldprtLossCode::AssemblyDocumentLinkNative.note(
+            format!("Definition {} keeps its document link in native.sldprt/assembly_links; neutral storage keeps the recorded child occurrences.", link.definition),
+        ));
+        self.links.push(link);
     }
 
     pub(super) fn push_definition(&mut self, definition: NativeDefinition) {
@@ -186,6 +200,7 @@ impl NativeAssembly {
             occurrences.push(occurrence);
         }
         AssemblyProjection {
+            links: self.links,
             definitions,
             occurrences,
             losses: self.losses,
