@@ -110,3 +110,63 @@ fn an_emboss_without_a_read_construction_has_unread_operands() {
     let stated = document(false).stated();
     assert!(stated.lost("the profile") && stated.lost("the embossed face"));
 }
+
+#[test]
+fn scalar_owner_links_resolve_duplicate_roles() {
+    use crate::design_v11::body::tests::{SCOPE, STREAM};
+    use crate::design_v11::parameters::OwnerPlace;
+
+    let mut document = document(true);
+    for (record, role, kind, value) in [
+        (60, "Depth", LENGTH, -2.0),
+        (63, "Horizontal Distance", LENGTH, 3.0),
+        (66, "Vertical Distance", LENGTH, 4.0),
+        (
+            69,
+            "Rotation Angle",
+            ValueKind::Quantity(Quantity::ANGLE),
+            0.5,
+        ),
+    ] {
+        document = document
+            .parameter(role, kind.clone(), ParameterValue::Number(real(value)))
+            .parameter(role, kind, ParameterValue::Number(real(9.0)));
+        let ordinal = document.parameters.len() - 2;
+        let native = format!("{STREAM}:design-parameter#{record}");
+        document.parameters[ordinal].native_ref =
+            cadmpeg_ir::native::native_record_id(native.clone());
+        document.places.insert(
+            native,
+            OwnerPlace {
+                list: (STREAM.to_owned(), SCOPE),
+                ordinal: u32::try_from(ordinal).unwrap(),
+                owner_index: record,
+                evaluated: real(value),
+            },
+        );
+    }
+    let stated = document.stated();
+    assert!(!stated.noted(F3dLossCode::EmbossScalarOwnerAssumed));
+    let emboss = emboss(&stated);
+    assert_eq!(
+        emboss.effect,
+        EmbossEffect::Engrave {
+            depth: Some(Dimension::Negated(document.parameters[0].id.clone())),
+        }
+    );
+    for (name, ordinal) in [
+        (cadmpeg_ir::codec_name!("f3d:emboss_horizontal_distance"), 2),
+        (cadmpeg_ir::codec_name!("f3d:emboss_vertical_distance"), 4),
+    ] {
+        assert_eq!(
+            emboss.native_options[&name],
+            NativeOption::Length(Dimension::Parameter(
+                document.parameters[ordinal].id.clone()
+            ))
+        );
+    }
+    assert_eq!(
+        emboss.native_options[&cadmpeg_ir::codec_name!("f3d:emboss_rotation")],
+        NativeOption::Angle(Dimension::Parameter(document.parameters[6].id.clone()))
+    );
+}

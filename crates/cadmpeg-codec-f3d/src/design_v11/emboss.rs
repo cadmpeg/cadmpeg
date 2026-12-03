@@ -27,6 +27,23 @@ fn group<'a>(
         .find(|group| Some(group.record_index) == record)
 }
 
+fn parameter<'a>(
+    stored: Option<&DesignEmbossConstruction>,
+    role: &str,
+    kind: &ValueKind,
+    source: &Source<'a>,
+) -> Option<&'a cadmpeg_ir::design::parameter::DesignParameter> {
+    stored
+        .and_then(|stored| {
+            stored
+                .scalar_owners()
+                .into_iter()
+                .find(|(_, name)| *name == role)
+        })
+        .and_then(|(record, _)| source.owner(record.value, kind))
+        .or_else(|| source.role(role, kind))
+}
+
 /// The value of `role` is stated by role where owner record `record` does not
 /// hold its parameter, and left out where the parameter has another quantity.
 fn owner(record: u32, role: &'static str, source: &mut Source<'_>) {
@@ -34,7 +51,8 @@ fn owner(record: u32, role: &'static str, source: &mut Source<'_>) {
         "Rotation Angle" => Quantity::ANGLE,
         _ => Quantity::LENGTH,
     };
-    match source.role(role, &ValueKind::Quantity(quantity)) {
+    let kind = ValueKind::Quantity(quantity);
+    match source.owner(record, &kind).or_else(|| source.role(role, &kind)) {
         Some(parameter) if !source.is_owned_by(parameter, record) => source.assume(
             F3dLossCode::EmbossScalarOwnerAssumed,
             format_args!(
@@ -66,7 +84,12 @@ pub(super) fn emboss(
         .unwrap_or_else(|| source.unread("the profile"));
     let face = group(stored.map(|stored| stored.face_group.value), source);
     let face = source.members(face, "the embossed face");
-    let depth = source.role("Depth", &ValueKind::Quantity(Quantity::LENGTH));
+    let depth = parameter(
+        stored,
+        "Depth",
+        &ValueKind::Quantity(Quantity::LENGTH),
+        source,
+    );
     let sign = depth.and_then(|depth| match &depth.value {
         Some(ParameterValue::Number(value)) => value.get().partial_cmp(&0.0),
         _ => None,
@@ -93,14 +116,17 @@ pub(super) fn emboss(
         owner(record.value, role, source);
     }
     let distance = |role: &str| {
-        source
-            .role(role, &ValueKind::Quantity(Quantity::LENGTH))
+        parameter(stored, role, &ValueKind::Quantity(Quantity::LENGTH), source)
             .map(|parameter| NativeOption::Length(Dimension::Parameter(parameter.id.clone())))
     };
     let unsigned = matches!(effect, EmbossEffect::Native(_));
-    let rotation = source
-        .role("Rotation Angle", &ValueKind::Quantity(Quantity::ANGLE))
-        .map(|parameter| NativeOption::Angle(Dimension::Parameter(parameter.id.clone())));
+    let rotation = parameter(
+        stored,
+        "Rotation Angle",
+        &ValueKind::Quantity(Quantity::ANGLE),
+        source,
+    )
+    .map(|parameter| NativeOption::Angle(Dimension::Parameter(parameter.id.clone())));
     let native_options = [
         (
             cadmpeg_ir::codec_name!("f3d:wrap_depth"),
