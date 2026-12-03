@@ -79,17 +79,18 @@ fn addressed_neutral_operands(
     start: usize,
     end: usize,
 ) -> Option<DraftOperands> {
-    if !lane.classes.iter().any(|class| class.name == "moCompFace_c") {
+    if !lane
+        .classes
+        .iter()
+        .any(|class| class.name == "moCompFace_c")
+    {
         return None;
     }
     let payload = lane.native_payload.get(..end)?;
     let mut records = Vec::new();
     for offset in start..end.checked_sub(128)? {
         let header = payload.get(offset..offset + 128)?;
-        if header[63..83] != [0; 20]
-            || View::u32_le_at(header, 83)? == 0
-            || header[87] != 0
-        {
+        if header[63..83] != [0; 20] || View::u32_le_at(header, 83)? == 0 || header[87] != 0 {
             continue;
         }
         let mut prefix = [0; draft_plane::LEN];
@@ -111,7 +112,10 @@ fn addressed_neutral_operands(
     let (face_start, _) = records.get(1)?;
     let mut direction = None;
     for offset in neutral_start + 128..*face_start {
-        let Some(frame) = payload.get(offset..offset + 128).filter(|_| offset + 128 <= *face_start) else {
+        let Some(frame) = payload
+            .get(offset..offset + 128)
+            .filter(|_| offset + 128 <= *face_start)
+        else {
             continue;
         };
         if frame[..12] != [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0, 0, 0, 0]
@@ -119,9 +123,13 @@ fn addressed_neutral_operands(
             || frame[16..28] != [0; 12]
             || frame[28..32] != [0xff; 4]
             || frame[112..128] != [0; 16]
-            || !(32..64).step_by(8).zip([-1.0, 1.0, 1.0, -1.0])
+            || !(32..64)
+                .step_by(8)
+                .zip([-1.0, 1.0, 1.0, -1.0])
                 .all(|(at, value)| View::f64_le_at(frame, at) == Some(value))
-            || !(64..88).step_by(8).all(|at| View::f64_le_at(frame, at).is_some_and(f64::is_finite))
+            || !(64..88)
+                .step_by(8)
+                .all(|at| View::f64_le_at(frame, at).is_some_and(f64::is_finite))
         {
             continue;
         }
@@ -136,7 +144,10 @@ fn addressed_neutral_operands(
     }
     let mut faces = Vec::new();
     for (_, path) in &records[1..] {
-        if !faces.iter().any(|existing: &Vec<_>| same_component_path_semantics(existing, path)) {
+        if !faces
+            .iter()
+            .any(|existing: &Vec<_>| same_component_path_semantics(existing, path))
+        {
             faces.push(path.clone());
         }
     }
@@ -919,13 +930,18 @@ mod tests {
         payload.push(0);
         addressed.native_payload = payload.into();
         addressed.classes[0].name = "moCompFace_c".into();
-        let operands = super::addressed_neutral_operands(
-            &addressed, 0, addressed.native_payload.len(),
-        ).expect("addressed operands");
-        assert!(matches!(operands.anchor, DraftAnchor::NeutralPlane(ref path)
-            if path.last().unwrap().local_id == Some(3)));
+        let operands =
+            super::addressed_neutral_operands(&addressed, 0, addressed.native_payload.len())
+                .expect("addressed operands");
+        assert!(
+            matches!(operands.anchor, DraftAnchor::NeutralPlane(ref path)
+            if path.last().unwrap().local_id == Some(3))
+        );
         assert_eq!(operands.faces[0].last().unwrap().local_id, Some(8));
-        assert_eq!(*operands.pull_direction.as_raw(), Vector3::new(0.0, -1.0, 0.0));
+        assert_eq!(
+            *operands.pull_direction.as_raw(),
+            Vector3::new(0.0, -1.0, 0.0)
+        );
 
         let mut malformed = lane.clone();
         malformed.native_payload[object_start + 15..object_start + 19]
