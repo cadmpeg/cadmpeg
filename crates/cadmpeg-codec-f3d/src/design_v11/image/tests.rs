@@ -2,6 +2,7 @@
 
 use super::super::body::tests::{group, picks, scope, scope_at, Document, Stated, SCOPE, STREAM};
 use super::*;
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::serde_erase::json;
@@ -25,7 +26,7 @@ fn with_image(mut document: Document, name: &str, data: &[u8]) -> Document {
         AssetContent::Embedded {
             data: AssetData::new(data.to_vec()).unwrap(),
         },
-        Some(format!("f3d:Design/Images.BlobParts/{name}:image#0")),
+        None,
     )
     .unwrap()];
     document
@@ -107,6 +108,11 @@ fn a_canvas_states_its_image_and_its_frame_in_millimetres() {
 /// A decal on face 11 whose vectors are 2 cm along x and 1 cm along y about
 /// (1, 2, 3) cm, with these flag bytes and this normal along z.
 fn decal(flags: [u8; 3], normal: f64, data: &[u8]) -> Stated {
+    framed_decal(flags, [0.0, 0.0, normal], 4, data)
+}
+
+/// The decal with this normal and this count of zero bytes before it.
+fn framed_decal(flags: [u8; 3], normal: [f64; 3], gap: u8, data: &[u8]) -> Stated {
     let image = json::from_value(cadmpeg_core::json!({
         "id": format!("{STREAM}:decal#0"), "scope_record_index": SCOPE,
         "scope_layout": "compact", "asset_reference_offset": 222,
@@ -120,7 +126,7 @@ fn decal(flags: [u8; 3], normal: f64, data: &[u8]) -> Stated {
             "byte_offset": 0, "class_tag": "267", "vertex_count": 3, "ordinal": 1,
             "u_axis": [2.0, 0.0, 0.0], "v_axis": [0.0, 1.0, 0.0],
             "flag_bytes": cadmpeg_ir::native::bytes::NativeBytes::from(flags),
-            "reference_separator": 1, "normal_gap": 4, "normal": [0.0, 0.0, normal],
+            "reference_separator": 1, "normal_gap": gap, "normal": normal,
             "origin": [1.0, 2.0, 3.0], "image_name": "mark", "triangle_index_count": 3
         }
     }))
@@ -204,4 +210,16 @@ fn a_decal_with_a_flag_of_another_value_states_no_mirror() {
     let stated = decal([1, 2, 0], 1.0, PNG);
     assert!(stated.marked && stated.lost("a reversed axis of the image"));
     assert_eq!(placement(&stated).mirrored, None);
+}
+
+#[test]
+fn a_decal_notes_a_frame_that_its_layout_does_not_settle() {
+    let settled = decal([1, 0, 0], 1.0, PNG);
+    let tilted = framed_decal([1, 0, 0], [0.0, 0.6, 0.8], 5, PNG);
+    for code in [
+        F3dLossCode::DecalPlacementLayoutAssumed,
+        F3dLossCode::DecalPlacementNormalAssumed,
+    ] {
+        assert!(!settled.noted(code) && tilted.noted(code));
+    }
 }

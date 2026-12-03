@@ -26,7 +26,6 @@ fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    scopes: &scopes,
                     groups: &groups,
                     operands: &[],
                     profile_curves: selections,

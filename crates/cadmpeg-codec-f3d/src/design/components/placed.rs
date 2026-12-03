@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrences that component inserts, pastes and derived instances
-//! place, joined from their stored records, and their arena copy.
+//! place, joined from their stored records.
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::features::selections::InsertedComponents;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
@@ -202,10 +200,13 @@ fn transferred(
     let (Some(copied), None) = (named.next(), named.next()) else {
         return None;
     };
-    let mut projected = sources
-        .occurrences
-        .iter()
-        .filter(|occurrence| occurrence.native_ref.as_deref() == Some(copied.id.as_str()));
+    let mut projected = sources.occurrences.iter().filter(|occurrence| {
+        occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(copied.id.as_str())
+    });
     let (Some(output), None) = (projected.next(), projected.next()) else {
         return None;
     };
@@ -249,47 +250,6 @@ fn patterned(
         occurrences,
         unjoined: Vec::new(),
     })
-}
-
-/// The arena copy of the occurrences that each scope places.
-pub(crate) fn arena(
-    features: &mut [Feature],
-    scopes: &[DesignParameterScope],
-) -> Result<(), cadmpeg_core::CodecError> {
-    for scope in scopes {
-        let Some(placed) = scope
-            .placed_occurrences
-            .as_ref()
-            .filter(|_| scope.rectangular_pattern_construction().is_none())
-        else {
-            continue;
-        };
-        let Some(feature) = features
-            .iter_mut()
-            .find(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-        else {
-            continue;
-        };
-        let operation = match placed.occurrences.as_slice() {
-            [occurrence] if placed.complete() => FeatureOperation::InsertComponent {
-                occurrence: occurrence.clone(),
-            },
-            occurrences => FeatureOperation::InsertComponents {
-                components: if placed.complete() {
-                    InsertedComponents::resolved(occurrences.to_vec(), scope.id.clone())
-                } else if occurrences.is_empty() {
-                    InsertedComponents::native(scope.id.clone())
-                } else {
-                    InsertedComponents::partial(occurrences.to_vec(), scope.id.clone())
-                }
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-            },
-        };
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(operation));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

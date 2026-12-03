@@ -15,7 +15,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::report::{loss::LossCategory, Severity};
 
 use crate::test_support::test_a5a8::{a8_catpart, inner_no_directory_a8_catpart};
-use crate::test_support::test_annotations::assert_every_entity_has_v1_annotation;
+use crate::test_support::test_annotations::assert_source_annotations;
 use crate::test_support::test_container::{
     fbb_only_catpart, fbb_only_quad_catpart, fbb_only_quad_unmatched_edge_catpart,
     standard_catpart, tetrahedron_topology_catpart, zero_entity_catpart,
@@ -42,7 +42,7 @@ fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
-    assert_every_entity_has_v1_annotation(result.ir(), &result.source_fidelity().annotations);
+    assert_source_annotations(&result.source_fidelity().annotations);
     assert!(result.ir().native.namespace("catia").is_some());
 }
 
@@ -550,7 +550,7 @@ fn every_decode_path_populates_v1_annotations() {
                 .decode(&mut Cursor::new(fixture), &DecodeOptions::default())
                 .unwrap(),
         );
-        assert_every_entity_has_v1_annotation(decoded.ir(), &decoded.source_fidelity().annotations);
+        assert_source_annotations(&decoded.source_fidelity().annotations);
     }
 
     let container_only = EditableDecodeResult::from(
@@ -564,10 +564,7 @@ fn every_decode_path_populates_v1_annotations() {
             )
             .unwrap(),
     );
-    assert_every_entity_has_v1_annotation(
-        container_only.ir(),
-        &container_only.source_fidelity().annotations,
-    );
+    assert_source_annotations(&container_only.source_fidelity().annotations);
 }
 
 #[test]
@@ -585,16 +582,18 @@ fn sketch_geometry_without_construction_state_stays_native() {
     let bytes = placed_sketch_catpart();
     let result = decode(bytes);
     assert_valid(&result);
-    let model = &result.ir().model;
-    assert_eq!(model.sketches.len(), 1);
+    let design = &result.ir().design;
+    let [sketch] = design.sketches.as_slice() else {
+        panic!("one sketch")
+    };
     assert!(
-        model.sketch_entities.is_empty(),
+        design.sketch_entities.is_empty(),
         "unknown construction state cannot become standard geometry"
     );
-    assert!(model.sketch_constraints.is_empty());
+    assert!(design.sketch_constraints.is_empty());
     assert!(matches!(
-        model.sketches[0].placement,
-        cadmpeg_ir::sketches::SketchPlacement::Resolved { .. }
+        &sketch.plane,
+        cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) if plane.resolved.is_some()
     ));
     let native = result
         .ir()
@@ -690,7 +689,7 @@ fn operation_schema_buckets_stay_native_without_feature_ownership() {
         );
         assert_eq!(bucket.fields.len(), 2);
         assert!(
-            result.ir().model.features.is_empty(),
+            result.ir().design.features.is_empty(),
             "schema label {label} has no operation closure"
         );
         let records: Vec<crate::native::CatiaObjectRecord> = namespace
@@ -755,9 +754,9 @@ fn scoped_standalone_definition_chains_stay_native() {
         "Real",
     ]));
     let result = decode(outer_container_catpart(&stream).0);
-    assert_eq!(result.ir().model.sketches.len(), 1);
-    assert_eq!(result.ir().model.features.len(), 1);
-    assert!(result.ir().model.parameters.is_empty());
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    assert_eq!(result.ir().design.features.len(), 1);
+    assert!(result.ir().design.parameters.is_empty());
     let namespace = result
         .ir()
         .native

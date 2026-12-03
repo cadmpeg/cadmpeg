@@ -56,7 +56,8 @@ use crate::report::check::Ruled;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use crate::design::feature::Feature;
+use crate::design::configuration::Overrides;
+use crate::design::feature::{Feature, FeatureDefinition};
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::index::ModelIndex;
@@ -77,7 +78,8 @@ enum Holder<'a> {
     /// A feature's definition and placement.
     Definition(&'a Feature),
     /// A sketch, sketch entity, sketch constraint, or parameter that a feature
-    /// owns, by its identity.
+    /// owns, by its identity, or a configuration or arrangement that holds a
+    /// definition of the feature.
     Owned { feature: &'a str, record: &'a str },
     /// Any other design record, with the scope it names where it names one.
     Record {
@@ -113,7 +115,7 @@ struct Held<'a> {
     constructions: Vec<ConstructionView<'a>>,
     native_frames: Vec<&'a crate::design::construction::FrameValue>,
     dimensions: Vec<BoundDimension<'a>>,
-    unread: Vec<(Option<&'a str>, &'static str)>,
+    unread: Vec<&'static str>,
 }
 
 /// Check the design layer of `ir` against part 10's scope-and-linkage,
@@ -313,6 +315,10 @@ fn collect<'a>(
             scope: Some(&configuration.scope),
         };
         add(holder, configuration)?;
+        for (feature, definition) in definitions(&configuration.overrides) {
+            let record = configuration.id.as_str();
+            add(Holder::Owned { feature, record }, definition)?;
+        }
     }
     for arrangement in &design.arrangements {
         let holder = Holder::Record {
@@ -320,6 +326,10 @@ fn collect<'a>(
             scope: Some(&arrangement.scope),
         };
         add(holder, arrangement)?;
+        for (feature, definition) in definitions(&arrangement.overrides) {
+            let record = arrangement.id.as_str();
+            add(Holder::Owned { feature, record }, definition)?;
+        }
     }
     for container in &design.containers {
         let id = container.id().as_str();
@@ -347,6 +357,12 @@ fn collect<'a>(
         );
     }
     Ok((held, dangling))
+}
+
+/// The definition of each feature that `overrides` state one of.
+fn definitions(overrides: &Overrides) -> impl Iterator<Item = (&str, &FeatureDefinition)> {
+    let states = overrides.features.iter();
+    states.filter_map(|(feature, state)| Some((feature.as_str(), state.definition.as_ref()?)))
 }
 
 fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {

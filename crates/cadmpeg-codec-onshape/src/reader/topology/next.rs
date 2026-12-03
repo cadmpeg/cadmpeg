@@ -715,8 +715,6 @@ pub(super) fn prove(
         }
         if first {
             return Ok(Picked {
-                state: state.input.id.clone(),
-                native: "Onshape UP_TO_NEXT".to_owned(),
                 ids: vec![candidate.id.clone()],
             });
         }
