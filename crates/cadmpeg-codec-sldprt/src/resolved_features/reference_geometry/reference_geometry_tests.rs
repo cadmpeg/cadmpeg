@@ -1537,7 +1537,10 @@ fn profile_face_plane_requires_a_unique_valid_tagged_frame() {
         Vector3::new(1.0, 0.0, 0.0),
     ));
     assert_eq!(profile_face_plane_frame(&payload), expected);
-    assert_eq!(profile_face_plane_frame(&payload[..payload.len() - 1]), None);
+    assert_eq!(
+        profile_face_plane_frame(&payload[..payload.len() - 1]),
+        None
+    );
     let valid = payload.clone();
     payload[body + fixed_plane::FRAME_MARKER] = 0;
     assert_eq!(profile_face_plane_frame(&payload), None);
