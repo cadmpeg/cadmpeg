@@ -198,6 +198,10 @@ pub(crate) enum SldprtLossCode {
     SketchDimensionRepeated,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    /// Net blend references and controls retain their native roles.
+    FeatureNetBlendInputsUnresolved,
+    /// A classless native feature has no resolved tree role.
+    FeatureClasslessRoleUnresolved,
     /// Native feature-input operation object does not bind uniquely to a feature.
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
@@ -715,6 +719,8 @@ impl SldprtLossCode {
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::FeatureNetBlendInputsUnresolved => "feature.net-blend-inputs-unresolved",
+            Self::FeatureClasslessRoleUnresolved => "feature.classless-role-unresolved",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
@@ -1011,6 +1017,8 @@ impl SldprtLossCode {
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureNativeKindRetained
+            | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureClasslessRoleUnresolved
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
@@ -1361,6 +1369,8 @@ impl SldprtLossCode {
             | Self::SketchDimensionRepeated
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureNativeKindRetained
+            | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureClasslessRoleUnresolved
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
@@ -1624,6 +1634,8 @@ mod tests {
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
                 "feature.native-kind-retained",
+                "feature.net-blend-inputs-unresolved",
+                "feature.classless-role-unresolved",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",

@@ -3628,6 +3628,9 @@ Spec §2.3 · layout: byte offsets · size: 64 B
 
 Offsets from the end of the head's +55 CString. A file whose swVersion is 11000 or above writes one more u32 at +64.
 
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
@@ -4747,6 +4750,39 @@ Unstated regions:
 - `0..4` (4 B): Four bytes.
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
+
+## `net_blend_controls`
+
+Spec §Native net-blend inputs · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `first` | `u16` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+| 2 | 4 | `second` | `u32` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+| 6 | 4 | `third` | `u32` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+| 10 | 4 | `fourth` | `u32` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+| 14 | 4 | `fifth` | `u32` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+| 18 | 2 | `sixth` | `u16` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+
+## `net_blend_reference_prefix`
+
+Spec §Native net-blend inputs · layout: byte offsets · size: 18 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `zero` | `u16` | little | spec | A zero u16 precedes two reference · value `0` |
+| 2 | 4 | `first_marker` | `bytes[4]` | n/a | spec | four-byte marker `01 00 00 00` · value `[1, 0, 0, 0]` |
+| 6 | 2 | `first_tag` | `u16` | little | spec | little-endian u16 `1` · value `1` |
+| 8 | 2 | `first_reference` | `u16` | little | spec | positive little-endian u16 archive back-reference |
+| 10 | 4 | `second_marker` | `bytes[4]` | n/a | spec | four-byte marker `01 00 00 00` · value `[1, 0, 0, 0]` |
+| 14 | 2 | `second_tag` | `u16` | little | spec | little-endian u16 `1` · value `1` |
+| 16 | 2 | `second_reference` | `u16` | little | spec | positive little-endian u16 archive back-reference |
 
 ## Not tabulated
 
