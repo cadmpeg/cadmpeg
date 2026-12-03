@@ -16,7 +16,6 @@ use cadmpeg_ir::features::sheet_metal::{
 };
 use cadmpeg_ir::features::sheet_metal_forms::SheetMetalFlangeTwoSidedWidth;
 use cadmpeg_ir::features::FeatureOperation;
-use cadmpeg_ir::members::NonEmptyMembers;
 
 fn no_inputs() -> serde_json::Value {
     json::to_value(FormInputs::default()).unwrap()
@@ -370,21 +369,4 @@ fn corner_schema_requires_bend_and_effect() {
     let required = corner["required"].as_array().unwrap();
     assert!(required.contains(&json!("bend")));
     assert!(required.contains(&json!("effect")));
-}
-
-#[test]
-fn nonempty_members_schema_requires_a_member() {
-    for (value, valid) in [
-        (json!([]), false),
-        (json!([7]), true),
-        (json!([7, 7]), true),
-    ] {
-        assert_eq!(
-            json::from_value::<NonEmptyMembers<u32>>(value).is_ok(),
-            valid
-        );
-    }
-    let schema = json::to_value(schemars::schema_for!(NonEmptyMembers<u32>)).unwrap();
-    assert_eq!(schema["type"], "array");
-    assert_eq!(schema["minItems"], 1);
 }

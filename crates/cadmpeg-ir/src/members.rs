@@ -254,6 +254,8 @@ impl From<FeatureCollectionError> for cadmpeg_core::CodecError {
 
 #[cfg(test)]
 mod tests {
+    mod distinct_members;
+
     use super::{distinct, PAIRWISE_DISTINCT_MAX};
 
     #[test]

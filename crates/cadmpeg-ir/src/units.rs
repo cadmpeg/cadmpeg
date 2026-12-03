@@ -1892,6 +1892,9 @@ checked_feature_plane_frame!(
 
 #[cfg(test)]
 mod tests {
+    mod feature_geometry;
+    mod finite_vectors;
+
     use super::{
         DirectionAboveEpsilon, FiniteVector, FiniteVector3, NonzeroVector, SumSquaresUnitVector3,
         Tolerances, UnitVector3,
