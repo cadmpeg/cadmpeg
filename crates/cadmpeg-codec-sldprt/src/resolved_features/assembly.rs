@@ -181,6 +181,12 @@ fn type_scalars_from_archive(
     else {
         return Ok((Vec::new(), configuration, Vec::new()));
     };
+    if !walk.native_body_lists.is_empty() {
+        losses.push(SldprtLossCode::FeatureBoundingBoxBodyListNative.note(format!(
+            "{} bounding-box body lists retain their component pointers, identifiers and trailing words in the native stream; their selection role is unresolved",
+            walk.native_body_lists.len()
+        )));
+    }
     let marks = std::mem::take(&mut walk.marks);
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     if walk.status == crate::carchive::Status::End {

@@ -400,6 +400,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) names: HashMap<usize, String>,
     /// The `moPMarkRecord_c` objects read, in stream order.
     pub(crate) marks: Vec<MarkOwner>,
+    pub(crate) native_body_lists: Vec<V>,
     /// The tag position of each object read, by its map index.
     pub(crate) positions: HashMap<u32, usize>,
     /// The seed lists of the feature patterns read, in stream order.
@@ -456,6 +457,7 @@ pub(crate) struct Snapshot {
     profile_bodies: Vec<ProfileBody>,
     names: HashMap<usize, String>,
     marks: Vec<MarkOwner>,
+    native_body_lists: Vec<V>,
     pattern_seeds: usize,
 }
 
@@ -488,6 +490,7 @@ impl<'b> Reader<'b> {
             profile_bodies: Vec::new(),
             names: HashMap::new(),
             marks: Vec::new(),
+            native_body_lists: Vec::new(),
             positions: HashMap::new(),
             pattern_seeds: Vec::new(),
             stop_site: None,
@@ -513,6 +516,7 @@ impl<'b> Reader<'b> {
             profile_bodies: self.profile_bodies.clone(),
             names: self.names.clone(),
             marks: self.marks.clone(),
+            native_body_lists: self.native_body_lists.clone(),
             pattern_seeds: self.pattern_seeds.len(),
         }
     }
@@ -534,6 +538,7 @@ impl<'b> Reader<'b> {
         self.profile_bodies = snapshot.profile_bodies;
         self.names = snapshot.names;
         self.marks = snapshot.marks;
+        self.native_body_lists = snapshot.native_body_lists;
         let counter = snapshot.counter;
         self.positions.retain(|index, _| *index < counter);
         self.pattern_seeds.truncate(snapshot.pattern_seeds);

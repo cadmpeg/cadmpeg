@@ -5367,6 +5367,24 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 12 | `zeros` | `bytes[12]` | little | spec | twelve zero bytes can follow the bit-7 `CString` · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
+## `bbox_component_body_continuation`
+
+Spec §Extrusion feature objects · layout: ordered slots (no stated byte offsets) · size: not stated
+
+The selection role of the continuation is EV-105.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `box_close` | `u32` | little | spec | A component-body continuation closes the box · value `1` |
+| 1 | `body_count` | `u16` | little | spec | A component-body continuation closes the box |
+| 2 | `bodies` | `array` | little | spec | body_count moCompSolidBody_c objects. |
+| 3 | `identifier_count` | `u32` | little | spec | A component-body continuation closes the box |
+| 4 | `identifiers` | `array` | little | spec | identifier_count u32 identifiers. |
+| 5 | `words` | `u32[4]` | little | spec | A component-body continuation closes the box |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

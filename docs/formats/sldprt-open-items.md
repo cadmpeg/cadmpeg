@@ -1377,6 +1377,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Read each class that follows the reference planes in a stream below 10000, starting with the sketch classes and the extrusion classes. Compare its bytes with the layout of a stream from 10000 and list each class whose length differs.
 
+### EV-105. Bounding-box component-body continuation
+
+**Question.** What selection role do the component bodies, identifiers and trailing words have after `moBBoxCenterData_c`?
+
+**Known.** The box closes with u32 `1`. A u16 body count precedes that many `moCompSolidBody_c` objects. Each object holds a unit component and an object pointer. A u32 identifier count precedes that many u32 identifiers and four u32 words. The feature's `moPMarkRecord_c` follows. The body count takes `1` or `2`. The identifier list can hold `103`. The trailing words can hold `27`, `109`, `53`, `1`. These fields remain in the native stream with loss `feature.bounding-box-body-list-native`.
+
+**Need.** Save an extrusion with one selected body, then change only its body selection to two bodies. Compare the box continuation, component pointers, identifier list and trailing words.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?

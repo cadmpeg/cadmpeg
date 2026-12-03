@@ -72,6 +72,7 @@ fn scalar_archive_classes_map_each_value_offset() {
         status: Status::End,
         sketch_profiles: Vec::new(),
         marks: Vec::new(),
+        native_body_lists: Vec::new(),
         pattern_seeds: Vec::new(),
         trace: Vec::new(),
         parameters: vec![

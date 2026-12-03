@@ -2162,7 +2162,13 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
         let w = r.pu16(r.p + l)?;
         if l == 6 {
             if r.pu32(r.p)? <= 1 && (w == 0xffff || w & 0x8000 != 0) {
-                r.skip(6);
+                if isclass(r, r.p + 6, &["moCompSolidBody_c"])? {
+                    r.u32()?;
+                    let bodies = bbox_bodies(r)?;
+                    r.native_body_lists.push(bodies);
+                } else {
+                    r.skip(6);
+                }
                 tail_last = Some(0);
                 break;
             }
@@ -2204,6 +2210,28 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
         ("v", V::List(v)),
         ("id", V::from(bid)),
         ("more", V::Bool(more != 0 && tail_last == 0x10001)),
+    ]))
+}
+
+fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
+    let count = r.u16()?;
+    if count == 0 || count > 64 {
+        return Err(bad("bbox body count"));
+    }
+    let mut bodies = Vec::new();
+    for _ in 0..count {
+        bodies.push(r.ptr(Some(&["moCompSolidBody_c"]))?);
+    }
+    let count = r.u32()?;
+    if count > 4096 {
+        return Err(bad("bbox body id count"));
+    }
+    let ids = u32s(r, count)?;
+    let words = u32s(r, 4)?;
+    Ok(V::map([
+        ("bodies", V::from(bodies)),
+        ("ids", list(ids)),
+        ("words", list(words)),
     ]))
 }
 

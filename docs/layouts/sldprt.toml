@@ -18315,3 +18315,51 @@ type = "bytes[12]"
 source = "spec"
 anchor = "twelve zero bytes can follow the bit-7 `CString`"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "bbox_component_body_continuation"
+kind = "slot"
+section = "Extrusion feature objects"
+endianness = "little"
+anchor = "A component-body continuation closes the box"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+note = "The selection role of the continuation is EV-105."
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "box_close"
+type = "u32"
+value = 1
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "body_count"
+type = "u16"
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "bodies"
+type = "array"
+note = "body_count moCompSolidBody_c objects."
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "identifier_count"
+type = "u32"
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "identifiers"
+type = "array"
+note = "identifier_count u32 identifiers."
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "words"
+type = "u32[4]"
