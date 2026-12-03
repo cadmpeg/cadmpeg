@@ -5,6 +5,10 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use std::io::Cursor;
 
 fn intersection_surface_source() -> Vec<u8> {
+    intersection_surface_source_with_error(0.001)
+}
+
+fn intersection_surface_source_with_error(chordal_error: f64) -> Vec<u8> {
     use crate::test_support::parasolid::{
         be16, be32, bef64, nurbs_surface_carrier, plane_carrier, triangle_body,
     };
@@ -39,7 +43,7 @@ fn intersection_surface_source() -> Vec<u8> {
     bef64(&mut body, 0.0);
     bef64(&mut body, 1.0);
     be32(&mut body, 3);
-    bef64(&mut body, 0.001);
+    bef64(&mut body, chordal_error);
     body.extend_from_slice(&[0; 8]);
     for _ in 0..2 {
         bef64(&mut body, -31_415_800_000_000.0);
@@ -94,6 +98,40 @@ fn intersection_chart_edge_tolerance_is_the_chordal_error() {
     );
     assert_eq!(tolerances.len(), 1);
     assert!((tolerances[0] - 1.0).abs() <= 1.0e-12);
+}
+
+#[test]
+fn intersection_chart_without_positive_bound_still_reports_approximation() {
+    for (error, message) in [
+        (
+            0.0,
+            "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0 mm.",
+        ),
+        (
+            -31_415_800_000_000.0,
+            "1 intersection chart curve(s) use approximate carriers with absent source tolerance; largest fit tolerance unavailable.",
+        ),
+    ] {
+        let source = intersection_surface_source_with_error(error);
+        let options = DecodeOptions {
+            policy: DecodePolicy::service(),
+            ..DecodeOptions::default()
+        };
+        let decoded = cadmpeg_test_support::EditableDecodeResult::from(
+            crate::SldprtCodec
+                .decode(&mut Cursor::new(source), &options)
+                .unwrap(),
+        );
+        let approximations: Vec<_> = decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind())
+            .collect();
+        assert_eq!(approximations.len(), 1);
+        assert_eq!(approximations[0].message, message);
+        assert!(!decoded.ir().geometry.curves.is_empty());
+    }
 }
 
 #[test]
