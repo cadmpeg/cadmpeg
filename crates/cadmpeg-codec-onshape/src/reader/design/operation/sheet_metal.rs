@@ -415,7 +415,9 @@ mod shared_tests {
             ParameterUsage::new(&record),
             &History::default(),
         );
-        let scope = cadmpeg_ir::ids::ProductDefinitionId::mint("synthetic-part").unwrap();
+        let scope =
+            cadmpeg_ir::ids::ProductDefinitionId::mint(crate::reader::id("part", "synthetic-part"))
+                .unwrap();
         let defaults = rule(&source, scope.clone()).unwrap();
         assert_eq!(defaults.scope, scope);
         assert_eq!(
@@ -447,9 +449,10 @@ mod shared_tests {
                 ParameterUsage::new(&hem),
                 &History::default(),
             );
-            let gap = match hem_form(&hem, Some(&source)).unwrap() {
-                HemForm::Open { gap, .. } | HemForm::Teardrop { gap, .. } => gap,
-                _ => panic!("gap required"),
+            let (HemForm::Open { gap, .. } | HemForm::Teardrop { gap, .. }) =
+                hem_form(&hem, Some(&source)).unwrap()
+            else {
+                panic!("gap required")
             };
             assert_eq!(gap, Some(bound(None, PositiveLength::new(0.5).unwrap())));
         }
