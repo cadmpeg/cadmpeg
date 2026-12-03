@@ -575,6 +575,10 @@ macro_rules! declare_homes {
 macro_rules! declare_home_arenas {
     ($home:ident, $($field:ident: $ty:ty;)*) => {
         impl $home {
+            fn one_zero_arenas(&mut self) {
+                $(crate::one_zero::OneZero::one_zero(&mut self.$field);)*
+            }
+
             /// Total number of admitted neutral entities across this home's arenas.
             pub fn entity_count(&self) -> usize {
                 0 $(+ self.$field.len())*
@@ -2448,6 +2452,49 @@ pub struct CadIr {
     pub process: Process,
     /// Per-format native namespaces, each an arena map.
     pub native: Native,
+}
+
+macro_rules! one_zero_home {
+    ($($home:ty),* $(,)?) => {
+        $(
+            impl crate::one_zero::OneZero for $home {
+                fn one_zero(&mut self) {
+                    self.one_zero_arenas();
+                }
+            }
+        )*
+    };
+}
+
+one_zero_home!(Topology, Model, Process);
+
+impl crate::one_zero::OneZero for Design {
+    fn one_zero(&mut self) {
+        self.one_zero_arenas();
+        crate::one_zero::OneZero::one_zero(&mut self.names);
+    }
+}
+
+impl crate::one_zero::OneZero for CadIr {
+    fn one_zero(&mut self) {
+        let Self {
+            fragment: _,
+            scope: _,
+            source: _,
+            tolerances,
+            up_axis: _,
+            geometry,
+            model,
+            design,
+            process,
+            native: _,
+        } = self;
+        crate::one_zero::OneZero::one_zero(tolerances);
+        crate::one_zero::OneZero::one_zero(geometry);
+        crate::one_zero::OneZero::one_zero(model);
+        crate::one_zero::OneZero::one_zero(design);
+        crate::one_zero::OneZero::one_zero(process);
+    }
 }
 
 /// A breach of the scope rules of §2.1, the detail of a part 10 finding.

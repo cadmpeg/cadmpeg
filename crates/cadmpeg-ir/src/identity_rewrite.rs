@@ -1,6 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Direct field implementations for the typed identity rewrite contract.
 
+macro_rules! one_zero_enum {
+    ($type:ty; { $($variant:ident $(($($tuple:ident),*))? $({$($field:ident),*})?),* $(,)? }) => {
+        impl crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) {
+                match self {
+                    $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
+                        $($(crate::one_zero::OneZero::one_zero($tuple);)*)?
+                        $($(crate::one_zero::OneZero::one_zero($field);)*)?
+                    },)*
+                }
+            }
+        }
+    };
+}
+
+macro_rules! one_zero_wrapper {
+    ($type:ty) => {
+        impl crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) {
+                let Self(value) = self;
+                crate::one_zero::OneZero::one_zero(value);
+            }
+        }
+    };
+}
+
+macro_rules! one_zero_record {
+    ($type:ty; {$($field:ident),* $(,)?}) => {
+        impl crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) {
+                let Self { $($field),* } = self;
+                $(crate::one_zero::OneZero::one_zero($field);)*
+            }
+        }
+    };
+}
+
 macro_rules! rewrite_scalar {
     ($type:ty) => {
         impl crate::schema::rewrite::typed::RewriteIdentities for $type {
@@ -96,7 +133,7 @@ macro_rules! rewrite_native_record_field {
     };
 }
 
-macro_rules! rewrite_record {
+macro_rules! rewrite_record_identity {
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {$($field:ident),* $(,)?}; literal {$($literal:ident),* $(,)?}) => {
         impl<$($generic: crate::schema::rewrite::typed::RewriteIdentities $(+ $bound)?),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
             fn rewrite_native_value(ctx: &cadmpeg_core::decode::DecodeContext<'_>, value: &mut serde_json::Value, map: &mut crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<(), cadmpeg_core::CodecError> {
@@ -163,7 +200,38 @@ macro_rules! rewrite_record {
     };
 }
 
-macro_rules! rewrite_enum {
+macro_rules! rewrite_record {
+    ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {$($field:ident),* $(,)?}; literal {$($literal:ident),* $(,)?}) => {
+        impl<$($generic: crate::one_zero::OneZero $(+ $bound)?),*> crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) {
+                let Self {$($field,)* $($literal,)*} = self;
+                $(crate::one_zero::OneZero::one_zero($field);)*
+                $(crate::one_zero::OneZero::one_zero($literal);)*
+            }
+        }
+        rewrite_record_identity!($type, [$($generic $(: $bound)?),*]; {$($field),*}; literal {$($literal),*});
+    };
+    ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {$($field:ident),* $(,)?}) => {
+        impl<$($generic: crate::one_zero::OneZero $(+ $bound)?),*> crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) {
+                let Self {$($field),*} = self;
+                $(crate::one_zero::OneZero::one_zero($field);)*
+            }
+        }
+        rewrite_record_identity!($type, [$($generic $(: $bound)?),*]; {$($field),*});
+    };
+    ($type:ty, [$($generic:ident $(: $bound:path)?),*]; ($($field:ident),* $(,)?)) => {
+        impl<$($generic: crate::one_zero::OneZero $(+ $bound)?),*> crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) {
+                let Self($($field),*) = self;
+                $(crate::one_zero::OneZero::one_zero($field);)*
+            }
+        }
+        rewrite_record_identity!($type, [$($generic $(: $bound)?),*]; ($($field),*));
+    };
+}
+
+macro_rules! rewrite_enum_identity {
     ($type:ty, []; {$($variant:ident),* $(,)?}) => {
         rewrite_scalar!($type);
     };
@@ -201,5 +269,32 @@ macro_rules! rewrite_enum {
                 }
             }
         }
+    };
+}
+
+macro_rules! rewrite_enum {
+    ($type:ty, []; {$($variant:ident),* $(,)?}) => {
+        impl crate::one_zero::ZeroFree for $type {}
+        impl crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) { match self { $(Self::$variant => {},)* } }
+        }
+        rewrite_enum_identity!($type, []; {$($variant),*});
+    };
+    ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {
+        $($variant:ident $(($($tuple:ident),*))? $({$($field:ident),*})?),* $(,)?
+    }) => {
+        impl<$($generic: crate::one_zero::OneZero $(+ $bound)?),*> crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) {
+                match self {
+                    $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
+                        $($(crate::one_zero::OneZero::one_zero($tuple);)*)?
+                        $($(crate::one_zero::OneZero::one_zero($field);)*)?
+                    },)*
+                }
+            }
+        }
+        rewrite_enum_identity!($type, [$($generic $(: $bound)?),*]; {
+            $($variant $(($($tuple),*))? $({$($field),*})?),*
+        });
     };
 }

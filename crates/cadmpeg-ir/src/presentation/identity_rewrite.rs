@@ -19,3 +19,5 @@ rewrite_enum!(PresentationItem, []; {
     Source {source_id},
 });
 rewrite_record!(PresentationLayer, []; {id, name, parent, description, visible, items, native_ref});
+
+impl crate::one_zero::ZeroFree for PresentationItem {}

@@ -66,7 +66,7 @@ rewrite_enum!(GeometricToleranceKind, []; {
     Native(field0),
 });
 rewrite_record!(LimitsAndFits, []; {form_variance, zone, grade, source});
-rewrite_scalar!(FitZone);
+rewrite_enum!(FitZone, []; {Hole, Shaft});
 rewrite_enum!(FitStandard, []; {
     Iso286,
     AnsiB41,
@@ -83,7 +83,7 @@ rewrite_enum!(PmiDefinition, []; {
 });
 rewrite_record!(PmiDimension, []; {dimension, nominal, tolerance, decimals, modifiers, measured, along, angle_selection, first_side});
 rewrite_scalar!(PmiMagnitude);
-rewrite_scalar!(PmiQuantity);
+rewrite_enum!(PmiQuantity, []; {Length, Angle, Ratio, Area});
 rewrite_enum!(PmiTarget, []; {
     Body {body},
     Face {face},
@@ -137,3 +137,13 @@ rewrite_enum!(Placement, []; {
 });
 rewrite_record!(TextStyle, []; {height, font_family});
 rewrite_scalar!(PmiValue);
+
+one_zero_record!(PmiValue; {value, quantity});
+one_zero_wrapper!(PmiMagnitude);
+
+one_zero_enum!(super::AngleSelection; {Small, Large, Equal});
+one_zero_enum!(super::HorizontalAnchor; {Left, Center, Right});
+one_zero_enum!(super::VerticalAnchor; {Top, Middle, Baseline, Bottom});
+one_zero_record!(super::TextAnchor; {horizontal, vertical});
+
+impl crate::one_zero::ZeroFree for DimensionModifier {}

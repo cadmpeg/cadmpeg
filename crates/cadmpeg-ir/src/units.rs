@@ -1311,6 +1311,11 @@ macro_rules! checked_feature_geometry {
         #[serde(transparent)]
         pub struct $name($raw);
         rewrite_scalar!($name);
+        impl crate::one_zero::OneZero for $name {
+            fn one_zero(&mut self) {
+                crate::one_zero::OneZero::one_zero(&mut self.0);
+            }
+        }
 
         impl $name {
             /// Admit a value that satisfies the feature geometry bounds.
@@ -1832,6 +1837,7 @@ macro_rules! checked_feature_plane_frame {
             u_axis: FeatureDirection3,
         }
         rewrite_scalar!($name);
+        one_zero_record!($name; {origin, normal, u_axis});
         impl $name {
             /// Admit finite origin and nonzero perpendicular directions without normalizing them.
             pub fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {

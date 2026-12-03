@@ -24,6 +24,7 @@ use crate::scalar::Length;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HeightRole {
     /// The level the tool moves at in rapid between operations and above
     /// every obstacle.
@@ -59,6 +60,7 @@ impl fmt::Display for HeightRole {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Height {
     /// The reference level.
     #[serde(
@@ -80,6 +82,7 @@ pub struct Height {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RadiusRole {
     /// The outermost radius the cut reaches.
     Outer,
@@ -115,6 +118,7 @@ impl fmt::Display for RadiusRole {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RadialLimit {
     /// The limit's own size about the axis, on the radius or on the diameter.
     Absolute(RadialDimension<Length, ParamRef>),
@@ -141,6 +145,7 @@ pub enum RadialLimit {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RadiusFrom {
     /// The stock's outer radius.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -170,6 +175,7 @@ pub enum RadiusFrom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum AxialRole {
     /// The limit at the front.
     Front,
@@ -192,6 +198,7 @@ impl fmt::Display for AxialRole {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct AxialLimit {
     /// The base.
     pub base: Choice<AxialFrom>,
@@ -221,6 +228,7 @@ pub struct AxialLimit {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum AxialFrom {
     /// The frontmost point along the axis of the model's solids turned in
     /// the setup.
@@ -241,6 +249,7 @@ pub enum AxialFrom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum LimitPoint {
     /// The tool's contact with the cut surface.
     ContactPoint,
@@ -257,6 +266,7 @@ pub enum LimitPoint {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HeightFrom {
     /// The work coordinate system's origin: an absolute height.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -287,3 +297,9 @@ pub enum HeightFrom {
 cadmpeg_core::named_optional_field!(deserialize_from, Choice<HeightFrom>, "from");
 cadmpeg_core::named_optional_field!(deserialize_offset, ProcessDimension<Length>, "offset");
 cadmpeg_core::named_optional_field!(deserialize_point, Choice<LimitPoint>, "point");
+
+impl crate::one_zero::ZeroFree for HeightRole {}
+
+impl crate::one_zero::ZeroFree for RadiusRole {}
+
+impl crate::one_zero::ZeroFree for AxialRole {}
