@@ -78,7 +78,7 @@ fn assert_incidence(shape: &str, free_vertices: usize, vertices: usize, losses: 
         .geometry
         .shells
         .iter()
-        .flat_map(|shell| shell.free_vertices())
+        .flat_map(cadmpeg_ir::topology::Shell::free_vertices)
         .collect();
     assert_eq!(free.len(), free_vertices);
     let ends = ir.geometry.edges[0].ends.as_ref().expect("bounded edge");
