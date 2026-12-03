@@ -309,13 +309,13 @@ impl Reader<'_> {
         let datum = one(&operands.plane_sources)
             .and_then(|record| self.context.features.get(&record.id))
             .filter(|feature| self.context.precedes(feature, &self.feature.id))
-            .cloned();
+            .cloned()
+            .and_then(|datum| {
+                picks::named(std::iter::once(Some(pick(PickTarget::FeatureResult(datum)))))
+            });
         let plane = match (datum, face) {
             (Some(datum), _) => {
-                let selection = self.selection(
-                    picks::named([Some(pick(PickTarget::FeatureResult(datum)))])
-                        .expect("one datum pick"),
-                );
+                let selection = self.selection(datum);
                 let mut plane = picks::coincident(selection);
                 plane.resolved =
                     frame.and_then(|frame| datum::plane_value(frame, self.context.read.angular));

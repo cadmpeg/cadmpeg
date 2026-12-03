@@ -399,15 +399,7 @@ fn the_count_of_a_pattern_is_an_integer_parameter() {
          <Dimension Name=\"D3\">360°</Dimension></Feature></Keywords>"
             .as_bytes(),
         &[
-            (
-                if stored.plane_source {
-                    "moRefPlane_c"
-                } else {
-                    "moProfileFeature_c"
-                },
-                "Sketch1",
-                8,
-            ),
+            ("moProfileFeature_c", "Sketch1", 8),
             ("moCirPattern_c", "Pattern1", 30),
         ],
     );

@@ -143,7 +143,8 @@ fn mirror_compact_plane_source_selects_one_datum() {
     duplicate.id = "other-plane".into();
     history.features.push(duplicate);
     let histories = [history];
-    let patterns = crate::resolved_features::patterns::pattern_operands(&histories, &[lane])
+    let lanes = [lane];
+    let patterns = crate::resolved_features::patterns::pattern_operands(&histories, &lanes)
         .expect("pattern operands");
     assert!(patterns["pattern-native"].plane_sources.is_empty());
 }
