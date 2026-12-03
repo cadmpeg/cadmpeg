@@ -86,6 +86,7 @@ fn fillet_between_two_planes_is_a_quarter_cylinder_facing_its_spine() {
     .expect("a quarter cylinder");
     assert!(cache.fit_tolerance <= FIT_TOLERANCE);
     let [low, high] = u_range(&cache.surface);
+    assert!(!cache.surface.u_periodic());
     // The face spans x from 0 to 10; the cache covers it with a 5% margin.
     assert!((low + 0.5).abs() <= FIT_TOLERANCE && (high - 10.5).abs() <= FIT_TOLERANCE);
     for u in [0.5, 3.0, 7.5] {
@@ -140,9 +141,26 @@ fn ring_around_a_boss_covers_the_whole_spine_as_a_torus() {
     )
     .unwrap()
     .expect("a torus");
+    let partial = solve_holding(
+        &ctx,
+        &BlendInputs {
+            spine: &spine,
+            supports: [&floor, &boss],
+            radius: 2.0,
+            boundary: &boundary[..18],
+            vertices: &[],
+            tolerance: FIT_TOLERANCE,
+        },
+    )
+    .unwrap()
+    .expect("a partial torus");
+    assert!(!partial.surface.u_periodic());
+
     assert!(cache.fit_tolerance <= FIT_TOLERANCE);
     let [low, high] = u_range(&cache.surface);
     assert!((high - low - std::f64::consts::TAU).abs() <= FIT_TOLERANCE);
+    assert!(cache.surface.u_periodic());
+    assert!(!cache.surface.v_periodic());
     for fraction in [0.05, 0.3, 0.55, 0.8] {
         let u = low + fraction * (high - low);
         for v in [0.1, 0.5, 0.9] {

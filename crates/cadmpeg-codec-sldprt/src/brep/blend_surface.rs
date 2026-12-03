@@ -343,7 +343,14 @@ fn solve_over(
         .values()
         .map(|section| section.deviation)
         .fold(0.0, f64::max);
-    Ok(build_surface(&accepted).map(|surface| BlendCache {
+    let periodic = match spine.domain {
+        SpineDomain::Periodic([low, high]) => {
+            let period = high - low;
+            ((extent[1] - extent[0]) - period).abs() <= period * f64::EPSILON * 1024.0
+        }
+        SpineDomain::Line | SpineDomain::Bounded(_) => false,
+    };
+    Ok(build_surface(&accepted, periodic).map(|surface| BlendCache {
         surface,
         fit_tolerance: fit_error + deviation,
     }))
@@ -924,7 +931,7 @@ fn arc_distance(point: Vec3, section: &Section) -> f64 {
     height.hypot(norm(planar) - radius)
 }
 
-fn build_surface(patches: &[Patch]) -> Option<NurbsSurface> {
+fn build_surface(patches: &[Patch], periodic: bool) -> Option<NurbsSurface> {
     let first = patches.first()?;
     let mut knots = vec![first.range[0]; 4];
     let mut rows = Vec::with_capacity(3 * patches.len() + 1);
@@ -943,8 +950,13 @@ fn build_surface(patches: &[Patch]) -> Option<NurbsSurface> {
         knots.extend([patch.range[1]; 3]);
     }
     knots.push(*knots.last()?);
+    let seam_matches = first.poles[0]
+        .iter()
+        .flatten()
+        .zip(patches.last()?.poles[3].iter().flatten())
+        .all(|(a, b)| (a - b).abs() <= a.abs().max(b.abs()).max(1.0) * f64::EPSILON * 1024.0);
     NurbsSurface::new(
-        NurbsSurfaceAxis::new(3, knots, false),
+        NurbsSurfaceAxis::new(3, knots, periodic && seam_matches),
         NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
         NurbsPoleGrid::Rational { rows },
         false,
