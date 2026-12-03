@@ -66,7 +66,7 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
             DecodeDepth::Design,
             &[],
             &std::collections::HashMap::new(),
-            None,
+            crate::design_v11::Reads::default(),
             &mut losses,
         )
         .unwrap();

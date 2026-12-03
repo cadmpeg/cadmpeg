@@ -104,7 +104,11 @@ pub(crate) struct Sources<'a> {
     pub(crate) sketches: &'a crate::design::sketches::Sketches,
     /// Parameters already read while decoding this document.
     pub(crate) parameters: &'a [crate::design::parameters::Parameter],
-    /// The archive of the document.
+}
+
+/// What the walk of the stored states of the root document reads.
+pub(crate) struct Walk<'a> {
+    /// The archive of the root document.
     pub(crate) scan: &'a ContainerScan<'a>,
     /// The ASM history of each parameter scope that binds one, by scope id.
     pub(crate) scope_histories: &'a HashMap<String, String>,
@@ -113,6 +117,16 @@ pub(crate) struct Sources<'a> {
     pub(crate) history_owners: &'a HashMap<String, crate::design::components::HistoryPairOwner>,
     /// The retained source records of the document.
     pub(crate) fidelity: &'a SourceFidelity,
+}
+
+/// What the projection reads beside the native records of the document.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Reads<'a> {
+    /// What the decode of a single document keeps, which the projection
+    /// reads in place of the native records.
+    pub(crate) document: Option<&'a Sources<'a>>,
+    /// What the walk of the stored states of the root document reads.
+    pub(crate) walk: Option<&'a Walk<'a>>,
 }
 
 /// What the projection states beside the design.
@@ -127,7 +141,7 @@ pub(crate) struct Projected {
 /// Project the design of a decoded Fusion document into `ir.design`, and push
 /// what it leaves unstated to `losses`. The root
 /// definition is already stated. The stored states of the root scope's
-/// timeline are read from `sources`. `linear_tolerances` holds the linear
+/// timeline are read from `reads`. `linear_tolerances` holds the linear
 /// tolerance of each archive member by its identity prefix, in millimetres.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
@@ -135,9 +149,13 @@ pub(crate) fn project(
     depth: DecodeDepth,
     scope_joints: &[ScopeJoint],
     linear_tolerances: &HashMap<String, f64>,
-    sources: Option<&Sources<'_>>,
+    reads: Reads<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, CodecError> {
+    let Reads {
+        document: sources,
+        walk,
+    } = reads;
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
     if depth < DecodeDepth::Design {
@@ -243,8 +261,8 @@ pub(crate) fn project(
                     state: scope.history_state_id(),
                     previous: scope.previous_history_state_id(),
                     flags: scope.tail_flags,
-                    history: sources
-                        .and_then(|sources| sources.scope_histories.get(&scope.id))
+                    history: walk
+                        .and_then(|walk| walk.scope_histories.get(&scope.id))
                         .map(String::as_str),
                 },
             ))
@@ -375,7 +393,7 @@ pub(crate) fn project(
     let index = read::Index::new(
         records,
         &ir.model.assets,
-        sources.map(|sources| sources.scope_histories),
+        sources.and(walk).map(|walk| walk.scope_histories),
         (&ir.geometry.bodies, &ir.geometry.subds),
     );
     let inserted = sources.is_none().then(|| combine_tools::Inserted {
@@ -588,13 +606,13 @@ pub(crate) fn project(
         );
     }
     let mut carried = Vec::new();
-    match (root, sources) {
-        (Some(root), Some(sources)) => {
-            carried = states::project(ctx, ir, sources, &root, &tails, losses)?;
+    match (root, walk) {
+        (Some(root), Some(walk)) => {
+            carried = states::project(ctx, ir, records, walk, &root, &tails, losses)?;
         }
         (Some(root), None) if records.stored_histories => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
-                "scope {}: the states after its timeline items are not stated: the ASM histories of an archive member are not read.",
+                "scope {}: the states after its timeline items are not stated: the ASM histories of the root document are not read.",
                 root.definition
             )));
         }

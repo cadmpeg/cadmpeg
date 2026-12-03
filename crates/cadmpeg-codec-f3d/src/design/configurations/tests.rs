@@ -468,7 +468,7 @@ fn configurations_without_history_are_reported_as_unscoped() {
             cadmpeg_core::decode::DecodeDepth::Design,
             &[],
             &std::collections::HashMap::new(),
-            None,
+            crate::design_v11::Reads::default(),
             &mut losses,
         )
         .unwrap();

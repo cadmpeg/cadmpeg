@@ -291,7 +291,7 @@ fn projected(mut ir: cadmpeg_ir::CadIr) -> (Vec<Picked>, Vec<LossNote>) {
             DecodeDepth::Design,
             &[],
             &HashMap::new(),
-            None,
+            crate::design_v11::Reads::default(),
             &mut losses,
         )
         .unwrap();
