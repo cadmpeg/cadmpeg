@@ -2564,6 +2564,20 @@ const DISPLAY_LENGTH_UNITS: [UnitSymbol; 5] = [
 /// token of its plane-data object in the shorter form (`sldprt.md` §2).
 const PLANE_DATA_TOKEN_ZEROS: usize = 6;
 
+pub(super) fn profile_face_plane_frame(payload: &[u8]) -> Option<PlaneFrame> {
+    const TOKEN: &[u8] = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c";
+    let mut unique = None;
+    for offset in memchr::memmem::find_iter(payload, TOKEN) {
+        let body = offset + TOKEN.len();
+        let frame = fixed_reference_plane_frame(payload.get(body..body + fixed_plane::LEN)?)?;
+        if unique.is_some_and(|existing| existing != frame) {
+            return None;
+        }
+        unique = Some(frame);
+    }
+    unique
+}
+
 pub(super) fn explicit_reference_plane_frame(payload: &[u8]) -> Result<Option<PlaneFrame>, ()> {
     let mut first = None;
     let mut has_strong = false;
