@@ -18323,7 +18323,7 @@ section = "Extrusion feature objects"
 endianness = "little"
 anchor = "A component-body continuation closes the box"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
-note = "The selection role of the continuation is EV-105."
+note = "The selection role of the continuation is EV-106."
 
 [[record.field]]
 source = "spec"

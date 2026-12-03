@@ -5371,7 +5371,7 @@ Parsed by:
 
 Spec §Extrusion feature objects · layout: ordered slots (no stated byte offsets) · size: not stated
 
-The selection role of the continuation is EV-105.
+The selection role of the continuation is EV-106.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`

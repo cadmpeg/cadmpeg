@@ -1377,7 +1377,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Read each class that follows the reference planes in a stream below 10000, starting with the sketch classes and the extrusion classes. Compare its bytes with the layout of a stream from 10000 and list each class whose length differs.
 
-### EV-105. Bounding-box component-body continuation
+### EV-106. Bounding-box component-body continuation
 
 **Question.** What selection role do the component bodies, identifiers and trailing words have after `moBBoxCenterData_c`?
 
