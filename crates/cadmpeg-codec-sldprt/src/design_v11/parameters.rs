@@ -746,6 +746,7 @@ pub(super) struct Entries<'a> {
     /// The kind of each parameter before an operand binds it, and its value
     /// where it is a number.
     held: HashMap<ParameterId, (ValueKind, Option<f64>)>,
+    pub(super) length_unit: Option<UnitSymbol>,
     /// Dimensions seen only in another configuration have no active value.
     configuration_only: HashSet<ParameterId>,
 }
@@ -784,6 +785,7 @@ impl<'a> Entries<'a> {
             by_owner,
             ids,
             held: HashMap::new(),
+            length_unit: None,
             configuration_only: HashSet::new(),
         })
     }
@@ -840,6 +842,7 @@ impl<'a> Entries<'a> {
 
     /// Read each parameter from `readings`, which hold what no operand states.
     pub(super) fn hold(&mut self, readings: &Readings<'_>) {
+        self.length_unit = readings.length_unit;
         let aliases = Aliases::new(&self.list);
         let held = self.list.iter().map(|entry| {
             let reading = read(entry, &aliases, readings, None);

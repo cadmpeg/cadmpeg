@@ -307,10 +307,20 @@ impl<'a> Reader<'a> {
                 .and_then(|id| self.context.entries.held(id));
             match held {
                 Some((kind, Some(value))) if *kind == LENGTH => PositiveLength::new(*value),
+                Some((kind, _)) if *kind != LENGTH && !matches!(kind, ValueKind::Native(_)) => None,
                 _ => crate::history::literals::parse_length_mm(
                     strip_diameter_modifier(text).unwrap_or(text),
                 )
-                .and_then(|value| PositiveLength::try_from(value).ok()),
+                .and_then(|value| PositiveLength::try_from(value).ok())
+                .or_else(|| {
+                    let (factor, quantity) = self.context.entries.length_unit?.canonical();
+                    if quantity != cadmpeg_ir::design::units::Quantity::LENGTH {
+                        return None;
+                    }
+                    PositiveLength::new(
+                        super::super::parameters::bare_display_number(text)? * factor,
+                    )
+                }),
             }
         };
         if let Some(hole) = drawn_hole(profile, &length) {

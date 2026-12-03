@@ -1134,7 +1134,10 @@ fn typed_timeline_with_read<'a>(
             lanes,
             &crate::resolved_features::assembly::ConfigurationMaps::new(),
         ),
-        None,
+        ir.model
+            .product_definitions
+            .first()
+            .and_then(|definition| definition.units.as_ref().map(|units| units.length)),
         None,
         std::collections::HashMap::new(),
     ));

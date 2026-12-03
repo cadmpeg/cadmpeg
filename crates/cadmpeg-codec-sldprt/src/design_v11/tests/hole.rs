@@ -31,19 +31,24 @@ fn hole(
     children: &str,
     position: &[(&str, &str)],
     profile: &[(&str, &str)],
+    unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
     check: impl FnOnce(&Hole, &dyn Fn(&str) -> ParameterId, [&SketchId; 2]),
 ) {
     let dimensions = |dimensions: &[(&str, &str)]| {
         dimensions
             .iter()
             .map(|(name, text)| {
-                let unit = if text.ends_with('°') { "" } else { "mm" };
+                let suffix = if text.ends_with('°') || unit.is_some() {
+                    ""
+                } else {
+                    "mm"
+                };
                 [
                     r#"<Dimension Name=""#,
                     name,
                     r#"">"#,
                     text,
-                    unit,
+                    suffix,
                     "</Dimension>",
                 ]
                 .concat()
@@ -60,7 +65,7 @@ fn hole(
         "/></Keywords>",
     ]
     .concat();
-    let ir = part_with_history(
+    let mut ir = part_with_history(
         history.as_bytes(),
         &[
             ("moProfileFeature_c", "Sketch1", 7),
@@ -68,6 +73,14 @@ fn hole(
             ("moHoleWzd_c", "Hole1", 9),
         ],
     );
+    if let Some(length) = unit {
+        ir.model.product_definitions[0].units = Some(cadmpeg_ir::design::units::UnitSystem {
+            length,
+            angle: None,
+            mass: None,
+            time: None,
+        });
+    }
     let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
@@ -153,6 +166,7 @@ fn a_drilled_hole_states_its_profile_by_the_dimensions_of_the_sketch() {
         CHILDREN,
         &[("D1", "4")],
         &profile,
+        None,
         |hole, id, [position, _]| {
             let HolePositions::Points { points, centers } = &hole.positions else {
                 panic!("expected points")
@@ -182,6 +196,24 @@ fn a_drilled_hole_states_its_profile_by_the_dimensions_of_the_sketch() {
 }
 
 #[test]
+fn a_profile_uses_the_document_unit_when_its_lengths_have_no_scalar() {
+    let profile = [("D1", "&lt;MOD-DIAM&gt;0.2"), ("D2", "0.5"), ("D3", "118°")];
+    hole(
+        CHILDREN,
+        &[],
+        &profile,
+        Some(cadmpeg_ir::design::units::UnitSymbol::In),
+        |hole, id, _| {
+            assert_eq!(bore(hole).diameter, Some(Dimension::Parameter(id("D1"))));
+            assert_eq!(
+                hole.extent,
+                Some(Limit::Amount(Dimension::Parameter(id("D2"))))
+            );
+        },
+    );
+}
+
+#[test]
 fn a_threaded_profile_states_the_thread_beside_the_bore() {
     let profile = [
         ("D1", "&lt;MOD-DIAM&gt;4.2"),
@@ -190,7 +222,7 @@ fn a_threaded_profile_states_the_thread_beside_the_bore() {
         ("D4", "10"),
         ("D5", "118°"),
     ];
-    hole(CHILDREN, &[], &profile, |hole, id, _| {
+    hole(CHILDREN, &[], &profile, None, |hole, id, _| {
         assert_eq!(bore(hole).diameter, Some(Dimension::Parameter(id("D1"))));
         let thread = hole.thread.as_ref().unwrap();
         assert_eq!(thread.major_diameter, Some(Dimension::Parameter(id("D3"))));
@@ -212,7 +244,7 @@ fn a_counterdrilled_profile_states_the_cone_above_the_recess() {
         ("D6", "5.4"),
         ("D7", "&lt;MOD-DIAM&gt;9.95"),
     ];
-    hole(CHILDREN, &[], &profile, |hole, id, _| {
+    hole(CHILDREN, &[], &profile, None, |hole, id, _| {
         let bore = bore(hole);
         assert_eq!(
             bore.head,
@@ -234,7 +266,7 @@ fn a_profile_of_another_form_is_revolved() {
         ("D2", "&lt;MOD-DIAM&gt;9"),
         ("D3", "3"),
     ];
-    hole(CHILDREN, &[], &profile, |hole, _, [_, profile]| {
+    hole(CHILDREN, &[], &profile, None, |hole, _, [_, profile]| {
         let HoleShape::Revolved(picks) = &hole.shape else {
             panic!("expected a revolved profile")
         };
@@ -251,7 +283,7 @@ fn a_profile_of_another_form_is_revolved() {
 
 #[test]
 fn a_hole_of_no_established_sketch_leaves_its_positions_and_shape_unread() {
-    hole("", &[("D1", "4")], &[("D1", "6")], |hole, _, _| {
+    hole("", &[("D1", "4")], &[("D1", "6")], None, |hole, _, _| {
         let HolePositions::Points { points, centers } = &hole.positions else {
             panic!("expected points")
         };
