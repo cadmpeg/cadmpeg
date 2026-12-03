@@ -116,12 +116,17 @@ pub(crate) fn hole_profiles<'a>(
         {
             continue;
         }
-        let profile =
-            if let Some(profile) = hole_profile_from_position_source(feature, history, lanes) {
-                Some(profile)
-            } else {
-                hole_profile_from_child_order(feature, history)
-            };
+        let profile = if let Some(profile) = hole_profile_from_position_source(
+            feature,
+            history,
+            lanes,
+            &is_hole_profile_construction,
+            false,
+        ) {
+            Some(profile)
+        } else {
+            hole_profile_from_child_order(feature, history)
+        };
         found.extend(profile.map(|(profile, rank)| (feature_index, profile, rank)));
     }
     let mut claimed_profiles = claimed_hole_profiles(&history.features);
@@ -232,6 +237,8 @@ fn hole_profile_from_position_source<'a>(
     feature: &crate::records::Feature,
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
+    profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
+    serialized_only: bool,
 ) -> Option<(&'a crate::records::Feature, u8)> {
     let mut sources = lanes
         .iter()
@@ -278,7 +285,7 @@ fn hole_profile_from_position_source<'a>(
             let successor = successor?;
             if ambiguous
                 || classify(successor) != Some(FeatureClass::Sketch)
-                || !is_hole_profile_construction(successor)
+                || !profile_matches(successor)
             {
                 return None;
             }
@@ -294,6 +301,9 @@ fn hole_profile_from_position_source<'a>(
     if let Some(profile) = serialized_successor() {
         return Some(profile);
     }
+    if serialized_only {
+        return None;
+    }
     let adjacent_sources = [source.checked_sub(1), source.checked_add(1)];
     let mut first = None;
     let mut ambiguous = false;
@@ -302,7 +312,7 @@ fn hole_profile_from_position_source<'a>(
             .source_value()
             .is_some_and(|source| adjacent_sources.contains(&Some(source)))
             || classify(candidate) != Some(FeatureClass::Sketch)
-            || !is_hole_profile_construction(candidate)
+            || !profile_matches(candidate)
         {
             continue;
         }
@@ -329,7 +339,7 @@ fn hole_profile_from_position_source<'a>(
             .source_value()
             .is_some_and(|source| lower < source && source < upper)
             || classify(candidate) != Some(FeatureClass::Sketch)
-            || !is_hole_profile_construction(candidate)
+            || !profile_matches(candidate)
         {
             continue;
         }
@@ -351,7 +361,7 @@ fn hole_profile_from_position_source<'a>(
         if !adjacent_ordinals.contains(&Some(candidate.ordinal))
             || candidate.id == position.id
             || classify(candidate) != Some(FeatureClass::Sketch)
-            || !is_hole_profile_construction(candidate)
+            || !profile_matches(candidate)
         {
             continue;
         }
@@ -361,6 +371,47 @@ fn hole_profile_from_position_source<'a>(
         first = Some(candidate);
     }
     first.map(|profile| (profile, 1))
+}
+
+/// Profiles immediately following a hole's serialized position sketch and
+/// strictly between that sketch and the hole by source identity, where
+/// geometry establishes the profile and no other hole claims it.
+pub(crate) fn serialized_hole_profiles<'a>(
+    history: &'a crate::records::FeatureHistory,
+    lanes: &[FeatureInputLane],
+    profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
+) -> Vec<(&'a crate::records::Feature, &'a crate::records::Feature)> {
+    let claimed = claimed_hole_profiles(&history.features);
+    let candidates = history
+        .features
+        .iter()
+        .filter(|hole| {
+            classify(hole) == Some(FeatureClass::Hole)
+                && !hole.properties.contains_key("DissectableChildren")
+        })
+        .filter_map(|hole| {
+            let (profile, _) =
+                hole_profile_from_position_source(hole, history, lanes, profile_matches, true)?;
+            let position = lanes
+                .iter()
+                .find_map(|lane| hole_position_sketch_source(hole, lane))?;
+            let source = hole.source_value()?;
+            let profile_source = profile.source_value()?;
+            if !(source.min(position) < profile_source && profile_source < source.max(position)) {
+                return None;
+            }
+            (!claimed.contains(&hole_profile_source(profile)) && !claimed.contains(&profile.id))
+                .then_some((hole, profile))
+        })
+        .collect::<Vec<_>>();
+    let mut counts = HashMap::<&str, usize>::new();
+    for (_, profile) in &candidates {
+        *counts.entry(profile.id.as_str()).or_default() += 1;
+    }
+    candidates
+        .into_iter()
+        .filter(|(_, profile)| counts.get(profile.id.as_str()) == Some(&1))
+        .collect()
 }
 
 fn hole_profile_from_child_order<'a>(

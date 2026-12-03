@@ -98,6 +98,7 @@ pub(super) struct Reader<'a> {
     feature: &'a Feature,
     record: &'a records::Feature,
     context: &'a Context<'a>,
+    geometry_hole_profiles: &'a std::collections::HashMap<String, &'a records::Feature>,
     /// Whether an earlier unsuppressed member makes or changes a body.
     body: bool,
     out: &'a mut Out,
@@ -133,6 +134,7 @@ impl Reader<'_> {
 /// reads, and mark the feature where an operand stays unread.
 pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut out = Out::default();
+    let geometry_hole_profiles = hole::geometry_profiles(context);
     let mut body = false;
     for feature in features {
         let before = body;
@@ -159,6 +161,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
                 feature,
                 record,
                 context,
+                geometry_hole_profiles: &geometry_hole_profiles,
                 body: before,
                 out: &mut out,
             },

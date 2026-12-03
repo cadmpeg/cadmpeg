@@ -214,6 +214,115 @@ fn a_profile_uses_the_document_unit_when_its_lengths_have_no_scalar() {
 }
 
 #[test]
+fn a_serialized_successor_with_axial_geometry_supplies_the_hole_profile() {
+    use crate::design_read::nodes::Role;
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+        SketchProfiles,
+    };
+    use crate::records::{FeatureInputName, ObjectId};
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::math::Point2;
+
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Hole" id="9"/><Sketch Name="Position" id="7"/><Sketch Name="Profile" id="8"><Dimension Name="Bore">&lt;MOD-DIAM&gt;10.541mm</Dimension><Dimension Name="Depth">31.75mm</Dimension><Dimension Name="Recess">&lt;MOD-DIAM&gt;15.875mm</Dimension><Dimension Name="RecessDepth">12.7mm</Dimension></Sketch></Keywords>"#,
+        &[("moHoleWzd_c", "Hole", 9), ("moProfileFeature_c", "Position", 7), ("moProfileFeature_c", "Profile", 8)],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &mut native.feature_input_lanes[0];
+    lane.native_payload = vec![0; 300].into();
+    let trailer = 6 + "Hole".encode_utf16().count() * 2;
+    lane.native_payload[trailer..trailer + 8].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40]);
+    lane.native_payload[trailer + 8..trailer + 12].copy_from_slice(&9_u32.to_le_bytes());
+    lane.native_payload[trailer + 48..trailer + 50].copy_from_slice(&[0, 0xc0]);
+    lane.native_payload[trailer + 50..trailer + 54].copy_from_slice(&7_u32.to_le_bytes());
+    lane.names = [("Hole", 9, 0), ("Position", 7, 100), ("Profile", 8, 200)]
+        .into_iter()
+        .enumerate()
+        .map(|(ordinal, (name, id, offset))| FeatureInputName {
+            id: format!("name-{ordinal}"),
+            parent: lane.id.clone(),
+            ordinal: u32::try_from(ordinal).unwrap(),
+            offset,
+            value: name.into(),
+            object_id: ObjectId::from_value(id),
+        })
+        .collect();
+    let datums = crate::resolved_features::datums::Datums::default();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut read = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(
+            &native.feature_histories,
+            &datums,
+            &native.feature_input_lanes,
+        )
+        .unwrap(),
+        parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
+            .unwrap(),
+        ..Default::default()
+    };
+    let mut profile_id = None;
+    for name in ["Position", "Profile"] {
+        let id = SketchId::mint(format!("synthetic:test:sketch#{name}")).unwrap();
+        read.nodes
+            .iter_mut()
+            .find(|node| node.name.as_deref() == Some(name))
+            .unwrap()
+            .role = Role::Sketch(Some(id.clone()));
+        read.sketches.push(Sketch {
+            id: id.clone(),
+            name: Some(name.into()),
+            configuration: None,
+            placement: SketchPlacement::Unresolved {},
+            profiles: SketchProfiles::default(),
+            native_ref: None,
+        });
+        if name == "Profile" {
+            profile_id = Some(id);
+        }
+    }
+    let profile_id = profile_id.unwrap();
+    for (index, (start, end)) in [
+        ((0.0, 7.9375), (-12.7, 7.9375)),
+        ((-12.7, 7.9375), (-12.7, 5.2705)),
+        ((-12.7, 5.2705), (-31.75, 5.2705)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
+            start: Point2::new(start.0, start.1),
+            end: Point2::new(end.0, end.1),
+        })
+        .unwrap();
+        read.sketch_entities.push(SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:entity#{index}")).unwrap(),
+            profile_id.clone(),
+            geometry,
+        ));
+    }
+    let objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let (timeline, _, _) = typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let FeatureOperation::Hole(hole) = &timeline_feature(&timeline, "Hole").definition.operation
+    else {
+        panic!("hole")
+    };
+    assert!(matches!(hole.extent, Some(Limit::ThroughAll)));
+    assert!(matches!(
+        &hole.shape,
+        HoleShape::Bore(Bore {
+            head: Some(HoleHead::Counterbore { .. }),
+            ..
+        })
+    ));
+}
+
+#[test]
 fn a_threaded_profile_states_the_thread_beside_the_bore() {
     let profile = [
         ("D1", "&lt;MOD-DIAM&gt;4.2"),

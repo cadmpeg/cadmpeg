@@ -6,7 +6,8 @@ use crate::records::{
     ObjectId,
 };
 use crate::resolved_features::holes::{
-    enrich_history_hole_constructions, hole_position_sketch_source, HolePositionSketches,
+    enrich_history_hole_constructions, hole_position_sketch_source, serialized_hole_profiles,
+    HolePositionSketches,
 };
 use crate::resolved_features::parameters::enrich_history_parameters;
 use std::collections::BTreeMap;
@@ -420,6 +421,44 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
         },
     ]);
 
+    assert!(
+        serialized_hole_profiles(&history, &[lane.clone()], &|candidate| {
+            candidate.id == "native-profile-sketch"
+        })
+        .is_empty()
+    );
+    let mut bounded = history.clone();
+    bounded.features[2].source_id = FeatureSource::from_value(8);
+    let mut bounded_lane = lane.clone();
+    bounded_lane.names[2].object_id = ObjectId::from_value(8);
+    let profiles = serialized_hole_profiles(&bounded, &[bounded_lane.clone()], &|candidate| {
+        candidate.id == "native-profile-sketch"
+    });
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].0.id, "native-hole");
+    assert_eq!(profiles[0].1.id, "native-profile-sketch");
+    assert!(serialized_hole_profiles(&bounded, &[bounded_lane.clone()], &|_| false).is_empty());
+    let mut competing = bounded.clone();
+    let mut second_hole = competing.features[0].clone();
+    second_hole.id = "other-hole".into();
+    competing.features.push(second_hole);
+    assert!(
+        serialized_hole_profiles(&competing, &[bounded_lane.clone()], &|candidate| {
+            candidate.id == "native-profile-sketch"
+        })
+        .is_empty()
+    );
+    competing.features.last_mut().unwrap().properties.insert(
+        cadmpeg_core::nonblank_literal!("DissectableChildren"),
+        "8".into(),
+    );
+    assert!(
+        serialized_hole_profiles(&competing, &[bounded_lane], &|candidate| {
+            candidate.id == "native-profile-sketch"
+        })
+        .is_empty()
+    );
+
     enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane.clone()]);
     assert_eq!(
         history.features[0]
@@ -463,6 +502,22 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
             object_id: ObjectId::from_value(58),
         },
     ]);
+    let mut conflicting_history = history.clone();
+    conflicting_history.features[2].source_id = FeatureSource::from_value(8);
+    conflicting_history.features[3].source_id = FeatureSource::from_value(9);
+    let mut first_lane = lane.clone();
+    first_lane.names[2].object_id = ObjectId::from_value(8);
+    let mut second_lane = alternate_lane.clone();
+    second_lane.names[2].object_id = ObjectId::from_value(9);
+    second_lane.names[3].object_id = ObjectId::from_value(8);
+    assert!(serialized_hole_profiles(
+        &conflicting_history,
+        &[first_lane, second_lane],
+        &|candidate| {
+            candidate.id == "native-profile-sketch" || candidate.id == "alternate-profile-sketch"
+        }
+    )
+    .is_empty());
     enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane, alternate_lane]);
     assert!(!history.features[0]
         .properties
