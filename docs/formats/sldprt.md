@@ -1982,6 +1982,8 @@ An identity-representation object writes u16 `0`, then a `moFR_c` object written
 | `moLPatternSurfIdRep_c`, `moCirPatternSurfIdRep_c`, `moCirPatternSurfIdRep2_c` | an object pointer to the hop it repeats, then little-endian u32 instance number and u32 `0` |
 | `moMirPatternSurfIdRep_c` | an object pointer to the hop it mirrors |
 
+An edge selection with two surface-identity hops names its two bounding faces. A selection with four surface-identity hops also names the two end faces. The design selection stores the bounding faces and the available end faces in a `Bounded` name. Each face name uses the producing feature and the identity class fields.
+
 The hop a pattern or mirror hop points to is written in place inside it, and so is not a separate entry of the list.
 
 A `moFR_c` object names the feature that produced the entity. It writes an object pointer to a `moExtObject_c` object (written in place on its first use, and referenced after), a little-endian u32, and a little-endian u32 time stamp in seconds since 1970-01-01 UTC. The u32 is the object identifier of the producing history feature, the identifier that `FACE_ID_2001` value 1 carries (§5).
