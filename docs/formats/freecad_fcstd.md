@@ -732,8 +732,8 @@ own frame (definition bodies, instance bodies, or a mesh of its own) and that st
 and that is not itself a link, also gets an occurrence at its own placement, unless
 it is in the `ElementList` of the object that a link's `LinkCopyOnChangeGroup` names; such a
 prototype is a definition placed only by its links. Each `PartDesign::Body` has an embedded
-product definition and an occurrence at its own placement. Local links to the Body use that
-definition. An object that a `PartDesign::Body` holds has
+product definition and an occurrence at its own placement. These model records are present
+at geometry depth and design depth. Local links to the Body use that definition. An object that a `PartDesign::Body` holds has
 no occurrence of its own: a container, joint, or link that lists or names it does not place it, and
 an `App::LinkGroup` that lists it shows it at the link group's placement. An
 `App::LinkGroup` applies its placement to each object of its `ElementList`. The bodies of a

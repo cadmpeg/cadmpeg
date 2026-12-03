@@ -91,7 +91,7 @@ fn decode(
             }
         }
         LinkMode::Absent => {
-            objects.retain(|(_, name, _)| !matches!(*name, "Assembly" | "LinkA" | "LinkB"))
+            objects.retain(|(_, name, _)| !matches!(*name, "Assembly" | "LinkA" | "LinkB"));
         }
     }
     if reverse {
