@@ -4,7 +4,7 @@ use crate::test_support::{fixture, review};
 use cadmpeg_core::json;
 use serde_json::Value;
 
-fn bundle(kind: &str, parameters: Value) -> Vec<u8> {
+fn bundle(kind: &str, parameters: &Value) -> Vec<u8> {
     review::edit(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("/features.json") {
             value["features"][2]["featureType"] = json!(kind);
@@ -18,7 +18,7 @@ fn offset_surface_copies_faces_with_signed_distance() {
     for (reverse, distance) in [(false, 2.0), (true, -2.0)] {
         let result = review::decode(&bundle(
             "offsetSurface",
-            json!([
+            &json!([
                 {"parameterId":"surfacesAndFaces","queries":[{"deterministicIds":["surface-face"]}]},
                 {"parameterId":"offset","expression":"2 mm"},
                 {"parameterId":"oppositeDirection","value":reverse}
@@ -39,7 +39,7 @@ fn offset_surface_copies_faces_with_signed_distance() {
 fn blind_surface_extension_states_distance_and_tangent_propagation() {
     let result = review::decode(&bundle(
         "extendSurface",
-        json!([
+        &json!([
             {"parameterId":"entities","queries":[{"deterministicIds":["surface-edge"]}]},
             {"parameterId":"endCondition","value":"BLIND"},
             {"parameterId":"extendDistance","expression":"3 mm"},
@@ -74,7 +74,7 @@ fn surface_network_and_ruled_controls_keep_native_parameters_with_named_loss() {
     ] {
         let result = review::decode(&bundle(
             kind,
-            json!([
+            &json!([
                 {"parameterId":"surfaceOperationType","value":"NEW"}
             ]),
         ));
