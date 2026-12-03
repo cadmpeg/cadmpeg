@@ -22,9 +22,7 @@ use super::super::graph::{
 };
 use super::super::vecmath::{add, components, coordinates, scale};
 use super::edges::ordered_subrange;
-use super::{
-    annotate, dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE,
-};
+use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE};
 use crate::analytic::signed_reference_frame;
 use crate::math::{distance, unit_vector};
 
@@ -935,13 +933,7 @@ pub(super) fn emit_pcurves(
                 format!("catia:b5:pcurve#{object_id}@{rank}")
             };
             let id = PcurveId::mint(id).map_err(cadmpeg_core::CodecError::malformed)?;
-            annotate(
-                annotations,
-                &id,
-                "object_stream_b5_03",
-                "21_pcurve",
-                Exactness::ByteExact,
-            )?;
+            annotations.exactness(&id, Exactness::ByteExact);
             if *cylinder_reparameterized {
                 annotations.derived(&id, "geometry.control_points")?;
             }

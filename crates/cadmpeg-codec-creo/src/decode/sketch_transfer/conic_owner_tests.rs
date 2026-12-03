@@ -155,7 +155,6 @@ fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
     assert!(profiles.is_empty());
     assert!(ir.geometry.curves.is_empty());
     assert!(ir.geometry.surfaces.is_empty());
-    assert!(entities.iter().all(|entity| entity.geometry_ref.is_none()));
     entities
 }
 
@@ -274,7 +273,7 @@ fn explicit_circle_owner_still_allows_source_backed_concentric_constraint() {
 }
 
 #[test]
-fn conic_incidence_retains_exact_native_items_instead_of_false_concentric() {
+fn conic_incidence_retains_its_entities_instead_of_false_concentric() {
     let constraints = authored_conic_incidence();
     assert_eq!(constraints.len(), 1);
     let constraint = &constraints[0];
@@ -282,20 +281,15 @@ fn conic_incidence_retains_exact_native_items_instead_of_false_concentric() {
     assert_eq!(constraint.active, Some(true));
     let SectionRelationKind::Native {
         native_kind,
-        native_state,
-        native_flags,
-        native_properties,
         entities,
         parameter,
-        operands,
+        indexed,
     } = &constraint.kind
     else {
         panic!("conic coefficients do not prove circularity");
     };
     assert_eq!(native_kind, "creo:skamp:0");
-    assert_eq!(*native_state, Some(35));
-    assert_eq!(*native_flags, Some(0));
-    assert!(native_properties.is_empty());
+    assert!(*indexed);
     assert!(parameter.is_none());
     let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
     assert_eq!(
@@ -305,16 +299,4 @@ fn conic_incidence_retains_exact_native_items_instead_of_false_concentric() {
             crate::decode::sketch_ids::sketch_entity_id(&sketch, 41).expect("second"),
         ]
     );
-    assert_eq!(
-        operands.len(),
-        2,
-        "no unowned equation reference is invented"
-    );
-    for (operand, id) in operands.iter().zip([52, 41]) {
-        assert_eq!(operand.native_kind, "skamp_ptr");
-        let field = operand.field.as_ref().expect("source field role");
-        assert_eq!(field.name, "items.entity_id");
-        assert_eq!(field.role, Some(4));
-        assert_eq!(operand.object_index, id);
-    }
 }

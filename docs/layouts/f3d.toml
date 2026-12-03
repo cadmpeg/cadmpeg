@@ -22874,7 +22874,6 @@ kind = "slot"
 section = "3.1"
 anchor = "A `Bend` scope owns one `BendAngle` parameter"
 note = "Ordered reference roles for Bend angular inputs."
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/feature_project/bend_lines.rs"
 
 [[record.field]]
 name = "construction_group"

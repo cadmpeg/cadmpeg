@@ -927,12 +927,10 @@ fn retained_pmi_is_idempotent_and_carries_source_provenance() {
         assert_eq!(ir, before);
     });
     let annotations = annotations.build();
-    assert_eq!(annotations.provenance.len(), ir.model.pmi.len());
-    assert!(ir
-        .model
-        .pmi
-        .iter()
-        .all(|p| annotations.provenance.contains_key(p.id.as_str())));
+    assert!(ir.model.pmi.iter().all(|p| {
+        !annotations.provenance.contains_key(p.id.as_str())
+            && annotations.exactness()[p.id.as_str()].entity() == Exactness::Derived
+    }));
 }
 
 #[test]

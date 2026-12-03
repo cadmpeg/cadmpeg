@@ -107,6 +107,7 @@ fn group(ir: &mut CadIr, name: &str) -> ContainerId {
     timeline(ir).retain(|candidate| *candidate != member);
     let id = ContainerId::mint("test:design:container#group").expect("identity grammar");
     ir.design.containers.push(Container::Unordered {
+        name: None,
         id: id.clone(),
         kind: UnorderedKind::Group,
         members: [member].into_iter().collect(),

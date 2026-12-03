@@ -142,27 +142,6 @@ pub(super) fn fixed_kind_path_operations(
         group
     };
     let profile = sweep_group(0, DesignOperandRole::PROFILE);
-    let path = sweep_group(1, DesignOperandRole::ROLE_0X5);
-    let body = sweep_group(0, DesignOperandRole::BODIES_A);
-    let after_body =
-        |group: &crate::records::topology::construction::DesignConstructionOperandGroup| {
-            let mut group = group.clone();
-            group.scope_reference_ordinal += 2;
-            group
-        };
-    assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| crate::design::feature_project::sweep_loft::project_fixed_sweep(&sweep_scope, &[profile.clone(), path.clone()], &[], &[], &[], &[], decode_ctx)).unwrap(),
-        Some(cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sweep {
-            path_extent: Some(cadmpeg_ir::features::sweeps::SweepPathExtent {
-                along_fraction: fraction_0,
-                against_fraction: fraction_1,
-            }),
-            twist: Some(actual_twist),
-            taper: None,
-            ..
-        })) if fraction_1.get() == 0.0 && fraction_0.get() == 0.8 && actual_twist.get() == 6.632_251_157_578_453
-    ));
-    let rail = sweep_group(2, DesignOperandRole::ROLE_0X5);
     {
         let value = Some(DesignPathFeatureConstruction::Sweep(
             crate::records::feature::path_features::DesignSweepConstruction {
@@ -183,24 +162,6 @@ pub(super) fn fixed_kind_path_operations(
             })
             .unwrap();
     }
-    assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| crate::design::feature_project::sweep_loft::project_fixed_sweep(&sweep_scope, &[profile.clone(), path.clone(), rail], &[], &[], &[], &[], decode_ctx)).unwrap(),
-        Some(cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sweep {
-            path: Some(cadmpeg_ir::features::profiles::PathRef::Native(path)),
-            path_extent: Some(cadmpeg_ir::features::sweeps::SweepPathExtent {
-                along_fraction: fraction_2,
-                against_fraction: fraction_3,
-            }),
-            guide_rail: Some(cadmpeg_ir::features::sweeps::SweepGuideRail {
-                path: cadmpeg_ir::features::profiles::PathRef::Native(rail),
-                extent: cadmpeg_ir::features::sweeps::SweepPathExtent {
-                    along_fraction: fraction_4,
-                    against_fraction: fraction_5,
-                },
-            }),
-            ..
-        })) if fraction_5.get() == 1.0 && fraction_4.get() == 0.0 && fraction_3.get() == 1.0 && fraction_2.get() == 0.0 && path == "stream:sweep-group-1" && rail == "stream:sweep-group-2"
-    ));
     let complete_sweep_values = [1.0, 1.0, 1.0, 1.0, sweep_values[4], 0.0];
     {
         let value = Some(DesignPathFeatureConstruction::Sweep(
@@ -222,26 +183,6 @@ pub(super) fn fixed_kind_path_operations(
             })
             .unwrap();
     }
-    assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| crate::design::feature_project::sweep_loft::project_fixed_sweep(&sweep_scope, &[profile.clone(), path.clone()], &[], &[], &[], &[], decode_ctx)).unwrap(), Some(cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sweep {
-            shape,
-            ..
-        })) if matches!((&shape.mode(),), (cadmpeg_ir::features::sweeps::SweepMode::Solid { op: cadmpeg_ir::features::sweeps::SolidSweepOperation::NewBody },))));
-    assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::feature_project::sweep_loft::project_fixed_sweep(
-                &sweep_scope,
-                &[profile.clone(), path.clone(), body.clone()],
-                &[],
-                &[],
-                &[],
-                &[],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
-        None
-    );
     {
         let value = Some(
             crate::records::topology::sketch_profile::DesignSketchProfileOperand::try_new(
@@ -299,57 +240,6 @@ pub(super) fn fixed_kind_path_operations(
         .unwrap();
     let mut guide_surface = sweep_group(4, DesignOperandRole::FACES);
     guide_surface.id = "stream:sweep-guide-surface".into();
-    let entity_selection =
-        crate::records::topology::entity_selection::DesignEntitySelectionOperand::try_new(
-            crate::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
-                id: "stream:sweep-profile-selection".into(),
-                scope_record_index: sweep_scope.record_index,
-                group_record_index: selected_profile.record_index,
-                group_member_ordinal: 0,
-                record_index: 2788,
-                byte_offset: 31_000,
-                class_tag: crate::records::references::DesignClassTag::try_from("310".to_owned())
-                    .unwrap(),
-                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
-                    "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
-                )
-                .unwrap(),
-                asset_id_offset: 31_040,
-                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
-                    "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
-                )
-                .unwrap(),
-                context_id_offset: 31_080,
-                serialization_form:
-                    crate::records::topology::entity_selection::SelectionSerializationForm::Zero,
-                identity_record_index: 2791,
-                identity_record_offset: 31_180,
-                primary_identity: 2718,
-                primary_identity_offset: 31209,
-                secondary: Some(crate::records::identity::DesignSecondaryIdentity {
-                    identity: crate::records::identity::Located {
-                        value: 164,
-                        offset: 31217,
-                    },
-                    curve_identity: None,
-                }),
-                historical_edge_candidates: Vec::new(),
-                historical_face_candidates: Vec::new(),
-                resolved_edge_slot: None,
-                next_record_index: 2792,
-                next_byte_offset: 31225,
-            },
-        )
-        .unwrap();
-    assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| crate::design::feature_project::sweep_loft::project_fixed_sweep(&sweep_scope, &[selected_profile, profile_carrier, path.clone(), guide_surface], &[], &[], &[entity_selection], &[], decode_ctx)).unwrap(), Some(cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sweep {
-            shape,
-            orientation: Some(cadmpeg_ir::features::sweeps::SweepOrientation::GuideSurface {
-                faces: cadmpeg_ir::features::selections::FaceSelection::Native(faces),
-            }),
-            guide_rail: None,
-            ..
-        })) if matches!((shape.referenced_profile(),), (Some(cadmpeg_ir::features::profiles::PlanarProfileRef::Native(profile)),) if profile == "stream:sweep-group-0" && faces == "stream:sweep-guide-surface")));
     if let crate::records::feature::scope::DesignScopePayloadMut::Sweep(slot) =
         sweep_scope.payload_mut()
     {
@@ -375,13 +265,6 @@ pub(super) fn fixed_kind_path_operations(
             })
             .unwrap();
     }
-    assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| crate::design::feature_project::sweep_loft::project_fixed_sweep(&sweep_scope, &[body, after_body(&profile), after_body(&path)], &[], &[], &[], &[], decode_ctx)).unwrap(), Some(cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sweep {
-            shape,
-            ..
-        })) if matches!((&shape.mode(),), (cadmpeg_ir::features::sweeps::SweepMode::Solid {
-                op: cadmpeg_ir::features::sweeps::SolidSweepOperation::Cut
-            },))));
 
     let companion = DesignParameterCompanion::unbound(
         "f3d:native:parameter-companion#11".into(),

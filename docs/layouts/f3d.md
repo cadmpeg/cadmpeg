@@ -6911,9 +6911,6 @@ Spec §3.1 · layout: ordered slots (no stated byte offsets) · size: not stated
 
 Ordered reference roles for Bend angular inputs.
 
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/feature_project/bend_lines.rs`
-
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |
 | 0 | `construction_group` | `u32` | little | spec | The ordered scope references carry the construction groups, selection operands, and parameter owners. |

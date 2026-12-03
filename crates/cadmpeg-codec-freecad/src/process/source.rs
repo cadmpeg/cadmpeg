@@ -87,7 +87,7 @@ impl<'a> Graph<'a> {
             graph.names.insert(object.name(), object);
             if let Some(label) = graph
                 .property(object, "Label")
-                .and_then(|label| value(label))
+                .and_then(PropertyRecord::label)
             {
                 graph
                     .labels
@@ -154,7 +154,7 @@ impl<'a> Graph<'a> {
     /// The object's label, or its name where it stores no label.
     pub(super) fn label(&self, object: &'a ObjectRecord) -> &'a str {
         self.property(object, "Label")
-            .and_then(value)
+            .and_then(PropertyRecord::label)
             .filter(|label| !label.is_empty())
             .unwrap_or_else(|| object.name())
     }
