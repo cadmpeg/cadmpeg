@@ -71,10 +71,14 @@ pub(crate) fn bind_scalar_operands(
             .filter_map(|feature| Some((names.of(feature)?.offset, feature.id.as_str())))
             .collect::<Vec<_>>();
         starts.sort_unstable_by_key(|left| left.0);
-        if histories.iter().flat_map(|history| &history.features).any(|feature| {
-            feature.input_class.as_deref() == Some("moSketchBitmap_c")
-                && names.of(feature).is_some()
-        }) {
+        if histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .any(|feature| {
+                feature.input_class.as_deref() == Some("moSketchBitmap_c")
+                    && names.of(feature).is_some()
+            })
+        {
             notes.push(crate::loss::SldprtLossCode::SketchBitmapOwnershipAssumed.note(
                 "Sketch geometry after a picture object uses the enclosing feature interval (EV-165).",
             ));
