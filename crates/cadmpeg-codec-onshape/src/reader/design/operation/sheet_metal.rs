@@ -5,7 +5,7 @@ use super::{bound, picks, source_profile, Context, Source};
 use crate::reader::refusal::Reading;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::*;
-use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 
 pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let positive = |key| {
@@ -13,6 +13,8 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             .quantity(key, PositiveLength::new)
             .map(|v| bound(None, v))
     };
+    let shared = governing(source, context);
+    let rule_id = shared.map(rule_id);
     let kind = match source.kind() {
         Some("sheetMetalStart") if source.tag("process") == Some("THICKEN") => {
             SheetMetalKind::Wall {
@@ -23,8 +25,30 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                 } else {
                     NormalSide::Along
                 }),
-                rule: None,
+                rule: rule_id.clone(),
             }
+        }
+        Some("sheetMetalStart") if source.tag("process") == Some("EXTRUDE") => {
+            SheetMetalKind::ContourFlange {
+                profile: source_profile(source, "sketchCurves", context)?,
+                edges: None,
+                width: None,
+                extent: Some(extrusion_span(source)?),
+                thickness: Some(cadmpeg_ir::design::options::Thickness::OneSide {
+                    value: Some(positive("thickness")?),
+                    side: Some(if source.flag("oppositeDirection")? {
+                        cadmpeg_ir::design::options::WallSide::Inside
+                    } else {
+                        cadmpeg_ir::design::options::WallSide::Outside
+                    }),
+                }),
+                bend: shared_bend(source),
+                vertex_bends: Vec::new(),
+                rule: rule_id.clone(),
+            }
+        }
+        Some("sheetMetalStart") if source.tag("process") == Some("CONVERT") => {
+            SheetMetalKind::Convert(conversion(source, rule_id.clone())?)
         }
         Some("sheetMetalFlange") => {
             if source.tag("limitType") != Some("BLIND")
@@ -43,7 +67,12 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                 angle = Angle::new(-angle.get()).ok_or("invalid bend angle")?;
             }
             let radius = if source.flag("useDefaultRadius")? {
-                None
+                Some(bound(
+                    None,
+                    shared
+                        .ok_or("shared sheet-metal radius is unresolved")?
+                        .quantity_value("radius", NonNegativeLength::new)?,
+                ))
             } else {
                 Some(bound(
                     None,
@@ -60,7 +89,7 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                     radius_side: Some(RadiusSide::Inside),
                     relief: None,
                 },
-                rule: None,
+                rule: rule_id.clone(),
                 height_datum: None,
                 position: Some(position),
                 outline: None,
@@ -71,13 +100,13 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             let ids = picks::ids(source, "edges")?;
             let edges =
                 picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
-            let form = hem_form(source)?;
+            let form = hem_form(source, shared)?;
             SheetMetalKind::Hem(Hem {
                 edges,
                 form,
                 side: None,
                 position: None,
-                rule: None,
+                rule: rule_id.clone(),
             })
         }
         _ => {
@@ -96,7 +125,8 @@ fn flange_position(value: Option<&str>) -> Reading<BendPosition> {
         Some("INNER") => Ok(BendPosition::MaterialInside),
         Some("OUTER") => Ok(BendPosition::MaterialOutside),
         Some("BEND") => Ok(BendPosition::AtEdge),
-        _ => Err("flangeAlignment has no exact bend placement (MIDDLE remains native)".into()),
+        Some("MIDDLE") => Ok(BendPosition::TangentToSide),
+        _ => Err("flangeAlignment has no exact bend placement".into()),
     }
 }
 
@@ -114,42 +144,51 @@ mod tests {
             BendPosition::MaterialOutside
         );
         assert_eq!(flange_position(Some("BEND")).unwrap(), BendPosition::AtEdge);
-        assert!(flange_position(Some("MIDDLE")).is_err());
+        assert_eq!(
+            flange_position(Some("MIDDLE")).unwrap(),
+            BendPosition::TangentToSide
+        );
     }
 }
 
-fn hem_form(source: &Source<'_>) -> Reading<HemForm> {
+fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm> {
     let positive = |key| {
         source
             .quantity(key, PositiveLength::new)
             .map(|v| bound(None, v))
     };
-    let form =
-        match source.tag("hemType") {
-            Some("ROLLED") => HemForm::Rolled {
-                radius: Some(positive("innerRadius")?),
-                angle: Some(bound(None, source.quantity("angle", Angle::new)?)),
-            },
-            Some("TEAR_DROP") if !source.flag("useMinimalGapForTipGap")? => HemForm::Teardrop {
-                radius: Some(positive("innerRadius")?),
-                length: Some(positive("length")?),
-                gap: Some(positive("tipGap")?),
-            },
-            Some("STRAIGHT") if !source.flag("useMinimalGapForStraight")? => {
-                let radius = source.quantity("innerRadius", PositiveLength::new)?;
-                HemForm::Open {
+    let form = match source.tag("hemType") {
+        Some("ROLLED") => HemForm::Rolled {
+            radius: Some(positive("innerRadius")?),
+            angle: Some(bound(None, source.quantity("angle", Angle::new)?)),
+        },
+        Some("TEAR_DROP") => HemForm::Teardrop {
+            radius: Some(positive("innerRadius")?),
+            length: Some(positive("length")?),
+            gap: Some(if source.flag("useMinimalGapForTipGap")? {
+                minimal_gap(shared)?
+            } else {
+                positive("tipGap")?
+            }),
+        },
+        Some("STRAIGHT") => {
+            if source.flag("useMinimalGapForStraight")? {
+                return Ok(HemForm::Open {
                     length: Some(positive("length")?),
-                    gap: Some(bound(
-                        None,
-                        PositiveLength::new(2.0 * radius.get()).ok_or("hem gap overflow")?,
-                    )),
-                }
+                    gap: Some(minimal_gap(shared)?),
+                });
             }
-            _ => return Err(
-                "hem requires an explicit gap or rolled radius; minimal-gap rule is not resolved"
-                    .into(),
-            ),
-        };
+            let radius = source.quantity("innerRadius", PositiveLength::new)?;
+            HemForm::Open {
+                length: Some(positive("length")?),
+                gap: Some(bound(
+                    None,
+                    PositiveLength::new(2.0 * radius.get()).ok_or("hem gap overflow")?,
+                )),
+            }
+        }
+        _ => return Err("hem type has no construction mapping".into()),
+    };
     Ok(form)
 }
 
@@ -179,7 +218,7 @@ mod hem_tests {
                 ParameterUsage::new(&record),
                 &History::default(),
             );
-            let result = hem_form(&source).unwrap();
+            let result = hem_form(&source, None).unwrap();
             match result {
                 HemForm::Open { gap: Some(gap), .. } => assert_eq!(
                     match gap {
@@ -208,5 +247,238 @@ mod hem_tests {
                 _ => panic!("explicit hem form required"),
             }
         }
+    }
+}
+
+fn rule_id(source: &Source<'_>) -> cadmpeg_ir::design::ids::SheetMetalRuleId {
+    cadmpeg_ir::design::ids::SheetMetalRuleId::compose(
+        &cadmpeg_ir::identity_namespace!("onshape", "design", "sheet-metal-rule"),
+        cadmpeg_ir::identity_key!(source.id.as_str()),
+    )
+}
+
+fn governing<'c, 'a>(
+    source: &'c Source<'a>,
+    context: &'c Context<'_, 'a>,
+) -> Option<&'c Source<'a>> {
+    if source.kind() == Some("sheetMetalStart") {
+        return Some(source);
+    }
+    let mut starts = context.sources.features.iter().filter(|candidate| {
+        candidate.ordinal < source.ordinal
+            && candidate.kind() == Some("sheetMetalStart")
+            && candidate.suppressed != Some(true)
+    });
+    let first = starts.next()?;
+    starts.next().is_none().then_some(first)
+}
+
+fn shared_bend(source: &Source<'_>) -> BendSpec {
+    BendSpec {
+        radius: source
+            .quantity("radius", NonNegativeLength::new)
+            .ok()
+            .map(|v| bound(None, v)),
+        radius_side: Some(RadiusSide::Inside),
+        relief: None,
+    }
+}
+
+pub(in crate::reader::design) fn rule(
+    source: &Source<'_>,
+    scope: cadmpeg_ir::ids::ProductDefinitionId,
+) -> SheetMetalRule {
+    SheetMetalRule {
+        id: rule_id(source),
+        scope,
+        name: None,
+        thickness: source
+            .quantity("thickness", PositiveLength::new)
+            .ok()
+            .map(|v| bound(None, v)),
+        bend: shared_bend(source),
+        allowance: source
+            .quantity("kFactor", FiniteReal::new)
+            .ok()
+            .map(|v| BendAllowance::KFactor(bound(None, v))),
+        native_options: super::super::options::stored(
+            source
+                .record
+                .get("parameters")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|row| row["parameterId"] == "minimalClearance"),
+        ),
+        source_settings: Default::default(),
+        native_ref: None,
+    }
+}
+
+fn minimal_gap(
+    shared: Option<&Source<'_>>,
+) -> Reading<cadmpeg_ir::design::dimension::Dimension<PositiveLength>> {
+    Ok(bound(
+        None,
+        shared
+            .ok_or("shared minimal clearance is unresolved")?
+            .quantity_value("minimalClearance", PositiveLength::new)?,
+    ))
+}
+
+fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::shared::Span<Length>> {
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::options::SymmetricMeasure;
+    let reversed = source.flag("oppositeExtrudeDirection")?;
+    let amount = |key, reverse| {
+        source
+            .quantity(key, |v| Length::new(if reverse { -v } else { v }))
+            .map(|v| bound(None, v))
+    };
+    let end = match source.tag("endBound") {
+        Some("BLIND") => Limit::Amount(amount("depth", reversed)?),
+        Some("THROUGH_ALL") => Limit::ThroughAll,
+        _ => return Err("sheet-metal extrusion bound remains native".into()),
+    };
+    if source.flag("symmetric")? {
+        return match end {
+            Limit::Amount(amount) => Ok(Span::Symmetric {
+                amount: Some(amount),
+                measure: Some(SymmetricMeasure::Total),
+            }),
+            _ => Ok(Span::Between {
+                start: Box::new(Limit::ThroughAll),
+                end: Box::new(end),
+            }),
+        };
+    }
+    let start = if source.flag("hasSecondDirection")? {
+        match source.tag("secondDirectionBound") {
+            Some("BLIND") => Limit::Amount(amount("secondDirectionDepth", !reversed)?),
+            Some("THROUGH_ALL") => Limit::ThroughAll,
+            _ => return Err("sheet-metal second extrusion bound remains native".into()),
+        }
+    } else {
+        Limit::AtOrigin
+    };
+    Ok(Span::Between {
+        start: Box::new(start),
+        end: Box::new(end),
+    })
+}
+
+fn conversion(
+    source: &Source<'_>,
+    rule: Option<cadmpeg_ir::design::ids::SheetMetalRuleId>,
+) -> Reading<Convert> {
+    Ok(Convert {
+        body: picks::selected(source, "parts")?,
+        fixed: picks::selected(source, "faces")?,
+        thickness: Some(bound(
+            None,
+            source.quantity("thickness", PositiveLength::new)?,
+        )),
+        from: ConvertFrom::ThinSolid,
+        rips: Vec::new(),
+        bend: shared_bend(source),
+        keep_solid: None,
+        rule,
+    })
+}
+
+#[cfg(test)]
+mod shared_tests {
+    use super::*;
+    use crate::reader::{history::History, parameter_usage::ParameterUsage};
+    use serde_json::json;
+
+    #[test]
+    fn shared_rule_and_minimal_hem_gaps() {
+        let record = json!({"featureType":"sheetMetalStart", "parameters":[
+            {"parameterId":"radius", "expression":"2 mm"},
+            {"parameterId":"thickness", "expression":"1 mm"},
+            {"parameterId":"kFactor", "expression":"0.4"},
+            {"parameterId":"minimalClearance", "expression":"0.5 mm"}
+        ]});
+        let source = Source::read(
+            "start".into(),
+            "Start",
+            &record,
+            0,
+            ParameterUsage::new(&record),
+            &History::default(),
+        );
+        let scope = cadmpeg_ir::ids::ProductDefinitionId::mint("synthetic-part").unwrap();
+        let defaults = rule(&source, scope.clone());
+        assert_eq!(defaults.scope, scope);
+        assert_eq!(
+            defaults.bend.radius,
+            Some(bound(None, NonNegativeLength::new(2.0).unwrap()))
+        );
+        assert_eq!(
+            defaults.allowance,
+            Some(BendAllowance::KFactor(bound(
+                None,
+                FiniteReal::new(0.4).unwrap()
+            )))
+        );
+        for (kind, flag) in [
+            ("STRAIGHT", "useMinimalGapForStraight"),
+            ("TEAR_DROP", "useMinimalGapForTipGap"),
+        ] {
+            let hem = json!({"featureType":"sheetMetalHem", "parameters":[
+                {"parameterId":"hemType", "value":kind},
+                {"parameterId":flag, "value":true},
+                {"parameterId":"length", "expression":"10 mm"},
+                {"parameterId":"innerRadius", "expression":"2 mm"}
+            ]});
+            let hem = Source::read(
+                "hem".into(),
+                "Hem",
+                &hem,
+                0,
+                ParameterUsage::new(&hem),
+                &History::default(),
+            );
+            let gap = match hem_form(&hem, Some(&source)).unwrap() {
+                HemForm::Open { gap, .. } | HemForm::Teardrop { gap, .. } => gap,
+                _ => panic!("gap required"),
+            };
+            assert_eq!(gap, Some(bound(None, PositiveLength::new(0.5).unwrap())));
+        }
+    }
+
+    #[test]
+    fn extrusion_bounds_and_conversion_selections() {
+        use cadmpeg_ir::design::ops::shared::{Limit, Span};
+        let record = json!({"featureType":"sheetMetalStart", "parameters":[
+            {"parameterId":"endBound", "value":"BLIND"},
+            {"parameterId":"depth", "expression":"10 mm"},
+            {"parameterId":"thickness", "expression":"1 mm"},
+            {"parameterId":"parts", "queries":[{"deterministicIds":["synthetic-body"]}]},
+            {"parameterId":"faces", "queries":[{"deterministicIds":["synthetic-face"]}]}
+        ]});
+        let source = Source::read(
+            "start".into(),
+            "Start",
+            &record,
+            0,
+            ParameterUsage::new(&record),
+            &History::default(),
+        );
+        assert_eq!(
+            extrusion_span(&source).unwrap(),
+            Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: Box::new(Limit::Amount(bound(None, Length::new(10.0).unwrap()))),
+            }
+        );
+        let converted = conversion(&source, Some(rule_id(&source))).unwrap();
+        assert_eq!(converted.from, ConvertFrom::ThinSolid);
+        assert_eq!(converted.rule, Some(rule_id(&source)));
+        assert_eq!(
+            converted.thickness,
+            Some(bound(None, PositiveLength::new(1.0).unwrap()))
+        );
     }
 }

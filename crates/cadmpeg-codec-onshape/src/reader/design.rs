@@ -314,6 +314,8 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("radius", "Radius", Length),
             ("kFactor", "KFactor", Scalar),
             ("minimalClearance", "MinimalClearance", Length),
+            ("depth", "AlongDistance", Length),
+            ("secondDirectionDepth", "AgainstDistance", Length),
         ],
         Some("sheetMetalFlange") => &[
             ("distance", "Distance", Length),
@@ -479,6 +481,13 @@ pub(super) fn project(
         );
     }
     let definition = owner(ctx, ir)?;
+    for source in &sources.features {
+        if source.kind() == Some("sheetMetalStart") {
+            ir.design
+                .sheet_metal_rules
+                .push(operation::sheet_metal::rule(source, definition.clone()));
+        }
+    }
     let stated_sketches: BTreeSet<&str> = ir
         .design
         .sketches
@@ -516,6 +525,7 @@ pub(super) fn project(
         let feature = FeatureId::mint(source.id.as_str())
             .map_err(|_| malformed("the feature id is not an id".to_owned()))?;
         let context = operation::Context {
+            sources,
             sketches: &stated_sketches,
             entities: &stated_entities,
             preceding: &preceding,

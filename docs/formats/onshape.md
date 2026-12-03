@@ -491,14 +491,20 @@ parts with one name.
 `regions`, `thickness`, and `oppositeDirection`. `EXTRUDE` uses `sketchCurves`
 and the extrusion bounds. `CONVERT` selects existing parts. `radius`,
 `kFactor`, and `minimalClearance` carry shared sheet-metal settings.
+The radius is the inside bend radius. The K-factor sets the neutral layer
+within the thickness. The minimal clearance supplies the gap for hems that
+select a minimal-gap control.
 
 `sheetMetalFlange` selects `edges`. `limitType = BLIND` uses `distance`.
 `angleControlType = BEND_ANGLE` uses `bendAngle` and `oppositeDirection`.
 `flangeAlignment` takes `INNER`, `OUTER`, `MIDDLE`, or `BEND`.
+`MIDDLE` places the bend tangent to the side face.
 `useDefaultRadius` selects the shared radius; otherwise `bendRadius` is active.
 
 `sheetMetalHem` selects `edges`. `hemType = STRAIGHT` uses `length` and
 `useMinimalGapForStraight`; an explicit inner radius gives half the gap.
 `ROLLED` uses `innerRadius` and `angle`. `TEAR_DROP` uses `innerRadius`,
 `length`, and `tipGap` when `useMinimalGapForTipGap` is false.
+`useMinimalGapForStraight` and `useMinimalGapForTipGap` select
+`minimalClearance` as the gap.
 `hemAlignment` and `oppositeDirection` control placement and fold direction.
