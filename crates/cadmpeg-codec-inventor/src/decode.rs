@@ -1463,6 +1463,18 @@ fn decode_container<'a>(
             }
             ProteinState::Absent | ProteinState::Empty { .. } | ProteinState::Malformed { .. } => {}
         }
+        if presentation_projection.assumed_diffuse_bindings != 0 {
+            losses.push(InventorLossCode::AppearanceDiffuseSlotAssumed.note(format!(
+                "{} PmGraphics face binding(s) use the second primary-color RGBA vector as diffuse color by assumption.",
+                presentation_projection.assumed_diffuse_bindings
+            )));
+        }
+        if presentation_projection.additional_style_bindings != 0 {
+            losses.push(InventorLossCode::AppearanceAdditionalStyleNative.note(format!(
+                "{} PmGraphics face binding(s) retain additional style references without neutral channel assignments.",
+                presentation_projection.additional_style_bindings
+            )));
+        }
         for (cause, count) in &presentation_projection.unresolved_face_overrides {
             losses.push(
                 InventorLossCode::AppearanceFaceOverrideUnresolved.note(format!(

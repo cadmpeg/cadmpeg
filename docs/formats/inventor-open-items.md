@@ -166,9 +166,9 @@ Records of type `553a6b21d31123656000f587346bfbb0` in the `AmDc` segment start w
 
 **Known.** The `PmApp` document-default record selects one rendering-style record by a carrier-local one-based record reference. The rendering style stores the Protein asset GUID and asset-library identifier. Their unique catalog join supplies the default appearance for every part body. A PmGraphics face joins a transferred ASM face through the shared nonnegative Design key. Its object-style collection can select one primary-color style whose second RGBA vector is a direct diffuse face override. The face override has precedence over the body default.
 
-**Need.** Each additional style family requires an exact owner path, channel semantics, and precedence before transfer.
+**Need.** Save a part with one face override. Change only the diffuse color, then only each remaining presentation channel, then only the appearance asset. Compare the face collection members, primary-color vectors and controls, rendering-style asset identities, and attribute owner references. Repeat with the body default changed and the face override held fixed. This establishes the channel roles, asset owner path, and precedence.
 
-**Note.** The implementation selects `PmGraphicsPrimaryColorStyle.colors[1]` as the diffuse face color without a record discriminator for the four color slots. The slot role remains part of the open channel-semantics question.
+**Note.** The decoder preserves the direct override by selecting `PmGraphicsPrimaryColorStyle.colors[1]` as diffuse and reports `appearance.diffuse-slot-assumed` for transferred face bindings. The slot discriminator remains unknown. A transferred direct override whose collection also selects other style records reports `appearance.additional-style-native`; the native collection retains those references. A collection without a unique primary-color target still reports `appearance.face-override-unresolved`. Additional style channels and asset joins remain open.
 
 ### MA-02. Protein material-property identity and precedence
 

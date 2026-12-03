@@ -147,6 +147,8 @@ pub(crate) struct PresentationProjection {
     pub(crate) appearances: Vec<Appearance>,
     pub(crate) bindings: Vec<AppearanceBinding>,
     pub(crate) unresolved_defaults: usize,
+    pub(crate) assumed_diffuse_bindings: usize,
+    pub(crate) additional_style_bindings: usize,
     pub(crate) unresolved_face_overrides: BTreeMap<UnresolvedCause, NonZeroUsize>,
 }
 
@@ -188,6 +190,8 @@ fn project_default_bindings(
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
+            assumed_diffuse_bindings: 0,
+            additional_style_bindings: 0,
             unresolved_defaults: usize::from(!inventory.default_styles.is_empty()),
             unresolved_face_overrides: BTreeMap::new(),
         });
@@ -209,6 +213,8 @@ fn project_default_bindings(
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
+            assumed_diffuse_bindings: 0,
+            additional_style_bindings: 0,
             unresolved_defaults: 1,
             unresolved_face_overrides: BTreeMap::new(),
         });
@@ -222,6 +228,8 @@ fn project_default_bindings(
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
+            assumed_diffuse_bindings: 0,
+            additional_style_bindings: 0,
             unresolved_defaults: 1,
             unresolved_face_overrides: BTreeMap::new(),
         });
@@ -250,6 +258,8 @@ fn project_default_bindings(
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
+            assumed_diffuse_bindings: 0,
+            additional_style_bindings: 0,
             unresolved_defaults: 1,
             unresolved_face_overrides: BTreeMap::new(),
         });
@@ -275,6 +285,8 @@ fn project_default_bindings(
     Ok(PresentationProjection {
         appearances: Vec::new(),
         bindings,
+        assumed_diffuse_bindings: 0,
+        additional_style_bindings: 0,
         unresolved_defaults: 0,
         unresolved_face_overrides: BTreeMap::new(),
     })
@@ -350,19 +362,23 @@ fn project_face_bindings(
         }
         let collection = collections[0];
         let mut color_styles = Vec::new();
+        let mut additional_styles = false;
         for ordinal in collection
             .style_references
             .references()
             .iter()
             .filter_map(|reference| reference.index().checked_sub(1))
         {
+            let mut primary = false;
             for style in &inventory.graphics_primary_color_styles {
                 if style.identity.segment_token == collection.identity.segment_token
                     && style.identity.record_ordinal == ordinal
                 {
+                    primary = true;
                     color_styles.push(style);
                 }
             }
+            additional_styles |= !primary;
         }
         if color_styles.len() != 1 {
             count_unresolved(
@@ -409,6 +425,8 @@ fn project_face_bindings(
             id
         };
         ctx.charge_entities(1, "project Inventor face appearance binding")?;
+        projection.assumed_diffuse_bindings += 1;
+        projection.additional_style_bindings += usize::from(additional_styles);
         projection.bindings.push(AppearanceBinding {
             id: AppearanceBindingId::compose(
                 &cadmpeg_ir::identity_namespace!("inventor", "presentation", "face-override"),
@@ -1730,6 +1748,8 @@ mod tests {
             .expect("face binding projection");
 
         assert!(projection.unresolved_face_overrides.is_empty());
+        assert_eq!(projection.assumed_diffuse_bindings, 1);
+        assert_eq!(projection.additional_style_bindings, 0);
         let [appearance] = projection.appearances.as_slice() else {
             panic!("one primary-color appearance must be projected");
         };
@@ -1758,6 +1778,73 @@ mod tests {
                 .as_ref()
                 .map(cadmpeg_ir::ids::Identity::as_str),
             Some("inventor:presentation:graphics-face#graphics-2")
+        );
+    }
+
+    #[test]
+    fn additional_style_keeps_diffuse_binding_and_reports_partial_transfer() {
+        let mut inventory = face_override_inventory(42, true);
+        inventory.graphics_style_collections[0].edit(|collection| {
+            collection.style_references = PmDcPairedReferenceList::new(
+                Some([1, 2]),
+                vec![
+                    PmDcReference::new(7, true).expect("primary reference"),
+                    PmDcReference::new(9, false).expect("additional reference"),
+                ],
+            )
+            .expect("paired references")
+        });
+        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
+            .expect("face binding projection");
+        assert_eq!(projection.bindings.len(), 1);
+        assert_eq!(projection.assumed_diffuse_bindings, 1);
+        assert_eq!(projection.additional_style_bindings, 1);
+        assert!(projection.unresolved_face_overrides.is_empty());
+    }
+
+    #[test]
+    fn unstyled_face_has_no_channel_assumption() {
+        let inventory = face_override_inventory(42, false);
+        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
+            .expect("face binding projection");
+        assert!(projection.bindings.is_empty());
+        assert_eq!(projection.assumed_diffuse_bindings, 0);
+        assert_eq!(projection.additional_style_bindings, 0);
+    }
+
+    #[test]
+    fn invalid_diffuse_color_has_no_transferred_channel_assumption() {
+        let mut inventory = face_override_inventory(42, true);
+        inventory.graphics_primary_color_styles[0].edit(|style| {
+            style.colors[1][0] = cadmpeg_ir::scalar::FiniteBinary32::new(-0.5)
+                .expect("finite synthetic color component");
+        });
+        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
+            .expect("face binding projection");
+        assert!(projection.bindings.is_empty());
+        assert_eq!(projection.assumed_diffuse_bindings, 0);
+        assert_eq!(projection.additional_style_bindings, 0);
+        assert_eq!(
+            projection
+                .unresolved_face_overrides
+                .get(&super::UnresolvedCause::Color)
+                .map(|count| count.get()),
+            Some(1)
         );
     }
 

@@ -268,7 +268,7 @@ values u16[2]
 terminal_state u8
 ```
 
-The four colors are RGBA vectors. The second vector is the diffuse color. A style collection supplies a face override when it contains exactly one reference to a primary-color style. The direct-color appearance binds the joined neutral face. A face binding has precedence over the document-default body binding for that face. A missing or ambiguous face, style collection, or primary-color reference does not produce a face binding.
+The four colors are ordered RGBA vectors. A style collection can contain a primary-color reference and references to other style families. Each member uses the same segment-local reference arithmetic. A face binding has precedence over the document-default body binding for that face.
 
 ## 11. Part parameters
 
