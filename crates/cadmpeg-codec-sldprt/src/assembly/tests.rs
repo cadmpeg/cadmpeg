@@ -151,7 +151,7 @@ fn is_local(definition: &ProductDefinition) -> bool {
 }
 
 fn unresolved() -> Storage {
-    Storage::External(ExternalDocument::default())
+    Storage::Embedded
 }
 
 fn codes(projection: &super::AssemblyProjection) -> Vec<String> {
@@ -193,7 +193,12 @@ fn a_sub_assembly_placed_twice_states_its_children_once() {
     assert_eq!(definitions[1].source_name.as_deref(), Some("Sub"));
     // The pin's document and the virtual part are not read.
     assert_eq!(definitions.len(), 4);
-    assert!(definitions[2..].iter().all(|row| !is_local(row)));
+    assert!(
+        definitions[2..]
+            .iter()
+            .all(|row| !is_local(row)
+                || row.unstated == Some(cadmpeg_ir::topology::Unstated::Members))
+    );
     assert_eq!(
         owned(&projection, "sldprt:assembly:model#2"),
         [
@@ -258,15 +263,19 @@ fn suppressed_virtual_hidden_and_inactive_states_are_reported() {
     assert!(projection
         .occurrences()
         .iter()
-        .all(|occurrence| occurrence.native_ref.as_deref() != Some("sldprt:tree:swReference#10")));
+        .all(|occurrence| occurrence.id.as_str() != "sldprt:assembly:occurrence#10"));
     assert!(projection
         .occurrences()
         .iter()
-        .all(|occurrence| occurrence.native_ref.as_deref() != Some("sldprt:tree:swReference#16")));
+        .all(|occurrence| occurrence.id.as_str() != "sldprt:assembly:occurrence#16"));
     let virtual_part = occurrence(&projection, "sldprt:assembly:occurrence#11");
     assert_eq!(
         prototype(&projection, "sldprt:assembly:occurrence#11").storage,
         unresolved()
+    );
+    assert_eq!(
+        prototype(&projection, "sldprt:assembly:occurrence#11").unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
     );
     assert_eq!(virtual_part.visible, Some(false));
     let mut expected = vec![
@@ -652,10 +661,8 @@ fn the_component_tree_records_native_structure_and_projects_it() {
     assert_eq!(definitions.len(), 2);
     assert_eq!(definitions[0].id(), &root_definition);
     assert_eq!(definitions[0].source_name(), Some("Top"));
-    assert_eq!(definitions[0].native_ref(), "sldprt:tree:swModel#2");
     assert_eq!(definitions[1].id(), &sub_definition);
     assert_eq!(definitions[1].source_name(), Some("Sub"));
-    assert_eq!(definitions[1].native_ref(), "sldprt:tree:swModel#5");
 
     let placements = native.placements();
     assert_eq!(
@@ -668,18 +675,6 @@ fn the_component_tree_records_native_structure_and_projects_it() {
             "sldprt:assembly:occurrence#14",
             "sldprt:assembly:occurrence#7",
             "sldprt:assembly:occurrence#11",
-        ]
-    );
-    assert_eq!(
-        placements
-            .iter()
-            .map(super::native::NativePlacement::native_ref)
-            .collect::<Vec<_>>(),
-        [
-            "sldprt:tree:swReference#4",
-            "sldprt:tree:swReference#14",
-            "sldprt:tree:swReference#7",
-            "sldprt:tree:swReference#11",
         ]
     );
     assert!(matches!(
@@ -772,17 +767,9 @@ fn the_component_tree_records_native_structure_and_projects_it() {
     assert!(definitions[0].is_root());
     assert_eq!(definitions[0].kind, Some(ProductDefinitionKind::Assembly));
     assert_eq!(definitions[0].source_name.as_deref(), Some("Top"));
-    assert_eq!(
-        definitions[0].native_ref.as_deref(),
-        Some("sldprt:tree:swModel#2")
-    );
     assert!(definitions[0].bodies.is_empty());
     assert_eq!(definitions[1].id, sub_definition.clone());
     assert_eq!(definitions[1].source_name.as_deref(), Some("Sub"));
-    assert_eq!(
-        definitions[1].native_ref.as_deref(),
-        Some("sldprt:tree:swModel#5")
-    );
 
     let occurrences = projected.occurrences();
     assert_eq!(
@@ -820,10 +807,6 @@ fn the_component_tree_records_native_structure_and_projects_it() {
     );
     assert_eq!(occurrences[0].name.as_deref(), Some("Sub-1"));
     assert_eq!(
-        occurrences[0].native_ref.as_deref(),
-        Some("sldprt:tree:swReference#4")
-    );
-    assert_eq!(
         prototype(&projected, occurrences[1].id.as_str()).storage,
         Storage::External(ExternalDocument::path(r"C:\work\Pin.SLDPRT").with_object("Long"))
     );
@@ -837,10 +820,6 @@ fn the_component_tree_records_native_structure_and_projects_it() {
     );
     assert_eq!(occurrences[1].name.as_deref(), Some("Pin-1"));
     assert_eq!(occurrences[1].visible, Some(true));
-    assert_eq!(
-        occurrences[1].native_ref.as_deref(),
-        Some("sldprt:tree:swReference#14")
-    );
     assert_eq!(
         occurrences[2].transform,
         Some(affine([
@@ -857,10 +836,6 @@ fn the_component_tree_records_native_structure_and_projects_it() {
     assert_eq!(occurrences[3].name.as_deref(), Some("Box-1"));
     assert_eq!(occurrences[3].visible, Some(false));
     assert_eq!(occurrences[3].transform, Some(Transform::identity()));
-    assert_eq!(
-        occurrences[3].native_ref.as_deref(),
-        Some("sldprt:tree:swReference#11")
-    );
     assert_eq!(
         projected
             .losses()

@@ -17,7 +17,6 @@ use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 
 mod archive;
-mod combine_tools;
 mod member_keys;
 pub(crate) mod merge;
 pub(crate) mod observer;
@@ -158,7 +157,6 @@ fn compose(
     report.notes.push(format!(
         "merged {merged} external occurrence(s) from the f3z archive"
     ));
-    combine_tools::bind(ctx, &mut ir, &mut report.losses)?;
     crate::scene::bind(
         ctx,
         &mut ir,
@@ -239,7 +237,6 @@ fn finalize_result(
     )?);
     body.losses
         .extend(merge::charge_placement_bound_joints(&ir.model, &joints));
-    crate::design::owners::release_unbound(&mut ir.model);
     body.losses
         .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
     members.apply(
@@ -273,7 +270,7 @@ fn finalize_result(
             Ok(())
         },
     )?;
-    crate::design_v11::exactness::annotate(&mut source_fidelity.annotations, projected.marks)?;
+    crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

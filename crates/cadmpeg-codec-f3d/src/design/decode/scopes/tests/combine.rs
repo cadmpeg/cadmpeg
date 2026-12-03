@@ -6,7 +6,6 @@ use crate::design::decode::scopes::combine::{
 use crate::design::decode::scopes::parameter_scope::{
     parse_parameter_scope, parse_parameter_scope_with_type_guid,
 };
-use crate::design::feature_project::body_ops::project_combine;
 use crate::loss::F3dLossCode;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::combine::{
@@ -211,7 +210,7 @@ fn combine_scope_projects_ordered_target_tools_and_retention() {
         class_tag: crate::records::references::DesignClassTag::try_from("382".to_owned()).unwrap(),
         byte_offset: 0,
     };
-    let mut scope = parse_parameter_scope(
+    let scope = parse_parameter_scope(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         header.record_index,
@@ -259,39 +258,6 @@ fn combine_scope_projects_ordered_target_tools_and_retention() {
             consumed_body_nodes: Vec::new(),
         }
     );
-    if let crate::records::feature::scope::DesignScopePayloadMut::Combine(slot) =
-        scope.payload_mut()
-    {
-        slot.operation = Some(operation);
-    }
-    assert_eq!(
-        project_combine(&scope, "Design1/BulkStream.dat"),
-        Some(cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Combine {
-                operands: cadmpeg_ir::features::CombineOperands::new(
-                    cadmpeg_ir::features::selections::BodySelection::Native(
-                        "Design1/BulkStream.dat:design-record#96".into(),
-                    ),
-                    cadmpeg_ir::features::selections::BodySelection::NativeSet(
-                        vec![
-                            "Design1/BulkStream.dat:design-record#92".into(),
-                            "Design1/BulkStream.dat:design-record#94".into(),
-                        ]
-                        .try_into()
-                        .unwrap()
-                    ),
-                )
-                .unwrap(),
-
-                op: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
-                keep_tools: true,
-
-                destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(
-                ),
-            }
-        ))
-    );
-
     let mut compact_bytes = bytes.clone();
     compact_bytes[4..7].copy_from_slice(b"901");
     compact_bytes[11..21].fill(0);
@@ -1605,27 +1571,6 @@ fn a_combine_that_places_its_result_in_a_new_component_names_its_created_bodies(
             assert_eq!(operation.created_body_nodes, [600, 601]);
             assert!(operation.consumed_body_nodes.is_empty());
         }
-        let mut scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#90",
-            crate::records::feature::scope::DesignFeatureKind::Combine,
-            90,
-        );
-        if let crate::records::feature::scope::DesignScopePayloadMut::Combine(slot) =
-            scope.payload_mut()
-        {
-            slot.operation = Some(operation);
-        }
-        assert!(matches!(
-            project_combine(&scope, "f3d:Design/BulkStream.dat"),
-            Some(cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Combine {
-                    destination:
-                        cadmpeg_ir::features::operation_settings::CombineDestination::NewComponent,
-                    keep_tools: false,
-                    ..
-                }
-            ))
-        ));
         assert_eq!(
             codes(losses),
             [F3dLossCode::FeatureCombineComponentDestinationAssumed.kind()],
@@ -1742,7 +1687,7 @@ fn named_combine_tail_keeps_component_reference_separate_from_destination_node()
             ..usize::try_from(original.paired_byte_offset()).unwrap(),
         tail,
     );
-    let mut scope = parse(&bytes);
+    let scope = parse(&bytes);
     assert_eq!(
         scope
             .combine_named_tail()
@@ -1769,22 +1714,6 @@ fn named_combine_tail_keeps_component_reference_separate_from_destination_node()
         }
     );
     assert!(operation.keep_tools);
-    if let crate::records::feature::scope::DesignScopePayloadMut::Combine(slot) =
-        scope.payload_mut()
-    {
-        slot.operation = Some(operation);
-    }
-    assert!(matches!(
-        project_combine(&scope, "f3d:Design/BulkStream.dat"),
-        Some(cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Combine {
-                destination:
-                    cadmpeg_ir::features::operation_settings::CombineDestination::NewComponent,
-                keep_tools: true,
-                ..
-            }
-        ))
-    ));
     assert_eq!(
         losses
             .iter()

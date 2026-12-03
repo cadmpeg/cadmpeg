@@ -147,14 +147,11 @@ fn decode_object_stream_transfers_a8_rolling_ball_jet() {
     assert_eq!(sites.len(), 2);
     assert_eq!(sites[1].first_limit, Point3::new(2.0, 0.0, 0.0));
     assert_eq!(sites[1].angle.get(), std::f64::consts::FRAC_PI_2);
-    let provenance = &decoded.source_fidelity().annotations.provenance[procedural.id.as_str()];
-    assert_eq!(provenance.stream(), "catia:object_stream_a8_03_32");
-    let tag = provenance
-        .tag
-        .as_deref()
-        .expect("rolling-ball provenance tag");
-    assert!(tag.contains("object_id:12345678"));
-    assert!(tag.contains("multiplicities:[6, 6]"));
+    assert!(!decoded
+        .source_fidelity()
+        .annotations
+        .provenance
+        .contains_key(procedural.id.as_str()));
     assert_eq!(
         decoded.ir().geometry.surfaces[0]
             .source_object

@@ -7,7 +7,7 @@ use crate::design::profiles::ProfileRef;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::FeatureId;
 
 use crate::design::extrude_travel::{self, ExtrudeTravel};
 use crate::design::feature_project::extrude::extrude_profile;
@@ -103,45 +103,6 @@ pub(crate) fn read<'a>(
         }
     }
     Ok(extrusions)
-}
-
-/// Copy the profiles of `extrusions` to the features of the v10 arena.
-pub(crate) fn arena(
-    features: &mut [Feature],
-    extrusions: &[Extrusion<'_>],
-) -> Result<(), CodecError> {
-    let by_scope = extrusions
-        .iter()
-        .map(|extrusion| (extrusion.scope.id.as_str(), extrusion))
-        .collect::<HashMap<_, _>>();
-    for feature in features {
-        let Some(extrusion) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|scope| by_scope.get(scope))
-        else {
-            continue;
-        };
-        let copy = extrusion.profile.arena(&extrusion.feature)?;
-        let mut copied = false;
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) =
-                definition
-            {
-                *profile = copy;
-                copied = true;
-            }
-        });
-        if copied {
-            for (key, value) in &extrusion.properties {
-                feature
-                    .source_properties
-                    .entry(key.clone())
-                    .or_insert_with(|| value.clone());
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

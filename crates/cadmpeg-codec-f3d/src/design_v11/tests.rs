@@ -14,7 +14,6 @@ use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
-use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::configurations::{Configuration, ParameterCell};
 use crate::design::parameters::{Driven, Owner, Parameter, Value};
@@ -298,13 +297,17 @@ fn component_document(
             placement: None,
             component: Some(owner.clone()),
             driven_by: None,
-            native_ref: Some(format!("{STREAM}:design-parameter-scope#{key}")),
+            native_ref: Some(
+                cadmpeg_ir::ids::Identity::new(format!("{STREAM}:design-parameter-scope#{key}"))
+                    .unwrap(),
+            ),
             unstated: None,
         });
         ids.insert(id.clone());
         owners.insert(id, owner);
     }
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
         kind: OrderedKind::Timeline,
         members,
@@ -354,7 +357,10 @@ fn member_stream_owners_are_withheld_and_root_stream_owners_are_retained() {
                 None,
             ));
         for (index, feature) in ir.design.features.iter_mut().enumerate() {
-            feature.native_ref = Some(format!("{stream}:design-parameter-scope#{index}"));
+            feature.native_ref = Some(
+                cadmpeg_ir::ids::Identity::new(format!("{stream}:design-parameter-scope#{index}"))
+                    .unwrap(),
+            );
             if owned {
                 feature.component = None;
             }
@@ -518,7 +524,8 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         .enumerate()
         .map(|(index, kind)| {
             let id = format!("{STREAM}:design-parameter-scope#{}", 100 + index);
-            ir.design.features[index].native_ref = Some(id.clone());
+            ir.design.features[index].native_ref =
+                Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
             DesignParameterScope::empty(
                 &id,
                 DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
@@ -1198,7 +1205,7 @@ fn configuration(
         document: format!("f3d:{prefix}configuration:entry#table"),
         ordinal: 0,
         active,
-        name: key.to_owned(),
+        name: Some(key.to_owned()),
         properties: properties
             .iter()
             .map(|(key, value)| {
@@ -1215,7 +1222,7 @@ fn configuration(
 
 #[test]
 fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
-    use cadmpeg_ir::design::units::Quantity;
+    use crate::design::configurations::CellValue;
     const OWNER: &str = "f3d:model:feature#extrude:20";
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root.clone())]);
@@ -1234,7 +1241,9 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
             d1.clone(),
             ParameterCell {
                 expression: "12 mm".to_owned(),
-                value: Some((Quantity::LENGTH, FiniteReal::new(12.0).unwrap())),
+                value: Some(CellValue::Length(
+                    cadmpeg_ir::scalar::Length::new(12.0).unwrap(),
+                )),
             },
         )]),
         features: BTreeMap::from([(FeatureId::mint(OWNER).unwrap(), false)]),
@@ -1623,31 +1632,6 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
         positions,
         BTreeMap::from([("d1", Some(1)), ("d2", Some(0)), ("r1", None), ("r2", None)])
     );
-}
-
-/// The fields a CADIR write of `ir` names for the model parameter `id`:
-/// none where it carries the parameter whole.
-fn parameter_charge(ir: &cadmpeg_ir::document::CadIr, id: &str) -> Vec<String> {
-    use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
-
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, None))
-        .expect("the CADIR writer drops what it cannot write");
-    let Some(loss) = plan.report().losses.iter().find(|loss| {
-        loss.code.local_code() == "arena.omitted"
-            && loss.message.contains("model arena `parameters`")
-    }) else {
-        return Vec::new();
-    };
-    let (omitted, part) = loss
-        .message
-        .split_once(" stated in part: ")
-        .unwrap_or((loss.message.as_str(), ""));
-    assert!(!omitted.contains(id), "{}", loss.message);
-    part.split_once(&format!("{id} ("))
-        .and_then(|(_, fields)| fields.split_once(')'))
-        .map(|(fields, _)| fields.split(", ").map(str::to_owned).collect())
-        .unwrap_or_default()
 }
 
 mod member_component;

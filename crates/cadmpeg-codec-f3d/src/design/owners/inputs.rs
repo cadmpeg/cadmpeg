@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::sketches::SketchId;
 
 use super::Owned;
-use crate::design::datum::arena::work_point_input_history_state_id;
+use crate::design::datum::work_point_input_history_state_id;
 use crate::design::feature_project::scope_order::{ScopeHistoryGraph, ScopeHistoryPredecessor};
 use crate::design::sketches::Sketches;
 use crate::ids::{native_stream, neutral_sketch_id, neutral_spatial_sketch_id};
@@ -155,20 +155,10 @@ fn takes_bodies(kind: &DesignFeatureKind) -> bool {
 
 /// The feature of each parameter that an expression names, with the feature
 /// of the parameter that has the expression.
-fn expressions(native: &F3dNative, features: &[Owned]) -> Result<Vec<(usize, usize)>, CodecError> {
-    let scopes = &native.design_parameter_scopes;
-    // The projection of the design raises the losses of this read.
-    let parameters = crate::design::parameters::read(
-        &crate::design::parameters::Inputs {
-            parameters: &native.design_parameters,
-            owners: &native.design_parameter_owners,
-            scopes,
-            ordinals: crate::design::features::ordinals(scopes, &native.design_feature_timelines),
-            annotation_frames: &native.design_dimension_annotation_frames,
-            presentation_frames: &native.design_dimension_presentation_frames,
-        },
-        &mut Vec::new(),
-    )?;
+fn expressions(
+    parameters: &[crate::design::parameters::Parameter],
+    features: &[Owned],
+) -> Vec<(usize, usize)> {
     let features = features
         .iter()
         .enumerate()
@@ -181,7 +171,7 @@ fn expressions(native: &F3dNative, features: &[Owned]) -> Result<Vec<(usize, usi
             Some((&parameter.id, feature))
         })
         .collect::<HashMap<_, _>>();
-    Ok(parameters
+    parameters
         .iter()
         .filter_map(|parameter| Some((*owners.get(&parameter.id)?, &parameter.dependencies)))
         .flat_map(|(feature, named)| {
@@ -191,7 +181,7 @@ fn expressions(native: &F3dNative, features: &[Owned]) -> Result<Vec<(usize, usi
                 .map(move |named| (feature, named))
                 .collect::<Vec<_>>()
         })
-        .collect())
+        .collect()
 }
 
 /// The positions of the features that each of `features` consumes.
@@ -199,6 +189,7 @@ pub(super) fn read(
     native: &F3dNative,
     sketches: &Sketches,
     features: &[Owned],
+    parameters: &[crate::design::parameters::Parameter],
 ) -> Result<Vec<BTreeSet<usize>>, CodecError> {
     let index = Index::new(native, sketches, features);
     let history = ScopeHistoryGraph::new(
@@ -324,7 +315,7 @@ pub(super) fn read(
             let named = index.selected(stream, &scope.kind(), selection)?;
             Some((*position, named))
         });
-    let expressions = expressions(native, features)?;
+    let expressions = expressions(parameters, features);
     for (position, named) in groups.chain(curves).chain(selections).chain(expressions) {
         consumed[position].insert(named);
     }

@@ -348,11 +348,6 @@ impl Feature {
 
 /// The revolution axis, filled from the feature-input lane.
 pub(crate) const REVOLUTION_AXIS_PROPERTIES: [&str; 2] = ["AxisOrigin", "AxisDirection"];
-/// Where a reference plane's sketch U axis comes from, filled with its frame.
-pub(crate) const REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY: &str = "UAxisSource";
-/// The U-axis source of a reference plane whose record stores its normal and
-/// distance only, so that the decoder constructs its in-plane frame.
-pub(crate) const CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE: &str = "constructed-mid-plane";
 /// The translation of a move-face feature, filled from the feature-input lane.
 pub(crate) const MOVE_FACE_PROPERTIES: [&str; 2] = ["Mode", "Direction"];
 /// The end condition whose absence makes the decoder fill an extrusion's

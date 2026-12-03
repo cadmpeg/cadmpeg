@@ -35,13 +35,13 @@ use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::design::body::ReadBody;
 use crate::design::curve::ReadCurve;
 use crate::design::feature::{ReadFeature, ReadFuzzy};
 use crate::design::operation::ReadOperation;
@@ -53,6 +53,7 @@ use crate::product::{ProductNodes, UnresolvedLink};
 
 mod joints;
 mod native_values;
+pub(crate) mod omissions;
 mod operations;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
@@ -108,11 +109,19 @@ pub(crate) fn project(
         .filter(|id| !history.contained.contains(**id))
         .map(|id| Member::Feature((*id).clone()))
         .collect::<BTreeSet<_>>();
-    let mut places = places(ir, &definition, objects, assembly.nodes, losses);
-    places.extend(unresolved_places(objects, &assembly.nodes.unresolved));
+    let mut places = places(ir, &definition, &source, assembly.nodes, losses);
+    places.extend(unresolved_places(&source, &assembly.nodes.unresolved));
     grouped.extend(places.iter().map(|place| Member::Feature(place.id.clone())));
     features.extend(places);
-    let joints = joints::project(ir, &definition, assembly, objects, properties, losses);
+    let joints = joints::project(
+        ir,
+        &definition,
+        assembly,
+        &source,
+        objects,
+        properties,
+        losses,
+    );
     grouped.extend(joints.loose);
     features.extend(joints.features);
     let mut containers = Vec::new();
@@ -159,12 +168,13 @@ pub(crate) fn project(
             bodies: body.read.outputs.clone(),
             poses: BTreeMap::default(),
             status: source.status(&body.read.object),
-            native_ref: Some(body.read.object.clone()),
+            native_ref: native_record_id(body.read.object.clone()),
         });
         roots.push(id.clone());
         body_containers.insert(body.read.id.clone(), id.clone());
         body_objects.insert(body.read.object.as_str(), id.clone());
         containers.push(Container::Ordered {
+            name: source.label(&body.read.object),
             id,
             kind: OrderedKind::Body,
             members,
@@ -182,6 +192,7 @@ pub(crate) fn project(
         ));
         roots.push(id.clone());
         containers.push(Container::Unordered {
+            name: None,
             id,
             kind: UnorderedKind::Group,
             members: grouped.clone(),
@@ -290,7 +301,7 @@ pub(crate) fn project(
             bodies: read.outputs.clone(),
             poses: BTreeMap::default(),
             status: source.status(&read.object),
-            native_ref: Some(read.object.clone()),
+            native_ref: native_record_id(read.object.clone()),
         });
     }
     ir.design.scopes.push(DesignScope {
@@ -402,7 +413,7 @@ fn spanned_definitions<'a>(
 fn places(
     ir: &CadIr,
     definition: &ProductDefinitionId,
-    objects: &[ObjectRecord],
+    source: &Source<'_>,
     nodes: &ProductNodes,
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature> {
@@ -425,7 +436,7 @@ fn places(
         .iter()
         .filter(|occurrence| owned.contains(&occurrence.id))
     {
-        if let Some(object) = occurrence.native_ref.as_deref() {
+        if let Some(object) = occurrence.native_ref.as_ref().map(Identity::as_str) {
             by_object.entry(object).or_default().push(occurrence);
         }
     }
@@ -433,11 +444,7 @@ fn places(
         .model
         .product_definitions
         .iter()
-        .filter_map(|definition| Some((&definition.id, definition.native_ref.as_deref()?)))
-        .collect::<HashMap<_, _>>();
-    let names = objects
-        .iter()
-        .map(|object| (object.id().as_str(), object.name()))
+        .filter_map(|definition| Some((&definition.id, definition.native_ref.as_ref()?.as_str())))
         .collect::<HashMap<_, _>>();
     let mut features = Vec::new();
     for link in nodes
@@ -487,9 +494,7 @@ fn places(
         features.push(Feature {
             unstated: None,
             id,
-            name: names
-                .get(link.object.as_str())
-                .map(|name| (*name).to_owned()),
+            name: source.label(&link.object),
             suppressed: None,
             definition: FeatureDefinition {
                 operation,
@@ -500,7 +505,7 @@ fn places(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(link.object.clone()),
+            native_ref: native_record_id(link.object.clone()),
         });
     }
     features
@@ -509,7 +514,7 @@ fn places(
 /// The feature of each link given up for a member or element list
 /// stored in a form the decoder cannot read: a `Place` whose operation is
 /// unresolved, at the placement the link stores (§3.3).
-fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) -> Vec<Feature> {
+fn unresolved_places(source: &Source<'_>, unresolved: &[UnresolvedLink]) -> Vec<Feature> {
     let mut features = Vec::new();
     for link in unresolved {
         let Ok(id) = FeatureId::mint(format!(
@@ -521,10 +526,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
         features.push(Feature {
             unstated: None,
             id,
-            name: objects
-                .iter()
-                .find(|object| object.id() == &link.object)
-                .map(|object| object.name().to_owned()),
+            name: source.label(&link.object),
             suppressed: None,
             definition: FeatureDefinition {
                 operation: FeatureOperation::unresolved(OperationFamily::Place),
@@ -535,7 +537,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
             placement: link.placement.and_then(fixed).map(Box::new),
             component: None,
             driven_by: None,
-            native_ref: Some(link.object.clone()),
+            native_ref: native_record_id(link.object.clone()),
         });
     }
     features
@@ -689,6 +691,11 @@ impl<'a> Source<'a> {
         self.properties.get(&(object, name)).copied()
     }
 
+    /// The `Label` that object `object` stores, its user-visible name.
+    fn label(&self, object: &str) -> Option<String> {
+        self.property(object, "Label")?.label().map(str::to_owned)
+    }
+
     /// The `Placement` that object `object` stores, as a construction: `None`
     /// where it stores none or the identity, which no binding of it is
     /// stated for (§2.4), and where the product layer reports it unreadable.
@@ -748,7 +755,6 @@ pub(super) struct History<'a> {
 /// A `PartDesign::Body`: its members in `Group` order and its `Tip`.
 pub(super) struct BodyHistory<'a> {
     pub(super) read: &'a ReadFeature,
-    pub(super) tree: &'a ReadBody,
     pub(super) members: Vec<FeatureId>,
     pub(super) tip: Option<FeatureId>,
 }
@@ -778,7 +784,6 @@ impl<'a> History<'a> {
             let tip = tree.tip.clone().filter(|tip| members.contains(tip));
             bodies.push(BodyHistory {
                 read: feature,
-                tree,
                 members,
                 tip,
             });
@@ -839,7 +844,7 @@ fn feature(
     Feature {
         unstated: None,
         id: read.id.clone(),
-        name: Some(read.name.clone()),
+        name: read.name.clone(),
         suppressed: read.suppressed.map(Dimension::Literal),
         definition: FeatureDefinition {
             operation,
@@ -861,7 +866,7 @@ fn feature(
         },
         component: None,
         driven_by: None,
-        native_ref: Some(read.object.clone()),
+        native_ref: native_record_id(read.object.clone()),
     }
 }
 

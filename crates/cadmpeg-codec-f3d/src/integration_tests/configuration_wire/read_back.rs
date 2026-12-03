@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, SourceFidelity};
@@ -222,19 +223,6 @@ fn seed(active_cell: bool) -> CadIr {
         native.design_parameters.push(native_width("Width"));
         native.design_configurations.push(table);
     });
-    let native = f3d_native(&ir);
-    ir.model.parameters = crate::test_support::with_decode_context(|ctx| {
-        crate::design::feature_project::project_parameter_design_with_edge_identities(
-            ctx,
-            &crate::design::feature_project::ProjectInputs {
-                native: &native.design_parameters,
-                ..Default::default()
-            },
-        )
-        .unwrap()
-        .parameters
-    });
-    ir.model.configurations = crate::test_support::configuration_table::project(&ir);
     ir
 }
 
@@ -266,7 +254,8 @@ fn authored_width(ir: &mut CadIr, rename: bool) -> cadmpeg_ir::features::Paramet
         &mut Vec::new(),
     );
     ir.design.configurations = crate::design_v11::configurations::project(
-        &crate::design_v11::configurations::rows(&native.into(), &stated, &[]),
+        &crate::design_v11::configurations::rows(&native.into(), &stated, &[], &mut Vec::new())
+            .unwrap(),
         &scopes,
         &BTreeSet::new(),
         &BTreeSet::new(),
@@ -305,15 +294,9 @@ fn generator_rebinds_a_resolved_column_and_uses_the_written_parameter_name() {
     assert_eq!(width.record_index, 700);
     assert_eq!(width.name(), "RenamedWidth");
     let width = crate::ids::neutral_parameter_id(width);
-    let row = back
-        .model
-        .configurations
-        .iter()
-        .find(|row| row.name.as_deref() == Some("B"))
-        .unwrap();
     assert_eq!(
-        row.parameter_overrides.get(&width).map(String::as_str),
-        Some("7 mm"),
+        wire::parameter_cell(&back, ENTRY, "b", &width).0,
+        "7 mm",
         "{losses:#?}"
     );
     let test_width = wire::test_row(&back, ENTRY, "W");
@@ -330,8 +313,7 @@ fn generator_uses_the_rebased_native_parameter_in_the_configuration_table() {
         .overrides
         .parameters
         .insert(width.clone(), wire::length_override(9.0));
-    let mut read = ir.clone();
-    read.model.drop_omitted_arenas();
+    let read = wire::saved(&ir);
 
     for input in [&ir, &read] {
         let (back, losses) = write_and_decode(input, None);
@@ -354,12 +336,19 @@ fn generator_uses_the_rebased_native_parameter_in_the_configuration_table() {
 }
 
 #[test]
-fn generator_reads_the_moved_rows_unresolved_feature_value() {
+fn generator_keeps_an_unresolved_feature_value_when_the_active_row_moves() {
+    use crate::records::configuration::DesignConfigurationActiveRow;
     for computed in [false, true] {
         let mut ir = seed(computed);
-        for row in &mut ir.model.configurations {
-            row.active = row.name.as_deref() == Some("B");
-        }
+        update_f3d_native(&mut ir, |native| {
+            native.design_configurations[0]
+                .set_active_row(DesignConfigurationActiveRow {
+                    record_index: ROOT_RECORD,
+                    table_id: "1".into(),
+                    row_id: "b".into(),
+                })
+                .unwrap();
+        });
         let (back, losses) = write_and_decode(&ir, None);
         assert_eq!(
             wire::test_row(&back, ENTRY, "S")["Value"],
@@ -435,7 +424,6 @@ fn generator_keeps_the_archive_when_readback_exhausts_its_budget() {
 fn a_parameter_rename_updates_the_test_row_without_a_value_edit() {
     let mut ir = seed(false);
     authored_width(&mut ir, true);
-    ir.model.parameters[0].name = "RenamedWidth".into();
     let (back, _) = write_and_decode(&ir, None);
     let width = wire::test_row(&back, ENTRY, "W");
     assert_eq!(width["UserName"], "RenamedWidth");
@@ -478,7 +466,6 @@ fn patch_charges_a_blank_literal_part_number_that_reads_as_the_row_name() {
 fn generator_updates_the_existing_test_entry_from_an_unbound_parameter_cell() {
     for (expression, value) in [("7 mm", 0.7), ("2 mm", 0.2)] {
         let mut ir = seed(false);
-        ir.model.parameters.clear();
         update_f3d_native(&mut ir, |native| {
             native.design_parameters.clear();
             let table = &mut native.design_configurations[0];
@@ -495,10 +482,6 @@ fn generator_updates_the_existing_test_entry_from_an_unbound_parameter_cell() {
             );
             *table = table.with_payload(payload).unwrap();
         });
-        ir.model.configurations = crate::test_support::configuration_table::project(&ir);
-        for row in &mut ir.model.configurations {
-            row.active = row.name.as_deref() == Some("B");
-        }
         let (back, losses) = write_and_decode(&ir, None);
         let entry = wire::test_row(&back, ENTRY, "W");
         assert_eq!(entry["UserName"], "Width");
@@ -544,14 +527,15 @@ fn generator_grows_a_column_for_a_parameter_that_exists_only_in_the_destination(
         .insert(height, wire::length_override(12.0));
 
     let (back, losses) = write_and_decode(&ir, None);
-    let height = back
-        .model
-        .parameters
+    let native = f3d_native(&back);
+    let height = native
+        .design_parameters
         .iter()
-        .find(|parameter| parameter.name == "Height")
+        .find(|record| record.name() == "Height")
         .unwrap();
-    assert_eq!(height.expression, "3 mm");
-    let (expression, cache) = wire::parameter_cell(&back, ENTRY, "b", &height.id);
+    assert_eq!(height.expression(), "3 mm");
+    let (expression, cache) =
+        wire::parameter_cell(&back, ENTRY, "b", &crate::ids::neutral_parameter_id(height));
     assert_eq!(expression, "12 mm", "{losses:#?}");
     assert!((cache - 1.2).abs() < 1e-9, "{cache}");
 }
@@ -578,13 +562,6 @@ fn generator_spells_references_to_renamed_parameters_in_configuration_cells() {
         ));
         *table = table.with_payload(payload).unwrap();
     });
-    let mut height = ir.model.parameters[0].clone();
-    height.id = height_source.clone();
-    height.name = "Height".into();
-    height.expression = "3 mm".into();
-    height.value = cadmpeg_ir::scalar::Length::new(3.0)
-        .map(cadmpeg_ir::features::parameters::ParameterValue::Length);
-    ir.model.parameters.push(height);
     let width = authored_width(&mut ir, false);
     ir.design.parameters[0].name = cadmpeg_core::text::NonBlankString::new("ΔWidth".to_owned());
     wire::named_mut(&mut ir, "A")
@@ -605,18 +582,18 @@ fn generator_spells_references_to_renamed_parameters_in_configuration_cells() {
     );
 
     let (back, losses) = write_and_decode(&ir, None);
-    assert!(back
-        .model
-        .parameters
+    let native = f3d_native(&back);
+    assert!(native
+        .design_parameters
         .iter()
-        .any(|parameter| parameter.name == "_Width"));
-    let height = back
-        .model
-        .parameters
+        .any(|record| record.name() == "_Width"));
+    let height = native
+        .design_parameters
         .iter()
-        .find(|parameter| parameter.name == "Height")
+        .find(|record| record.name() == "Height")
         .unwrap();
-    let (expression, cache) = wire::parameter_cell(&back, ENTRY, "b", &height.id);
+    let (expression, cache) =
+        wire::parameter_cell(&back, ENTRY, "b", &crate::ids::neutral_parameter_id(height));
     assert_eq!(expression, "_Width", "{losses:#?}");
     assert!((cache - 0.7).abs() < 1e-9, "{cache}");
 }
@@ -637,8 +614,7 @@ fn generator_writes_a_new_record_that_a_column_names() {
         .overrides
         .parameters
         .insert(depth.id.clone(), wire::length_override(11.0));
-    let mut read = ir.clone();
-    read.model.drop_omitted_arenas();
+    let read = wire::saved(&ir);
     let written = |ir: &CadIr| {
         crate::test_support::configuration_table::written_on(ir, None, &["synthesized"])
     };
@@ -667,50 +643,39 @@ fn generator_writes_a_new_record_that_a_column_names() {
 }
 
 #[test]
-fn patch_names_each_distinct_discarded_active_request() {
+fn patch_names_the_discarded_active_request() {
     let (source, _) = wire::fixture(true);
-    for legacy in ["B", "C"] {
-        let mut ir = source.ir().clone();
-        let a = wire::named(&ir, "A").id.clone();
-        let b = wire::named(&ir, "B").id.clone();
-        let c = wire::named(&ir, legacy).id.clone();
-        let scope = wire::named(&ir, "B").scope.clone();
-        ir.design
-            .scopes
-            .iter_mut()
-            .find(|row| row.definition == scope)
-            .unwrap()
-            .active_configuration = Some(b.clone());
-        for row in &mut ir.model.configurations {
-            row.active = row.id == c;
-        }
-        let (back, losses) = write_and_decode(&ir, Some(source.source_fidelity()));
-        assert_eq!(wire::active(&back), Some(&a));
-        let named = losses
-            .iter()
-            .filter(|loss| {
-                loss.message
-                    .contains("keeps the archive's active configuration state")
-            })
-            .map(|loss| loss.message.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert_eq!(
-            named.matches(&format!("in place of {b}")).count(),
-            1,
-            "{losses:#?}"
-        );
-        assert_eq!(
-            named.matches(" active in place of ").count(),
-            1,
-            "{losses:#?}"
-        );
-        assert_eq!(
-            named.contains(&format!("in place of {c}")),
-            b == c,
-            "{losses:#?}"
-        );
-    }
+    let mut ir = source.ir().clone();
+    let a = wire::named(&ir, "A").id.clone();
+    let b = wire::named(&ir, "B").id.clone();
+    let scope = wire::named(&ir, "B").scope.clone();
+    ir.design
+        .scopes
+        .iter_mut()
+        .find(|row| row.definition == scope)
+        .unwrap()
+        .active_configuration = Some(b.clone());
+    let (back, losses) = write_and_decode(&ir, Some(source.source_fidelity()));
+    assert_eq!(wire::active(&back), Some(&a));
+    let named = losses
+        .iter()
+        .filter(|loss| {
+            loss.message
+                .contains("keeps the archive's active configuration state")
+        })
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        named.matches(&format!("in place of {b}")).count(),
+        1,
+        "{losses:#?}"
+    );
+    assert_eq!(
+        named.matches(" active in place of ").count(),
+        1,
+        "{losses:#?}"
+    );
 }
 
 #[test]
@@ -731,8 +696,6 @@ fn generator_preserves_a_rule_association_when_its_entry_moves() {
             .unwrap(),
         );
     });
-    ir.model.configurations = crate::test_support::configuration_table::project(&ir);
-
     let (back, losses) = write_and_decode(&ir, None);
     let native = f3d_native(&back);
     let rule = native
@@ -741,14 +704,21 @@ fn generator_preserves_a_rule_association_when_its_entry_moves() {
         .find(|document| document.rule().is_some())
         .unwrap();
     assert_ne!(rule.entry_name(), RULE);
+    let payload = rule.rule().unwrap();
     assert_eq!(
-        back.model
-            .configurations
+        payload.get("when").and_then(Value::as_str),
+        Some("Width > 1")
+    );
+    assert_eq!(payload.get("activate").and_then(Value::as_str), Some("B"));
+    assert_eq!(
+        native
+            .design_configurations
             .iter()
-            .find(|row| row.name.as_deref() == Some("B"))
-            .unwrap()
-            .properties[format!("activation_rule:{}", rule.entry_name()).as_str()],
-        "Width > 1"
+            .flat_map(DesignConfiguration::tables)
+            .flat_map(|table| &table.rows)
+            .filter(|row| row.name == "B")
+            .count(),
+        1
     );
     assert!(
         losses
@@ -813,33 +783,47 @@ fn patch_keeps_the_production_suppression_of_an_unbound_base_feature() {
     );
     let source = wire::decode(&archive);
     let mut ir = source.ir().clone();
-    let feature = ir
-        .model
-        .features
+    let native = f3d_native(&ir);
+    let scope = native
+        .design_parameter_scopes
         .iter()
-        .find(|feature| feature.source_tag.as_deref() == Some("Base Feature"))
+        .find(|scope| u64::from(scope.record_index) == index)
         .unwrap();
-    let id = feature.id.clone();
-    assert!(feature.evaluation.outputs().is_empty());
-    assert_eq!(feature.suppressed, Some(true));
-    let b = ir
-        .model
-        .configurations
-        .iter_mut()
-        .find(|row| row.name.as_deref() == Some("B"))
-        .unwrap();
-    b.properties.insert(
-        cadmpeg_core::nonblank_literal!("property:Description"),
-        "Blue".into(),
+    let id = crate::ids::neutral_feature_id(scope);
+    assert!(scope.output_bodies.is_empty());
+    assert_eq!(
+        scope.stored_suppression().or(scope.configured_suppression),
+        Some(true)
     );
+    update_f3d_native(&mut ir, |native| {
+        let table = native
+            .design_configurations
+            .iter_mut()
+            .find(|document| document.entry_name() == ENTRY)
+            .unwrap();
+        let mut payload = table.payload().clone();
+        set_cell(
+            &mut payload,
+            0,
+            "b",
+            "D",
+            Some(&CellData::Text("Blue".into())),
+        );
+        *table = table.with_payload(payload).unwrap();
+    });
     let (back, losses) = write_and_decode(&ir, Some(source.source_fidelity()));
     assert_eq!(
-        back.model
-            .features
-            .iter()
-            .find(|feature| feature.id == id)
-            .unwrap()
-            .suppressed,
+        wire::property_cell(&back, ENTRY, "b", "Description").as_deref(),
+        Some("Blue")
+    );
+    let native = f3d_native(&back);
+    let scope = native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| crate::ids::neutral_feature_id(scope) == id)
+        .unwrap();
+    assert_eq!(
+        scope.stored_suppression().or(scope.configured_suppression),
         Some(true)
     );
     assert!(
@@ -911,12 +895,12 @@ fn patch_grows_a_feature_column_for_an_inactive_override() {
     ));
     let mut ir = source.ir().clone();
     let own = ir
-        .model
+        .design
         .features
         .iter()
-        .find(|record| record.id == feature)
+        .find(|record| record.id.as_str() == feature.as_str())
         .unwrap();
-    let suppressed = !own.configuration_state().evaluation.is_suppressed();
+    let suppressed = own.suppressed != Some(Dimension::Literal(true));
     wire::named_mut(&mut ir, "B").overrides.features.insert(
         feature.clone(),
         FeatureStateOverride {

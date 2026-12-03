@@ -258,11 +258,11 @@ fn a_binding_native_ref_resolves() {
     ir.native.namespace_mut(crate::codec_id!("native"));
     ir.model.appearances.push(appearance());
     let mut assigned = binding(AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()));
-    assigned.native_ref = Some("native:missing#2".into());
+    assigned.native_ref = Some(crate::ids::Identity::new("test:native:missing#2").unwrap());
     ir.model.appearance_bindings.push(assigned);
     assert_eq!(
         design_findings(&ir, BINDING),
-        ["native_ref `native:missing#2` does not resolve"]
+        ["native_ref `test:native:missing#2` does not resolve"]
     );
 }
 

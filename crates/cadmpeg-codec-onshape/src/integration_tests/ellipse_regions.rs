@@ -4,12 +4,36 @@
 use cadmpeg_core::json;
 use serde_json::Value;
 
-use super::projection::{kinds, read, replace_query};
+use super::bundle::{design_kinds, read};
+use super::projection::replace_query;
 use crate::reader::query;
 use crate::test_support::projection::{changed, selected};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+
+fn assert_unresolved_ellipse_region(
+    model: &crate::reader::Model,
+    report: &crate::test_support::Report,
+) {
+    assert_eq!(
+        design_kinds(model),
+        ["sketch", "unresolved:extrude"],
+        "{:?}",
+        report.losses()
+    );
+    assert!(
+        report.losses().iter().any(|loss| {
+            loss.code.as_deref() == Some("onshape/history.design-operation-unresolved")
+                && loss
+                    .detail
+                    .contains("curve that is not a line, arc, or circle")
+        }),
+        "{:?}",
+        report.losses()
+    );
+}
 
 #[test]
-fn ellipse_regions_keep_exact_angular_boundaries_and_holes() {
+fn ellipse_regions_keep_both_curves_and_report_unresolved() {
     let bytes = changed(|response| {
         response["features"][0]["entities"] = json!([
             {"btType":"BTMSketchCurve-4","entityId":"outer","geometry":{
@@ -29,19 +53,21 @@ fn ellipse_regions_keep_exact_angular_boundaries_and_holes() {
         value["disambiguationData"][0]["entities"] = json!([inner, outer]);
         replace_query(query, &value);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let region = &wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"][0];
-    assert_eq!(
-        region["outer_boundary"][0]["parameter_range"],
-        json!([0.0, std::f64::consts::TAU])
-    );
-    assert!(region["outer_boundary"][0]["entity"]
-        .as_str()
-        .unwrap()
-        .ends_with("outer"));
-    assert_eq!(region["hole_boundaries"].as_array().unwrap().len(), 1);
+    let (model, report) = read(&bytes).unwrap();
+    assert_unresolved_ellipse_region(&model, &report);
+    let ellipses = model
+        .ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Ellipse { .. })
+            )
+        })
+        .count();
+    assert_eq!(ellipses, 2);
 }
 
 #[test]
@@ -67,16 +93,25 @@ fn elliptical_arc_regions_keep_the_source_interval_and_closing_chord() {
         value["disambiguationData"][0]["entities"] = json!([outer, chord]);
         replace_query(query, &value);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let boundary = wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"][0]["outer_boundary"]
-        .as_array()
-        .unwrap();
-    assert_eq!(boundary.len(), 2);
-    assert!(boundary
+    let (model, report) = read(&bytes).unwrap();
+    assert_unresolved_ellipse_region(&model, &report);
+    assert!(model
+        .ir
+        .design
+        .sketch_entities
         .iter()
-        .any(|b| b["parameter_range"] == json!([0.0, span])));
+        .any(|entity| match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Ellipse {
+                range: Some(range), ..
+            }) => [range[0].get(), range[1].get()] == [0.0, span],
+            _ => false,
+        }));
+    assert!(model
+        .ir
+        .design
+        .sketch_entities
+        .iter()
+        .any(|entity| entity.id.as_str().ends_with("/chord")));
 }
 
 // Synthetic ellipse cut by two solved chords. Both sides of the middle region
@@ -145,73 +180,54 @@ fn cut_ellipse_region(response: &mut Value, oval: &Value, left: [u8; 2], right: 
 }
 
 #[test]
-fn an_ellipse_stored_smaller_radius_first_bounds_the_same_region() {
-    let region = |wire: &Value| {
-        wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]["regions"]
-            [0]["outer_boundary"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|edge| edge["entity"].as_str().unwrap().ends_with("/oval"))
-            .map(|edge| {
-                let range = [0, 1].map(|end| edge["parameter_range"][end].as_f64().unwrap());
-                range.map(|end| (end.cos(), end.sin()))
-            })
-            .collect::<Vec<_>>()
-    };
-    let (ordered, _) = read(&changed(repeated_ellipse_region));
-    let (turned, report) = read(&changed(|response| {
-        cut_ellipse_region(
-            response,
-            &json!({"btType":"BTCurveGeometryEllipse-1189","radius":0.005,"minorRadius":0.010,
-                "xDir":0.0,"yDir":-1.0}),
+fn an_ellipse_stored_smaller_radius_first_keeps_its_geometry() {
+    for (oval, left, right) in [
+        (
+            json!({"btType":"BTCurveGeometryEllipse-1189","radius":0.010,"minorRadius":0.005,"xDir":1.0}),
+            [1, 0],
+            [1, 0],
+        ),
+        (
+            json!({"btType":"BTCurveGeometryEllipse-1189","radius":0.005,"minorRadius":0.010,"xDir":0.0,"yDir":-1.0}),
             [1, 1],
             [0, 0],
-        );
-    }));
-    assert_eq!(
-        kinds(&turned),
-        ["sketch", "extrude"],
-        "{:?}",
-        report.losses()
-    );
-    let (ordered, turned) = (region(&ordered), region(&turned));
-    assert_eq!(turned.len(), 2);
-    for side in turned {
-        assert!(
-            ordered.iter().any(|expected| expected
-                .iter()
-                .zip(&side)
-                .all(|(a, b)| (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12)),
-            "{side:?} {ordered:?}"
+        ),
+    ] {
+        let (model, report) = read(&changed(|response| {
+            cut_ellipse_region(response, &oval, left, right);
+        }))
+        .unwrap();
+        assert_unresolved_ellipse_region(&model, &report);
+        let ellipse = model
+            .ir
+            .design
+            .sketch_entities
+            .iter()
+            .find_map(|entity| match &entity.definition {
+                EntityDefinition::Free(PlanarCurve::Ellipse { radii, .. }) => Some(radii),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            ellipse.map(cadmpeg_ir::scalar::PositiveLength::get),
+            [10.0, 5.0]
         );
     }
 }
 
 #[test]
-fn repeated_ellipse_carrier_uses_the_solved_chords_and_intersection_order() {
+fn repeated_ellipse_carrier_keeps_its_curves_and_reports_unresolved() {
     let bytes = changed(repeated_ellipse_region);
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let boundary = wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"][0]["outer_boundary"]
-        .as_array()
-        .unwrap();
-    assert_eq!(boundary.len(), 4);
-    let ranges: Vec<_> = boundary
-        .iter()
-        .filter(|e| e["entity"].as_str().unwrap().ends_with("/oval"))
-        .map(|e| {
-            (
-                e["parameter_range"][0].as_f64().unwrap(),
-                e["parameter_range"][1].as_f64().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(ranges.len(), 2, "{boundary:?}");
-    let sweep: f64 = ranges.iter().map(|(a, b)| b - a).sum();
-    assert!((sweep - 4.0 * 0.6_f64.asin()).abs() < 1e-12);
-    assert!(ranges.iter().any(|(_, b)| *b > std::f64::consts::TAU));
+    let (model, report) = read(&bytes).unwrap();
+    assert_unresolved_ellipse_region(&model, &report);
+    for name in ["/oval", "/upper", "/lower"] {
+        assert!(model
+            .ir
+            .design
+            .sketch_entities
+            .iter()
+            .any(|entity| entity.id.as_str().ends_with(name)));
+    }
 }
 
 #[test]
@@ -226,8 +242,11 @@ fn repeated_ellipse_intersections_refuse_ties_and_unsolved_endpoints() {
                 chord["geometry"]["pntY"] = json!(0.004);
             }
         });
-        let (wire, report) = read(&bytes);
-        assert_eq!(kinds(&wire), ["sketch", "native"]);
+        let (model, report) = super::bundle::read(&bytes).unwrap();
+        assert_eq!(
+            super::bundle::design_kinds(&model),
+            ["sketch", "unresolved:extrude"]
+        );
         assert!(
             report.losses().iter().any(|l| l.code.as_deref()
                 == Some("onshape/history.not-supported")

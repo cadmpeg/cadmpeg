@@ -31,6 +31,14 @@ pub enum Container {
     Ordered {
         /// The container's identity.
         id: ContainerId,
+        /// The user-visible name the source stores, `None` where the source
+        /// stores none or the decoder reads none.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_name"
+        )]
+        name: Option<String>,
         /// What the ordered container is.
         kind: OrderedKind,
         /// The members, in order.
@@ -60,6 +68,14 @@ pub enum Container {
     Unordered {
         /// The container's identity.
         id: ContainerId,
+        /// The user-visible name the source stores, `None` where the source
+        /// stores none or the decoder reads none.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_name"
+        )]
+        name: Option<String>,
         /// What the unordered container is.
         kind: UnorderedKind,
         /// The members.

@@ -9,6 +9,7 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design_read::parameters::{Parameter, ParameterValue as Stored};
@@ -47,6 +48,8 @@ pub(super) fn parameter(
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-        native_ref: source.and_then(|source| source.native_ref.clone()),
+        native_ref: source
+            .and_then(|source| source.native_ref.clone())
+            .and_then(native_record_id),
     }
 }

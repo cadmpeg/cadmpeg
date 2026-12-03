@@ -616,7 +616,8 @@ pub(crate) fn project_in_members(
     for (i, o) in placement.occurrences.iter().enumerate() {
         let Some(key) = o
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .filter(|key| poses.contains_key(*key))
         else {
             continue;
@@ -636,7 +637,7 @@ pub(crate) fn project_in_members(
                 .occurrence(j)?
                 .native_ref
                 .as_ref()
-                .and_then(|r| streams.get(r))
+                .and_then(|r| streams.get(r.as_str()))
                 .is_some_and(|s| s != stream)
             {
                 boundary = Some(j);
@@ -688,7 +689,12 @@ pub(crate) fn project_in_members(
                     return Err(CodecError::malformed("F3D operation pose owner cycle"));
                 }
                 if placement.candidates.contains_key(&j) {
-                    if let Some(key) = placement.occurrence(j)?.native_ref.as_deref() {
+                    if let Some(key) = placement
+                        .occurrence(j)?
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                    {
                         if let Some((&key, _)) = groups.get_key_value(key) {
                             newly_refused.push(key);
                         }
