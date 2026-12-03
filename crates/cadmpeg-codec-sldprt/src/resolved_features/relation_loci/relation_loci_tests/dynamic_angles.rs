@@ -4,10 +4,10 @@ use super::{dynamic_relation, line_entity, marker, typed_relation_definition};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
 use crate::records::{FeatureInputRelationFamily, SketchInputKind, SketchInputLink};
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::sketches::SketchId;
 use std::collections::{BTreeMap, HashMap};
 
 #[test]

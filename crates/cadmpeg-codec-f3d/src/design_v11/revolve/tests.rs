@@ -4,7 +4,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::{BodyForm, Boolean};
-use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::*;

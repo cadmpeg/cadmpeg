@@ -10,11 +10,11 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::native::native_record_id;
 
 use super::operation::resolved_construction;

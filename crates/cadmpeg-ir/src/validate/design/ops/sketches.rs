@@ -361,7 +361,7 @@ impl<'a> Sketches<'a> {
 pub(super) fn check_sketches(
     index: &DesignRecords<'_>,
     sketch_regions: &[(
-        &crate::sketches::SketchId,
+        &crate::design::ids::SketchId,
         &crate::design::selection::SketchRegion,
     )],
     findings: &mut Vec<Finding>,
@@ -1745,7 +1745,7 @@ fn check_block_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
 pub(super) fn check_regions(
     index: &DesignRecords<'_>,
     sketch_regions: &[(
-        &crate::sketches::SketchId,
+        &crate::design::ids::SketchId,
         &crate::design::selection::SketchRegion,
     )],
     findings: &mut Vec<Finding>,
