@@ -1,6 +1,6 @@
 //! Named scalar records, operands and feature object names.
 
-use super::parameter_classes::count_trailer;
+use super::parameter_classes::{count_cell, count_trailer};
 use super::relation_records::{
     compact_scalar_layout, legacy_scalar_layout, scalar_role, shifted_value_only_scalar_trailer,
 };
@@ -36,10 +36,20 @@ pub(crate) fn named_scalars(
         let Some(value_offset) = scalar_value_offset(payload, name_offset) else {
             continue;
         };
-        let Some(value) = View::f64_le_at(payload, value_offset).and_then(FiniteReal::new) else {
-            continue;
+        let count = count_cell(payload, value_offset);
+        let value = if count.is_some() {
+            None
+        } else {
+            let Some(value) = View::f64_le_at(payload, value_offset).and_then(FiniteReal::new)
+            else {
+                continue;
+            };
+            Some(value)
         };
-        let Some(trailer_offset) = value_offset.checked_add(8) else {
+        let Some(trailer_offset) = count
+            .unwrap_or(value_offset)
+            .checked_add(if count.is_some() { 4 } else { 8 })
+        else {
             continue;
         };
         let Some(object_id) = trailer_offset
@@ -133,7 +143,7 @@ pub(super) fn value_only_value_offset(payload: &[u8], header_end: usize) -> usiz
 
 /// Whether a trailer that opens with a zero byte and a class token or class
 /// declaration begins at `at` (`docs/formats/sldprt.md` §2).
-fn class_reference_trailer(payload: &[u8], at: usize) -> bool {
+pub(super) fn class_reference_trailer(payload: &[u8], at: usize) -> bool {
     let (Some(zero), Some(reference)) = (
         at.checked_add(class_reference::ZERO),
         at.checked_add(class_reference::CLASS_REFERENCE),
@@ -160,7 +170,13 @@ pub(crate) fn scalar_indices_match(
                 && actual.offset == expected.offset
                 && actual.object_id == expected.object_id
                 && actual.name == expected.name
-                && ulp_distance(actual.value.get(), expected.value.get()) <= 4
+                && match (actual.value, expected.value) {
+                    (Some(actual), Some(expected)) => {
+                        ulp_distance(actual.get(), expected.get()) <= 4
+                    }
+                    (None, None) => true,
+                    _ => false,
+                }
                 && actual.role == expected.role
                 && actual.operands == expected.operands
         })

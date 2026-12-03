@@ -1603,9 +1603,8 @@ impl<'a> RelationOperandIndex<'a> {
     fn new(lane: &'a FeatureInputLane) -> Self {
         let mut scalar_values = HashMap::new();
         for scalar in &lane.scalars {
-            scalar_values
-                .entry(scalar.id.as_str())
-                .or_insert(scalar.value);
+            let Some(value) = scalar.value else { continue };
+            scalar_values.entry(scalar.id.as_str()).or_insert(value);
         }
         let mut feature_entities = HashMap::<_, Vec<_>>::new();
         for entity in &lane.sketch_entities {

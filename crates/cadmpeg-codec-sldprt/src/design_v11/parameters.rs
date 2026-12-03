@@ -1002,6 +1002,7 @@ impl<'a> Entries<'a> {
         let mut assumed = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
+        let mut unread_added = NamedCount::default();
         let mut unvalued = Unvalued::ALL.map(|reason| (reason, NamedCount::default()));
         let parameters = self
             .list
@@ -1017,7 +1018,9 @@ impl<'a> Entries<'a> {
                 if reading.decided {
                     decided.push(entry.id.as_str());
                 }
-                if let Some((_, named)) = unvalued
+                if entry.added && reading.value.is_none() {
+                    unread_added.push(entry.id.as_str());
+                } else if let Some((_, named)) = unvalued
                     .iter_mut()
                     .find(|(reason, _)| Some(*reason) == reading.unvalued)
                 {
@@ -1038,6 +1041,12 @@ impl<'a> Entries<'a> {
             })
             .collect();
         let mut losses = Vec::new();
+        if !unread_added.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters have no readable source value: {unread_added}",
+                unread_added.count()
+            )));
+        }
         if !configuration_only.is_empty() {
             losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
                 "{} parameters are stated only by other configuration lanes; their active values and definitions are unread: {configuration_only}",
@@ -1559,6 +1568,21 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
                 Some((ValueKind::Integer, ParameterValue::Integer(integer)))
             }
             value => cache(value),
+        })
+        .or_else(|| {
+            let Typed {
+                kind,
+                value: Some(value),
+                assumed: from_lane,
+            } = readings
+                .decoded
+                .dimension(&entry.id, name, None, readings.length_unit, None)
+                .ok()??
+            else {
+                return None;
+            };
+            assumed = from_lane;
+            Some((kind, value))
         });
     let unread = || Expression::Source {
         dialect: ExpressionDialect::SolidWorks,

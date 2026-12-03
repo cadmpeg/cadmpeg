@@ -38,7 +38,7 @@ fn lane(constraints: &[([u16; 2], f64)]) -> FeatureInputLane {
             offset: u64::try_from(ordinal).unwrap(),
             object_id: 0,
             name: "distance".into(),
-            value: FiniteReal::new(*distance).unwrap(),
+            value: Some(FiniteReal::new(*distance).unwrap()),
             role: FeatureInputScalarRole::Driving,
             operands: indices
                 .iter()

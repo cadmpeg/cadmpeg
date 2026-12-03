@@ -763,7 +763,8 @@ fn semantic_writer_accepts_matching_resolved_feature_edits() {
         update_sldprt_native(&mut ir_edit, |native| {
             native.feature_histories[0].part_name = Some("Edited".into());
             let scalar = &mut native.feature_input_lanes[0].scalars[0];
-            scalar.value = cadmpeg_ir::scalar::FiniteReal::new(0.05).expect("finite test scalar");
+            scalar.value =
+                Some(cadmpeg_ir::scalar::FiniteReal::new(0.05).expect("finite test scalar"));
             let offset = usize::try_from(scalar.offset).unwrap();
             native.feature_input_lanes[0].native_payload[offset..offset + 8]
                 .copy_from_slice(&0.05f64.to_le_bytes());
@@ -832,7 +833,7 @@ fn semantic_writer_patches_resolved_feature_sketch_types() {
     );
     assert_eq!(lane.scalars.len(), 1);
     assert_eq!(lane.scalars[0].name, lane.names[2].id);
-    assert_eq!(lane.scalars[0].value.get(), 0.025);
+    assert_eq!(lane.scalars[0].value.unwrap().get(), 0.025);
     assert_eq!(lane.scalars[0].object_id, 1);
     assert_eq!(lane.scalars[0].entity_indices(), [0, 2]);
     assert_eq!(lane.references.len(), 2);
@@ -1068,7 +1069,7 @@ fn semantic_writer_patch_declines_edited_feature_input_scalar_index() {
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     update_sldprt_native(&mut decoded.ir_mut(), |native| {
         native.feature_input_lanes[0].scalars[0].value =
-            cadmpeg_ir::scalar::FiniteReal::new(0.050).expect("finite test scalar");
+            Some(cadmpeg_ir::scalar::FiniteReal::new(0.050).expect("finite test scalar"));
     });
     assert!(crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -1121,7 +1122,7 @@ fn semantic_writer_updates_linked_resolved_feature_scalar() {
         .feature_input_lanes
         .iter()
         .flat_map(|lane| &lane.scalars)
-        .any(|scalar| scalar.value.get() == 0.05));
+        .any(|scalar| scalar.value.unwrap().get() == 0.05));
 }
 
 #[test]
@@ -1162,7 +1163,7 @@ fn semantic_writer_types_resolved_relation_scalar() {
         .feature_input_lanes
         .iter()
         .flat_map(|lane| &lane.scalars)
-        .any(|scalar| scalar.value.get() == 0.5));
+        .any(|scalar| scalar.value.unwrap().get() == 0.5));
 }
 
 mod renames;

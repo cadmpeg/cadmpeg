@@ -76,7 +76,7 @@ fn scalar(offset: u64, role: FeatureInputScalarRole) -> FeatureInputScalar {
         offset,
         object_id: 1,
         name: "dimension".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role,
         operands,
         archive_class: None,
@@ -103,9 +103,10 @@ fn relation_operand_index_matches_the_linear_lookups() {
             .map(|offset| {
                 let mut scalar = scalar(offset, FeatureInputScalarRole::Driving);
                 scalar.id = format!("scalar-{}", next(60));
-                scalar.value =
+                scalar.value = Some(
                     cadmpeg_ir::scalar::FiniteReal::new(f64::from(u32::try_from(offset).unwrap()))
-                        .unwrap();
+                        .unwrap(),
+                );
                 scalar
             })
             .collect();
@@ -125,7 +126,7 @@ fn relation_operand_index_matches_the_linear_lookups() {
                 lane.scalars
                     .iter()
                     .find(|scalar| scalar.id == id)
-                    .map(|scalar| scalar.value)
+                    .and_then(|scalar| scalar.value)
             );
         }
         for feature in features {
@@ -294,7 +295,7 @@ fn circle_scalar(
         offset,
         object_id: 1,
         name: name.into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role,
         operands: vec![FeatureInputOperand {
             offset: offset + 1,
@@ -1575,7 +1576,7 @@ fn dynamic_scalar(
     value: f64,
 ) -> FeatureInputScalar {
     let mut scalar = scalar(offset, FeatureInputScalarRole::Driving);
-    scalar.value = cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite test scalar");
+    scalar.value = Some(cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite test scalar"));
 
     scalar.operands = indices
         .iter()

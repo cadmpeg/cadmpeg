@@ -1305,7 +1305,7 @@ fn circle_run_scalar(
         offset: 100 + u64::from(ordinal),
         object_id: 1,
         name: name.into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()),
         role,
         operands: entity_index
             .map(|entity_index| crate::records::FeatureInputOperand {

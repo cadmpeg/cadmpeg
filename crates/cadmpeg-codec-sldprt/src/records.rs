@@ -1176,14 +1176,15 @@ pub(crate) struct FeatureInputScalar {
     pub(crate) feature_ref: Option<String>,
     /// Position among named scalars in stream order.
     pub(crate) ordinal: u32,
-    /// Byte offset of the little-endian f64 value.
+    /// Byte offset of the value cell or its compact-header anchor.
     pub(crate) offset: u64,
     /// Native object identifier carried by the scalar record.
     pub(crate) object_id: u32,
     /// Name record attached to this scalar.
     pub(crate) name: String,
-    /// Scalar value in native SI units.
-    pub(crate) value: FiniteReal,
+    /// Scalar value in native SI units, where the cell is an f64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) value: Option<FiniteReal>,
     /// Function of this scalar in the dimension record.
     pub(crate) role: FeatureInputScalarRole,
     /// Typed native operand cells attached to this scalar.

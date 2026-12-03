@@ -40,7 +40,7 @@ fn named_scalar_identity_decodes_record_fields() {
             offset: 32,
             object_id: 42,
             name: names[0].id.clone(),
-            value: cadmpeg_ir::scalar::FiniteReal::new(0.025).unwrap(),
+            value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.025).unwrap()),
             role: crate::records::FeatureInputScalarRole::Native,
             operands: Vec::new(),
             archive_class: None,
@@ -106,7 +106,7 @@ fn compact_scalar_header_ends_at_the_value() {
     let [scalar] = scalars.as_slice() else {
         panic!("expected one scalar");
     };
-    assert_eq!(scalar.value.get(), 0.0);
+    assert_eq!(scalar.value.unwrap().get(), 0.0);
     assert_eq!(scalar.object_id, 115);
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Driving);
     assert!(scalar.entity_indices().is_empty());
@@ -130,7 +130,9 @@ fn compact_scalar_header_ends_at_the_value() {
 }
 
 #[test]
-fn value_only_scalar_header_ends_at_the_value() {
+fn an_unclassified_zero_cell_is_not_assumed_to_be_an_f64() {
+    // The same bytes frame either a zero f64 or a zero count after a compact
+    // header. Without the parameter class neither reading is established.
     let mut payload = Vec::new();
     payload.extend_from_slice(NAME_MARKER);
     payload.push(2);
@@ -148,10 +150,32 @@ fn value_only_scalar_header_ends_at_the_value() {
     let [scalar] = scalars.as_slice() else {
         panic!("expected one scalar");
     };
-    assert_eq!(scalar.value.get(), 0.0);
+    assert_eq!(scalar.value, None);
     assert_eq!(scalar.object_id, 132);
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Native);
     assert!(scalar.operands.is_empty());
+}
+
+#[test]
+fn a_count_framed_cell_does_not_state_an_f64() {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(NAME_MARKER);
+    payload.push(2);
+    for unit in "D2".encode_utf16() {
+        payload.extend_from_slice(&unit.to_le_bytes());
+    }
+    payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+    payload.extend_from_slice(&1_i32.to_le_bytes());
+    payload.extend_from_slice(&[0, 0, 0]);
+    payload.extend_from_slice(&106_u32.to_le_bytes());
+    payload.resize(payload.len() + 40, 0);
+    let names = decoded_names(&payload);
+    let scalars = named_scalars(&payload, "lane", &names).unwrap();
+    let [scalar] = scalars.as_slice() else {
+        panic!("expected one scalar")
+    };
+    assert_eq!(scalar.value, None);
+    assert_eq!(scalar.object_id, 106);
 }
 
 /// A value-only scalar named `D1` whose f64 `value` follows four zero bytes
@@ -183,7 +207,7 @@ fn padded_value_only_scalar_value_follows_its_four_zero_bytes() {
         let [scalar] = scalars.as_slice() else {
             panic!("expected one scalar");
         };
-        assert_eq!(scalar.value.get(), value);
+        assert_eq!(scalar.value.unwrap().get(), value);
         assert_eq!(
             scalar.offset,
             cadmpeg_core::decode::u64_from_index(value_offset)
@@ -214,7 +238,7 @@ fn a_padded_value_only_scalar_whose_trailer_opens_with_a_class_reference_holds_i
         let [scalar] = scalars.as_slice() else {
             panic!("expected one scalar");
         };
-        assert_eq!(scalar.value.get(), 0.0127);
+        assert_eq!(scalar.value.unwrap().get(), 0.0127);
         assert_eq!(
             scalar.offset,
             cadmpeg_core::decode::u64_from_index(value_offset)

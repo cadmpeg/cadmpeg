@@ -77,7 +77,7 @@ fn indexed_relation_lookups_match_the_linear_scans() {
                 offset: u64::from(ordinal),
                 object_id: 1,
                 name: format!("name-{}", next(5)),
-                value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+                value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
                 role: FeatureInputScalarRole::Display,
                 operands: Vec::new(),
                 archive_class: None,

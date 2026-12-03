@@ -258,10 +258,11 @@ fn compact_linear_dimensions(
         else {
             continue;
         };
+        let Some(value) = scalar.value else { continue };
         dimensions
             .entry(relation.feature_ref.as_str())
             .or_default()
-            .push(scalar.value.get() * native_to_ir);
+            .push(value.get() * native_to_ir);
     }
     dimensions
 }
@@ -4773,10 +4774,12 @@ mod detached_legacy_sketch_tests {
                     offset: ordinal,
                     object_id: 0,
                     name: "name".into(),
-                    value: cadmpeg_ir::scalar::FiniteReal::new(
-                        f64::from(u32::try_from(ordinal).unwrap()) + 0.5,
-                    )
-                    .unwrap(),
+                    value: Some(
+                        cadmpeg_ir::scalar::FiniteReal::new(
+                            f64::from(u32::try_from(ordinal).unwrap()) + 0.5,
+                        )
+                        .unwrap(),
+                    ),
                     role: crate::records::FeatureInputScalarRole::Driving,
                     operands: Vec::new(),
                     archive_class: None,
@@ -4837,7 +4840,7 @@ mod detached_legacy_sketch_tests {
                     })
                     .filter_map(|relation| relation.parameter_scalar_ref())
                     .filter_map(|scalar| lane.scalars.iter().find(|record| record.id == scalar))
-                    .map(|scalar| scalar.value.get() * NATIVE_TO_IR)
+                    .filter_map(|scalar| scalar.value.map(|value| value.get() * NATIVE_TO_IR))
                     .collect::<Vec<_>>();
                 assert_eq!(
                     indexed.get(feature_id).map_or(&[][..], Vec::as_slice),

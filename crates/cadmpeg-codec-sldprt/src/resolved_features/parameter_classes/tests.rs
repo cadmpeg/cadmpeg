@@ -309,6 +309,143 @@ fn a_count_behind_the_compact_header_states_the_cell_after_it() {
 }
 
 #[test]
+fn the_parameter_class_decides_an_ambiguous_zero_cell() {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
+    let lane = stream.lane();
+    assert_eq!(lane.scalars[0].value, None);
+    assert_eq!(
+        stated_by_name(&lane),
+        vec![("D1".into(), Some(StatedParameter::Length(0.0)))]
+    );
+}
+
+#[test]
+fn a_length_class_does_not_turn_a_count_framed_cell_into_an_f64() {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .count("D1", VALUE_ONLY_SCALAR_HEADER, 1, 106);
+    let lane = stream.lane();
+    assert_eq!(lane.scalars[0].value, None);
+    assert_eq!(stated_by_name(&lane), vec![("D1".into(), None)]);
+}
+
+#[test]
+fn a_proven_count_is_added_to_the_feature_without_an_f64() {
+    use crate::records::{Feature, FeatureHistory, FeatureInputName, FeatureSource, ObjectId};
+    let mut stream = Stream::compound();
+    stream
+        .declare("moIntegerParameter_c")
+        .scalar("D2", &1_i32.to_le_bytes(), 0, 106);
+    let mut lane = stream.lane();
+    lane.names.push(FeatureInputName {
+        id: "feature-name".into(),
+        parent: "lane".into(),
+        ordinal: 99,
+        offset: 0,
+        object_id: ObjectId::from_value(7),
+        value: "Pattern".into(),
+    });
+    lane.scalars[0].feature_ref = Some("feature".into());
+    let feature = Feature {
+        id: "feature".into(),
+        parent: "history".into(),
+        xml_tag: "Feature".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(7),
+        ordinal: 0,
+        name: "Pattern".into(),
+        kind: "Pattern".into(),
+        input_class: Some("moLPattern_c".into()),
+        suppressed: false,
+        parameters: std::collections::BTreeMap::default(),
+        dimension_properties: std::collections::BTreeMap::default(),
+        properties: std::collections::BTreeMap::default(),
+        text: None,
+        content: Vec::new(),
+    };
+    let mut histories = [FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: std::collections::BTreeMap::default(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![feature],
+    }];
+    super::super::parameters::enrich_history_parameters(&mut histories, [&lane], false);
+    assert_eq!(
+        histories[0].features[0]
+            .parameters
+            .get("D2")
+            .map(String::as_str),
+        Some("1")
+    );
+    let feature_id = cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#feature").unwrap();
+    let node = crate::design_read::nodes::Node {
+        id: feature_id.clone(),
+        name: None,
+        suppressed: false,
+        native_ref: "feature".into(),
+        role: crate::design_read::nodes::Role::Other,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    };
+    let mut parameters = [crate::design_read::parameters::Parameter {
+        id: cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").unwrap(),
+        owner: Some(feature_id),
+        ordinal: 0,
+        name: "D2".into(),
+        expression: "1".into(),
+        display: None,
+        value: Some(crate::design_read::parameters::ParameterValue::Integer(1)),
+        dependencies: Vec::new(),
+        properties: std::collections::BTreeMap::default(),
+        pmi: None,
+        native_ref: None,
+    }];
+    super::super::projections::bind_parameter_scalars(
+        &mut parameters,
+        std::slice::from_ref(&node),
+        &histories,
+        [&lane],
+    )
+    .unwrap();
+    assert_eq!(
+        parameters[0].native_ref.as_deref(),
+        Some(lane.scalars[0].id.as_str())
+    );
+
+    let mut unread_lane = lane.clone();
+    unread_lane.classes.clear();
+    histories[0].features[0].parameters.clear();
+    super::super::parameters::enrich_history_parameters(&mut histories, [&unread_lane], false);
+    assert_eq!(
+        histories[0].features[0]
+            .parameters
+            .get("D2")
+            .map(String::as_str),
+        Some("")
+    );
+    parameters[0].value = None;
+    parameters[0].native_ref = None;
+    super::super::projections::bind_parameter_scalars(
+        &mut parameters,
+        &[node],
+        &histories,
+        [&unread_lane],
+    )
+    .unwrap();
+    assert_eq!(
+        parameters[0].native_ref.as_deref(),
+        Some(unread_lane.scalars[0].id.as_str())
+    );
+}
+
+#[test]
 fn a_token_no_declaration_of_the_lane_answers_states_no_class() {
     // The token is used before the lane's only parameter-class declaration,
     // so it names a class declared outside the lane.

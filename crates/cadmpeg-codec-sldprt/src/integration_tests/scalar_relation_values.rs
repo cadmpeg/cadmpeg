@@ -88,7 +88,7 @@ impl Fixture {
                 offset: 0,
                 object_id: 0,
                 name: "name".into(),
-                value: FiniteReal::new(value_m).unwrap(),
+                value: Some(FiniteReal::new(value_m).unwrap()),
                 role: FeatureInputScalarRole::Driving,
                 operands: operands.clone(),
                 archive_class: None,

@@ -41,6 +41,61 @@ fn parameter_named<'a>(
 }
 
 #[test]
+fn an_added_ambiguous_cell_uses_its_proven_class_value() {
+    use super::super::parameters::{Decoded, Entries, Readings};
+    use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Pattern" Type="LPattern" id="7"/></Keywords>"#,
+        &[],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut enriched = native.feature_histories.clone();
+    enriched[0].features[0]
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("D2"), String::new());
+    let mut read = crate::history::parameters::project_parameters(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &enriched,
+    )
+    .unwrap();
+    read[0].native_ref = Some("scalar".into());
+    let decoded = Decoded {
+        parameters: read
+            .iter()
+            .map(|parameter| (parameter.id.as_str(), parameter))
+            .collect(),
+        classes: std::collections::HashMap::default(),
+        stated: [("scalar", Statement::Parameter(StatedParameter::Length(0.0)))].into(),
+        named: std::collections::HashMap::default(),
+    };
+    let mut readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
+    let timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
+    let (parameters, notes, _) = Entries::new(&native.feature_histories, &enriched, &timeline)
+        .unwrap()
+        .parameters(&ir.design.scopes[0].definition, &readings);
+    assert!(
+        matches!(parameters[0].value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 0.0)
+    );
+    assert!(!notes
+        .iter()
+        .any(|note| note.code == SldprtLossCode::DesignParameterValueUnread.kind()));
+    readings.decoded.stated.clear();
+    let (parameters, notes, _) = Entries::new(&native.feature_histories, &enriched, &timeline)
+        .unwrap()
+        .parameters(&ir.design.scopes[0].definition, &readings);
+    assert!(parameters[0].value.is_none());
+    assert!(notes.iter().any(|note| note.code
+        == SldprtLossCode::DesignParameterValueUnread.kind()
+        && note.message.contains("no readable source value")
+        && note.message.contains(parameters[0].id.as_str())));
+}
+
+#[test]
 fn native_operation_keeps_properties_and_binds_dimensions() {
     use cadmpeg_ir::design::options::{BlankText, NativeOption};
 

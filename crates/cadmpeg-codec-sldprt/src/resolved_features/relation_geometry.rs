@@ -3356,13 +3356,16 @@ fn relation_parameter_matches_display_scalar(
     family: FeatureInputRelationFamily,
     scalar: &FeatureInputScalar,
 ) -> bool {
+    let Some(scalar_value) = scalar.value else {
+        return false;
+    };
     match family {
         FeatureInputRelationFamily::Angle => match parameter.value.as_ref() {
             Some(crate::design_read::parameters::ParameterValue::Angle(value)) => {
-                same_dimension_angle(value.get(), scalar.value.get())
+                same_dimension_angle(value.get(), scalar_value.get())
             }
             Some(crate::design_read::parameters::ParameterValue::Real(value)) => {
-                same_dimension_angle(value.get(), scalar.value.get())
+                same_dimension_angle(value.get(), scalar_value.get())
             }
             _ => false,
         },
@@ -3374,17 +3377,17 @@ fn relation_parameter_matches_display_scalar(
         | FeatureInputRelationFamily::PointPointVerticalDistance => {
             match parameter.value.as_ref() {
                 Some(crate::design_read::parameters::ParameterValue::Length(value)) => {
-                    same_dimension_length(value.get(), scalar.value.get() * 1000.0)
+                    same_dimension_length(value.get(), scalar_value.get() * 1000.0)
                 }
                 Some(crate::design_read::parameters::ParameterValue::Integer(value)) => {
                     crate::history::parameters::eval::exact_integer_f64(*value).is_some_and(
-                        |value| same_dimension_length(value, scalar.value.get() * 1000.0),
+                        |value| same_dimension_length(value, scalar_value.get() * 1000.0),
                     )
                 }
                 // An untyped native real is still in the source scalar's SI
                 // units until relation typing applies the family unit.
                 Some(crate::design_read::parameters::ParameterValue::Real(value)) => {
-                    same_dimension_length(value.get(), scalar.value.get())
+                    same_dimension_length(value.get(), scalar_value.get())
                 }
                 _ => false,
             }
@@ -3531,7 +3534,9 @@ mod relation_geometry_tests {
                 offset,
                 object_id: 0,
                 name: "distance".into(),
-                value: cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite test scalar"),
+                value: Some(
+                    cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite test scalar"),
+                ),
                 role: FeatureInputScalarRole::Driving,
                 operands,
                 archive_class: None,
@@ -3781,7 +3786,9 @@ mod relation_geometry_tests {
                 offset: 30,
                 object_id: 0,
                 name: "distance".into(),
-                value: cadmpeg_ir::scalar::FiniteReal::new(0.005).expect("finite test scalar"),
+                value: Some(
+                    cadmpeg_ir::scalar::FiniteReal::new(0.005).expect("finite test scalar"),
+                ),
                 role: FeatureInputScalarRole::Driving,
                 operands: relation.operands.clone(),
                 archive_class: None,
@@ -4077,7 +4084,7 @@ mod relation_geometry_tests {
             offset: 600,
             object_id: 0,
             name: "distance".into(),
-            value: cadmpeg_ir::scalar::FiniteReal::new(0.0065).expect("finite test scalar"),
+            value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.0065).expect("finite test scalar")),
             role: FeatureInputScalarRole::Driving,
             operands: Vec::new(),
             archive_class: None,

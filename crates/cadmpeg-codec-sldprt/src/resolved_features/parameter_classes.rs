@@ -198,6 +198,9 @@ pub(crate) fn stated_parameters<'l>(
                     }
                 },
             };
+            if assumed && scalar.value.is_none() {
+                return None;
+            }
             let stated = stated(payload, scalar, class)?;
             Some((
                 scalar.id.as_str(),
@@ -537,11 +540,25 @@ fn stated(
     scalar: &FeatureInputScalar,
     class: ArchiveParameterClass,
 ) -> Option<StatedParameter> {
-    let value = scalar.value.get();
+    let real = || {
+        scalar
+            .value
+            .map(cadmpeg_ir::scalar::FiniteReal::get)
+            .or_else(|| {
+                let offset = usize::try_from(scalar.offset).ok()?;
+                let trailer = offset.checked_add(size_of::<f64>())?;
+                if !count_trailer(payload, trailer)
+                    && !super::scalars::class_reference_trailer(payload, trailer)
+                {
+                    return None;
+                }
+                View::f64_le_at(payload, offset).filter(|value| value.is_finite())
+            })
+    };
     Some(match class {
-        ArchiveParameterClass::Length => StatedParameter::Length(value),
-        ArchiveParameterClass::Angle => StatedParameter::Angle(value),
-        ArchiveParameterClass::Scaler => StatedParameter::Scaler(value),
+        ArchiveParameterClass::Length => StatedParameter::Length(real()?),
+        ArchiveParameterClass::Angle => StatedParameter::Angle(real()?),
+        ArchiveParameterClass::Scaler => StatedParameter::Scaler(real()?),
         ArchiveParameterClass::Integer => StatedParameter::Count(View::i32_le_at(
             payload,
             count_cell(payload, usize::try_from(scalar.offset).ok()?)?,
@@ -556,7 +573,7 @@ fn stated(
 /// trailer begins at the cell's +4 and none at its +8 (`docs/formats/sldprt.md`
 /// §2): a padded value-only scalar frames an eight-byte f64 cell there, whose
 /// low half is no count.
-fn count_cell(payload: &[u8], value: usize) -> Option<usize> {
+pub(super) fn count_cell(payload: &[u8], value: usize) -> Option<usize> {
     let header = value.checked_sub(VALUE_ONLY_SCALAR_HEADER.len())?;
     let compact = header.checked_add(COMPACT_SCALAR_HEADER.len())?;
     let behind_compact_header = payload.get(header..compact) == Some(COMPACT_SCALAR_HEADER)
