@@ -189,7 +189,7 @@ fn a_geometry_scope_decode_states_no_design_scope() {
     assert!(ir.design.configurations.is_empty());
 }
 
-fn reciprocal_hole_design(first: u8, second: u8) -> (Vec<u8>, u64) {
+fn reciprocal_hole_design(first: u8, second: u8, history: Option<(u32, u32)>) -> (Vec<u8>, u64) {
     use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::streams_fixture::design_metastream_with_records;
     use crate::test_support::{indexed_header, lp_utf16, write_marked_reference};
@@ -200,14 +200,22 @@ fn reciprocal_hole_design(first: u8, second: u8) -> (Vec<u8>, u64) {
     bulk.extend_from_slice(&2u32.to_le_bytes());
     push_reference_u64(&mut bulk, 55);
     push_reference_u64(&mut bulk, 56);
-    bulk.extend_from_slice(&u32::MAX.to_le_bytes());
+    bulk.extend_from_slice(
+        &history
+            .map_or(u32::MAX, |(current, _)| current)
+            .to_le_bytes(),
+    );
     lp_utf16(&mut bulk, "Hole");
     let tail_at = cadmpeg_core::decode::u64_from_index(bulk.len());
     let mut tail = [0u8; 98];
     tail[..4].copy_from_slice(&1u32.to_le_bytes());
     tail[12..16].copy_from_slice(&1u32.to_le_bytes());
     tail[28] = first;
-    tail[42..46].copy_from_slice(&u32::MAX.to_le_bytes());
+    tail[42..46].copy_from_slice(
+        &history
+            .map_or(u32::MAX, |(_, previous)| previous)
+            .to_le_bytes(),
+    );
     tail[73] = second;
     for (offset, record) in [(16, 12), (30, 99), (62, 98), (75, 97), (86, 12)] {
         write_marked_reference(&mut tail, offset, record);
@@ -259,7 +267,7 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
     use crate::loss::F3dLossCode;
 
     for (first, second, suppressed) in [(0, 0, false), (1, 1, true), (1, 0, true), (0, 1, true)] {
-        let (archive, tail_at) = reciprocal_hole_design(first, second);
+        let (archive, tail_at) = reciprocal_hole_design(first, second, None);
         let decoded = super::decode(archive);
         let [hole] = decoded.ir().design.features.as_slice() else {
             panic!("one Hole feature");
@@ -296,5 +304,23 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
                 tail_at + 73,
             )));
         }
+    }
+}
+
+#[test]
+fn reciprocal_hole_suppression_overrides_present_history_identities() {
+    use cadmpeg_ir::design::dimension::Dimension;
+
+    for (first, second, suppressed) in [(0, 0, false), (1, 1, true), (1, 0, true), (0, 1, true)] {
+        let (archive, _) = reciprocal_hole_design(first, second, Some((9, 8)));
+        let decoded = super::decode(archive);
+        let [hole] = decoded.ir().design.features.as_slice() else {
+            panic!("one Hole feature");
+        };
+        assert_eq!(
+            hole.suppressed,
+            Some(Dimension::Literal(suppressed)),
+            "flags {first}, {second}"
+        );
     }
 }

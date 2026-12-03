@@ -1137,3 +1137,24 @@ fn integer_offsets_are_locations_and_float_offsets_stay_compared() {
     let alignment = |x: f64| cadmpeg_core::json!({"alignment": {"offset": [x, 0.0, 0.0]}});
     assert_ne!(stripped(alignment(1.0)), stripped(alignment(2.0)));
 }
+
+#[test]
+fn reciprocal_hole_envelopes_compare_their_suppression_flags() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
+        .expect("test decode context");
+    for members in [&[12][..], &[12, 100][..]] {
+        for further in [false, true] {
+            let active = parse_hole_scope(&reciprocal_hole_tail(members, further, false)).unwrap();
+            let suppressed =
+                parse_hole_scope(&reciprocal_hole_tail(members, further, true)).unwrap();
+            assert_eq!(active.history_state_id(), Some(9));
+            assert_eq!(suppressed.previous_history_state_id(), Some(8));
+            assert_eq!(
+                super::compare_scope_variant_payloads(&ctx, &active, &suppressed).unwrap(),
+                super::EnvelopeComparison::StateBytes
+            );
+        }
+    }
+}
