@@ -2602,6 +2602,7 @@ fn build_ir(
     let base_lane_count = lanes.len();
     lanes.extend(supplemental_config_lanes);
     let all_lanes = lanes;
+    crate::resolved_features::split_body::enrich(ctx, &mut histories, &all_lanes, &mut pmi_losses)?;
     let lanes = &all_lanes[..base_lane_count];
     let sketch_lanes = all_lanes.as_slice();
     let lane_cache =

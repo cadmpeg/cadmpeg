@@ -1531,6 +1531,14 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A part with a hole-wizard hole on a face of a boss extrusion, saved, with the marks of every record of the hole compared to the marks of the main line.
 
+### EV-120. Split-body operands
+
+**Question.** Which records identify the source bodies, tools, and retained pieces of `moSplitBody_c`?
+
+**Known.** The single-input feature body head stores *h* `1`, *n* `1`, *f* `0`, *m* `1`, and *t*, *g*, *e*, *x* `0`. One short object pointer and one *M* value precede eighteen state bytes and the terminal u32 `1`. A class reference follows the head. Objects after the head declare `moCompSplitFeatBody_c`, `moContextUnitComponent_c`, `moCompBodyFeature_c`, and `moExtObject_c`. An inline `moExtObject_c` begins with a `moCStringHandle_c` for a part path. These fields do not establish the source bodies or retained pieces.
+
+**Need.** A body split by one plane, with one resulting body saved as a derived part; compare the split and derived-part records before and after a change to the retained body and source link.
+
 ## 8. Edited parts
 
 ### DR-1062. The edits a stored part can hold

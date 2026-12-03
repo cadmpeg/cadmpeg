@@ -4242,3 +4242,39 @@ pub(crate) mod profile_line_side_words {
     /// Offset of `identity` (`u32`, little-endian). Spec §5.
     pub(crate) const IDENTITY: usize = 88;
 }
+
+/// Byte offsets for the `split_body_single_input_head` record.
+///
+/// Spec §2.3. Record length 66 B.
+pub(crate) mod split_body_single_input_head {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 66;
+    /// Offset of `prefix` (`bytes[12]`). Spec §2.3.
+    pub(crate) const PREFIX: usize = 0;
+    /// Stated value of `prefix` (`bytes[12]`). Spec §2.3.
+    pub(crate) const PREFIX_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00,
+    ];
+    /// Offset of `input_object` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const INPUT_OBJECT: usize = 12;
+    /// Offset of `middle` (`bytes[10]`). Spec §2.3.
+    pub(crate) const MIDDLE: usize = 14;
+    /// Stated value of `middle` (`bytes[10]`). Spec §2.3.
+    pub(crate) const MIDDLE_VALUE: [u8; 10] =
+        [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00];
+    /// Offset of `m_value` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const M_VALUE: usize = 24;
+    /// Offset of `suffix` (`bytes[16]`). Spec §2.3.
+    pub(crate) const SUFFIX: usize = 28;
+    /// Stated value of `suffix` (`bytes[16]`). Spec §2.3.
+    pub(crate) const SUFFIX_VALUE: [u8; 16] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00,
+    ];
+    /// Offset of `state` (`bytes[18]`). Spec §2.3.
+    pub(crate) const STATE: usize = 44;
+    /// Offset of `end_word` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const END_WORD: usize = 62;
+    /// Stated value of `end_word` (`u32`). Spec §2.3.
+    pub(crate) const END_WORD_VALUE: u32 = 0x0000_0001;
+}
