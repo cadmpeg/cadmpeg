@@ -213,6 +213,8 @@ fn a_single_prefix_byte_and_null_identity_reference_close_exactly() {
     assert_eq!(wire["attributed"]["key_segment_index"], 0);
     let restored: DesignComponentOccurrence = json::from_value(wire).unwrap();
     assert_eq!(restored, occurrence);
+    bytes[44] = 1;
+    assert!(decode(&bytes).is_none());
 }
 
 #[test]
@@ -241,6 +243,7 @@ fn property_prelude_retains_names_key_and_equal_component_references() {
     prelude.extend_from_slice(&187_u64.to_le_bytes());
     prelude.extend_from_slice(&[0; 2]);
     push_utf16(&mut prelude, "1_20");
+    let ordinal_prefix_at = 44 + prelude.len();
     bytes.splice(44..44, prelude);
     let occurrence = decode(&bytes).unwrap();
     let wire = json::to_value(&occurrence).unwrap();
@@ -253,6 +256,26 @@ fn property_prelude_retains_names_key_and_equal_component_references() {
     assert_eq!(occurrence.transform().unwrap().value.rows()[0][3], 2.0);
     let restored: DesignComponentOccurrence = json::from_value(wire).unwrap();
     assert_eq!(restored, occurrence);
+    let mut one_prefix = bytes.clone();
+    one_prefix[ordinal_prefix_at] = 1;
+    let placed = decode(&one_prefix).unwrap();
+    assert_eq!(placed.component_guid, occurrence.component_guid);
+    assert_eq!(placed.occurrence_guid, occurrence.occurrence_guid);
+    assert_eq!(placed.owner_entity, occurrence.owner_entity);
+    assert_eq!(placed.transform(), occurrence.transform());
+    let wire = json::to_value(&placed).unwrap();
+    assert_eq!(wire["attributed"]["ordinal_prefix"], 1);
+    let restored: DesignComponentOccurrence = json::from_value(wire).unwrap();
+    assert_eq!(restored, placed);
+    let mut identity = one_prefix.clone();
+    let matrix_at = identity.len() - 128 - 20;
+    identity[matrix_at - 1] = 1;
+    identity.drain(matrix_at..matrix_at + 128);
+    let placed = decode(&identity).unwrap();
+    assert_eq!(placed.occurrence_ordinal(), 1);
+    assert!(placed.transform().is_none());
+    one_prefix[ordinal_prefix_at] = 2;
+    assert!(decode(&one_prefix).is_none());
     bytes[24 + 1..24 + 9].copy_from_slice(&188_u64.to_le_bytes());
     assert!(decode(&bytes).is_none());
 }
