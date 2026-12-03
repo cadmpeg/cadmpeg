@@ -792,6 +792,9 @@ struct Context<'c, 'a> {
 /// placement's base component is generated, and a spreadsheet cell is placed
 /// by its sheet, so neither has one.
 fn list(parameter: &StoredParameter, carriers: &HashMap<&str, &str>) -> Option<List> {
+    if property(parameter, "enum_list") == Some("1") {
+        return None;
+    }
     match carriers.get(parameter.native_ref.as_deref()?).copied()? {
         CONSTRAINT_LIST => Some(List::Constraints),
         PLACEMENT | SHEET => None,

@@ -108,6 +108,7 @@ fn body_custom_enumeration_keeps_its_choices_and_bound_expression() {
     assert!(
         matches!(&parameter.kind, Some(ValueKind::Native(name)) if name.as_str() == "fcstd:enumeration-list")
     );
+    assert_eq!(parameter.position, None);
     assert_eq!(parameter.value, None);
     assert!(matches!(
         &parameter.definition,
