@@ -107,7 +107,7 @@ fn assumed_property_code_page_emits_a_loss() {
     });
     let decoded = decode_container(&ctx, root, &container).expect("property projection");
     assert!(decoded
-        .report()
+        .body
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::InventorLossCode::PropertySetCodePageAssumed.kind()));
