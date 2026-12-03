@@ -28,16 +28,17 @@ impl Reader<'_> {
         edges: impl IntoIterator<Item = &'e Stored<'e>>,
         text: &str,
     ) -> Option<Selection<O>> {
-        let picks = edges.into_iter().map(|edge| {
-            match bounded_edge(edge.hops, |list| self.name(list)) {
-                Some(name) => {
-                    let mut picked = pick(PickTarget::Entity(name));
-                    picked.native = Some(native(&edge.hops.concat()));
-                    Some(picked)
-                }
-                None => self.native(edge),
-            }
-        });
+        let picks =
+            edges.into_iter().map(
+                |edge| match bounded_edge(edge.hops, |list| self.name(list)) {
+                    Some(name) => {
+                        let mut picked = pick(PickTarget::Entity(name));
+                        picked.native = Some(native(&edge.hops.concat()));
+                        Some(picked)
+                    }
+                    None => self.native(edge),
+                },
+            );
         let picks = named(picks)?;
         Some(Selection {
             native: vec![text.to_owned()].try_into().ok(),
@@ -291,7 +292,6 @@ mod tests {
     use super::*;
     use cadmpeg_ir::design::names::NameKind;
     use cadmpeg_ir::features::FeatureId;
-    use cadmpeg_ir::ids::Identity;
 
     fn name(list: &[u32]) -> Option<TopoName> {
         let [producer] = list else {
