@@ -150,6 +150,31 @@ fn a_base_flange_states_its_profile_side_and_rule() {
 }
 
 #[test]
+fn base_flange_rule_thickness_takes_precedence_over_the_scope_copy() {
+    for (thickness_cm, thickness_mm) in [(0.1, 1.0), (0.4, 4.0)] {
+        let mut document = base_flange_document(true);
+        document.records.design_sheet_metal_settings = vec![settings(Some(thickness_cm))];
+        let (stated, profile) = wall(&document);
+        assert!(stated.complete());
+        assert_eq!(profile, [101]);
+        assert!(matches!(&sheet(&stated).kind, SheetMetalKind::Wall {
+            thickness: None,
+            side: Some(NormalSide::Along),
+            rule: Some(rule),
+            ..
+        } if *rule == rule_id()));
+        assert!(!stated.noted(F3dLossCode::SheetThicknessUnruled));
+        let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
+        crate::test_support::with_decode_context(|ctx| {
+            let rules = rules(ctx, &document.records, &definitions, &mut Vec::new()).unwrap();
+            assert_eq!(rules.len(), 1);
+            assert_eq!(rules[0].id, rule_id());
+            assert_eq!(rules[0].thickness, length_mm(thickness_mm));
+        });
+    }
+}
+
+#[test]
 fn settings_without_a_thickness_leave_the_wall_its_own() {
     let mut document = base_flange_document(true);
     document.records.design_sheet_metal_settings = vec![settings(None)];
