@@ -186,6 +186,8 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) places: HashMap<String, OwnerPlace>,
     pub(in crate::design_v11) ir: cadmpeg_ir::CadIr,
     pub(in crate::design_v11) sketches: super::super::sketch::Sketches,
+    pub(in crate::design_v11) body_tails:
+        Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     definitions: Vec<ProductDefinition>,
     occurrences: Vec<Occurrence>,
 }
@@ -208,6 +210,7 @@ impl Document {
             places: HashMap::new(),
             ir: cadmpeg_ir::CadIr::empty(),
             sketches: super::super::sketch::Sketches::default(),
+            body_tails: Vec::new(),
             definitions: Vec::new(),
             occurrences: Vec::new(),
         }
@@ -339,12 +342,13 @@ impl Document {
             places: &places,
             inserted: None,
         };
-        let index = Index::new(
+        let mut index = Index::new(
             &self.records,
             &self.ir.model.assets,
             None,
             (&self.ir.geometry.bodies, &self.ir.geometry.subds),
         );
+        index.body_tails = self.body_tails.clone();
         let read = Read::new(&index, &self.sketches, &ids, scope);
         let mut features = [Feature {
             unstated: None,

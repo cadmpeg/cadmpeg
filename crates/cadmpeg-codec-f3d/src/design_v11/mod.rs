@@ -372,12 +372,16 @@ pub(crate) fn project(
         &ir.model.occurrences,
         crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
-    let index = read::Index::new(
+    let mut index = read::Index::new(
         records,
         &ir.model.assets,
         sources.map(|sources| sources.scope_histories),
         (&ir.geometry.bodies, &ir.geometry.subds),
     );
+    if let Some(sources) = sources {
+        index.body_tails =
+            crate::design::decode::body_reference_tails::decode(ctx, sources.scan)?.nodes;
+    }
     let inserted = sources.is_none().then(|| combine_tools::Inserted {
         references: &records.xref_references,
         visibilities: &records.body_visibilities,
