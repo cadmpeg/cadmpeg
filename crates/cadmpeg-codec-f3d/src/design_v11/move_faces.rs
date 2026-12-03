@@ -7,7 +7,6 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::features::direct_edit::FaceMotion;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -19,6 +18,30 @@ const EPS_MOVE_FACE_MOTION_ROUNDING: f64 = 32.0 * f64::EPSILON;
 use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::DesignMoveOperation;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum FaceMotion {
+    Translate {
+        direction: cadmpeg_ir::units::DirectionAboveEpsilon,
+        distance: cadmpeg_ir::scalar::Length,
+    },
+    Rotate {
+        axis_origin: cadmpeg_ir::units::FinitePoint3,
+        axis_dir: cadmpeg_ir::units::DirectionAboveEpsilon,
+        angle: cadmpeg_ir::scalar::Angle,
+    },
+    Transform {
+        transform: Transform,
+    },
+    Offset {
+        distance: cadmpeg_ir::scalar::Length,
+    },
+}
+
+struct AxisAngle {
+    direction: cadmpeg_ir::units::DirectionAboveEpsilon,
+    angle: cadmpeg_ir::scalar::Angle,
+}
 
 /// The step that states `motion`, or `None` where the motion does not name a
 /// direction, an axis, or a matrix the operation can state.
@@ -142,11 +165,8 @@ fn marked(stored: &DesignMoveOperation, record: u32) -> bool {
 #[cfg(test)]
 mod tests;
 
-pub(super) fn move_face_motion(
-    transform: &[[f64; 4]; 4],
-) -> Option<cadmpeg_ir::features::direct_edit::FaceMotion> {
-    use cadmpeg_ir::features::direct_edit::FaceMotion;
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
+pub(super) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> {
+    use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3};
 
     let translation = Vector3::new(
         transform[0][3] * DESIGN_LENGTH_TO_MILLIMETRE,
@@ -177,7 +197,7 @@ pub(super) fn move_face_motion(
             cadmpeg_ir::units::UnitVector3::normalized(translation),
             cadmpeg_ir::scalar::Length::new(translation.norm()),
         ) {
-            let direction = FeatureDirection3::from(direction);
+            let direction = DirectionAboveEpsilon::from(direction);
             let rebuilt = direction.get().scale(distance.get());
             if [
                 (translation.x, rebuilt.x),
@@ -209,7 +229,7 @@ pub(super) fn move_face_motion(
 fn move_face_rotation_preserves_matrix(
     transform: &[[f64; 4]; 4],
     translation: Vector3,
-    rotation: &cadmpeg_ir::features::direct_edit::AxisAngle,
+    rotation: &AxisAngle,
     origin: Vector3,
 ) -> bool {
     let axis = rotation.direction.get();
@@ -251,10 +271,7 @@ fn move_face_component_preserved(source: f64, rebuilt: f64) -> bool {
     }
 }
 
-fn matrix_axis_angle(
-    transform: &[[f64; 4]; 4],
-) -> Option<cadmpeg_ir::features::direct_edit::AxisAngle> {
-    use cadmpeg_ir::features::direct_edit::AxisAngle;
+fn matrix_axis_angle(transform: &[[f64; 4]; 4]) -> Option<AxisAngle> {
     use cadmpeg_ir::scalar::Angle;
 
     let trace = transform[0][0] + transform[1][1] + transform[2][2];
@@ -309,8 +326,7 @@ fn matrix_axis_angle(
         };
     let norm = x.hypot(y).hypot(z);
     (norm > EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E12).then_some(AxisAngle {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::ZERO,
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
+        direction: cadmpeg_ir::units::DirectionAboveEpsilon::new(Vector3::new(
             x / norm,
             y / norm,
             z / norm,

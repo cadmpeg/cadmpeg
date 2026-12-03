@@ -378,7 +378,7 @@ pub(crate) fn project(
         &ir.model.assets,
         sources.map(|sources| sources.scope_histories),
         (&ir.geometry.bodies, &ir.geometry.subds),
-        (&ir.model.features, &ir.model.feature_input_topologies),
+        &ir.design.features,
     );
     let inserted = sources.is_none().then(|| combine_tools::Inserted {
         references: &records.xref_references,

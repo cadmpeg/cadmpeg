@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Selections of the operands of projected features.
 
+use crate::history_records::{AsmHistoricalFaceSample, HistoricalFaceSurface};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
 };
-use cadmpeg_ir::features::evaluation::{HistoricalFaceGeometry, HistoricalFaceSurface};
 use cadmpeg_ir::geometry::InlineSurface;
 
 pub(super) type Projected<T> = Result<T, &'static str>;
@@ -37,7 +37,7 @@ pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
 }
 
 /// The geometry that an input state holds for a face.
-pub(super) fn face_witness(sample: &HistoricalFaceGeometry) -> Witness {
+pub(super) fn face_witness(sample: &AsmHistoricalFaceSample) -> Witness {
     let surface = match &sample.surface {
         HistoricalFaceSurface::Plane(value) => InlineSurface::Plane(*value),
         HistoricalFaceSurface::Cylinder(value) => InlineSurface::Cylinder(*value),

@@ -207,8 +207,8 @@ fn an_unmarked_group_leaves_the_faces_unread() {
 
 #[test]
 fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() {
-    use cadmpeg_ir::features::evaluation::{HistoricalFaceGeometry, HistoricalFaceSurface};
-    use cadmpeg_ir::features::selections::FaceSelection;
+    use crate::history_records::{AsmHistoricalFaceSample, HistoricalFaceSurface};
+    use cadmpeg_ir::design::selection::{Anchor, PickTarget};
     let mut rows = IDENTITY;
     rows[2][3] = 0.1;
     let table = [GROUP_RECORD, 101, 102, TRANSFORM_RECORD];
@@ -220,32 +220,61 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
     )]);
     let feature = document.id();
     let prefix = crate::ids::feature_input_prefix(&feature, 7);
-    let face = |slot: i64| crate::ids::history_input_face_id(&prefix, slot);
     let plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
         cadmpeg_ir::math::Point3::new(0.0, 0.0, 1.0),
         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
     )
     .unwrap();
-    let geometry = |slot| HistoricalFaceGeometry {
-        face: face(slot),
+    let geometry = |slot| AsmHistoricalFaceSample {
+        face: slot,
         surface: HistoricalFaceSurface::Plane(plane),
         reversed: false,
     };
-    let selection = FaceSelection::historical(
-        crate::ids::history_input_state_id(&prefix),
-        vec![face(3), face(5)],
-        "native".to_owned(),
+    let geometry = [geometry(3), geometry(5), geometry(9)];
+    let mut selection = crate::design_v11::selections::selection(
+        [3, 5]
+            .into_iter()
+            .map(|slot| {
+                let mut pick =
+                    crate::design_v11::read::named(PickTarget::Native { within: None }, slot);
+                pick.witness = geometry
+                    .iter()
+                    .find(|sample| sample.face == slot)
+                    .map(crate::design_v11::selections::face_witness);
+                pick
+            })
+            .collect(),
     )
     .unwrap();
+    selection.at = Anchor::Native(cadmpeg_ir::design::names::NativeName::text(
+        cadmpeg_ir::codec_id!("f3d"),
+        crate::ids::history_input_state_id(&prefix)
+            .as_str()
+            .to_owned()
+            .try_into()
+            .unwrap(),
+    ));
+    selection.native = Some(cadmpeg_ir::design::names::NativeName::text(
+        cadmpeg_ir::codec_id!("f3d"),
+        "native".try_into().unwrap(),
+    ));
     let stated = document
-        .faces_before(7, vec![geometry(3), geometry(5), geometry(9)])
-        .legacy(cadmpeg_ir::features::FeatureOperation::MoveFace {
-            faces: selection,
-            motion: cadmpeg_ir::features::direct_edit::FaceMotion::Offset {
-                distance: cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
+        .held_operation(FeatureOperation::Offset(Box::new(
+            cadmpeg_ir::design::ops::dressup::Offset {
+                sets: vec![cadmpeg_ir::design::ops::dressup::OffsetSet {
+                    faces: selection,
+                    distance: Some(Dimension::Literal(
+                        cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
+                    )),
+                }],
+                result: cadmpeg_ir::design::ops::dressup::OffsetResult::Move {},
+                join: None,
+                face_meeting: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
             },
-        })
+        )))
         .stated();
     let FeatureOperation::MoveFaces(ref moved) = stated.operation else {
         panic!("expected a face move")

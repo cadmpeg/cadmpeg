@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchId};
@@ -20,7 +21,7 @@ use cadmpeg_ir::design::selection::{
     Witness,
 };
 use cadmpeg_ir::geometry::InlineSurface;
-use cadmpeg_ir::ids::{BodyId, FeatureInputTopologyId, OccurrenceId, ProductDefinitionId, SubdId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
@@ -109,7 +110,6 @@ pub(super) struct Index<'a> {
     history: &'a [Feature],
     records: &'a Records,
     scope_histories: HashMap<String, String>,
-    states: HashMap<&'a FeatureInputTopologyId, &'a FeatureInputTopology>,
 }
 
 /// The operands of one design scope.
@@ -142,7 +142,7 @@ impl<'a> Index<'a> {
         assets: &'a [Asset],
         scope_histories: Option<&HashMap<String, String>>,
         (bodies, cages): (&'a [Body], &'a [SubdSurface]),
-        (history, states): (&'a [Feature], &'a [FeatureInputTopology]),
+        history: &'a [Feature],
     ) -> Self {
         let empty = HashMap::new();
         let scope_histories = scope_histories.unwrap_or(&empty);
@@ -421,7 +421,6 @@ impl<'a> Index<'a> {
             history,
             records,
             scope_histories: scope_histories.clone(),
-            states: states.iter().map(|state| (&state.id, state)).collect(),
             bindings,
             meshes,
             canvases: unique(records.design_canvas_images.iter().filter_map(|image| {
@@ -800,17 +799,24 @@ impl<'a> Read<'a> {
             }
         }
         let held = self.index.history.iter().find(|held| held.id == *feature)?;
-        let cadmpeg_ir::features::FeatureOperation::MoveFace { faces, .. } =
-            held.evaluation.definition().operation()
-        else {
-            return None;
+        let faces = match &held.definition.operation {
+            FeatureOperation::MoveFaces(moved) => &moved.faces,
+            FeatureOperation::Offset(offset) if offset.sets.len() == 1 => &offset.sets[0].faces,
+            _ => return None,
         };
-        self.historical_faces(faces)
+        match &faces.picks {
+            Picks::Named(picks) => Some(picks.as_slice().to_vec()),
+            Picks::Rule {
+                resolved: Some(picks),
+                ..
+            } => Some(picks.as_slice().to_vec()),
+            _ => None,
+        }
     }
 
     fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
+        use crate::design_v11::move_faces::FaceMotion;
         use crate::records::feature::scope::DesignScopePayload;
-        use cadmpeg_ir::features::direct_edit::FaceMotion;
         let records = self.index.records;
         let current = scope.history_state_id()?;
         let previous = crate::history::history_states::effective_scope_previous_history_state_id(
@@ -887,55 +893,11 @@ impl<'a> Read<'a> {
                         .face_samples
                         .iter()
                         .find(|sample| sample.face == slot)
-                        .map(|sample| {
-                            selections::face_witness(
-                                &cadmpeg_ir::features::evaluation::HistoricalFaceGeometry {
-                                    face: crate::ids::history_input_face_id(
-                                        &crate::ids::feature_input_prefix(
-                                            &crate::ids::neutral_feature_id(scope),
-                                            previous,
-                                        ),
-                                        slot,
-                                    ),
-                                    surface: sample.surface.clone(),
-                                    reversed: sample.reversed,
-                                },
-                            )
-                        });
+                        .map(selections::face_witness);
                     pick
                 })
                 .collect(),
         )
-    }
-
-    /// The picks of the faces that a historical face selection names, each
-    /// named by its slot, with the geometry that its input state stores for the
-    /// face where the state stores one. `None` where the selection is not
-    /// historical or a face names no slot.
-    pub(super) fn historical_faces(
-        &self,
-        selection: &cadmpeg_ir::features::selections::FaceSelection,
-    ) -> Option<Vec<Picked>> {
-        let cadmpeg_ir::features::selections::FaceSelection::Historical { state, faces, .. } =
-            selection
-        else {
-            return None;
-        };
-        let state = self.index.states.get(state)?;
-        faces
-            .as_slice()
-            .iter()
-            .map(|face| {
-                let slot = face.as_str().rsplit(':').next()?.parse::<i64>().ok()?;
-                let mut pick = named(PickTarget::Native { within: None }, slot);
-                pick.witness = state
-                    .face_geometry
-                    .iter()
-                    .find(|sample| sample.face == *face)
-                    .map(selections::face_witness);
-                Some(pick)
-            })
-            .collect()
     }
 
     /// The selection of the members of `group`. Where the members select more

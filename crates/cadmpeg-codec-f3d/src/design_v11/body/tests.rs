@@ -233,53 +233,23 @@ impl Document {
         self
     }
 
-    /// The first feature as the history left it: with `operation` in its
-    /// legacy definition.
-    pub(in crate::design_v11) fn legacy(
-        mut self,
-        operation: cadmpeg_ir::features::FeatureOperation,
-    ) -> Self {
-        self.ir.model.features.push(cadmpeg_ir::features::Feature {
-            product_definition: None,
+    pub(in crate::design_v11) fn held_operation(mut self, operation: FeatureOperation) -> Self {
+        self.ir.design.features.push(Feature {
             id: self.id(),
-            ordinal: 0,
             name: None,
             suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                cadmpeg_ir::features::FeatureDefinition::Operation(operation),
-            ),
+            definition: FeatureDefinition {
+                operation,
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: None,
             native_ref: None,
         });
-        self
-    }
-
-    /// The input state `id` of the first feature, which stores `faces`.
-    pub(in crate::design_v11) fn faces_before(
-        mut self,
-        id: i64,
-        faces: Vec<cadmpeg_ir::features::evaluation::HistoricalFaceGeometry>,
-    ) -> Self {
-        use cadmpeg_ir::features::selections::DistinctMembers;
-        let feature = self.id();
-        let held = cadmpeg_ir::features::evaluation::FeatureInputTopology {
-            id: crate::ids::feature_input_topology_id(&feature, id),
-            input_of: feature,
-            bodies: DistinctMembers::default(),
-            faces: DistinctMembers::default(),
-            edges: DistinctMembers::default(),
-            vertices: DistinctMembers::default(),
-            edge_geometry: Vec::new(),
-            face_owners: Vec::new(),
-            face_geometry: faces,
-            body_writers: Vec::new(),
-            native_ref: None,
-        };
-        self.ir.model.feature_input_topologies.push(held);
         self
     }
 
@@ -396,10 +366,7 @@ impl Document {
             &self.ir.model.assets,
             None,
             (&self.ir.geometry.bodies, &self.ir.geometry.subds),
-            (
-                &self.ir.model.features,
-                &self.ir.model.feature_input_topologies,
-            ),
+            &self.ir.design.features,
         );
         let read = Read::new(&index, &self.sketches, &ids, scope);
         let mut features = [Feature {
