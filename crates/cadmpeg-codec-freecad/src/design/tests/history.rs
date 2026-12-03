@@ -44,11 +44,11 @@ fn distinguishes_stored_base_and_application_owned_features() {
     let features = &result.ir().design.features;
     let source = features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Source"))
+        .find(|feature| crate::test_support::of_object(feature, "Source"))
         .expect("stored source");
     let base = features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("BaseFeature"))
+        .find(|feature| crate::test_support::of_object(feature, "BaseFeature"))
         .expect("base feature");
     assert!(matches!(
         &source.definition.operation,
@@ -108,7 +108,7 @@ fn rejects_noncanonical_feature_base_carriers() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("MultiBase"))
+        .find(|feature| crate::test_support::of_object(feature, "MultiBase"))
         .expect("feature base");
     assert!(matches!(
         &feature.definition.operation,
@@ -151,20 +151,20 @@ fn keeps_extension_types_out_of_exact_design_dispatch() {
             &DecodeOptions::default(),
         )
         .expect("exact dress-up dispatch");
-    let feature_names = result
+    let objects = result
         .ir()
         .design
         .features
         .iter()
-        .filter_map(|feature| feature.name.as_deref())
+        .filter_map(|feature| Some(crate::native::id_key(feature.native_ref.as_ref()?.as_str())))
         .collect::<Vec<_>>();
-    assert!(feature_names.contains(&"PartFillet"));
-    assert!(feature_names.contains(&"DesignFillet"));
-    assert!(!feature_names.contains(&"VendorFillet"));
-    assert!(!feature_names.contains(&"PadLike"));
-    assert!(!feature_names.contains(&"RevolutionLike"));
-    assert!(!feature_names.contains(&"BodyLike"));
-    assert!(!feature_names.contains(&"SheetLike"));
+    assert!(objects.contains(&"PartFillet"));
+    assert!(objects.contains(&"DesignFillet"));
+    assert!(!objects.contains(&"VendorFillet"));
+    assert!(!objects.contains(&"PadLike"));
+    assert!(!objects.contains(&"RevolutionLike"));
+    assert!(!objects.contains(&"BodyLike"));
+    assert!(!objects.contains(&"SheetLike"));
     assert_valid_document(result.ir());
 }
 
@@ -217,12 +217,7 @@ fn transfers_ordered_body_membership_and_active_tip() {
         ["fcstd:design:feature#First", "fcstd:design:feature#Second"]
     );
     assert_eq!(*rollback, Some(Rollback::End));
-    assert_eq!(
-        result.report().losses,
-        vec![crate::loss::FreecadLossCode::FeatureBodyNameNotStated.note(
-            "Body fcstd:design:feature#Body is named \"Body\"; its design container has no name."
-        )]
-    );
+    assert!(result.report().losses.is_empty());
     assert_valid_document(result.ir());
     let mut corrupted = result.ir().clone();
     let body = corrupted
@@ -235,7 +230,7 @@ fn transfers_ordered_body_membership_and_active_tip() {
         unreachable!()
     };
     *rollback = Some(Rollback::Before(Member::Feature(
-        cadmpeg_ir::features::FeatureId::mint("fcstd:design:feature#Outside").unwrap(),
+        cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Outside").unwrap(),
     )));
     assert!(cadmpeg_ir::validate_neutral(&corrupted, Vec::new())
         .unwrap()
@@ -334,7 +329,7 @@ fn rejects_ambiguous_body_history_carriers() {
                 .design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some(name))
+                .find(|feature| crate::test_support::of_object(feature, name))
                 .map(|feature| &feature.definition.operation)
                 .expect("body feature"),
             cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Body"
@@ -387,7 +382,7 @@ fn transfers_stored_and_external_part_feature_families() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .expect("feature")
     };
     for name in ["Extended", "GeometrySet", "Spline", "Planar"] {
@@ -445,7 +440,7 @@ fn transfers_stored_and_external_part_feature_families() {
         .design
         .features
         .iter()
-        .all(|feature| feature.name.as_deref() != Some("PlanarExtension")));
+        .all(|feature| !crate::test_support::of_object(feature, "PlanarExtension")));
     // An import of the design holds no path.
     assert!(result.report().losses.iter().all(|loss| {
         loss.code.local_code() == "feature.native-value-omitted"
@@ -483,7 +478,7 @@ fn transfers_datum_frames_from_persisted_placements() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .expect("datum");
         let Operation::Datum(datum) = &feature.definition.operation else {
             panic!("datum {name}")
@@ -654,11 +649,11 @@ fn transfers_spreadsheet_cells_aliases_and_parameter_dependencies() {
     assert_eq!(
         sheet.column_widths(),
         [
-            cadmpeg_ir::SpreadsheetDimension {
+            cadmpeg_ir::design::spreadsheet::SpreadsheetDimension {
                 index: std::num::NonZeroU32::new(1).expect("nonzero index"),
                 pixels: 120,
             },
-            cadmpeg_ir::SpreadsheetDimension {
+            cadmpeg_ir::design::spreadsheet::SpreadsheetDimension {
                 index: std::num::NonZeroU32::new(2).expect("nonzero index"),
                 pixels: 80,
             },
@@ -666,16 +661,16 @@ fn transfers_spreadsheet_cells_aliases_and_parameter_dependencies() {
     );
     assert_eq!(
         sheet.row_heights(),
-        [cadmpeg_ir::SpreadsheetDimension {
+        [cadmpeg_ir::design::spreadsheet::SpreadsheetDimension {
             index: std::num::NonZeroU32::new(2).expect("nonzero index"),
             pixels: 45,
         }]
     );
     assert_eq!(
         sheet.merged_ranges(),
-        [cadmpeg_ir::SpreadsheetRange::new(
-            cadmpeg_ir::CellAddress::parse("A1").expect("A1"),
-            cadmpeg_ir::CellAddress::parse("B1").expect("B1"),
+        [cadmpeg_ir::design::spreadsheet::SpreadsheetRange::new(
+            cadmpeg_ir::design::spreadsheet::CellAddress::parse("A1").expect("A1"),
+            cadmpeg_ir::design::spreadsheet::CellAddress::parse("B1").expect("B1"),
         )
         .expect("A1:B1")]
     );
@@ -787,12 +782,12 @@ fn preserves_forward_declared_feature_dependencies() {
     let first = design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("First"))
+        .find(|feature| crate::test_support::of_object(feature, "First"))
         .unwrap();
     let second = design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Second"))
+        .find(|feature| crate::test_support::of_object(feature, "Second"))
         .unwrap();
     let objects = result
         .ir()
@@ -844,12 +839,12 @@ fn orders_forward_linked_sketches_before_profile_consumers() {
         let pad = design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Pad"))
+            .find(|feature| crate::test_support::of_object(feature, "Pad"))
             .unwrap();
         let sketch = design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Sketch"))
+            .find(|feature| crate::test_support::of_object(feature, "Sketch"))
             .unwrap();
         assert!(
             matches!(&sketch.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Sketch(id) if design.sketches.iter().any(|item| item.id == *id))
@@ -1016,7 +1011,7 @@ fn retains_spreadsheet_expression_cycles_only_in_native_properties() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sheet"))
+        .find(|feature| crate::test_support::of_object(feature, "Sheet"))
         .unwrap();
     assert!(matches!(
         &sheet.definition.operation,
@@ -1078,7 +1073,7 @@ fn encodes_feature_names_into_neutral_identity_keys() {
         )
         .expect("source names are encoded into neutral identities");
     let feature = result.ir().design.features.first().expect("feature");
-    assert_eq!(feature.name.as_deref(), Some("Source#part"));
+    assert_eq!(feature.name, None);
     assert_eq!(feature.id.as_str(), "fcstd:design:feature#Source%23part");
     assert_eq!(
         feature
@@ -1168,7 +1163,7 @@ fn only_a_body_and_free_features_display_their_shapes() {
         assert_eq!(
             tool.of,
             cadmpeg_ir::design::refs::Evaluated::Tool(
-                cadmpeg_ir::features::FeatureId::mint("fcstd:design:feature#Pad").unwrap()
+                cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Pad").unwrap()
             )
         );
         let records = &tool.content.as_ref().unwrap().delta.records;

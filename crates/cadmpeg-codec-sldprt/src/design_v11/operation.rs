@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use crate::classification::PrincipalPlane;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
 };
@@ -15,7 +16,6 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
-use cadmpeg_ir::features::PrincipalPlane;
 
 use crate::classification::{classify, principal_plane_with_siblings, FeatureClass};
 use crate::history::classify::principal_plane_in_history;

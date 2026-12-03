@@ -17,9 +17,9 @@ use crate::resolved_features::typed_relations::marker_owns_constraint;
 use crate::resolved_features::typed_relations::relation_owner_markers;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition_in_sketch;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::HashMap;
 
 #[test]

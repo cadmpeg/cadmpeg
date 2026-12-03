@@ -61,12 +61,12 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -795,7 +795,7 @@ impl<'a> Entries<'a> {
 
     pub(super) fn mark_configuration_only(
         &mut self,
-        active: Option<&cadmpeg_ir::features::ConfigurationId>,
+        active: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
         samples: &crate::history::configuration::ConfigurationSamples,
         decoded: &Decoded<'_>,
         lanes: &[FeatureInputLane],

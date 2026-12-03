@@ -13,7 +13,7 @@ fn parameter_readings(
     .unwrap()
 }
 
-fn owner(native: &crate::native::SldprtNative, name: &str) -> cadmpeg_ir::features::FeatureId {
+fn owner(native: &crate::native::SldprtNative, name: &str) -> cadmpeg_ir::design::ids::FeatureId {
     let record = native
         .feature_histories
         .iter()
@@ -1149,7 +1149,7 @@ fn a_bound_scalar_shows_a_bare_length_display_at_the_part_length_precision() {
 /// The neutral expression `text` over `targets`, as a parameter definition.
 fn neutral_definition(
     text: &str,
-    targets: &[&cadmpeg_ir::features::ParameterId],
+    targets: &[&cadmpeg_ir::design::ids::ParameterId],
 ) -> cadmpeg_ir::design::parameter::ParameterDefinition {
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::expr::{parse, Expression, Neutral};

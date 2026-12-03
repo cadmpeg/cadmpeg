@@ -35,11 +35,11 @@ use super::ops::surface::{
 use super::ops::swept::{Extrude, HelicalSweep, Loft, Primitive, Revolve, Rib, Sweep};
 use super::options::NativeOptions;
 use super::selection::{DefinitionRef, SetSelection};
-use crate::features::FeatureId;
+use crate::design::ids::FeatureId;
+use crate::design::ids::SpreadsheetId;
+use crate::design::ids::{SketchId, SpatialSketchId};
 use crate::ids::{BodyId, Identity, ProductDefinitionId};
 use crate::scalar::{PositiveLength, PositiveReal};
-use crate::sketches::{SketchId, SpatialSketchId};
-use crate::spreadsheets::SpreadsheetId;
 use crate::tessellation::TessellationId;
 use crate::transform::Transform;
 
