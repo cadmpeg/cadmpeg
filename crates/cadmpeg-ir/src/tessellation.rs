@@ -8,13 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::assets::AssetId;
 use crate::design::refs::StateRef;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::ids::{BodyId, FaceId, PmiId, ProductDefinitionId};
 use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::NonNegativeReal;
 use crate::topology::Color;
 use crate::units::FinitePoint2;
+use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::text::NonBlankString;
 
 crate::ids::id_type!(

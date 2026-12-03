@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use cadmpeg_test_support::EditableDecodeResult;
 

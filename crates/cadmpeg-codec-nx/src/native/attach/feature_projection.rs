@@ -11,7 +11,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -29,6 +28,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3, FiniteVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The first body, region, shell and face of each owner-qualified identity.

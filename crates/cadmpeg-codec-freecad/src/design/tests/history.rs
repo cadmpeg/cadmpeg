@@ -230,7 +230,7 @@ fn transfers_ordered_body_membership_and_active_tip() {
         unreachable!()
     };
     *rollback = Some(Rollback::Before(Member::Feature(
-        cadmpeg_ir::features::FeatureId::mint("fcstd:design:feature#Outside").unwrap(),
+        cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Outside").unwrap(),
     )));
     assert!(cadmpeg_ir::validate_neutral(&corrupted, Vec::new())
         .unwrap()
@@ -649,11 +649,11 @@ fn transfers_spreadsheet_cells_aliases_and_parameter_dependencies() {
     assert_eq!(
         sheet.column_widths(),
         [
-            cadmpeg_ir::SpreadsheetDimension {
+            cadmpeg_ir::design::spreadsheet::SpreadsheetDimension {
                 index: std::num::NonZeroU32::new(1).expect("nonzero index"),
                 pixels: 120,
             },
-            cadmpeg_ir::SpreadsheetDimension {
+            cadmpeg_ir::design::spreadsheet::SpreadsheetDimension {
                 index: std::num::NonZeroU32::new(2).expect("nonzero index"),
                 pixels: 80,
             },
@@ -661,16 +661,16 @@ fn transfers_spreadsheet_cells_aliases_and_parameter_dependencies() {
     );
     assert_eq!(
         sheet.row_heights(),
-        [cadmpeg_ir::SpreadsheetDimension {
+        [cadmpeg_ir::design::spreadsheet::SpreadsheetDimension {
             index: std::num::NonZeroU32::new(2).expect("nonzero index"),
             pixels: 45,
         }]
     );
     assert_eq!(
         sheet.merged_ranges(),
-        [cadmpeg_ir::SpreadsheetRange::new(
-            cadmpeg_ir::CellAddress::parse("A1").expect("A1"),
-            cadmpeg_ir::CellAddress::parse("B1").expect("B1"),
+        [cadmpeg_ir::design::spreadsheet::SpreadsheetRange::new(
+            cadmpeg_ir::design::spreadsheet::CellAddress::parse("A1").expect("A1"),
+            cadmpeg_ir::design::spreadsheet::CellAddress::parse("B1").expect("B1"),
         )
         .expect("A1:B1")]
     );
@@ -1163,7 +1163,7 @@ fn only_a_body_and_free_features_display_their_shapes() {
         assert_eq!(
             tool.of,
             cadmpeg_ir::design::refs::Evaluated::Tool(
-                cadmpeg_ir::features::FeatureId::mint("fcstd:design:feature#Pad").unwrap()
+                cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Pad").unwrap()
             )
         );
         let records = &tool.content.as_ref().unwrap().delta.records;

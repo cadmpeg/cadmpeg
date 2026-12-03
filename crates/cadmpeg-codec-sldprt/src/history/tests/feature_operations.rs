@@ -1547,7 +1547,7 @@ fn pattern_seed_sources_keep_order_and_regeneration_dependencies() {
         && matches!(&unknown.target, PickTarget::Native { within: None })));
     assert!(ir.design.containers.iter().any(|container| match container {
         Container::Ordered { members, .. } => {
-            let position = |id: &cadmpeg_ir::features::FeatureId| members.iter().position(|member| matches!(member, Member::Feature(found) if found == id));
+            let position = |id: &cadmpeg_ir::design::ids::FeatureId| members.iter().position(|member| matches!(member, Member::Feature(found) if found == id));
             matches!((position(&feature("First").id), position(&feature("Second").id), position(&pattern.id)), (Some(a), Some(b), Some(c)) if a < c && b < c)
         }
         _ => false,

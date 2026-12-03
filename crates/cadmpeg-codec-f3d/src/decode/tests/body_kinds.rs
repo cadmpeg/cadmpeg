@@ -3,7 +3,6 @@
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PointId, VertexId};
 use cadmpeg_ir::math::Point3;
@@ -11,6 +10,7 @@ use cadmpeg_ir::topology::{
     BodyKind, Coedge, Edge, EdgeCarrier, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Sense,
     Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::polyhedron::{box_faces, edge_touching_cubes, polyhedron};
 use std::io::Cursor;

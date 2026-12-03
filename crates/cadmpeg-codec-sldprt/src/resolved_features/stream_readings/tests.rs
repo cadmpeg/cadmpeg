@@ -4,9 +4,9 @@ use crate::design_read::sketches::{
     EllipseRadii, Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
     SketchPlacement, SketchProfiles,
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::{marker_reading, EntityIndex, MarkerReading, SolidEdges, UnboundReason};
 
@@ -436,11 +436,11 @@ pub(crate) fn solid(
     lines: &[([f64; 3], [f64; 3])],
     circles: &[([f64; 3], [f64; 3], f64)],
 ) -> SolidEdges {
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+    use cadmpeg_ir::units::FinitePoint3;
 
     let (mut edges, mut vertices, mut points, mut curves) = (vec![], vec![], vec![], vec![]);
     let mut vertex = |name: String, position: [f64; 3]| {

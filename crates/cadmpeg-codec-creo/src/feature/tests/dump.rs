@@ -9,10 +9,10 @@ use crate::test_support::push_generated_scalar;
 use crate::test_support::test_design as design;
 use crate::test_support::test_design::Value;
 use crate::test_support::visibgeom_payload;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 

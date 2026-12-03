@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 
 use crate::ids::{native_stream, neutral_feature_id, DEFAULT_STREAM};

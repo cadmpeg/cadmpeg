@@ -14,7 +14,7 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -4,8 +4,8 @@ use super::{listed, parse_collection, Components};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::sketches::SketchId;
 
 fn lp(bytes: &mut Vec<u8>, value: &str) {
     bytes.extend(u32::try_from(value.len()).unwrap().to_le_bytes());

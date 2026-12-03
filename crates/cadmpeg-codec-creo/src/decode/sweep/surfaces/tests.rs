@@ -29,9 +29,9 @@ fn saved_spline_loss_joins_lane_records() {
 #[test]
 fn revolved_nurbs_surface_sweeps_the_directrix_through_nine_columns() {
     use crate::decode::operation::RevolutionAxis;
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 
     let directrix = NurbsCurve::from_lanes(
         1,
@@ -197,8 +197,8 @@ fn malformed_saved_spline_reports_transfer_loss() {
 fn numerical_followup_revolution_refuses_skew_line_specialization() {
     use crate::decode::operation::RevolutionAxis;
     use crate::decode::section::SectionGeometry;
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
     for radius in [2e-10, 2.] {
         let axis = RevolutionAxis {
             origin: FinitePoint3::new(Point3::new(0., 0., 0.))

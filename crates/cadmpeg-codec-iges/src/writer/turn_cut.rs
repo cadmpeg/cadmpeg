@@ -116,7 +116,7 @@ pub(super) fn start_at_seam_cut<'ir>(
         uv.u,
         uv.v,
     ))?
-    .map(cadmpeg_ir::features::geometry::FinitePoint3::get) else {
+    .map(cadmpeg_ir::units::FinitePoint3::get) else {
         return unstarted("has no finite support point");
     };
     let [start, end] = carrier.span.range.get();
