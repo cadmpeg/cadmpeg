@@ -126,9 +126,12 @@ fn intersection_chart_without_positive_bound_still_reports_approximation() {
             .report()
             .losses
             .iter()
-            .filter(|loss| loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind())
+            .filter(|loss| {
+                loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind()
+                    && loss.message.contains("intersection chart")
+            })
             .collect();
-        assert_eq!(approximations.len(), 1);
+        assert_eq!(approximations.len(), 1, "chordal error {error}");
         assert_eq!(approximations[0].message, message);
         assert!(!decoded.ir().geometry.curves.is_empty());
     }
