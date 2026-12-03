@@ -335,6 +335,62 @@ fn a_coedge_range_outside_an_offset_pcurve_basis_domain_is_out_of_domain() {
     )));
 }
 
+#[test]
+fn non_boundary_pcurve_uses_keep_carrier_domain_checks() {
+    use crate::topology::{FaceEdgeUse, FaceWireUse, NonBoundaryRole, UseOrientation};
+
+    for (geometry, range, expected) in [
+        (trimmed_over_the_nurbs_leaf(), [0.25, 0.75], false),
+        (trimmed_over_the_nurbs_leaf(), [0.0, 1.0], true),
+        (offset_over_the_nurbs_leaf(), [0.0, 1.0], false),
+        (offset_over_the_nurbs_leaf(), [0.0, 2.0], true),
+        (undomained_nurbs_pcurve_leaf(), [0.0, 1.0], true),
+    ] {
+        let mut ir = cube_with_one_coedge_pcurve(geometry, range);
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter_mut()
+            .find(|coedge| !coedge.pcurves.is_empty())
+            .unwrap();
+        let owner_loop = coedge.owner_loop.clone();
+        let edge = coedge.edge.clone();
+        let pcurves = std::mem::take(&mut coedge.pcurves);
+        let face_id = ir
+            .geometry
+            .loops
+            .iter()
+            .find(|loop_| loop_.id == owner_loop)
+            .unwrap()
+            .face
+            .clone();
+        let face = ir
+            .geometry
+            .faces
+            .iter_mut()
+            .find(|face| face.id == face_id)
+            .unwrap();
+        face.non_boundary_wires.push(FaceWireUse {
+            source_order: 1,
+            orientation: UseOrientation::Internal,
+            boundary_loop: None,
+            edges: vec![FaceEdgeUse {
+                edge,
+                role: NonBoundaryRole::Internal,
+                orientation: UseOrientation::Forward,
+                source_order: 0,
+                pcurves,
+            }],
+        });
+        let report = validate_neutral(&ir, Vec::new()).unwrap();
+        let reported = report.findings.iter().any(|finding| {
+            finding.check == Check::ParameterDomain
+                && finding.message.contains("face edge-use pcurve range")
+        });
+        assert_eq!(reported, expected, "range {range:?}");
+    }
+}
+
 /// A NURBS pcurve whose knot vector states no evaluable interval: the
 /// degree-th knot and the pole-count-th knot are equal, so
 /// `nurbs_pcurve_parameter_domain` answers `None`.

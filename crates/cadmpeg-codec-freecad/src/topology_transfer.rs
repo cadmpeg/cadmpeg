@@ -971,7 +971,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
     }
 
     fn face_components(
-        &self,
+        &mut self,
         ctx: &DecodeContext<'_>,
         face_uses: &[&TextShapeUse],
         parent: Located,

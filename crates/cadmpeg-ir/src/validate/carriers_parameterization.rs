@@ -1100,14 +1100,14 @@ pub(super) fn check_parameter_domains(
         .geometry
         .coedges
         .iter()
-        .map(|coedge| (coedge.id.as_str(), &coedge.pcurves))
+        .map(|coedge| (coedge.id.as_str(), "coedge", &coedge.pcurves))
         .chain(ir.geometry.faces.iter().flat_map(|face| {
             face.non_boundary_wires
                 .iter()
                 .flat_map(|wire| &wire.edges)
-                .map(move |edge| (face.id.as_str(), &edge.pcurves))
+                .map(move |edge| (face.id.as_str(), "face edge-use", &edge.pcurves))
         }));
-    for (owner, pcurve_uses) in uses {
+    for (owner, use_kind, pcurve_uses) in uses {
         for use_ in pcurve_uses {
             let Some([start, end]) = use_
                 .parameter_range
@@ -1144,7 +1144,7 @@ pub(super) fn check_parameter_domains(
                     Some(owner),
                     crate::rule!(
                         "carriers_parameterization.coedge-pcurve-range-outside-carrier-domain",
-                        "edge-use pcurve range is outside its carrier domain"
+                        "{use_kind} pcurve range is outside its carrier domain"
                     ),
                 );
             }
