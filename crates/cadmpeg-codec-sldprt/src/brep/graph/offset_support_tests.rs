@@ -111,6 +111,22 @@ fn point(ir: &cadmpeg_ir::CadIr, surface: &SurfaceId, u: f64, v: f64) -> cadmpeg
 }
 
 #[test]
+fn valid_zero_offsets_keep_the_support_parameterization() {
+    for distance in [0.0, -0.0] {
+        let mut plane = prefix(b'+');
+        plane.extend([F::V([0.0; 3]), F::V([0.0, 0.0, 1.0]), F::V([1.0, 0.0, 0.0])]);
+        let mut fields = offset(20, distance);
+        fields[7] = F::C(b'V');
+        let (ir, surface) = emit_support(&[(60, 3, fields), (50, 20, plane)], None);
+        assert_eq!(ir.geometry.procedural_surfaces.len(), 1);
+        assert_eq!(
+            point(&ir, &surface, 0.25, 0.75),
+            cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0)
+        );
+    }
+}
+
+#[test]
 fn unchecked_offsets_preserve_both_distance_polarities_and_nested_supports() {
     for distance in [-0.0025, 0.0025] {
         let mut plane = prefix(b'+');
