@@ -40,10 +40,10 @@ use crate::records::feature::scope::DesignScopeTailFlags;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 
 use super::{
-    attach_bound, bind, held, history_owners, inherited_bodies, mark_current, marked, omitted,
-    placed, plan, poses_assumed, project, resolve, role, step, stopped, tails_assumed, unresolved,
-    unstated, unstated_starts, wants, Chain, Consumed, Entry, History, Kind, Marks, Plan, Planned,
-    Reader, Role, Rule, Scope, Tail, Tails,
+    attach_bound, bind, contest, held, history_owners, inherited_bodies, mark_current, marked,
+    omitted, placed, plan, poses_assumed, project, resolve, role, step, stopped, tails_assumed,
+    unresolved, unstated, unstated_starts, wants, Chain, Consumed, Entry, History, Kind, Marks,
+    Plan, Planned, Reader, Role, Rule, Scope, Tail, Tails,
 };
 
 mod gaps_and_stops;
@@ -439,6 +439,7 @@ fn walk<'d>(
         .collect::<Vec<_>>();
     let histories = histories(stored);
     let heads = heads(&histories);
+    contest(&mut entries, &histories);
     let inferred = resolve(&mut entries, &heads, &histories);
     let Position::After(at) = &design.scope.at else {
         panic!("a position after a member");
@@ -539,7 +540,7 @@ fn run_under(
     let definition = &design.scope.definition;
     let mut losses = unstated(definition, &entries)
         .into_iter()
-        .chain(unresolved(definition, &entries))
+        .chain(unresolved(definition, &entries, &histories))
         .chain(
             gaps.iter()
                 .chain(&stop)
@@ -921,6 +922,7 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
             state: 5,
             stored: vec![0, 1],
             previous: Some(3),
+            contested: None,
         }
     );
     assert_eq!(bind(&histories, &tail(None), 2), bound(0, 2, Some(1)));
@@ -1198,7 +1200,10 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
         }]
     );
     assert!(gaps.iter().all(|gap| gap.features.is_empty()));
-    assert_eq!(unresolved(&design.scope.definition, &entries).len(), 2);
+    assert_eq!(
+        unresolved(&design.scope.definition, &entries, &histories(&stored)).len(),
+        2
+    );
 }
 
 #[test]
