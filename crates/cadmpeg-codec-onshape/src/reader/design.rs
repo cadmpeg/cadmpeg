@@ -164,6 +164,11 @@ impl<'a> Source<'a> {
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "offsetSurface"
+                        | "extendSurface"
+                        | "fill"
+                        | "boundarySurface"
+                        | "ruledSurface"
                 )
             )
     }
