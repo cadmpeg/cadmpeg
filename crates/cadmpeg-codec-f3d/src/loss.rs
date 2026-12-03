@@ -3427,6 +3427,7 @@ mod tests {
                 "feature.profile-crossing-loop-assumed",
                 "feature.profile-coincident-direction-assumed",
                 "feature.profile-coincident-boundary-assumed",
+                "feature.profile-unnamed-split-ignored",
                 "feature.profile-crossing-runs-assumed",
                 "feature.profile-partial-entry-assumed",
                 "feature.profile-loop-flags-assumed",

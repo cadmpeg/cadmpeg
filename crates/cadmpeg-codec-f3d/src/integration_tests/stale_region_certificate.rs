@@ -371,6 +371,7 @@ fn bind_cut_selection(
         if named_ring { [1, 1] } else { [3, 8] },
     );
     if named_ring {
+        sketch.profiles.clear();
         for (index, (entity, curve)) in entities.iter_mut().zip(&mut curves).enumerate() {
             curve.tail_marker = Some(u8::from(index == 4));
             *entity = entity.clone().with_native_ref(Some(curve.id.clone()));
@@ -400,7 +401,7 @@ fn bind_cut_selection(
     let scope = DesignParameterScope::try_new(draft).unwrap();
     let plate = vec![(-1.0, -1.0), (4.0, -1.0), (4.0, 3.0), (-1.0, 3.0)];
     let left = if both { 0.0 } else { 2.0 };
-    let before = plane_faces_from(
+    let mut before = plane_faces_from(
         &[
             (1, 0.0, vec![plate.clone()]),
             (2, -2.0, vec![plate.clone()]),
@@ -430,6 +431,21 @@ fn bind_cut_selection(
         &mut after,
         &[(13, true, left), (15, false, 0.0), (16, false, 2.0)],
     );
+    if named_ring && certificate {
+        for topology in [&mut before, &mut after] {
+            for point in &mut topology.point_positions {
+                point.position.x = 4.0 - point.position.x;
+            }
+            for axis in &mut topology.curve_axes {
+                axis.origin.x = 4.0 - axis.origin.x;
+                axis.direction.x = -axis.direction.x;
+            }
+            for plane in &mut topology.surface_planes {
+                plane.origin.x = 4.0 - plane.origin.x;
+                plane.normal.x = -plane.normal.x;
+            }
+        }
+    }
     let history = cut_history(before, after);
     let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
     let mut travel = travel(DesignExtrudeOperation::Cut, TravelSides::One(distance(3.0)));
@@ -539,7 +555,7 @@ fn stale_region_keeps_the_native_selection_when_an_owned_member_bounds_the_other
 fn counted_named_ring_uses_the_certified_atomic_region() {
     let (profile, losses, entities) = bind_cut_selection(
         false,
-        &[(1, false), (2, false), (3, false), (4, false)],
+        &[(1, false), (5, false), (3, false), (4, false)],
         true,
         true,
     );
@@ -556,14 +572,14 @@ fn counted_named_ring_uses_the_certified_atomic_region() {
     };
     assert!(hole_boundaries.is_empty());
     assert_eq!(outer_boundary.len(), 4);
-    for index in [0, 1, 2, 4] {
+    for index in [0, 2, 3, 4] {
         assert!(outer_boundary
             .iter()
             .any(|use_| &use_.entity == entities[index].id()));
     }
     assert!(outer_boundary
         .iter()
-        .all(|use_| &use_.entity != entities[3].id()));
+        .all(|use_| &use_.entity != entities[1].id()));
     assert!(losses
         .iter()
         .all(|loss| loss.code != F3dLossCode::FeatureProfileUnnamedSplitIgnored.kind()));
