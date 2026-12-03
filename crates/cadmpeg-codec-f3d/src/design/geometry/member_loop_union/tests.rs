@@ -570,3 +570,113 @@ fn circle_rings_in_disjoint_boxes_decline_without_containment_work() {
         rings_only.arrangement.consumed()
     );
 }
+
+/// One ring per `(center u, radius)`: one full circle, named once.
+fn full_circle_rings(circles: &[(f64, f64)]) -> (Sketch, Vec<SketchEntity>, Vec<MemberRing>) {
+    let (sketch, _, _) = divided_rectangle();
+    let mut entities = Vec::new();
+    let mut rings = Vec::new();
+    for (index, (center, radius)) in circles.iter().enumerate() {
+        let entity = SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#full-circle-{index}")).unwrap(),
+            sketch.id.clone(),
+            SketchGeometry::circle(
+                Point2::new(*center, 0.0),
+                cadmpeg_ir::scalar::Length::new(*radius).unwrap(),
+            )
+            .unwrap(),
+        );
+        rings.push(vec![(
+            SketchEntityUse {
+                entity: entity.id().clone(),
+                reversed: false,
+            },
+            [1, 1],
+        )]);
+        entities.push(entity);
+    }
+    (sketch, entities, rings)
+}
+
+#[test]
+fn a_lone_circle_ring_selects_its_disk() {
+    let (sketch, entities, rings) = full_circle_rings(&[(0.0, 1.0)]);
+    let regions = crate::test_support::with_decode_context(|ctx| {
+        resolve(
+            &sketch,
+            &entities,
+            &rings[0],
+            LOOP_UNION_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+    .unwrap();
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("one trimmed region");
+    };
+    assert!(hole_boundaries.is_empty());
+    let turn = outer_boundary
+        .iter()
+        .map(|use_| {
+            assert_eq!(&use_.entity, entities[0].id());
+            let [start, end] = use_.parameter_range.endpoints();
+            (end - start).abs()
+        })
+        .sum::<f64>();
+    assert!((turn - std::f64::consts::TAU).abs() < LOOP_UNION_TOLERANCE);
+}
+
+#[test]
+fn a_lone_circle_ring_inside_a_lone_circle_ring_is_its_hole() {
+    let (sketch, entities, rings) = full_circle_rings(&[(0.0, 2.0), (0.5, 1.0)]);
+    let regions = crate::test_support::with_decode_context(|ctx| {
+        resolve_rings(
+            &sketch,
+            &entities,
+            &rings,
+            LOOP_UNION_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+    .unwrap();
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("one trimmed region");
+    };
+    assert!(outer_boundary
+        .iter()
+        .all(|use_| &use_.entity == entities[0].id()));
+    assert_eq!(hole_boundaries.len(), 1);
+    assert!(hole_boundaries[0]
+        .iter()
+        .all(|use_| &use_.entity == entities[1].id()));
+}
+
+#[test]
+fn a_lone_circle_ring_traversed_clockwise_stays_native() {
+    let (sketch, entities, mut rings) = full_circle_rings(&[(0.0, 1.0)]);
+    rings[0][0].0.reversed = true;
+    assert!(crate::test_support::with_decode_context(|ctx| {
+        resolve(
+            &sketch,
+            &entities,
+            &rings[0],
+            LOOP_UNION_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+    .is_none());
+}
