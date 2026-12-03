@@ -637,6 +637,7 @@ fn linear_and_circular_pattern_seed_kinds() {
                 {"parameterId":"direction","queries":[{"deterministicIds":["axis"]}]},
                 {"parameterId":"distance","expression":"8 mm"},
                 {"parameterId":"angle","expression":"360 deg"},
+                {"parameterId":"equalSpace","value":true},
                 {"parameterId":"instanceCount","expression":"3"}
             ]}));
             value["rollbackIndex"] = json!(3);

@@ -297,7 +297,14 @@ fn unresolved(source: &Source<'_>, refusal: Refusal) -> Fallback {
 
 fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusal) -> Fallback {
     let operation = family_operation(source, family);
-    let code = if matches!(source.kind(), Some("linearPattern" | "circularPattern")) {
+    let code = if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
+        OnshapeLossCode::DesignOperationUnresolved
+    } else if matches!(refusal.cause, Cause::Form) && refusal.reason.ends_with(" is absent") {
+        OnshapeLossCode::PatternDefaultMissing
+    } else if matches!(refusal.cause, Cause::Form) && refusal.reason.starts_with("centered pattern")
+    {
+        OnshapeLossCode::PatternCenteredUnresolved
+    } else if matches!(source.kind(), Some("linearPattern" | "circularPattern")) {
         OnshapeLossCode::PatternNotSupported
     } else if matches!(source.kind(), Some("split" | "splitPart" | "deleteFace")) {
         OnshapeLossCode::SplitDeleteFaceNotSupported

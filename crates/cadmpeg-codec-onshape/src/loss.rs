@@ -7,6 +7,8 @@ cadmpeg_ir::loss_codes! {
 pub(super) enum OnshapeLossCode {
     HistoryNotSupported,
     PatternNotSupported,
+    PatternCenteredUnresolved,
+    PatternDefaultMissing,
     SplitDeleteFaceNotSupported,
     PlaneNotSupported,
     SketchPlaneAssumed,
@@ -48,6 +50,8 @@ impl OnshapeLossCode {
         match self {
             Self::SketchPlaneAssumed => "sketch.plane-assumed",
             Self::PlaneNotSupported => "plane.not-supported",
+            Self::PatternDefaultMissing => "pattern.default-missing",
+            Self::PatternCenteredUnresolved => "pattern.centered-unresolved",
             Self::PatternNotSupported => "pattern.not-supported",
             Self::SplitDeleteFaceNotSupported => "split-delete-face.not-supported",
             Self::HistoryNotSupported => "history.not-supported",

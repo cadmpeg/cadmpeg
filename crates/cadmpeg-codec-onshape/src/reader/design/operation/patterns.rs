@@ -2,9 +2,9 @@
 //! Linear and circular Part Studio patterns.
 
 use super::{
-    axis_construction, features, pick, picks, selection, Angle, BTreeMap, Construction, Context,
-    Dimension, FeatureOperation, FiniteVector3, Length, NativeOptions, PickTarget, Reading, Source,
-    SymmetricMeasure, UnitVector3, Value, FULL_TURN_TOLERANCE_RAD,
+    axis_construction, bound, features, pick, picks, selection, Angle, BTreeMap, Construction,
+    Context, FeatureOperation, FiniteVector3, Length, NativeOptions, PickTarget, Reading, Source,
+    UnitVector3, Value, FULL_TURN_TOLERANCE_RAD,
 };
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternMethod, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
@@ -13,9 +13,12 @@ use cadmpeg_ir::design::ops::shared::{
 };
 
 pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    let seeds = match source.tag("patternType").unwrap_or("PART") {
+    let seeds = match source
+        .tag("patternType")
+        .ok_or_else(|| super::Refusal::form("patternType is absent"))?
+    {
         "PART" => {
-            match source.tag("operationType").unwrap_or("NEW") {
+            match source.tag("operationType").ok_or_else(|| super::Refusal::form("operationType is absent"))? {
                 "NEW" => {},
                 "ADD" => return Err("PART ADD requires a merge scope that PatternSeeds::Bodies cannot state".into()),
                 "REMOVE" => return Err("PART REMOVE requires a cut that PatternSeeds::Bodies cannot state".into()),
@@ -85,48 +88,43 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             seed_only: None,
         })
     } else {
-        let mut axis = features::load(context.topology, source.ordinal, source.record)?
+        let axis = features::load(context.topology, source.ordinal, source.record)?
             .axis(source.record, "axis")?;
         source.usage.account(&["axis"]);
-        let mut angle = source.quantity("angle", Angle::new)?;
-        if source.flag("oppositeDirection")? {
-            angle = Angle::new(-angle.get()).ok_or("pattern angle is not finite")?;
-        }
-        let equal = if crate::reader::rows(source.record, "parameters")?
-            .iter()
-            .any(|row| row.get("parameterId").and_then(Value::as_str) == Some("equalSpace"))
-        {
-            source.flag("equalSpace")?
-        } else {
-            true
-        };
+        let angle = source.quantity("angle", Angle::new)?;
+        features::parameter(source.record, "equalSpace")
+            .map_err(|_| super::Refusal::form("equalSpace is absent"))?;
+        let equal = source.flag("equalSpace")?;
         let count = count(source, "instanceCount")?;
         let centered = source.flag("isCentered")?;
+        if centered {
+            return Err(super::Refusal::form(
+                "centered pattern count and extent are unresolved",
+            ));
+        }
         let spacing = if equal
             && (angle.get().abs() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE_RAD
         {
-            if centered {
-                return Err("a centered full-turn pattern has unresolved seed placement".into());
-            }
-            if angle.get() < 0.0 {
-                axis.direction = axis.direction.map(|v| -v);
-            }
             Spacing::Fit {
-                count: Some(Dimension::Literal(count)),
+                count: Some(bound(context.owned(source, "Count"), count)),
             }
         } else if equal {
             Spacing::Span {
-                count: Some(Dimension::Literal(count)),
-                span: Some(Dimension::Literal(angle)),
+                count: Some(bound(context.owned(source, "Count"), count)),
+                span: Some(bound(context.owned(source, "Angle"), angle)),
             }
         } else {
             Spacing::Pitch {
-                count: Some(Dimension::Literal(count)),
-                pitch: Some(Dimension::Literal(angle)),
+                count: Some(bound(context.owned(source, "Count"), count)),
+                pitch: Some(bound(context.owned(source, "Angle"), angle)),
             }
         };
         PatternLayout::Circular(CircularLayout {
-            axis: axis_construction(&axis)?,
+            axis: {
+                let mut construction = axis_construction(&axis)?;
+                construction.inputs = inputs(source, "axis", "oppositeDirection")?;
+                construction
+            },
             angular: run(spacing, centered),
             radial: None,
             orientation: Some(InstanceOrientation::Follow),
@@ -149,17 +147,10 @@ fn count(source: &Source<'_>, key: &'static str) -> Reading<u32> {
     })
 }
 
-fn run<Q>(spacing: Spacing<Q>, centered: bool) -> PatternRun<Q> {
+fn run<Q>(spacing: Spacing<Q>, _centered: bool) -> PatternRun<Q> {
     PatternRun {
         spacing,
-        sides: Some(if centered {
-            RunSides::Symmetric {
-                count: Some(SymmetricMeasure::PerSide),
-                extent: Some(SymmetricMeasure::PerSide),
-            }
-        } else {
-            RunSides::One
-        }),
+        sides: Some(RunSides::One),
         seed: None,
         increments: Vec::new(),
     }
@@ -186,15 +177,17 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
     let axis = features::load(context.topology, source.ordinal, source.record)?
         .axis(source.record, direction)?;
     source.usage.account(&[direction]);
-    let mut vector = axis.direction;
-    if source.flag(opposite)? {
-        vector = vector.map(|v| -v);
-    }
-    let resolved = FiniteVector3::new(vector.into())
+    let resolved = FiniteVector3::new(axis.direction.into())
         .and_then(UnitVector3::normalized_nonzero)
         .ok_or("pattern direction is degenerate")?;
+    let inputs = inputs(source, direction, opposite)?;
+    if source.flag(centered)? {
+        return Err(super::Refusal::form(
+            "centered pattern count and extent are unresolved",
+        ));
+    }
     let direction = Construction {
-        inputs: picks::support(source, direction)?,
+        inputs,
         after: Vec::new(),
         solution: None,
         mode: None,
@@ -207,34 +200,29 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
         direction,
         run: run(
             Spacing::Pitch {
-                count: Some(Dimension::Literal(count)),
-                pitch: Some(Dimension::Literal(pitch)),
+                count: Some(bound(
+                    context.owned(source, if second { "SecondCount" } else { "Count" }),
+                    count,
+                )),
+                pitch: Some(bound(
+                    context.owned(source, if second { "SecondDistance" } else { "Distance" }),
+                    pitch,
+                )),
             },
             source.flag(centered)?,
         ),
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn centered_run_counts_each_side() {
-        let run = run::<Length>(
-            Spacing::Pitch {
-                count: Some(Dimension::Literal(3)),
-                pitch: Some(Dimension::Literal(Length::new(8.0).unwrap())),
-            },
-            true,
-        );
-        assert!(matches!(
-            run.sides,
-            Some(RunSides::Symmetric {
-                count: Some(SymmetricMeasure::PerSide),
-                extent: Some(SymmetricMeasure::PerSide),
-            })
-        ));
-        assert!(run.seed.is_none());
-    }
+fn inputs(
+    source: &Source<'_>,
+    key: &str,
+    opposite: &'static str,
+) -> Reading<Vec<super::ConstructionInput>> {
+    Ok(vec![super::ConstructionInput {
+        role: None,
+        reference: Some(super::InputReference::Picks(picks::selected(source, key)?)),
+        value: None,
+        reversed: Some(source.flag(opposite)?),
+    }])
 }

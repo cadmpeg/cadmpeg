@@ -583,10 +583,12 @@ pub(super) fn project(
         {
             source.usage.report(name, notes);
         }
-        if let FeatureOperation::Sketch(sketch) = &operation {
-            preceding.insert(sketch.as_str().to_owned());
+        if projected && source.suppressed != Some(true) {
+            if let FeatureOperation::Sketch(sketch) = &operation {
+                preceding.insert(sketch.as_str().to_owned());
+            }
+            preceding.insert(source.id.clone());
         }
-        preceding.insert(source.id.clone());
         let typed_operation = !matches!(
             operation,
             FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }

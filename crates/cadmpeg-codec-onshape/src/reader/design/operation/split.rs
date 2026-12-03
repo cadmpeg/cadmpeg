@@ -18,6 +18,10 @@ fn controls(source: &Source<'_>, allowed: &[&str]) -> Reading<()> {
             }
         }
         if !allowed.contains(&key) {
+            if row.get("value") == Some(&Value::Bool(false)) {
+                source.usage.remark(key, "stores an inactive control");
+                continue;
+            }
             return Err(format!(
                 "{}: parameter {key} has no exact design mapping",
                 source.kind().unwrap_or("feature")
