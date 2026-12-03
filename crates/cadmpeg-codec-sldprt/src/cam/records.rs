@@ -202,17 +202,18 @@ mod tests {
     #[test]
     fn mill_tail_keeps_zero_and_signed_scalars_without_assigning_roles() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        let empty_cstring = [0xff, 0xfe, 0xff, 0];
         let mut body = 10_u32.to_le_bytes().to_vec();
-        body.push(0);
+        body.extend(empty_cstring);
         for value in [0.008_f64, 0.02, 0.06] {
             body.extend(value.to_le_bytes());
         }
         body.extend(2_u32.to_le_bytes());
-        body.push(0);
+        body.extend(empty_cstring);
         body.extend(3_u32.to_le_bytes());
         body.extend(1_u32.to_le_bytes());
         body.extend(0_f64.to_le_bytes());
-        body.push(0);
+        body.extend(empty_cstring);
         for value in [0.008_f64, -0.03, 0.02] {
             body.extend(value.to_le_bytes());
         }
