@@ -877,3 +877,35 @@ fn each_stored_side_selects_its_normal_side() {
         }
     }
 }
+
+#[test]
+fn stored_side_selects_the_thickness_direction() {
+    each_stored_side_selects_its_normal_side();
+}
+
+#[test]
+fn base_face_projects_each_stored_side() {
+    for (stored, expected) in [
+        (DesignFlangeSide::SideOne, NormalSide::Along),
+        (DesignFlangeSide::SideTwo, NormalSide::Against),
+        (DesignFlangeSide::Centered, NormalSide::Symmetric),
+    ] {
+        let mut face_scope = scope(DesignFeatureKind::Face);
+        crate::design::test_support::name_scope_references(&mut face_scope, [SETTINGS]);
+        let mut document = Document::new([face_scope]);
+        document.records.design_parameter_scopes[0].flange_side = Some(Located {
+            value: stored,
+            offset: 45,
+        });
+        document.records.design_sheet_metal_settings = vec![settings(Some(0.125))];
+        let (stated, _) = wall(&document);
+        assert!(matches!(&sheet(&stated).kind,
+            SheetMetalKind::Wall { side: Some(side), rule: Some(rule), .. }
+            if *side == expected && *rule == rule_id()));
+        crate::test_support::with_decode_context(|ctx| {
+            let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
+            let rules = rules(ctx, &document.records, &definitions, &mut Vec::new()).unwrap();
+            assert_eq!(rules[0].thickness, length_mm(1.25));
+        });
+    }
+}

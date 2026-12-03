@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::delete_face::face_scope_frame;
-use super::unique_feature_match;
-use crate::design::face_resolve::resolved_historical_face_group;
-use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::{
-    construction::DesignConstructionOperandGroup, extrude_selection::DesignOperandRole,
-    face::DesignFaceOperand,
-};
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 const IDENTITY_COUNT_OFFSETS: [usize; 3] = [
     crate::layout::unstitch_prologue_compact::IDENTITY_COUNT,
@@ -44,39 +35,4 @@ pub(crate) fn known_unstitch_frame(scope: &DesignParameterScope) -> bool {
                 .and_then(|minimum| count_offset.checked_sub(minimum))
                 .is_some_and(|extra| extra % MARKED_REFERENCE_BYTES == 0)
         })
-}
-
-pub(super) fn project_unstitch(
-    scope: &DesignParameterScope,
-    construction_groups: &[DesignConstructionOperandGroup],
-    face_operands: &[DesignFaceOperand],
-) -> FeatureDefinition {
-    let stream = native_stream(&scope.id);
-    let group = unique_feature_match(construction_groups.iter().filter(|group| {
-        stream.is_some()
-            && native_stream(&group.id) == stream
-            && group.scope_record_index == scope.record_index
-    }))
-    .filter(|group| {
-        group.scope_reference_ordinal == 0
-            && scope.reference_members().values().next() == Some(&group.record_index)
-            && group.role() == DesignOperandRole::ROLE_0X10
-            && !group.members().is_empty()
-            && group.members().iter().map(|member| member.value).eq(scope
-                .reference_members()
-                .values()
-                .skip(1)
-                .copied())
-    });
-    let faces = match group {
-        Some(group) => resolved_historical_face_group(
-            scope,
-            scope.previous_history_state_id(),
-            group,
-            face_operands,
-        )
-        .unwrap_or_else(|| FaceSelection::Native(group.id.clone())),
-        None => FaceSelection::Native(scope.id.clone()),
-    };
-    FeatureDefinition::Operation(FeatureOperation::UnstitchFaces { faces })
 }

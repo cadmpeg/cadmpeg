@@ -3,8 +3,7 @@
 
 use crate::test_support::test_archive::archive;
 use crate::FcstdCodec;
-use cadmpeg_ir::features::extents::ExtrudeExtent;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 #[test]
@@ -28,22 +27,17 @@ fn a_zero_taper_angle_is_the_native_no_draft_sentinel() {
         )
     };
     let draft_of = |result: &cadmpeg_ir::codec::DecodeResult| {
-        let FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided { side },
-            ..
-        }) = result
+        let feature = result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Pad"))
-            .expect("pad feature")
-            .evaluation
-            .definition()
-        else {
-            unreachable!("a blind pad decodes as a one-sided extrude")
+            .find(|feature| crate::test_support::of_object(feature, "Pad"))
+            .unwrap();
+        let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+            panic!("blind pad")
         };
-        side.draft
+        extrude.draft.clone()
     };
 
     let zero = FcstdCodec

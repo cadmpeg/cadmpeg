@@ -1,4 +1,5 @@
 use super::super::project_relation_point_dimensioned_circles;
+use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
@@ -7,13 +8,13 @@ use crate::records::{
     FeatureInputReference, FeatureInputRelationFamily, FeatureInputRelationInstance,
     SketchInputEntity, SketchInputKind,
 };
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
-fn explicit_point_circle_input() -> (Feature, Parameter, FeatureInputLane, Vec<SketchEntity>) {
+fn explicit_point_circle_input() -> (Node, Parameter, FeatureInputLane, Vec<SketchEntity>) {
     let feature_id = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let relation = FeatureInputRelationInstance {
@@ -80,23 +81,15 @@ fn explicit_point_circle_input() -> (Feature, Parameter, FeatureInputLane, Vec<S
             constructed_marker
         }],
     };
-    let feature = Feature {
-        product_definition: None,
+    let feature = Node {
         id: feature_id.clone(),
-        ordinal: 0,
         name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id.clone())),
-            }),
-        ),
-        native_ref: Some("feature".into()),
+        suppressed: false,
+        native_ref: "feature".into(),
+        role: Role::Sketch(Some(sketch_id.clone())),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
     let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
@@ -130,7 +123,7 @@ fn explicit_point_circle_dimension_projects_with_declared_nonempty_lane() {
 
     project_relation_point_dimensioned_circles(
         &mut entities,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -149,7 +142,7 @@ fn explicit_point_circle_dimension_projects_with_declared_nonempty_lane() {
     let mut classless_entities = vec![entities[0].clone()];
     project_relation_point_dimensioned_circles(
         &mut classless_entities,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&classless_lane),
     )
@@ -172,7 +165,7 @@ fn explicit_point_circle_dimension_projects_with_declared_nonempty_lane() {
     let mut object_index_entities = vec![entities[0].clone()];
     project_relation_point_dimensioned_circles(
         &mut object_index_entities,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&object_index_lane),
     )
@@ -191,7 +184,7 @@ fn point_dimension_projection_adds_the_explicit_point_circle() {
     let (feature, parameter, lane, mut entities) = explicit_point_circle_input();
     project_relation_point_dimensioned_circles(
         &mut entities,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )

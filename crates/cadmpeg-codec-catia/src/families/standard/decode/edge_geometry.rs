@@ -1731,7 +1731,7 @@ pub(super) fn ensure_native_edge_support_surface(
         annotations,
         &id,
         "CATPart",
-        0,
+        None,
         "native_edge_support_surface",
         Exactness::ByteExact,
     )?;
@@ -1752,7 +1752,7 @@ pub(super) fn ensure_native_edge_support_surface(
             annotations,
             &procedural_id,
             "object_stream_a8_03_32",
-            0,
+            None,
             format_args!(
                 "support_surface:{surface_object_id:08x}:result_carrier:{carrier_object_id:08x}"
             ),

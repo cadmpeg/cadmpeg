@@ -104,6 +104,24 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_decal_prefix,
+    crate::records::decal::DesignDecalPrefix,
+    "decal_prefix"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_form_evidence,
+    super::form_evidence::DesignFormEvidence,
+    "form_evidence"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_mesh_tessellation,
+    super::mesh_tessellation::DesignMeshTessellation,
+    "mesh_tessellation"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_captured_positions,
     super::position::DesignCapturedPositions,
     "captured_positions"
@@ -1189,6 +1207,18 @@ pub(crate) struct DesignParameterScope {
     /// What an extrusion or a revolution selects as its profile and its axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) swept_selection: Option<super::swept_selection::DesignSweptSelection>,
+    /// The stored source groups and mesh body references.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) mesh_sources: Vec<super::mesh_sources::DesignMeshSource>,
+    /// The stored tessellation operands and refinement selector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    /// Source controls of a Decal with no decoded image definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decal_prefix: Option<crate::records::decal::DesignDecalPrefix>,
+    /// The source references and cage observations of a Form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) form_evidence: Option<super::form_evidence::DesignFormEvidence>,
     /// Every control cage of a form, in the order of its body records.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) form_cages: Vec<cadmpeg_ir::ids::SubdId>,
@@ -1310,6 +1340,26 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_swept_selection"
     )]
     swept_selection: Option<super::swept_selection::DesignSweptSelection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mesh_sources: Vec<super::mesh_sources::DesignMeshSource>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_mesh_tessellation"
+    )]
+    mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_decal_prefix"
+    )]
+    decal_prefix: Option<crate::records::decal::DesignDecalPrefix>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_form_evidence"
+    )]
+    form_evidence: Option<super::form_evidence::DesignFormEvidence>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     form_cages: Vec<cadmpeg_ir::ids::SubdId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2911,6 +2961,10 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let occurrence_transfer_intent = wire.occurrence_transfer_intent.take();
         let placed_occurrences = wire.placed_occurrences.take();
         let swept_selection = wire.swept_selection.take();
+        let mesh_sources = std::mem::take(&mut wire.mesh_sources);
+        let mesh_tessellation = wire.mesh_tessellation.take();
+        let decal_prefix = wire.decal_prefix.take();
+        let form_evidence = wire.form_evidence.take();
         let form_cages = std::mem::take(&mut wire.form_cages);
         let input_states = std::mem::take(&mut wire.input_states);
         let output_bodies = std::mem::take(&mut wire.output_bodies);
@@ -3058,6 +3112,50 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.occurrence_transfer_intent = occurrence_transfer_intent;
         admitted.placed_occurrences = placed_occurrences;
         admitted.swept_selection = swept_selection;
+        if mesh_tessellation.as_ref().is_some_and(|tessellation| {
+            admitted.kind_name() != "MeshTessellate"
+                || (!tessellation.operands.is_empty()
+                    && u32::try_from(tessellation.operands.len()).ok()
+                        != tessellation.operand_count)
+                || tessellation.operands.iter().flatten().any(|operand| {
+                    operand.record_index == 0 || operand.group.is_some() != operand.body.is_some()
+                })
+        }) {
+            return Err(DesignParameterScopePayloadError(
+                "mesh_tessellation disagrees with scope".into(),
+            ));
+        }
+        if !mesh_sources.is_empty()
+            && (!matches!(admitted.kind_name(), "MeshReduce" | "Convert Mesh")
+                || mesh_sources.iter().any(|source| {
+                    source.members.len() != source.bodies.len()
+                        || (source.complete
+                            && (source.group.is_none()
+                                || u32::try_from(source.bodies.len()).ok()
+                                    != source.declared_count))
+                }))
+        {
+            return Err(DesignParameterScopePayloadError(
+                "mesh_sources disagrees with scope".into(),
+            ));
+        }
+        admitted.mesh_sources = mesh_sources;
+        admitted.mesh_tessellation = mesh_tessellation;
+        if form_evidence
+            .as_ref()
+            .is_some_and(|evidence| admitted.kind() != DesignFeatureKind::Form || !evidence.valid())
+        {
+            return Err(DesignParameterScopePayloadError(
+                "form_evidence outside a Form scope".into(),
+            ));
+        }
+        if decal_prefix.is_some() && admitted.kind() != DesignFeatureKind::Decal {
+            return Err(DesignParameterScopePayloadError(
+                "decal_prefix outside a Decal scope".into(),
+            ));
+        }
+        admitted.decal_prefix = decal_prefix;
+        admitted.form_evidence = form_evidence;
         admitted.form_cages = form_cages;
         admitted.input_states = input_states;
         admitted.output_bodies = output_bodies;
@@ -3098,6 +3196,10 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             occurrence_transfer_intent: scope.occurrence_transfer_intent,
             placed_occurrences: scope.placed_occurrences,
             swept_selection: scope.swept_selection,
+            mesh_sources: scope.mesh_sources,
+            mesh_tessellation: scope.mesh_tessellation,
+            decal_prefix: scope.decal_prefix,
+            form_evidence: scope.form_evidence,
             form_cages: scope.form_cages,
             input_states: scope.input_states,
             output_bodies: scope.output_bodies,
@@ -3722,6 +3824,10 @@ impl DesignParameterScope {
             occurrence_transfer_intent: None,
             placed_occurrences: None,
             swept_selection: None,
+            mesh_sources: Vec::new(),
+            mesh_tessellation: None,
+            decal_prefix: None,
+            form_evidence: None,
             form_cages: Vec::new(),
             input_states: Vec::new(),
             output_bodies: Vec::new(),
@@ -3790,10 +3896,6 @@ impl DesignParameterScope {
     }
     pub(crate) fn frame_length(&self) -> u64 {
         self.frame_length
-    }
-    #[cfg(test)]
-    pub(crate) fn set_fixture_kind_offset(&mut self, offset: u64) {
-        self.kind_offset = offset;
     }
 
     pub(crate) fn kind_offset(&self) -> u64 {
@@ -4174,14 +4276,6 @@ impl DesignParameterScope {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn combine_operation_mut(&mut self) -> Option<&mut DesignCombineOperation> {
-        match &mut self.payload {
-            DesignScopePayload::Combine(value) => value.operation.as_mut(),
-            _ => None,
-        }
-    }
-
     pub(crate) fn emboss_construction(&self) -> Option<&DesignEmbossConstruction> {
         match &self.payload {
             DesignScopePayload::Emboss(value) => value.as_ref(),
@@ -4502,14 +4596,6 @@ impl DesignParameterScope {
         ]
         .into_iter()
         .flatten()
-    }
-
-    /// Hidden browser nodes of the participant bodies that a join `Extrude`
-    /// merges into its target.
-    pub(crate) fn join_consumed_bodies(&self) -> &[DesignCombineBodyNode] {
-        self.extrude()
-            .and_then(|extrude| extrude.join_consumed_bodies.as_deref())
-            .unwrap_or_default()
     }
 
     pub(crate) fn extrude_native_profiles(&self) -> Option<&[DesignSketchProfileOperand]> {

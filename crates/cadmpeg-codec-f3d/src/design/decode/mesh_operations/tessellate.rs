@@ -13,14 +13,6 @@ pub(crate) const OPERAND_TYPE_GUID: &str = "7102E543-AD48-4709-B559-286F5F3A7189
 pub(crate) const OPERAND_BASE_TYPE_GUID: &str = "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B";
 pub(crate) const OPERAND_TYPE_VERSION: u32 = 1;
 
-/// The parameter-owner slots of a `MeshTessellate` scope, in scope order.
-pub(crate) const OWNER_ROLES: [&str; 4] = [
-    "maximum-edge-length",
-    "normal-deviation",
-    "aspect-ratio",
-    "surface-deviation",
-];
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct MeshTessellateScope {
     pub(crate) owners: [Option<u32>; 4],

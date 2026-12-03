@@ -13,7 +13,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::B5Graph;
 use super::edges::b5_support_endpoints;
-use super::{annotate, B5SupportPlan, SurfacePlan, TransferPlan};
+use super::{B5SupportPlan, SurfacePlan, TransferPlan};
 use crate::assemble::cgm_source;
 use crate::math::distance;
 
@@ -99,13 +99,7 @@ pub(super) fn emit_vertices(
             index,
             PointId::mint,
         )?;
-        annotate(
-            annotations,
-            &point_id,
-            "object_stream_b5_03",
-            "05_08_01_vertex",
-            Exactness::ByteExact,
-        )?;
+        annotations.exactness(&point_id, Exactness::ByteExact);
         admission.charge()?;
         ir.geometry
             .points
@@ -115,13 +109,7 @@ pub(super) fn emit_vertices(
             index,
             VertexId::mint,
         )?;
-        annotate(
-            annotations,
-            &vertex_id,
-            "object_stream_b5_03",
-            "05_08_01_vertex",
-            Exactness::ByteExact,
-        )?;
+        annotations.exactness(&vertex_id, Exactness::ByteExact);
         annotations.derived(&vertex_id, "point")?;
         admission.charge()?;
         ir.geometry.vertices.push(Vertex {
@@ -140,13 +128,7 @@ pub(super) fn emit_vertices(
             index,
             PointId::mint,
         )?;
-        annotate(
-            annotations,
-            &point_id,
-            "object_stream_b5_03",
-            "5d_logical_vertex",
-            Exactness::Derived,
-        )?;
+        annotations.exactness(&point_id, Exactness::Derived);
         admission.charge()?;
         ir.geometry.points.push(Point::new(
             point_id.clone(),
@@ -158,13 +140,7 @@ pub(super) fn emit_vertices(
             index,
             VertexId::mint,
         )?;
-        annotate(
-            annotations,
-            &vertex_id,
-            "object_stream_b5_03",
-            "5d_logical_vertex",
-            Exactness::ByteExact,
-        )?;
+        annotations.exactness(&vertex_id, Exactness::ByteExact);
         annotations.derived(&vertex_id, "point")?;
         admission.charge()?;
         ir.geometry.vertices.push(Vertex {

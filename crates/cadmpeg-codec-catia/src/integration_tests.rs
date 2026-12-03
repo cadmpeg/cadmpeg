@@ -15,7 +15,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::report::{loss::LossCategory, Severity};
 
 use crate::test_support::test_a5a8::{a8_catpart, inner_no_directory_a8_catpart};
-use crate::test_support::test_annotations::assert_every_entity_has_v1_annotation;
+use crate::test_support::test_annotations::assert_source_annotations;
 use crate::test_support::test_container::{
     fbb_only_catpart, fbb_only_quad_catpart, fbb_only_quad_unmatched_edge_catpart,
     standard_catpart, tetrahedron_topology_catpart, zero_entity_catpart,
@@ -42,7 +42,7 @@ fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
-    assert_every_entity_has_v1_annotation(result.ir(), &result.source_fidelity().annotations);
+    assert_source_annotations(&result.source_fidelity().annotations);
     assert!(result.ir().native.namespace("catia").is_some());
 }
 
@@ -550,7 +550,7 @@ fn every_decode_path_populates_v1_annotations() {
                 .decode(&mut Cursor::new(fixture), &DecodeOptions::default())
                 .unwrap(),
         );
-        assert_every_entity_has_v1_annotation(decoded.ir(), &decoded.source_fidelity().annotations);
+        assert_source_annotations(&decoded.source_fidelity().annotations);
     }
 
     let container_only = EditableDecodeResult::from(
@@ -564,10 +564,7 @@ fn every_decode_path_populates_v1_annotations() {
             )
             .unwrap(),
     );
-    assert_every_entity_has_v1_annotation(
-        container_only.ir(),
-        &container_only.source_fidelity().annotations,
-    );
+    assert_source_annotations(&container_only.source_fidelity().annotations);
 }
 
 #[test]
