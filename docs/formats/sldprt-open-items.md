@@ -1540,3 +1540,11 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The decoder stamps one codec digest over each kind of record: the neutral features (`sldprt_neutral_feature_local_sha256`), the neutral parameters (`sldprt_neutral_parameter_local_sha256`), the neutral configurations (`sldprt_neutral_configuration_local_sha256`), the native feature-history records (`sldprt_native_history_sha256`) and the native parameter entries (`sldprt_native_parameter_sha256`). A moved digest isolates the kind of record that the edit changes. The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-160. Extrusion termination without a decoded end spec
+
+**Question.** Which archive reference binds an extrusion to its end spec when its feature interval yields no compact termination?
+
+**Known.** An extrusion without an `EndCondition` property, an owned `Depth` or `D1` scalar, or a decoded compact end spec retains an unread end limit (§2). Compact end specs carry a class identity, direction count, reversal flag and termination codes. A face or vertex end also requires a reference child. The decoder reports this limit with `design.extrude-termination-unread` and retains the independent profile, direction and Boolean operation.
+
+**Need.** Save a cut extrusion with each end condition in turn. Compare its archive object references, end-spec children and compact selection vectors. For face and vertex ends, compare the selected topology identity with the referenced feature result.
