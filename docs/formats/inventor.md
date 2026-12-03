@@ -1539,6 +1539,8 @@ lower f64
 
 A text with the field `<HDIA>` displays the hole diameter, whose nominal value is the nominal parameter of the record. `hole_tolerance_form` 0 is the untoleranced form, 3 is equal bilateral ±`abs(upper)`, and 4 is the deviations `lower` and `upper`, in internal centimetres. A thread, counterbore, or countersink note is a hole note of open item DE-15.
 
+A leader annotation has owner type `a7d4b06f6d472bf657d38bab5ce59050`. Its feature label selects that owner.
+
 A feature control frame owner of type `37e2b7caf54eea9d7f984ba83f1c1ab1` and a datum identifier owner of type `47596f34434bd3ef768f599a02d0efab` start with the annotation header, `first_reference:u32`, a work-plane reference, `value:u32`, and an intent reference, which can be null. The last u32 of a frame owner is an unqualified, non-null reference to its frame row of type `261b9fa9bc4dafc38f0570970a8313ce`. The row has 82 bytes in version 25 and 102 bytes in version 28:
 
 ```text

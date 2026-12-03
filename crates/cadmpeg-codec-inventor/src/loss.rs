@@ -357,6 +357,8 @@ pub(crate) enum InventorLossCode {
     PmiRecordMalformed,
     /// A feature control frame is outside the established grammar.
     PmiFrameNative,
+    /// A leader annotation has unresolved text and target fields.
+    PmiLeaderNative,
     /// A feature control frame names datums that do not resolve.
     PmiDatumSystemUnresolved,
 }
@@ -557,6 +559,7 @@ impl InventorLossCode {
             Self::PmiToleranceUnresolved => "pmi.tolerance-unresolved",
             Self::PmiRecordMalformed => "pmi.record-malformed",
             Self::PmiFrameNative => "pmi.frame-native",
+            Self::PmiLeaderNative => "pmi.leader-native",
             Self::PmiDatumSystemUnresolved => "pmi.datum-system-unresolved",
         }
     }
@@ -576,6 +579,7 @@ impl InventorLossCode {
             Self::PmiTargetUnresolved
             | Self::PmiToleranceUnresolved
             | Self::PmiRecordMalformed
+            | Self::PmiLeaderNative
             | Self::PmiFrameNative
             | Self::PmiDatumSystemUnresolved => LossTaxonomy::PmiOmitted,
             Self::GeometryKernelCarrierNotTransferred
@@ -934,6 +938,7 @@ mod tests {
                 "pmi.tolerance-unresolved",
                 "pmi.record-malformed",
                 "pmi.frame-native",
+                "pmi.leader-native",
                 "pmi.datum-system-unresolved",
             ]
         );
