@@ -5,6 +5,7 @@ use cadmpeg_ir::design::ops::swept::{Loft, SectionForm, Spine};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 
 use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
+use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignLoftConstruction;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
@@ -69,6 +70,7 @@ fn a_loft_states_its_sections_its_rails_and_its_bodies() {
             group(9, 140, &[141], BODIES),
         ],
     );
+    assert!(stated.noted(F3dLossCode::FeatureSweepResultModeInferred));
     assert!(stated.complete());
     assert_eq!(sections(&stated), [vec![111, 112], vec![101]]);
     let loft = loft(&stated);
@@ -103,6 +105,8 @@ fn point_sections_end_the_loft_and_one_rail_is_its_centerline() {
             group(8, 140, &[141], BODIES),
         ],
     );
+    assert!(stated.noted(F3dLossCode::FeatureLoftCenterlineAssumed));
+    assert!(stated.noted(F3dLossCode::FeatureSweepResultModeInferred));
     assert!(stated.complete());
     assert_eq!(sections(&stated), [[111]]);
     let loft = loft(&stated);

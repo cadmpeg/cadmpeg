@@ -21,8 +21,7 @@ use crate::decode::sketch_transfer::constraints::{
 use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, current_feature_recipe, current_feature_recipe_parent,
     feature_is_first_material_operation, first_material_feature_by_definition_order,
-    resolved_feature_schema_class_from_classes, row_feature_schema_classes,
-    unique_feature_revolution_extent,
+    resolved_feature_schema_class_from_classes, unique_feature_revolution_extent,
 };
 use crate::decode::sweep::extent::{generated_nurbs_translation_extent, nurbs_translation_span};
 use crate::decode::uniqueness::{
@@ -1245,10 +1244,7 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
             .expect("nonempty native kind"),
         entities: vec![first.clone(), second],
         parameter: None,
-        operands: Vec::new(),
-        native_state: None,
-        native_flags: None,
-        native_properties: std::collections::BTreeMap::new(),
+        indexed: false,
     };
     assert!(reconcile_constraint_entity_references(
         &mut native,
@@ -1288,10 +1284,7 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
         parameter: Some(
             ParameterId::mint("synthetic:test:id#missing".to_string()).expect("identity grammar"),
         ),
-        operands: Vec::new(),
-        native_state: None,
-        native_flags: None,
-        native_properties: std::collections::BTreeMap::new(),
+        indexed: false,
     };
     assert!(reconcile_constraint_parameter_reference(
         &mut native_parameter,
@@ -1518,8 +1511,11 @@ fn section_axis_line_carrier_uses_equal_decoded_ordinates() {
             body_offset: offset + 1,
             offset,
         };
-        let checked_classes =
-            |rows: &[crate::feature::rows::FeatureRow]| row_feature_schema_classes(rows, 6);
+        let checked_classes = |rows: &[crate::feature::rows::FeatureRow]| {
+            rows.iter()
+                .filter_map(|row| row.root_schema_class)
+                .collect::<BTreeSet<_>>()
+        };
         assert_eq!(
             resolved_feature_schema_class_from_classes(
                 &[],
@@ -1551,13 +1547,6 @@ fn section_axis_line_carrier_uses_equal_decoded_ordinates() {
                 6,
             ),
             None
-        );
-        assert_eq!(
-            checked_classes(&[row(913, 20), row(914, 30)]),
-            BTreeSet::from([
-                crate::feature::schema::SchemaClass::Round,
-                crate::feature::schema::SchemaClass::Chamfer
-            ])
         );
         let extent = |feature_id, offset| crate::feature::rows::FeatureRevolutionExtent {
             feature_id,

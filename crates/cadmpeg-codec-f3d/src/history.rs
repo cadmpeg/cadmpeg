@@ -28,7 +28,6 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
-pub(crate) mod body_selections;
 pub(crate) mod edge_operand_history;
 pub(crate) mod face_boundaries;
 pub(crate) mod face_operand_history;
@@ -39,8 +38,6 @@ mod hem_gap_forms;
 mod historical_index;
 pub(crate) mod history_states;
 pub(crate) mod input_states;
-pub(crate) mod input_topologies;
-pub(crate) mod path_selections;
 mod profile_face_groups;
 pub(crate) mod scope_histories;
 pub(crate) mod stored_states;
@@ -48,24 +45,16 @@ pub(crate) mod topology_rows;
 mod treatment_candidates;
 pub(crate) mod vertex_recipes;
 
-mod arc_extremes;
 pub(crate) mod binding;
 mod blend_spine;
-mod chamfer_supports;
 
-mod body_candidates;
 pub(crate) mod body_history_tail;
 mod body_index;
 pub(crate) mod body_producers;
 pub(crate) mod body_recipe_operands;
-pub(crate) mod body_writers;
 mod cache;
 pub(crate) mod chamfer_blends;
-mod combine_binding;
-pub(crate) mod combine_history_tools;
-mod combine_selection;
 pub(crate) mod compact_lineage;
-mod delete_face;
 mod edge_continuity;
 mod edge_flange;
 pub(crate) mod edge_recipe_scope;
@@ -73,7 +62,6 @@ mod edge_samples;
 pub(crate) mod extrude_faces;
 pub(crate) mod extrude_start_offset;
 pub(crate) mod extrude_target;
-pub(crate) mod face_admission;
 mod face_envelopes;
 mod face_recipe;
 mod face_samples;
@@ -81,40 +69,28 @@ mod face_support;
 mod fallback_face;
 pub(crate) mod fillet_blends;
 pub(crate) mod fragment_edge;
-mod generated_bodies;
 pub(crate) mod history_bodies;
-mod hole_support;
 pub(crate) mod linked_states;
-pub(crate) mod loft_solid;
 mod loop_index;
-mod move_face;
 mod output_blob;
 mod output_chain;
-mod output_measure;
-mod output_properties;
-mod pattern_bodies;
-pub(crate) mod pipe_section;
 mod recipe_index;
 mod reference_edge;
 mod reference_face;
 pub(crate) mod revolve_profile;
 pub(crate) mod selection;
 pub(crate) mod sheet_metal;
-mod shell_walls;
+pub(crate) mod shell_walls;
 pub(crate) mod stored_bodies;
 mod surface_rows;
-pub(crate) mod thread_face;
 mod topology_cache;
 mod treatment_index;
-
-pub(crate) use generated_bodies::bind_generated_body_selections;
 
 const EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7: f64 = 1.0e-7;
 const EPS_HISTORY_PARALLEL_DIRECTIONS_E7: f64 = 1.0e-7;
 const EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9: f64 = 1.0e-9;
 const EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12: f64 = 1.0e-12;
 const EPS_HISTORY_SAME_AXIS_LINE_E9: f64 = 1.0e-9;
-const EPS_HISTORY_CIRCLE_EDGE_E7: f64 = 1.0e-7;
 const EPS_HISTORY_SAME_AXIS_LINE_E8: f64 = 1.0e-8;
 const EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9: f64 = 1.0e-9;
 const EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9: f64 = 1.0e-9;
@@ -217,7 +193,6 @@ pub(crate) fn graph_is_coherent(history: &AsmHistory) -> bool {
 /// A [`HistoryFailure`] when a `delta_state` record does not read, so no
 /// state of the history is kept: it names where the history partition
 /// starts.
-#[cfg(test)]
 pub(crate) fn decode(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -226,34 +201,6 @@ pub(crate) fn decode(
     remaining_retained_bytes: &mut u64,
     binding_work: &cadmpeg_core::decode::WorkBudget,
 ) -> Result<Option<AsmHistory>, HistoryFailure> {
-    decode_with_senses(
-        ctx,
-        bytes,
-        stream,
-        width,
-        remaining_retained_bytes,
-        binding_work,
-        None,
-    )
-}
-
-/// [`decode`], recording the chamfer face senses of the history's bound
-/// transitions into `chamfer_senses` when it is given.
-///
-/// # Errors
-///
-/// A [`HistoryFailure`] when a `delta_state` record does not read, so no
-/// state of the history is kept: it names where the history partition
-/// starts.
-pub(crate) fn decode_with_senses(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    bytes: &[u8],
-    stream: &str,
-    width: RefWidth,
-    remaining_retained_bytes: &mut u64,
-    binding_work: &cadmpeg_core::decode::WorkBudget,
-    chamfer_senses: Option<&mut chamfer_supports::ChamferSenses>,
-) -> Result<Option<AsmHistory>, HistoryFailure> {
     decode_framed(
         ctx,
         bytes,
@@ -261,7 +208,6 @@ pub(crate) fn decode_with_senses(
         width,
         remaining_retained_bytes,
         binding_work,
-        chamfer_senses,
     )
     .map_err(|error| HistoryFailure {
         start: partition_start(bytes).unwrap_or(0),
@@ -292,7 +238,6 @@ fn decode_framed(
     width: RefWidth,
     remaining_retained_bytes: &mut u64,
     binding_work: &cadmpeg_core::decode::WorkBudget,
-    chamfer_senses: Option<&mut chamfer_supports::ChamferSenses>,
 ) -> Result<Option<AsmHistory>, cadmpeg_core::CodecError> {
     let framing = HistoryFraming::scan(bytes, stream);
     let Some((mut states, preframed_records)) = read_states(ctx, bytes, stream, width, &framing)?
@@ -301,9 +246,6 @@ fn decode_framed(
     };
     let binding_budget_exceeded = admit_history_binding(ctx, &states, remaining_retained_bytes)?
         == HistoryBindingAdmission::Skipped;
-    let mut stream_senses = chamfer_senses
-        .as_ref()
-        .map(|_| chamfer_supports::StreamChamferSenses::default());
     let cached_archive = if binding_budget_exceeded {
         drop(preframed_records);
         for state in &mut states {
@@ -323,7 +265,6 @@ fn decode_framed(
             width,
             binding_work,
             Some(&mut preframed),
-            stream_senses.as_mut(),
         )?
     };
     if states.is_empty() {
@@ -332,9 +273,6 @@ fn decode_framed(
     let history = framing.into_history(bytes, width, binding_budget_exceeded, states);
     if let Some(archive) = cached_archive {
         history.cache_record_archive(archive);
-    }
-    if let (Some(out), Some(senses)) = (chamfer_senses, stream_senses) {
-        out.record_history(history.id.clone(), senses);
     }
     Ok(Some(history))
 }
@@ -480,8 +418,6 @@ fn state_header(bytes: &[u8], offset: usize, width: RefWidth) -> DeltaStateHeade
         read => read,
     }
 }
-
-pub(crate) use chamfer_supports::ChamferSenses;
 
 /// Stream-level layout of one ASM history: its preamble and `delta_state` offsets.
 struct HistoryFraming {
@@ -745,18 +681,9 @@ fn bind_complete_record_tables(
     width: RefWidth,
     work: &cadmpeg_core::decode::WorkBudget,
     preframed: Option<&mut HashMap<usize, cadmpeg_asm::sab::Record>>,
-    chamfer_senses: Option<&mut chamfer_supports::StreamChamferSenses>,
 ) -> Result<Option<crate::history_records::CachedRecordArchive>, cadmpeg_core::CodecError> {
-    binding::bind_with_cache_and_preframed_senses(
-        ctx,
-        states,
-        bytes,
-        width,
-        work,
-        preframed,
-        chamfer_senses,
-    )
-    .map(|(_, cache)| cache)
+    binding::bind_with_cache_and_preframed(ctx, states, bytes, width, work, preframed)
+        .map(|(_, cache)| cache)
 }
 
 pub(crate) fn decode_record_archive(

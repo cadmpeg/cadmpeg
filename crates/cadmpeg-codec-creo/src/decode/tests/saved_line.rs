@@ -380,19 +380,6 @@ fn saved_line_joins_through_order_table() {
                 "creo:featdefs:sketch_entity#5:42".to_string()
             ).expect("valid test fixture")]
     ));
-    let SectionRelationKind::Native { operands, .. } = &constraints[0].0.kind else {
-        unreachable!();
-    };
-    assert!(operands.iter().any(|operand| {
-        operand.native_kind == "triples_ptr"
-            && operand.field.as_ref().map(|field| field.name.as_str()) == Some("equation_id")
-            && operand
-                .field
-                .as_ref()
-                .and_then(|field| field.role)
-                .is_none()
-            && operand.object_index == 11
-    }));
     let mut equation_only_incidence = constrained.clone();
     equation_only_incidence
         .relations
@@ -403,17 +390,6 @@ fn saved_line_joins_through_order_table() {
         .expect("triples table")
         .rows_mut()[0]
         .relation_id = None;
-    let equation_only_constraints = section_skamp_constraints(
-        &equation_only_incidence,
-        &SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture"),
-    );
-    let SectionRelationKind::Native { operands, .. } = &equation_only_constraints[0].0.kind else {
-        unreachable!();
-    };
-    assert!(operands.iter().any(|operand| {
-        operand.field.as_ref().map(|field| field.name.as_str()) == Some("equation_id")
-            && operand.object_index == 11
-    }));
     let mut missing_equation = equation_only_incidence.clone();
     missing_equation
         .relations
@@ -428,13 +404,10 @@ fn saved_line_joins_through_order_table() {
         &missing_equation,
         &SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture"),
     );
-    let SectionRelationKind::Native { operands, .. } = &missing_equation_constraints[0].0.kind
-    else {
-        unreachable!();
-    };
-    assert!(!operands.iter().any(|operand| {
-        operand.field.as_ref().map(|field| field.name.as_str()) == Some("equation_id")
-    }));
+    assert!(matches!(
+        &missing_equation_constraints[0].0.kind,
+        SectionRelationKind::Native { indexed: true, .. }
+    ));
     let mut duplicate_equation = equation_only_incidence.clone();
     let duplicate_equation_relations = duplicate_equation.relations.as_mut().expect("relations");
     declared_solver_rows(&mut duplicate_equation_relations.triples).push(
@@ -456,13 +429,10 @@ fn saved_line_joins_through_order_table() {
         &duplicate_equation,
         &SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture"),
     );
-    let SectionRelationKind::Native { operands, .. } = &duplicate_equation_constraints[0].0.kind
-    else {
-        unreachable!();
-    };
-    assert!(!operands.iter().any(|operand| {
-        operand.field.as_ref().map(|field| field.name.as_str()) == Some("equation_id")
-    }));
+    assert!(matches!(
+        &duplicate_equation_constraints[0].0.kind,
+        SectionRelationKind::Native { indexed: true, .. }
+    ));
     assert_eq!(
         relation_incidence_entities(
             &constrained,
@@ -506,20 +476,10 @@ fn saved_line_joins_through_order_table() {
         )
     })
     .expect("test section solve");
-    let SectionRelationKind::Native { operands, .. } = &native_join_constraints[0].0.kind else {
-        panic!("untyped relation must remain native");
-    };
-    assert!(operands.iter().any(|operand| {
-        operand.native_kind == "skamp_ptr"
-            && operand.field.as_ref().map(|field| field.name.as_str())
-                == Some("triples_ptr.skamp_id")
-            && operand.object_index == 5
-    }));
-    assert!(operands.iter().any(|operand| {
-        operand.native_kind == "triples_ptr"
-            && operand.field.as_ref().map(|field| field.name.as_str()) == Some("equation_id")
-            && operand.object_index == 11
-    }));
+    assert!(matches!(
+        &native_join_constraints[0].0.kind,
+        SectionRelationKind::Native { indexed: true, .. }
+    ));
     declared_solver_rows(&mut native_join.relations.as_mut().expect("relations").triples).push(
         crate::feature::definitions::FeatureRelationTriple {
             relation_id: Some(7),
@@ -546,15 +506,10 @@ fn saved_line_joins_through_order_table() {
         )
     })
     .expect("test section solve");
-    let SectionRelationKind::Native { operands, .. } = &ambiguous_join_constraints[0].0.kind else {
-        panic!("untyped relation must remain native");
-    };
-    assert!(!operands.iter().any(|operand| {
-        operand.field.as_ref().map(|field| field.name.as_str()) == Some("triples_ptr.skamp_id")
-    }));
-    assert!(!operands.iter().any(|operand| {
-        operand.field.as_ref().map(|field| field.name.as_str()) == Some("equation_id")
-    }));
+    assert!(matches!(
+        &ambiguous_join_constraints[0].0.kind,
+        SectionRelationKind::Native { indexed: true, .. }
+    ));
     let mut solver_families = constrained.clone();
     let family_relations = solver_families.relations.as_mut().expect("relations");
     *declared_solver_rows(&mut family_relations.skamps) =

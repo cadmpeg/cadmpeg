@@ -808,14 +808,10 @@ fn typed_profile_status_record_lists_lost_profile_references() {
 
 #[test]
 fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::extents::{
-        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-    };
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-    use cadmpeg_ir::scalar::NonZeroLength;
+    use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+    use crate::design::extrusions::Extrusion;
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+    use crate::records::feature::extrude::DesignExtrudeOperation;
     use cadmpeg_ir::sketches::SketchId;
 
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -848,39 +844,18 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
                 } else {
                     PlanarProfileRef::Sketch(SketchId::mint("synthetic:test:sketch#75").unwrap())
                 };
-                let feature = Feature {
-                    product_definition: None,
-                    id: FeatureId::mint("synthetic:test:feature#80").unwrap(),
-                    ordinal: 0,
-                    name: None,
-                    suppressed: None,
-                    dependencies: Default::default(),
-                    source_properties: Default::default(),
-                    source_tag: None,
-                    source_text: None,
-                    source_content: Default::default(),
-                    native_ref: Some(scope.id.clone()),
-                    evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                        FeatureOperation::Extrude {
-                            profile: ProfileRef::Planar(profile),
-                            direction: ExtrudeDirection::ReversedProfileNormal {},
-                            start: ExtrudeStart::ProfilePlane {},
-                            extent: ExtrudeExtent::OneSided {
-                                side: ExtrudeSide {
-                                    termination: LinearTermination::Blind {
-                                        length: NonZeroLength::new(2.0).unwrap(),
-                                    },
-                                    draft: None,
-                                },
-                            },
-                            op: BooleanOp::Cut,
-                            solid: None,
-                            face_maker: None,
-                            inner_wire_taper: None,
-                            length_along_profile_normal: None,
-                            allow_multi_profile_faces: None,
-                        },
-                    )),
+                let extrusion = Extrusion {
+                    scope: &scope,
+                    feature: crate::ids::neutral_feature_id(&scope),
+                    profile: ProfileRef::Planar(profile),
+                    inferred: false,
+                    travel: ExtrudeTravel {
+                        operation: DesignExtrudeOperation::NewBody,
+                        reversed: None,
+                        start: TravelStart::Unread,
+                        sides: TravelSides::Unread,
+                    },
+                    properties: Default::default(),
                 };
                 for role in [
                     DesignConstructionOperandRole::ExtrudeProfile,
@@ -893,7 +868,7 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
                             std::slice::from_ref(&scope),
                             std::slice::from_ref(&group),
                             std::slice::from_ref(&header),
-                            std::slice::from_ref(&feature),
+                            std::slice::from_ref(&extrusion),
                         )
                         .unwrap();
                     let expected = usize::from(

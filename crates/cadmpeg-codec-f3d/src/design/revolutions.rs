@@ -108,11 +108,12 @@ pub(crate) fn bind_face_profiles(
         let Some(group) = groups.iter().find(|group| group.id == revolution.group) else {
             continue;
         };
-        revolution.profile = crate::design::face_resolve::resolved_profile_face_group(
-            revolution.scope,
-            group,
-            faces,
-        );
+        revolution.profile =
+            crate::design::face_resolve::group_faces(revolution.scope, group, faces).and_then(
+                |(state, slots)| {
+                    PlanarProfileRef::historical_faces(state, slots, vec![group.id.clone()]).ok()
+                },
+            );
     }
 }
 

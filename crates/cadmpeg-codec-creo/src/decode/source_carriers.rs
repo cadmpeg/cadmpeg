@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface,
     SurfaceGeometry,
@@ -18,10 +19,10 @@ use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex}
 use cadmpeg_ir::transform::Transform;
 
 use super::feature_record::FeatureRecord;
-use super::feature_result::FeatureResult;
 use super::operation::Operation;
 use super::parameter::Parameter;
 use super::section::Section;
+use super::sketch_ids::sketch_feature_id;
 use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
 use super::uniqueness::exactly_one;
 
@@ -36,7 +37,6 @@ pub(super) struct SourceUnitCarriers {
     sections: Vec<Section>,
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
-    results: Vec<FeatureResult>,
 }
 
 impl SourceUnitCarriers {
@@ -51,7 +51,6 @@ impl SourceUnitCarriers {
             sections: Vec::new(),
             parameters: Vec::new(),
             features: Vec::new(),
-            results: Vec::new(),
         }
     }
 
@@ -105,13 +104,38 @@ impl SourceUnitCarriers {
         &mut self.features
     }
 
-    pub(super) fn admit_result(&mut self, result: FeatureResult) {
-        self.results.push(result);
+    /// The features of the records, and the sketch feature of each section.
+    pub(super) fn feature_ids(&self) -> BTreeSet<FeatureId> {
+        let sketches = self
+            .sections
+            .iter()
+            .filter_map(|section| sketch_feature_id(&section.id));
+        self.features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .chain(sketches)
+            .collect()
     }
 
-    /// The results of the features, in the order of the features.
-    pub(super) fn results(&self) -> &[FeatureResult] {
-        &self.results
+    /// The identities of the records.
+    pub(super) fn record_ids(&self) -> BTreeSet<String> {
+        let sections = self.sections.iter().flat_map(|section| {
+            std::iter::once(section.id.as_str())
+                .chain(section.curves.iter().map(|curve| curve.stored.id.as_str()))
+                .chain(
+                    section
+                        .relations
+                        .iter()
+                        .map(|relation| relation.id.as_str()),
+                )
+        });
+        self.parameters
+            .iter()
+            .map(|parameter| parameter.id.as_str())
+            .chain(sections)
+            .map(str::to_owned)
+            .chain(self.feature_ids().iter().map(|id| id.as_str().to_owned()))
+            .collect()
     }
 
     pub(super) fn admit_parameter(&mut self, parameter: Parameter) -> Result<(), CodecError> {
@@ -878,11 +902,8 @@ mod tests {
                 pitch: depth(unit),
             }),
             helix(HelixAxis::Native {
-                record: cadmpeg_core::text::NonBlankString::new("creo:test:axis#1")
-                    .expect("record"),
                 radius: length(unit),
                 rise: cadmpeg_ir::scalar::Length::new(unit).expect("finite"),
-                pitch: cadmpeg_ir::scalar::Length::new(unit).expect("finite"),
             }),
         ]
     }

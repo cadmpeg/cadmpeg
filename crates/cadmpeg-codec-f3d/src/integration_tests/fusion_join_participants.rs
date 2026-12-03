@@ -6,6 +6,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::design_facts::{bodies_after, rows, wire};
 use crate::F3dCodec;
 
 /// The final body count and the history-only flag of each body-map pair.
@@ -26,32 +27,29 @@ fn bodies(bytes: &[u8]) -> (usize, Vec<bool>) {
     (result.ir().geometry.bodies.len(), history_only)
 }
 
-/// The `body_centers` entry count of each Extrude and Mirror feature, in
-/// timeline order.
+/// The count of the bodies after each Extrude and Mirror, in timeline order.
 fn state_bodies(bytes: &[u8]) -> Vec<(String, usize)> {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let mut features = result.ir().model.features.iter().collect::<Vec<_>>();
-    features.sort_by_key(|feature| feature.ordinal);
-    features
-        .into_iter()
-        .filter_map(|feature| {
-            let name = feature.name.clone()?;
-            let ordinal = name
-                .strip_prefix("Extrude")
-                .or_else(|| name.strip_prefix("Mirror"))?;
-            if ordinal.is_empty() || !ordinal.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            let count = feature
-                .source_properties
+    let ir = wire(result.ir());
+    let [timeline] = rows(&ir["design"]["containers"]) else {
+        panic!("one timeline");
+    };
+    let stated = rows(&timeline["value"]["members"])
+        .iter()
+        .filter_map(|member| {
+            let feature = rows(&ir["design"]["features"])
                 .iter()
-                .find(|(key, _)| key.as_str() == "body_centers")
-                .map_or(0, |(_, centers)| centers.split(';').count());
-            Some((name, count))
+                .find(|feature| feature["id"] == member["value"])?;
+            let kind = feature["definition"]["operation"]["kind"].as_str()?;
+            ["extrude", "pattern"].contains(&kind).then(|| {
+                let name = feature["name"].as_str().expect("name").to_owned();
+                (name, bodies_after(&ir, feature).len())
+            })
         })
-        .collect()
+        .collect();
+    stated
 }
 
 fn counts(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
@@ -127,6 +125,7 @@ fn each_state_lists_the_bodies_that_fusion_reports() {
             ]),
         ),
     ] {
-        assert_eq!(state_bodies(bytes), expected);
+        let stated = state_bodies(bytes);
+        assert_eq!(stated, expected);
     }
 }

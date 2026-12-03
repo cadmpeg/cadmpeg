@@ -56,7 +56,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                             && parameter
                                 .unit()
                                 .map(|field| field.value.as_str())
-                                .is_some_and(design::feature_project::design_length_unit)
+                                .is_some_and(design::parameters::design_length_unit)
                             && parameter.evaluated_value().get() > 0.0
                     })
                 }
@@ -68,7 +68,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                             && parameter
                                 .unit()
                                 .map(|field| field.value.as_str())
-                                .is_some_and(design::feature_project::design_length_unit)
+                                .is_some_and(design::parameters::design_length_unit)
                             && parameter.evaluated_value().get() > 0.0
                     },
                 ),
@@ -86,7 +86,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                             && parameter
                                 .unit()
                                 .map(|field| field.value.as_str())
-                                .is_some_and(design::feature_project::design_length_unit)
+                                .is_some_and(design::parameters::design_length_unit)
                             && parameter.evaluated_value().get() > 0.0
                     })
                 }),
@@ -102,7 +102,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                                     && parameter
                                         .unit()
                                         .map(|field| field.value.as_str())
-                                        .is_some_and(design::feature_project::design_length_unit)
+                                        .is_some_and(design::parameters::design_length_unit)
                                     && parameter.evaluated_value().get() >= 0.0
                             })
                             .map(|parameter| parameter.evaluated_value().get())

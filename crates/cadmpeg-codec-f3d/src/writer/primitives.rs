@@ -4,15 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::design::configurations::{Configuration, OwnFeature, OwnParameter, ParameterCell};
 use crate::native::F3dNative;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::{
-    ConfigurationFeatureState, DesignConfiguration as Configuration, DesignParameter,
-    ParameterValue,
-};
-use cadmpeg_ir::features::{Feature, FeatureId, ParameterId};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::topology::Sense;
 use serde::Serialize;
 
@@ -27,73 +24,50 @@ pub(super) fn f3d_native(
         .map_err(Into::into)
 }
 
-/// The property prefix of a suppressed state that the decoder infers in an
-/// active configuration. It annotates a feature state, which
-/// [`differences`] compares.
-const INFERRED: &str = "suppression_inferred:";
-
 /// What a configuration that states no override of a feature or a parameter
 /// resolves it to: the feature's own state, and the parameter's own
 /// expression and value (cadir-v11.md §5.11, Resolution).
 pub(super) struct Bases<'a> {
-    pub(super) features: BTreeMap<&'a FeatureId, ConfigurationFeatureState>,
-    pub(super) parameters: BTreeMap<&'a ParameterId, &'a DesignParameter>,
-}
-
-/// The bases of `features` and `parameters`.
-pub(super) fn bases<'a>(features: &'a [Feature], parameters: &'a [DesignParameter]) -> Bases<'a> {
-    Bases {
-        features: features
-            .iter()
-            .map(|feature| (&feature.id, feature.configuration_state()))
-            .collect(),
-        parameters: parameters
-            .iter()
-            .map(|parameter| (&parameter.id, parameter))
-            .collect(),
-    }
+    pub(super) features: &'a BTreeMap<FeatureId, OwnFeature>,
+    pub(super) parameters: &'a BTreeMap<ParameterId, OwnParameter>,
 }
 
 impl Bases<'_> {
-    /// The state of `feature` in `configuration`: its own, else the base.
-    pub(super) fn feature<'s>(
-        &'s self,
-        configuration: &'s Configuration,
-        feature: &FeatureId,
-    ) -> Option<&'s ConfigurationFeatureState> {
-        configuration
-            .feature_states
-            .get(feature)
-            .or_else(|| self.features.get(feature))
-    }
-
-    /// The expression of `parameter` in `configuration`: its own, else the
+    /// Whether `configuration` computes `feature`: its own state, else the
     /// base.
-    pub(super) fn expression<'s>(
-        &'s self,
-        configuration: &'s Configuration,
-        parameter: &ParameterId,
-    ) -> Option<&'s String> {
+    pub(super) fn computed(
+        &self,
+        configuration: &Configuration,
+        feature: &FeatureId,
+    ) -> Option<bool> {
         configuration
-            .parameter_overrides
-            .get(parameter)
-            .or_else(|| Some(&self.parameters.get(parameter)?.expression))
+            .features
+            .get(feature)
+            .copied()
+            .or_else(|| self.features.get(feature).map(OwnFeature::computed))
     }
 
-    /// The value of `parameter` in `configuration`: its own where it
-    /// overrides the parameter, else the base.
-    pub(super) fn value<'s>(
+    /// The expression and the value of `parameter` in `configuration`: its
+    /// own, else the base.
+    pub(super) fn cell<'s>(
         &'s self,
         configuration: &'s Configuration,
         parameter: &ParameterId,
-    ) -> Option<&'s ParameterValue> {
-        if configuration.parameter_overrides.contains_key(parameter) {
-            return configuration.parameter_values.get(parameter);
-        }
+    ) -> Option<&'s ParameterCell> {
         configuration
-            .parameter_values
+            .parameters
             .get(parameter)
-            .or_else(|| self.parameters.get(parameter)?.value.as_ref())
+            .or_else(|| Some(&self.parameters.get(parameter)?.cell))
+    }
+}
+
+/// The evaluation of a feature that is computed, or that is suppressed, as a
+/// loss shows it.
+pub(super) fn evaluation(computed: bool) -> &'static str {
+    if computed {
+        r#"{"kind":"active","outputs":[]}"#
+    } else {
+        r#"{"kind":"suppressed"}"#
     }
 }
 
@@ -143,92 +117,77 @@ fn differing<'k, K: Ord, V: PartialEq>(
 }
 
 /// The fields that a table row states, other than its name, which `read`
-/// states otherwise than `stated`: material, bodies, properties, parameter
-/// expressions and values, and the evaluation of each feature state. A configuration that states no override of a
-/// feature or a parameter resolves it to its base in `bases`.
+/// states otherwise than `stated`: properties, parameter expressions and
+/// values, and whether each feature is computed. A configuration that states
+/// no override of a feature or a parameter resolves it to its base in
+/// `bases`.
 pub(super) fn differences(
     stated: &Configuration,
     read: &Configuration,
     bases: &Bases<'_>,
 ) -> Vec<Difference> {
     let mut fields = Vec::new();
-    if stated.material != read.material {
-        fields.push(Difference::of(
-            "material".to_owned(),
-            stated.material.as_ref(),
-            read.material.as_ref(),
-        ));
-    }
-    if stated.bodies != read.bodies {
-        fields.push(Difference::of(
-            "bodies".to_owned(),
-            stated.bodies.as_ref(),
-            read.bodies.as_ref(),
-        ));
-    }
-    fields.extend(
-        differing(&stated.properties, &read.properties)
-            .filter(|key| !key.as_str().starts_with(INFERRED))
-            .map(|key| {
-                Difference::of(
-                    format!("properties.{key}"),
-                    stated.properties.get(key),
-                    read.properties.get(key),
-                )
-            }),
-    );
+    fields.extend(differing(&stated.properties, &read.properties).map(|key| {
+        Difference::of(
+            format!("properties.{key}"),
+            stated.properties.get(key),
+            read.properties.get(key),
+        )
+    }));
     let parameters = stated
-        .parameter_overrides
+        .parameters
         .keys()
-        .chain(read.parameter_overrides.keys())
-        .chain(stated.parameter_values.keys())
-        .chain(read.parameter_values.keys())
+        .chain(read.parameters.keys())
         .collect::<BTreeSet<_>>();
-    for parameter in &parameters {
-        let (left, right) = (
-            bases.expression(stated, parameter),
-            bases.expression(read, parameter),
-        );
+    let cells = parameters
+        .into_iter()
+        .map(|parameter| {
+            (
+                parameter,
+                bases.cell(stated, parameter),
+                bases.cell(read, parameter),
+            )
+        })
+        .collect::<Vec<_>>();
+    for (parameter, left, right) in &cells {
+        let expression = |cell: Option<&'_ ParameterCell>| cell.map(|cell| cell.expression.clone());
+        let (left, right) = (expression(*left), expression(*right));
         if left != right {
             fields.push(Difference::of(
                 format!("parameter_overrides.{parameter}"),
-                left,
-                right,
+                left.as_ref(),
+                right.as_ref(),
             ));
         }
     }
-    for parameter in &parameters {
-        let (left, right) = (bases.value(stated, parameter), bases.value(read, parameter));
+    for (parameter, left, right) in &cells {
+        let value = |cell: Option<&'_ ParameterCell>| cell.and_then(|cell| cell.value.clone());
+        let (left, right) = (value(*left), value(*right));
         if left != right {
             fields.push(Difference::of(
                 format!("parameter_values.{parameter}"),
-                left,
-                right,
+                left.as_ref(),
+                right.as_ref(),
             ));
         }
     }
     let features = stated
-        .feature_states
+        .features
         .keys()
-        .chain(read.feature_states.keys())
+        .chain(read.features.keys())
         .collect::<BTreeSet<_>>();
     for feature in features {
-        let field = format!("feature_states.{feature}");
-        match (bases.feature(stated, feature), bases.feature(read, feature)) {
-            (Some(stated), Some(read)) => {
-                if stated.evaluation != read.evaluation {
-                    fields.push(Difference::of(
-                        field.clone(),
-                        Some(&stated.evaluation),
-                        Some(&read.evaluation),
-                    ));
-                }
-            }
-            (stated, read) => fields.push(Difference::of(
-                field,
-                stated.map(|state| &state.evaluation),
-                read.map(|state| &state.evaluation),
-            )),
+        let (left, right) = (
+            bases.computed(stated, feature),
+            bases.computed(read, feature),
+        );
+        if left != right {
+            let shown = |computed: Option<bool>| computed.map(|it| evaluation(it).to_owned());
+            fields.push(Difference {
+                field: format!("feature_states.{feature}"),
+                stated: shown(left),
+                read: shown(right),
+            });
         }
     }
     fields
@@ -241,7 +200,7 @@ pub(super) fn same_row(left: &Configuration, right: &Configuration, bases: &Base
 }
 
 /// Whether `configurations` are the rows `decoded`: the same ids, positions,
-/// activity, source slots and native records, and the same rows
+/// activity and documents, and the same rows
 /// ([`same_row`]).
 pub(super) fn projects(
     configurations: &[Configuration],
@@ -253,8 +212,7 @@ pub(super) fn projects(
             configuration.id.clone(),
             configuration.ordinal,
             configuration.active,
-            configuration.source_index,
-            configuration.native_ref.clone(),
+            configuration.document.clone(),
         )
     };
     configurations.len() == decoded.len()

@@ -19,6 +19,7 @@ use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::sketches::SpatialSketchEntityId;
@@ -73,7 +74,7 @@ pub(super) fn restate(
             native: None,
             native_options: scope.incidence.point_options(entity.native_ref.as_deref()),
             source_settings: NativeOptions::new(),
-            native_ref: entity.native_ref.clone(),
+            native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
     let states = unique(
@@ -128,7 +129,7 @@ pub(super) fn restate(
             active: None,
             native_options: options(kind),
             source_settings: NativeOptions::new(),
-            native_ref: constraint.native_ref.clone(),
+            native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
     }
     out.spatial.push(SpatialSketch {
@@ -141,7 +142,7 @@ pub(super) fn restate(
         },
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-        native_ref: record.native_ref.clone(),
+        native_ref: record.native_ref.clone().and_then(native_record_id),
     });
 }
 
