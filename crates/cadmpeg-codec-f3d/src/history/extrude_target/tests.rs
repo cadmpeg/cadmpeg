@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design::extrude_travel::ExtrudeTravel;
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding};
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::extrusion::{extrusion, travel};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::sketches::{SketchId, SketchPlacement};
+use cadmpeg_ir::design::ids::SketchId;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-8;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -84,9 +84,8 @@ fn fixture() -> (
     let sketch = Sketch {
         id: SketchId::mint("f3d:test:sketch#180").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
@@ -150,7 +149,7 @@ fn state(id: i64, mut topology: AsmHistoricalTopology) -> crate::test_support::h
     )
 }
 
-fn run(ambiguous: bool, cap: f64) -> (FaceSelection, Vec<i64>, Vec<LossNote>) {
+fn run(ambiguous: bool, cap: f64) -> (Target, Vec<i64>, Vec<LossNote>) {
     run_configured(ambiguous, cap, None, |_, _, _| {})
 }
 
@@ -159,7 +158,7 @@ fn run_configured(
     cap: f64,
     terminal_cap: Option<f64>,
     configure: impl FnOnce(&mut Extrusion<'_>, &mut DesignFaceOperand, &mut AsmHistoricalTopology),
-) -> (FaceSelection, Vec<i64>, Vec<LossNote>) {
+) -> (Target, Vec<i64>, Vec<LossNote>) {
     let (travel, sketch, scope, group, mut operand) = fixture();
     operand.resolved_active_face = Some(crate::ids::brep_face_id(3465));
     let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
@@ -206,8 +205,7 @@ fn run_configured(
 #[test]
 fn recipe_candidate_with_stored_offset_cap_wins_over_preceding_candidate() {
     let (face, slots, losses) = run(false, 18.5);
-    assert!(matches!(face, FaceSelection::Historical { .. }));
-    assert_eq!(selection_slots(&face), Some(vec![3484]));
+    assert_eq!(face.face, Some((6, 3484)));
     assert_eq!(slots, [3484]);
     assert!(losses.is_empty());
 }
@@ -216,7 +214,13 @@ fn recipe_candidate_with_stored_offset_cap_wins_over_preceding_candidate() {
 fn conflicting_candidates_without_unique_cap_agreement_stay_native() {
     for (ambiguous, cap) in [(true, 18.5), (false, 17.0)] {
         let (face, slots, losses) = run(ambiguous, cap);
-        assert_eq!(face, FaceSelection::Native("f3d:test:group#1448".into()));
+        assert_eq!(
+            face,
+            Target {
+                group: "f3d:test:group#1448".into(),
+                face: None,
+            }
+        );
         assert!(slots.is_empty());
         assert_eq!(losses.len(), 1);
         assert_eq!(
@@ -297,8 +301,7 @@ fn stored_caps_preserve_prior_targets_outside_recipe_references() {
                     .push(crate::ids::brep_face_id(3484));
                 operand.changed_candidate_faces = vec![crate::ids::brep_face_id(3465)];
             });
-        assert!(matches!(face, FaceSelection::Historical { .. }));
-        assert_eq!(selection_slots(&face), Some(vec![3465]));
+        assert_eq!(face.face, Some((6, 3465)));
         assert_eq!(slots, [3465]);
         assert!(losses.is_empty());
     }
@@ -317,7 +320,7 @@ fn a_cap_proven_selection_survives_a_second_cap_proven_predecessor() {
             .origin = Point3::new(0.0, 0.0, 0.0);
         operand.preceding_candidate_faces = vec![crate::ids::brep_face_id(3484)];
     });
-    assert_eq!(selection_slots(&face), Some(vec![3465]));
+    assert_eq!(face.face, Some((6, 3465)));
     assert_eq!(slots, [3465]);
     assert!(losses.is_empty());
 }
@@ -349,7 +352,13 @@ fn a_start_cap_does_not_prove_a_target_when_a_separate_terminal_cap_exists() {
             .unwrap()
             .origin = Point3::new(0.0, 0.0, 30.0);
     });
-    assert_eq!(face, FaceSelection::Native("f3d:test:group#1448".into()));
+    assert_eq!(
+        face,
+        Target {
+            group: "f3d:test:group#1448".into(),
+            face: None,
+        }
+    );
     assert!(slots.is_empty());
     assert_eq!(losses.len(), 1);
 }
@@ -366,7 +375,13 @@ fn a_lateral_plane_with_its_origin_on_a_cap_is_not_a_cap_match() {
             .unwrap()
             .normal = Vector3::new(1.0, 0.0, 0.0);
     });
-    assert_eq!(face, FaceSelection::Native("f3d:test:group#1448".into()));
+    assert_eq!(
+        face,
+        Target {
+            group: "f3d:test:group#1448".into(),
+            face: None,
+        }
+    );
     assert!(slots.is_empty());
     assert_eq!(losses.len(), 1);
 }
@@ -384,23 +399,20 @@ fn a_rejected_preceding_target_charges_a_dispute_without_a_sketch() {
                     .push(crate::ids::brep_face_id(3484));
                 operand.changed_candidate_faces = vec![crate::ids::brep_face_id(3465)];
             }
-            let feature_id = crate::ids::neutral_feature_id(extrusion.scope);
             extrusion.profile = if historical_profile {
-                ProfileRef::Planar(PlanarProfileRef::HistoricalFaces {
-                    state: crate::ids::feature_input_topology_id(&feature_id, 6),
-                    faces: vec![crate::ids::history_input_face_id(
-                        &crate::ids::feature_input_prefix(&feature_id, 6),
-                        3465,
-                    )]
-                    .try_into()
+                ProfileRef::Planar(
+                    PlanarProfileRef::historical_faces(
+                        6,
+                        vec![3465],
+                        vec!["f3d:test:profile".into()],
+                    )
                     .unwrap(),
-                    native: vec!["f3d:test:profile".into()].try_into().unwrap(),
-                })
+                )
             } else {
                 ProfileRef::Planar(PlanarProfileRef::Native("f3d:test:profile".into()))
             };
         });
-        assert!(matches!(face, FaceSelection::Native(_)));
+        assert_eq!(face.face, None);
         assert!(slots.is_empty());
         assert_eq!(losses.len(), 1);
         assert_eq!(
@@ -418,7 +430,7 @@ fn an_unselected_target_without_a_preceding_candidate_has_no_withdrawal_loss() {
         operand.unreferenced_candidate_faces.clear();
         operand.resolved_active_face = None;
     });
-    assert!(matches!(face, FaceSelection::Native(_)));
+    assert_eq!(face.face, None);
     assert!(slots.is_empty());
     assert!(losses.is_empty());
 }
@@ -470,8 +482,7 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
     )
     .unwrap();
     let face = targets.remove(&scope.id).unwrap();
-    assert!(matches!(face, FaceSelection::Historical { .. }));
-    assert_eq!(selection_slots(&face), Some(vec![3484]));
+    assert_eq!(face.face, Some((6, 3484)));
     assert_eq!(operand.resolved_face_slots, [3484]);
     assert!(losses.is_empty());
 }

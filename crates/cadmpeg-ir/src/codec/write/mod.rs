@@ -55,7 +55,6 @@ pub use loss::{
     solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
-pub mod saved;
 pub use partial::{without_faces_and_bodies, without_partial_topology};
 mod scene;
 pub mod subset_lowering;
@@ -467,18 +466,6 @@ fn plan_output<E: EncoderBackend>(
         .is_some_and(|source| source.format() == E::FORMAT.as_str());
     if same_format && matches!(write_path, WritePath::Synthesized { .. }) {
         losses.extend(loss::dropped_source_loss(input.fidelity));
-    }
-    if !input.ir.model.omitted_arenas_held() && coverage.reads_wire_omitted() {
-        notes.push(format!(
-            "the document was read from CADIR, which does not carry the arenas {}; the {} \
-                 writer writes records of them, and this write holds none",
-            crate::document::ArenaName::WIRE_OMITTED
-                .iter()
-                .map(|arena| arena.as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
-            E::FORMAT
-        ));
     }
     let recorded = input.ir.scope().depth();
     if recorded < E::REQUEST {
@@ -1690,7 +1677,7 @@ impl EncoderBackend for CadirEncoder {
             &written
         };
         let empty;
-        let ir = if holds_records(input.ir) && !writes_records(ir) {
+        let ir = if holds_records(input.ir) && !holds_records(ir) {
             losses.push(output_empty(
                 "the written CADIR document holds no record: each record of the document is \
                  dropped or needs one that is",
@@ -1720,13 +1707,8 @@ impl EncoderBackend for CadirEncoder {
         body.losses = losses;
         body.annotations = input.fidelity.map(|fidelity| {
             let mut annotations = fidelity.annotations.clone();
-            if !annotations.is_empty() {
-                let removed = if std::ptr::eq(ir, input.ir) {
-                    crate::annotations::Removed::omitted_by_the_wire(ir)
-                } else {
-                    crate::annotations::Removed::before(input.ir).after_writing(ir)
-                };
-                annotations.remove(&removed);
+            if !annotations.is_empty() && !std::ptr::eq(ir, input.ir) {
+                annotations.remove(&crate::annotations::Removed::before(input.ir).after(ir));
             }
             annotations
         });
@@ -1901,15 +1883,6 @@ fn without_records(ir: &CadIr) -> CadIr {
 /// Whether `ir` holds a record of a home or native arena.
 fn holds_records(ir: &CadIr) -> bool {
     ir.entity_count() > 0 || holds_native_records(ir)
-}
-
-/// Whether `ir` holds a record that its CADIR text writes: a record of a
-/// native arena or of a home arena the wire carries.
-fn writes_records(ir: &CadIr) -> bool {
-    holds_native_records(ir)
-        || ir.arenas().record_ids().iter().any(|(arena, (_, ids))| {
-            !crate::document::ArenaName::WIRE_OMITTED.contains(arena) && !ids.is_empty()
-        })
 }
 
 fn holds_native_records(ir: &CadIr) -> bool {

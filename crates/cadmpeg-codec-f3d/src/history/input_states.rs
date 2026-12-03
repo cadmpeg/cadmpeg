@@ -4,10 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::history_records::HistoricalFaceSurface;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::Witness;
-use cadmpeg_ir::features::evaluation::HistoricalFaceSurface;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::binding_histories::{history_state_indexes, visit_states_oldest_first};
@@ -15,7 +17,9 @@ use super::history_states::{
     bound_scope_history, effective_scope_previous_history_state_id, unique_history_state,
     unique_history_state_pair,
 };
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
+use crate::history_records::{
+    AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory,
+};
 use crate::ids::native_stream;
 use crate::records::feature::input_state::{DesignInputEntity, DesignInputState};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -42,7 +46,8 @@ pub(crate) fn bind(
     sources: &Sources<'_>,
     histories: &mut [AsmHistory],
     scope_histories: &HashMap<String, String>,
-) {
+    ctx: &DecodeContext<'_>,
+) -> Result<(), CodecError> {
     let requests = requests(scopes, sources);
     let mut jobs = Vec::new();
     for (position, scope) in scopes.iter().enumerate() {
@@ -79,7 +84,11 @@ pub(crate) fn bind(
     for scope in scopes.iter_mut() {
         scope.input_states.clear();
     }
+    let mut charged = Ok(());
     visit_states_oldest_first(histories, jobs, |history, state, job| {
+        if charged.is_err() {
+            return;
+        }
         let (position, state_id, first, entities) = job;
         let Some(topology) = history.topology(state) else {
             return;
@@ -89,13 +98,14 @@ pub(crate) fn bind(
             && topology.faces.is_empty()
             && topology.edges.is_empty()
             && topology.vertices.is_empty();
-        let entities = entities
-            .into_iter()
-            .filter_map(|(entity, slot)| match entity {
-                DesignGroupEntity::Edge => edge(topology, slot),
-                DesignGroupEntity::Face => face(topology, slot),
-            })
-            .collect::<Vec<_>>();
+        let entities = held(topology, &entities);
+        charged = ctx.charge_entities(
+            entities.iter().map(copied).sum(),
+            "copy F3D input state entities",
+        );
+        if charged.is_err() {
+            return;
+        }
         if empty || !entities.is_empty() {
             if let Some(scope) = scopes.get_mut(position) {
                 scope.input_states.push(DesignInputState {
@@ -108,6 +118,17 @@ pub(crate) fn bind(
     });
     for scope in scopes {
         scope.input_states.sort_by_key(|state| state.state_id);
+    }
+    charged
+}
+
+/// The number of values that the copy of `entity` holds.
+fn copied(entity: &DesignInputEntity) -> u64 {
+    match &entity.witness.surface {
+        Some(InlineSurface::Nurbs(surface)) => {
+            u64_from_index(surface.u_count() * surface.v_count())
+        }
+        _ => 1,
     }
 }
 
@@ -208,14 +229,55 @@ fn requests(scopes: &[DesignParameterScope], sources: &Sources<'_>) -> HashMap<u
     requests
 }
 
-fn face(topology: &AsmHistoricalTopology, slot: i64) -> Option<DesignInputEntity> {
-    if !topology.faces.contains(&slot) {
-        return None;
+/// The entities of `requested` that `topology` holds, in their order.
+fn held(
+    topology: &AsmHistoricalTopology,
+    requested: &BTreeSet<(DesignGroupEntity, i64)>,
+) -> Vec<DesignInputEntity> {
+    let slots = |of, held: &[i64]| {
+        let held = held.iter().filter(|slot| requested.contains(&(of, **slot)));
+        held.copied().collect::<BTreeSet<_>>()
+    };
+    let faces = slots(DesignGroupEntity::Face, &topology.faces);
+    let edges = slots(DesignGroupEntity::Edge, &topology.edges);
+    let faces = rows(&topology.face_samples, |sample| sample.face, &faces);
+    let samples = rows(&topology.edge_samples, |sample| sample.edge, &edges);
+    let ends = rows(&topology.edge_vertices, |ends| ends.edge, &edges);
+    let vertices = ends
+        .values()
+        .flat_map(|ends| [ends.start_vertex, ends.end_vertex])
+        .collect();
+    let carriers = rows(&topology.vertex_points, |binding| binding.entity, &vertices);
+    let points = carriers.values().map(|binding| binding.carrier).collect();
+    let positions = rows(&topology.point_positions, |held| held.point, &points);
+    let position =
+        |vertex| FinitePoint3::new(positions.get(&carriers.get(vertex)?.carrier)?.position);
+    let entity = |&(entity, slot): &(DesignGroupEntity, i64)| match entity {
+        DesignGroupEntity::Edge => {
+            let ends = ends.get(&slot).and_then(|ends| {
+                Some([position(&ends.start_vertex)?, position(&ends.end_vertex)?])
+            });
+            edge(samples.get(&slot)?, ends)
+        }
+        DesignGroupEntity::Face => Some(face(faces.get(&slot)?)),
+    };
+    requested.iter().filter_map(entity).collect()
+}
+
+/// The first row of each key of `wanted`.
+fn rows<'a, T>(
+    rows: &'a [T],
+    key: impl Fn(&T) -> i64,
+    wanted: &BTreeSet<i64>,
+) -> HashMap<i64, &'a T> {
+    let mut found = HashMap::new();
+    for row in rows.iter().filter(|row| wanted.contains(&key(row))) {
+        found.entry(key(row)).or_insert(row);
     }
-    let sample = topology
-        .face_samples
-        .iter()
-        .find(|sample| sample.face == slot)?;
+    found
+}
+
+fn face(sample: &AsmHistoricalFaceSample) -> DesignInputEntity {
     let surface = match &sample.surface {
         HistoricalFaceSurface::Plane(value) => InlineSurface::Plane(*value),
         HistoricalFaceSurface::Cylinder(value) => InlineSurface::Cylinder(*value),
@@ -224,45 +286,24 @@ fn face(topology: &AsmHistoricalTopology, slot: i64) -> Option<DesignInputEntity
         HistoricalFaceSurface::Torus(value) => InlineSurface::Torus(*value),
         HistoricalFaceSurface::Nurbs(value) => InlineSurface::Nurbs(value.clone()),
     };
-    Some(DesignInputEntity {
+    DesignInputEntity {
         entity: DesignGroupEntity::Face,
-        slot,
+        slot: sample.face,
         witness: Witness {
             surface: Some(surface),
             ..Witness::default()
         },
         reversed: sample.reversed,
-    })
+    }
 }
 
-fn edge(topology: &AsmHistoricalTopology, slot: i64) -> Option<DesignInputEntity> {
-    if !topology.edges.contains(&slot) {
-        return None;
-    }
-    let sample = topology
-        .edge_samples
-        .iter()
-        .find(|sample| sample.edge == slot)?;
-    let position = |vertex: i64| {
-        let point = topology
-            .vertex_points
-            .iter()
-            .find(|binding| binding.entity == vertex)?
-            .carrier;
-        let position = topology
-            .point_positions
-            .iter()
-            .find(|held| held.point == point)?;
-        FinitePoint3::new(position.position)
-    };
-    let endpoints = topology
-        .edge_vertices
-        .iter()
-        .find(|ends| ends.edge == slot)
-        .and_then(|ends| Some([position(ends.start_vertex)?, position(ends.end_vertex)?]));
+fn edge(
+    sample: &AsmHistoricalEdgeSample,
+    endpoints: Option<[FinitePoint3; 2]>,
+) -> Option<DesignInputEntity> {
     Some(DesignInputEntity {
         entity: DesignGroupEntity::Edge,
-        slot,
+        slot: sample.edge,
         witness: Witness {
             point: Some(FinitePoint3::new(sample.interior)?),
             direction: sample.tangent.and_then(UnitVector3::new),

@@ -60,29 +60,20 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
         SketchEntity::new(
             first_entity.clone(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end: Point2::new(1.0, 0.0),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
         ),
         SketchEntity::new(
             second_entity.clone(),
             sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 1.0),
-                end: Point2::new(1.0, 1.0),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(0.0, 1.0), Point2::new(1.0, 1.0)).unwrap(),
         ),
     ];
     let mut source = Sketch {
         id: sketch.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![
+        frame: crate::design::test_support::sketch_frame(),
+        profiles: vec![
             vec![SketchEntityUse {
                 entity: first_entity.clone(),
                 reversed: false,
@@ -91,8 +82,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                 entity: second_entity.clone(),
                 reversed: false,
             }],
-        ])
-        .unwrap(),
+        ],
         native_ref: None,
     };
     let operand = DesignSketchProfileOperand::try_new(
@@ -181,6 +171,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                 curves: &curves,
                 sketches: std::slice::from_ref(&source),
                 entities: &sketch_entities,
+                arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
             },
         );
         let [bound] = scopes[0].profile_regions.as_slice() else {
@@ -242,19 +233,14 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
     )
     .is_none());
 
-    source
-        .profiles
-        .edit(|profiles| {
-            profiles[1].push(SketchEntityUse {
-                entity: first_entity,
-                reversed: false,
-            });
-            profiles[0].push(SketchEntityUse {
-                entity: second_entity,
-                reversed: false,
-            });
-        })
-        .unwrap();
+    source.profiles[1].push(SketchEntityUse {
+        entity: first_entity,
+        reversed: false,
+    });
+    source.profiles[0].push(SketchEntityUse {
+        entity: second_entity,
+        reversed: false,
+    });
     assert!(resolved_sketch_profile_regions(
         "stream",
         &operand,

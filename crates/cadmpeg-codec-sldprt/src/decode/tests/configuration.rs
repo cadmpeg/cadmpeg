@@ -2,40 +2,67 @@
 //! Configuration partition identity and coherence tests.
 
 use crate::decode::append_design_losses;
-use cadmpeg_ir::features::parameters::{
-    ConfigurationFeatureState, DesignConfiguration, DesignParameter, ParameterValue,
-};
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-use cadmpeg_ir::features::{
-    ConfigurationId, Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
-};
+use crate::design_read::configurations::Configuration;
+use crate::design_read::parameters::{Parameter, ParameterValue};
+use crate::design_read::DesignRead;
+use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
+
+struct Fixture {
+    ir: CadIr,
+    read: DesignRead,
+}
+impl Fixture {
+    fn new(ir: CadIr) -> Self {
+        Self {
+            ir,
+            read: DesignRead::default(),
+        }
+    }
+    fn empty() -> Self {
+        Self::new(CadIr::empty())
+    }
+}
+impl Deref for Fixture {
+    type Target = CadIr;
+    fn deref(&self) -> &CadIr {
+        &self.ir
+    }
+}
+impl DerefMut for Fixture {
+    fn deref_mut(&mut self) -> &mut CadIr {
+        &mut self.ir
+    }
+}
 
 fn assign_configuration_bodies(
-    ir: &mut CadIr,
+    fixture: &mut Fixture,
     partitions: Vec<(usize, Vec<BodyId>)>,
     scan: Option<&crate::container::ContainerScan<'_>>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut configurations = crate::test_support::design_read::configurations(&ir.model);
-    let source = ir.source.as_ref();
-    crate::decode::assign_configuration_bodies(&mut configurations, source, partitions, scan)?;
-    crate::arenas::configurations::fill(&mut ir.model, &configurations);
-    Ok(())
+    crate::decode::assign_configuration_bodies(
+        &mut fixture.read.configurations,
+        fixture.ir.source.as_ref(),
+        partitions,
+        scan,
+    )
 }
 
-fn mark_active_configuration(ir: &mut CadIr) {
-    let mut configurations = crate::test_support::design_read::configurations(&ir.model);
-    crate::decode::mark_active_configuration(&mut configurations, ir.source.as_ref());
-    crate::arenas::configurations::fill(&mut ir.model, &configurations);
+fn mark_active_configuration(fixture: &mut Fixture) {
+    crate::decode::mark_active_configuration(
+        &mut fixture.read.configurations,
+        fixture.ir.source.as_ref(),
+    );
 }
 
 #[test]
 fn missing_configuration_partition_does_not_establish_empty_membership() {
-    let mut ir = CadIr::empty();
-    ir.model.configurations.push(DesignConfiguration {
+    let mut ir = Fixture::empty();
+    ir.read.configurations.push(Configuration {
         id: ConfigurationId::mint("test:model:configuration#missing").expect("identity grammar"),
         ordinal: 0,
         active: false,
@@ -44,13 +71,10 @@ fn missing_configuration_partition_does_not_establish_empty_membership() {
         material: None,
         properties: BTreeMap::new(),
         bodies: None,
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
         native_ref: None,
     });
     assign_configuration_bodies(&mut ir, Vec::new(), None).unwrap();
-    assert!(ir.model.configurations[0].bodies.is_none());
+    assert!(ir.read.configurations[0].bodies.is_none());
 }
 
 fn manifest_configuration_source(keywords: &[u8]) -> Vec<u8> {
@@ -61,10 +85,10 @@ fn manifest_configuration_source(keywords: &[u8]) -> Vec<u8> {
     source
 }
 
-fn named_configuration_ir() -> CadIr {
-    let mut ir = CadIr::empty();
+fn named_configuration_ir() -> Fixture {
+    let mut ir = Fixture::empty();
     for (ordinal, name) in [(0, "Default"), (1, "HI")] {
-        ir.model.configurations.push(DesignConfiguration {
+        ir.read.configurations.push(Configuration {
             id: ConfigurationId::mint(format!("test:model:configuration#{name}"))
                 .expect("identity grammar"),
             ordinal,
@@ -74,9 +98,6 @@ fn named_configuration_ir() -> CadIr {
             material: None,
             properties: BTreeMap::new(),
             bodies: None,
-            parameter_values: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
-            feature_states: BTreeMap::new(),
             native_ref: Some(format!("native:{name}")),
         });
     }
@@ -98,15 +119,15 @@ fn manifest_joins_bind_inactive_and_active_bodies_without_redundant_placeholders
         Some(&scan),
     )
     .unwrap();
-    assert_eq!(ir.model.configurations.len(), 2);
-    assert_eq!(ir.model.configurations[0].source_index, Some(0));
+    assert_eq!(ir.read.configurations.len(), 2);
+    assert_eq!(ir.read.configurations[0].source_index, Some(0));
     assert_eq!(
-        ir.model.configurations[0].bodies.as_deref(),
+        ir.read.configurations[0].bodies.as_deref(),
         Some([a].as_slice())
     );
-    assert_eq!(ir.model.configurations[1].source_index, Some(1));
+    assert_eq!(ir.read.configurations[1].source_index, Some(1));
     assert_eq!(
-        ir.model.configurations[1].bodies.as_deref(),
+        ir.read.configurations[1].bodies.as_deref(),
         Some([b].as_slice())
     );
 }
@@ -124,13 +145,13 @@ fn manifest_membership_distinguishes_missing_and_decoded_empty_snapshots() {
             partitions.push((0, Vec::new()));
         }
         assign_configuration_bodies(&mut ir, partitions, Some(&scan)).unwrap();
-        assert_eq!(ir.model.configurations.len(), 2);
-        assert_eq!(ir.model.configurations[0].bodies.is_some(), decoded_empty);
+        assert_eq!(ir.read.configurations.len(), 2);
+        assert_eq!(ir.read.configurations[0].bodies.is_some(), decoded_empty);
         assert_eq!(
-            ir.model.configurations[0].source_index,
+            ir.read.configurations[0].source_index,
             decoded_empty.then_some(0)
         );
-        assert!(ir.model.configurations[1]
+        assert!(ir.read.configurations[1]
             .bodies
             .as_deref()
             .is_some_and(<[_]>::is_empty));
@@ -164,10 +185,10 @@ fn conflicting_manifest_binding_cannot_be_resurrected_by_active_fallback() {
         Some(&scan),
     )
     .unwrap();
-    assert!(ir.model.configurations[0].source_index.is_none());
-    assert!(ir.model.configurations[0].bodies.is_none());
+    assert!(ir.read.configurations[0].source_index.is_none());
+    assert!(ir.read.configurations[0].bodies.is_none());
     let placeholder = ir
-        .model
+        .read
         .configurations
         .iter()
         .find(|c| c.source_index == Some(0))
@@ -178,8 +199,8 @@ fn conflicting_manifest_binding_cannot_be_resurrected_by_active_fallback() {
 
 #[test]
 fn configuration_partitions_require_explicit_source_identity() {
-    let mut ir = CadIr::empty();
-    let configuration = |id: &str, ordinal, source_index| DesignConfiguration {
+    let mut ir = Fixture::empty();
+    let configuration = |id: &str, ordinal, source_index| Configuration {
         id: ConfigurationId::mint(id).expect("identity grammar"),
         ordinal,
         active: false,
@@ -188,18 +209,15 @@ fn configuration_partitions_require_explicit_source_identity() {
         material: None,
         properties: BTreeMap::new(),
         bodies: None,
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
         native_ref: Some(format!("native:{id}")),
     };
-    ir.model
+    ir.read
         .configurations
         .push(configuration("synthetic:test:id#explicit", 0, Some(5)));
-    ir.model
+    ir.read
         .configurations
         .push(configuration("synthetic:test:id#inferred", 9, None));
-    ir.model
+    ir.read
         .configurations
         .push(configuration("synthetic:test:id#empty", 10, Some(8)));
     let first = BodyId::mint("test:model:entity#body:first").expect("identity grammar");
@@ -218,30 +236,30 @@ fn configuration_partitions_require_explicit_source_identity() {
     )
     .unwrap();
 
-    assert_eq!(ir.model.configurations[0].source_index, Some(5));
+    assert_eq!(ir.read.configurations[0].source_index, Some(5));
     assert_eq!(
-        ir.model.configurations[0].bodies.as_deref(),
+        ir.read.configurations[0].bodies.as_deref(),
         Some([first, second].as_slice())
     );
-    assert_eq!(ir.model.configurations[1].source_index, None);
-    assert!(ir.model.configurations[1].bodies.is_none());
-    assert_eq!(ir.model.configurations[2].source_index, Some(8));
-    assert!(ir.model.configurations[2]
+    assert_eq!(ir.read.configurations[1].source_index, None);
+    assert!(ir.read.configurations[1].bodies.is_none());
+    assert_eq!(ir.read.configurations[2].source_index, Some(8));
+    assert!(ir.read.configurations[2]
         .bodies
         .as_deref()
         .is_some_and(<[_]>::is_empty));
-    assert_eq!(ir.model.configurations[3].source_index, Some(7));
+    assert_eq!(ir.read.configurations[3].source_index, Some(7));
     assert_eq!(
-        ir.model.configurations[3].bodies.as_deref(),
+        ir.read.configurations[3].bodies.as_deref(),
         Some([third].as_slice())
     );
-    assert!(ir.model.configurations[3].native_ref.is_none());
+    assert!(ir.read.configurations[3].native_ref.is_none());
 }
 
 #[test]
 fn sparse_reordered_source_identities_join_their_own_partitions() {
-    let mut ir = CadIr::empty();
-    let configuration = |id: &str, ordinal, source_index| DesignConfiguration {
+    let mut ir = Fixture::empty();
+    let configuration = |id: &str, ordinal, source_index| Configuration {
         id: ConfigurationId::mint(id).expect("identity grammar"),
         ordinal,
         active: false,
@@ -250,15 +268,12 @@ fn sparse_reordered_source_identities_join_their_own_partitions() {
         material: None,
         properties: BTreeMap::new(),
         bodies: None,
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
         native_ref: Some(format!("native:{id}")),
     };
-    ir.model
+    ir.read
         .configurations
         .push(configuration("synthetic:test:id#second", 1, Some(5)));
-    ir.model
+    ir.read
         .configurations
         .push(configuration("synthetic:test:id#first", 0, Some(2)));
     let first = BodyId::mint("test:model:entity#body:first").expect("identity grammar");
@@ -272,20 +287,20 @@ fn sparse_reordered_source_identities_join_their_own_partitions() {
     .unwrap();
 
     assert_eq!(
-        ir.model.configurations[0].bodies.as_deref(),
+        ir.read.configurations[0].bodies.as_deref(),
         Some([second].as_slice())
     );
     assert_eq!(
-        ir.model.configurations[1].bodies.as_deref(),
+        ir.read.configurations[1].bodies.as_deref(),
         Some([first].as_slice())
     );
-    assert_eq!(ir.model.configurations.len(), 2);
+    assert_eq!(ir.read.configurations.len(), 2);
 }
 
 #[test]
 fn native_configuration_without_a_decoded_partition_keeps_unresolved_membership() {
-    let mut ir = CadIr::empty();
-    ir.model.configurations.push(DesignConfiguration {
+    let mut ir = Fixture::empty();
+    ir.read.configurations.push(Configuration {
         id: ConfigurationId::mint("synthetic:test:id#native").expect("identity grammar"),
         ordinal: 0,
         active: false,
@@ -294,29 +309,26 @@ fn native_configuration_without_a_decoded_partition_keeps_unresolved_membership(
         material: None,
         properties: BTreeMap::new(),
         bodies: None,
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
         native_ref: Some("native:configuration".into()),
     });
     let body = BodyId::mint("test:model:entity#body:other").expect("identity grammar");
 
     assign_configuration_bodies(&mut ir, vec![(3, vec![body.clone()])], None).unwrap();
 
-    assert_eq!(ir.model.configurations[0].source_index, Some(4));
-    assert!(ir.model.configurations[0].bodies.is_none());
-    assert!(ir.model.configurations[0].native_ref.is_some());
-    assert_eq!(ir.model.configurations[1].source_index, Some(3));
+    assert_eq!(ir.read.configurations[0].source_index, Some(4));
+    assert!(ir.read.configurations[0].bodies.is_none());
+    assert!(ir.read.configurations[0].native_ref.is_some());
+    assert_eq!(ir.read.configurations[1].source_index, Some(3));
     assert_eq!(
-        ir.model.configurations[1].bodies.as_deref(),
+        ir.read.configurations[1].bodies.as_deref(),
         Some([body].as_slice())
     );
-    assert!(ir.model.configurations[1].native_ref.is_none());
+    assert!(ir.read.configurations[1].native_ref.is_none());
 }
 
 #[test]
 fn active_name_match_adopts_the_active_partition_with_bodies() {
-    let mut ir = CadIr::empty();
+    let mut ir = Fixture::empty();
     ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("sldprt:test"),
@@ -332,7 +344,7 @@ fn active_name_match_adopts_the_active_partition_with_bodies() {
             ),
         ]),
     ));
-    ir.model.configurations.push(DesignConfiguration {
+    ir.read.configurations.push(Configuration {
         id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
         ordinal: 0,
         active: false,
@@ -341,9 +353,6 @@ fn active_name_match_adopts_the_active_partition_with_bodies() {
         material: None,
         properties: BTreeMap::new(),
         bodies: None,
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
         native_ref: Some("native:configuration".into()),
     });
     let body = BodyId::mint("test:model:entity#body:active").expect("identity grammar");
@@ -351,7 +360,7 @@ fn active_name_match_adopts_the_active_partition_with_bodies() {
     assign_configuration_bodies(&mut ir, vec![(3, vec![body.clone()])], None).unwrap();
     mark_active_configuration(&mut ir);
 
-    let configuration = &ir.model.configurations[0];
+    let configuration = &ir.read.configurations[0];
     assert_eq!(configuration.source_index, Some(3));
     assert_eq!(configuration.bodies.as_deref(), Some([body].as_slice()));
     assert!(configuration.active);
@@ -360,7 +369,7 @@ fn active_name_match_adopts_the_active_partition_with_bodies() {
 #[test]
 fn duplicate_active_names_do_not_adopt_a_partition() {
     for second_index in [None, Some(7)] {
-        let mut ir = CadIr::empty();
+        let mut ir = Fixture::empty();
         ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(
                 cadmpeg_core::dialect::DialectMatch::admitted(cadmpeg_core::dialect_id!(
@@ -379,7 +388,7 @@ fn duplicate_active_names_do_not_adopt_a_partition() {
             ]),
         ));
         for (ordinal, source_index) in [(0, None), (1, second_index)] {
-            ir.model.configurations.push(DesignConfiguration {
+            ir.read.configurations.push(Configuration {
                 id: ConfigurationId::mint(format!("synthetic:test:id#configuration:{ordinal}"))
                     .unwrap(),
                 ordinal,
@@ -389,27 +398,24 @@ fn duplicate_active_names_do_not_adopt_a_partition() {
                 material: None,
                 properties: BTreeMap::new(),
                 bodies: None,
-                parameter_values: BTreeMap::new(),
-                parameter_overrides: BTreeMap::new(),
-                feature_states: BTreeMap::new(),
                 native_ref: Some(format!("native:{ordinal}")),
             });
         }
         let body = BodyId::mint("test:model:entity#body:active").unwrap();
         assign_configuration_bodies(&mut ir, vec![(3, vec![body])], None).unwrap();
-        assert_eq!(ir.model.configurations[0].source_index, None);
-        assert_eq!(ir.model.configurations[1].source_index, second_index);
-        assert!(ir.model.configurations[0].bodies.is_none());
-        assert!(ir.model.configurations[1].bodies.is_none());
-        assert_eq!(ir.model.configurations[2].source_index, Some(3));
+        assert_eq!(ir.read.configurations[0].source_index, None);
+        assert_eq!(ir.read.configurations[1].source_index, second_index);
+        assert!(ir.read.configurations[0].bodies.is_none());
+        assert!(ir.read.configurations[1].bodies.is_none());
+        assert_eq!(ir.read.configurations[2].source_index, Some(3));
     }
 }
 
 #[test]
 fn duplicate_configuration_source_identity_does_not_select_a_partition() {
-    let mut ir = CadIr::empty();
+    let mut ir = Fixture::empty();
     for ordinal in 0..2 {
-        ir.model.configurations.push(DesignConfiguration {
+        ir.read.configurations.push(Configuration {
             id: ConfigurationId::mint(format!("synthetic:test:id#configuration:{ordinal}"))
                 .expect("identity grammar"),
             ordinal,
@@ -419,9 +425,6 @@ fn duplicate_configuration_source_identity_does_not_select_a_partition() {
             material: None,
             properties: BTreeMap::new(),
             bodies: None,
-            parameter_values: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
-            feature_states: BTreeMap::new(),
             native_ref: Some(format!("native:{ordinal}")),
         });
     }
@@ -429,19 +432,19 @@ fn duplicate_configuration_source_identity_does_not_select_a_partition() {
 
     assign_configuration_bodies(&mut ir, vec![(5, vec![body.clone()])], None).unwrap();
 
-    assert!(ir.model.configurations[0].bodies.is_none());
-    assert!(ir.model.configurations[1].bodies.is_none());
-    assert_eq!(ir.model.configurations[2].source_index, Some(5));
+    assert!(ir.read.configurations[0].bodies.is_none());
+    assert!(ir.read.configurations[1].bodies.is_none());
+    assert_eq!(ir.read.configurations[2].source_index, Some(5));
     assert_eq!(
-        ir.model.configurations[2].bodies.as_deref(),
+        ir.read.configurations[2].bodies.as_deref(),
         Some([body].as_slice())
     );
-    assert!(ir.model.configurations[2].native_ref.is_none());
+    assert!(ir.read.configurations[2].native_ref.is_none());
 }
 
 #[test]
 fn inferred_partition_does_not_fabricate_active_configuration_identity() {
-    let mut ir = CadIr::empty();
+    let mut ir = Fixture::empty();
     ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("sldprt:test"),
@@ -462,8 +465,8 @@ fn inferred_partition_does_not_fabricate_active_configuration_identity() {
     assign_configuration_bodies(&mut ir, vec![(3, vec![body.clone()])], None).unwrap();
     mark_active_configuration(&mut ir);
 
-    assert_eq!(ir.model.configurations.len(), 1);
-    let configuration = &ir.model.configurations[0];
+    assert_eq!(ir.read.configurations.len(), 1);
+    let configuration = &ir.read.configurations[0];
     assert!(!configuration.active);
     assert_eq!(configuration.source_index, Some(3));
     assert_eq!(configuration.bodies.as_deref(), Some([body].as_slice()));
@@ -472,6 +475,7 @@ fn inferred_partition_does_not_fabricate_active_configuration_identity() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &ir.read,
         &mut report,
     )
     .unwrap();
@@ -481,8 +485,8 @@ fn inferred_partition_does_not_fabricate_active_configuration_identity() {
     }));
 }
 
-fn unnamed_configurations_with_active_block(count: u32) -> CadIr {
-    let mut ir = CadIr::empty();
+fn unnamed_configurations_with_active_block(count: u32) -> Fixture {
+    let mut ir = Fixture::empty();
     ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("sldprt:test"),
@@ -493,7 +497,7 @@ fn unnamed_configurations_with_active_block(count: u32) -> CadIr {
         )]),
     ));
     for ordinal in 0..count {
-        ir.model.configurations.push(DesignConfiguration {
+        ir.read.configurations.push(Configuration {
             id: ConfigurationId::mint(format!("synthetic:test:id#configuration:{ordinal}"))
                 .expect("identity grammar"),
             ordinal,
@@ -503,9 +507,6 @@ fn unnamed_configurations_with_active_block(count: u32) -> CadIr {
             material: None,
             properties: BTreeMap::new(),
             bodies: None,
-            parameter_values: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
-            feature_states: BTreeMap::new(),
             native_ref: Some(format!("native:{ordinal}")),
         });
     }
@@ -520,8 +521,8 @@ fn a_lone_configuration_without_an_index_owns_the_active_partition() {
     assign_configuration_bodies(&mut ir, vec![(3, vec![body.clone()])], None).unwrap();
     mark_active_configuration(&mut ir);
 
-    let [configuration] = ir.model.configurations.as_slice() else {
-        panic!("one configuration: {:#?}", ir.model.configurations);
+    let [configuration] = ir.read.configurations.as_slice() else {
+        panic!("one configuration: {:#?}", ir.read.configurations);
     };
     assert_eq!(configuration.source_index, Some(3));
     assert_eq!(configuration.bodies.as_deref(), Some([body].as_slice()));
@@ -537,13 +538,13 @@ fn several_configurations_without_an_index_leave_the_active_partition_inferred()
     assign_configuration_bodies(&mut ir, vec![(3, vec![body.clone()])], None).unwrap();
     mark_active_configuration(&mut ir);
 
-    assert_eq!(ir.model.configurations.len(), 3);
-    assert!(ir.model.configurations[..2]
+    assert_eq!(ir.read.configurations.len(), 3);
+    assert!(ir.read.configurations[..2]
         .iter()
         .all(|configuration| configuration.source_index.is_none()
             && configuration.bodies.is_none()
             && !configuration.active));
-    let inferred = &ir.model.configurations[2];
+    let inferred = &ir.read.configurations[2];
     assert!(inferred.native_ref.is_none());
     assert_eq!(inferred.source_index, Some(3));
     assert_eq!(inferred.bodies.as_deref(), Some([body].as_slice()));
@@ -552,7 +553,7 @@ fn several_configurations_without_an_index_leave_the_active_partition_inferred()
 
 #[test]
 fn active_configuration_name_binds_partition_without_fabricating_body_membership() {
-    let mut ir = CadIr::empty();
+    let mut ir = Fixture::empty();
     ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("sldprt:test"),
@@ -568,7 +569,7 @@ fn active_configuration_name_binds_partition_without_fabricating_body_membership
             ),
         ]),
     ));
-    ir.model.configurations.push(DesignConfiguration {
+    ir.read.configurations.push(Configuration {
         id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
         ordinal: 0,
         active: false,
@@ -577,16 +578,13 @@ fn active_configuration_name_binds_partition_without_fabricating_body_membership
         material: None,
         properties: BTreeMap::new(),
         bodies: None,
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
         native_ref: Some("native:configuration".into()),
     });
 
     assign_configuration_bodies(&mut ir, Vec::new(), None).unwrap();
     mark_active_configuration(&mut ir);
 
-    let configuration = &ir.model.configurations[0];
+    let configuration = &ir.read.configurations[0];
     assert_eq!(configuration.source_index, Some(3));
     assert!(configuration.bodies.is_none());
     assert!(configuration.active);
@@ -595,6 +593,7 @@ fn active_configuration_name_binds_partition_without_fabricating_body_membership
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &ir.read,
         &mut report,
     )
     .unwrap();
@@ -606,20 +605,17 @@ fn active_configuration_name_binds_partition_without_fabricating_body_membership
 
 #[test]
 fn duplicate_configuration_partition_identities_are_reported() {
-    let mut ir = CadIr::empty();
+    let mut ir = Fixture::empty();
     for id in ["first", "second"] {
-        ir.model.configurations.push(DesignConfiguration {
+        ir.read.configurations.push(Configuration {
             id: ConfigurationId::mint(format!("synthetic:test:id#{id}")).expect("identity grammar"),
-            ordinal: u32::try_from(ir.model.configurations.len()).unwrap(),
+            ordinal: u32::try_from(ir.read.configurations.len()).unwrap(),
             active: false,
             source_index: Some(5),
             name: Some(id.to_string()),
             material: None,
             properties: BTreeMap::new(),
-            bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-            parameter_values: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
-            feature_states: BTreeMap::new(),
+            bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
             native_ref: Some(format!("native:{id}")),
         });
     }
@@ -628,6 +624,7 @@ fn duplicate_configuration_partition_identities_are_reported() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &ir.read,
         &mut report,
     )
     .unwrap();
@@ -639,12 +636,12 @@ fn duplicate_configuration_partition_identities_are_reported() {
 
 #[test]
 fn incomplete_configuration_names_are_reported() {
-    let mut ir = CadIr::empty();
+    let mut ir = Fixture::empty();
     for (position, (ordinal, name)) in [(0, ""), (1, "Shared"), (2, "Shared"), (2, "Unique")]
         .into_iter()
         .enumerate()
     {
-        ir.model.configurations.push(DesignConfiguration {
+        ir.read.configurations.push(Configuration {
             id: ConfigurationId::mint(format!("synthetic:test:id#configuration:{position}"))
                 .expect("identity grammar"),
             ordinal,
@@ -653,10 +650,7 @@ fn incomplete_configuration_names_are_reported() {
             name: Some(name.to_string()),
             material: None,
             properties: BTreeMap::new(),
-            bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-            parameter_values: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
-            feature_states: BTreeMap::new(),
+            bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
             native_ref: Some(format!("native:{position}")),
         });
     }
@@ -665,6 +659,7 @@ fn incomplete_configuration_names_are_reported() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &ir.read,
         &mut report,
     )
     .unwrap();
@@ -677,7 +672,7 @@ fn incomplete_configuration_names_are_reported() {
 
 #[test]
 fn active_configuration_partition_disagreement_is_reported() {
-    let mut ir = CadIr::empty();
+    let mut ir = Fixture::empty();
     ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("sldprt:test"),
@@ -687,7 +682,7 @@ fn active_configuration_partition_disagreement_is_reported() {
             "Contents/Config-3-Partition".into(),
         )]),
     ));
-    ir.model.configurations.push(DesignConfiguration {
+    ir.read.configurations.push(Configuration {
         id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
         ordinal: 0,
         active: true,
@@ -695,10 +690,7 @@ fn active_configuration_partition_disagreement_is_reported() {
         name: Some("Default".to_string()),
         material: None,
         properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
+        bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
         native_ref: Some("native:configuration".into()),
     });
     let mut report = super::empty_report(true);
@@ -706,6 +698,7 @@ fn active_configuration_partition_disagreement_is_reported() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &ir.read,
         &mut report,
     )
     .unwrap();
@@ -718,8 +711,9 @@ fn active_configuration_partition_disagreement_is_reported() {
 
 #[test]
 fn incoherent_configuration_bodies_are_reported() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let configuration = |id: &str, ordinal, bodies| DesignConfiguration {
+    let mut ir =
+        Fixture::new(cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted"));
+    let configuration = |id: &str, ordinal, bodies| Configuration {
         id: ConfigurationId::mint(id).expect("identity grammar"),
         ordinal,
         active: ordinal == 0,
@@ -728,40 +722,39 @@ fn incoherent_configuration_bodies_are_reported() {
         material: None,
         properties: BTreeMap::new(),
         bodies,
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
         native_ref: Some(format!("native:{id}")),
     };
-    ir.model.configurations =
-        vec![
-            configuration(
-                "synthetic:test:id#duplicate",
-                0,
-                Some(
-                    cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                        BodyId::mint("test:model:entity#another-missing-body").unwrap(),
-                    ])
-                    .unwrap(),
-                ),
+    ir.read.configurations = vec![
+        configuration(
+            "synthetic:test:id#duplicate",
+            0,
+            Some(
+                cadmpeg_ir::members::DistinctMembers::try_from(vec![BodyId::mint(
+                    "test:model:entity#another-missing-body",
+                )
+                .unwrap()])
+                .unwrap(),
             ),
-            configuration(
-                "synthetic:test:id#missing",
-                1,
-                Some(
-                    cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                        BodyId::mint("test:model:entity#missing-body").expect("identity grammar"),
-                    ])
-                    .unwrap(),
-                ),
+        ),
+        configuration(
+            "synthetic:test:id#missing",
+            1,
+            Some(
+                cadmpeg_ir::members::DistinctMembers::try_from(vec![BodyId::mint(
+                    "test:model:entity#missing-body",
+                )
+                .expect("identity grammar")])
+                .unwrap(),
             ),
-            configuration("synthetic:test:id#unresolved", 2, None),
-        ];
+        ),
+        configuration("synthetic:test:id#unresolved", 2, None),
+    ];
     let mut report = super::empty_report(true);
 
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &ir.read,
         &mut report,
     )
     .unwrap();
@@ -773,11 +766,10 @@ fn incoherent_configuration_bodies_are_reported() {
 
 #[test]
 fn configuration_values_complete_parameters_without_baseline_values() {
-    let mut ir = CadIr::empty();
+    let mut ir = Fixture::empty();
     let parameter =
         ParameterId::mint("synthetic:test:id#configured-parameter").expect("identity grammar");
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    ir.read.parameters.push(Parameter {
         id: parameter.clone(),
         owner: None,
         ordinal: 0,
@@ -785,12 +777,12 @@ fn configuration_values_complete_parameters_without_baseline_values() {
         expression: "12mm".into(),
         display: None,
         value: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model.configurations.push(DesignConfiguration {
+    ir.read.configurations.push(Configuration {
         id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
         ordinal: 0,
         active: true,
@@ -798,20 +790,22 @@ fn configuration_values_complete_parameters_without_baseline_values() {
         name: Some("Default".to_string()),
         material: None,
         properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values: BTreeMap::from([(
+        bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
+        native_ref: Some("native:configuration".into()),
+    });
+    ir.read.values.insert(
+        ir.read.configurations[0].id.clone(),
+        BTreeMap::from([(
             parameter,
             ParameterValue::Length(Length::new(12.0).unwrap()),
         )]),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: Some("native:configuration".into()),
-    });
+    );
     let mut report = super::empty_report(true);
 
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &ir.read,
         &mut report,
     )
     .unwrap();
@@ -820,67 +814,5 @@ fn configuration_values_complete_parameters_without_baseline_values() {
         loss.message
             .contains("complete evaluated parameter snapshot")
             || loss.message.contains("lack an evaluated scalar")
-    }));
-}
-
-#[test]
-fn configuration_suppression_and_override_references_are_coherent() {
-    let mut ir = CadIr::empty();
-    let feature = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
-    let definition = FeatureDefinition::Operation(FeatureOperation::TreeNode {
-        role: FeatureTreeNodeRole::History,
-        children: cadmpeg_ir::features::tree::TreeChildren::default(),
-    });
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: feature.clone(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition.clone(),
-        ),
-        native_ref: None,
-    });
-    ir.model.configurations.push(DesignConfiguration {
-        id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
-        ordinal: 0,
-        active: true,
-        source_index: Some(0),
-        name: Some("Default".to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::from([(
-            ParameterId::mint("synthetic:test:id#missing").expect("identity grammar"),
-            "1mm".into(),
-        )]),
-        feature_states: BTreeMap::from([(
-            feature,
-            ConfigurationFeatureState {
-                evaluation: cadmpeg_ir::features::parameters::ConfigurationEvaluation::Suppressed {},
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                definition,
-            },
-        )]),
-        native_ref: Some("native:configuration".into()),
-    });
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &mut report,
-    )
-    .unwrap();
-
-    assert!(report.losses.iter().any(|loss| {
-        loss.message == "1 configuration(s) have missing, repeated, or feature-state-inconsistent suppression members; 1 configuration(s) reference missing parameter overrides."
     }));
 }

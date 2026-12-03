@@ -40,6 +40,7 @@ use crate::options::{StepSchema, StepWriteOptions};
 use crate::writer::{refs, string, Emitter, Ref};
 
 mod closed_surfaces;
+mod drawing;
 mod edge_split;
 mod implicit_outer;
 mod instances;
@@ -818,7 +819,9 @@ impl<'a> Builder<'a> {
         self.emit_tessellations(context);
         self.emit_presentation(context);
         self.emit_appearance_visibility();
-        self.emit_pmi(context);
+        let drawings = drawing::Plan::of(self.ir, self.schema);
+        let placements = self.emit_pmi(context, &drawings);
+        self.emit_drawings(drawings, &placements, context);
         self.emit_layers();
         self.emit_layer_visibility();
     }
@@ -4600,7 +4603,7 @@ impl<'a> Builder<'a> {
                 uv.u,
                 uv.v,
             ))
-            .map(|point| point.map(cadmpeg_ir::features::geometry::FinitePoint3::get))
+            .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
         };
         let (Some(at_first), Some(at_second)) = (lift(first)?, lift(second)?) else {
             return Ok(None);
@@ -5769,25 +5772,6 @@ impl<'a> Builder<'a> {
                 StepLossCode::ParametricDesignRecordsOmitted,
                 format!(
                     "{design_record_count} parametric/design record(s) were not represented in STEP: {details}"
-                ),
-            );
-        }
-        let presentation_arenas = [("drawing", self.ir.model.drawings.len())];
-        let presentation_record_count = presentation_arenas
-            .iter()
-            .map(|(_, count)| count)
-            .sum::<usize>();
-        if presentation_record_count > 0 {
-            let details = presentation_arenas
-                .iter()
-                .filter(|(_, count)| *count > 0)
-                .map(|(kind, count)| format!("{kind}={count}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::DrawingPresentationRecordsOmitted,
-                format!(
-                    "{presentation_record_count} drawing/presentation record(s) were not represented in STEP: {details}"
                 ),
             );
         }

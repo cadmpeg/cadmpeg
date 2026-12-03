@@ -737,7 +737,7 @@ fn sketch_entity(
     sketches: &crate::sketch::SketchInventory,
     feature: &PmDcFeature,
     name: &EdgeName,
-) -> Option<cadmpeg_ir::sketches::SketchEntityId> {
+) -> Option<cadmpeg_ir::design::ids::SketchEntityId> {
     let token = feature.identity.segment_token.as_str();
     let mut labels = inventory.labels.iter().filter(|label| {
         label.identity.segment_token.as_str() == token
@@ -828,7 +828,7 @@ pub(super) fn generated_names(
     inventory: &super::FeatureInventory,
     history: &super::history::History,
     sketches: &crate::sketch::SketchInventory,
-    consumed: &std::collections::BTreeMap<(String, u32), cadmpeg_ir::features::FeatureId>,
+    consumed: &std::collections::BTreeMap<(String, u32), cadmpeg_ir::design::ids::FeatureId>,
 ) -> HashMap<(String, u32), Option<GeneratedEdge>> {
     let features = unique_index(inventory.features.iter().map(|feature| {
         (
@@ -1209,14 +1209,14 @@ fn empty_set_losses(
 }
 
 /// Keeps a generated edge operand only where every edge names an earlier
-/// feature. Returns whether the operand changed.
-fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<String, u64>) -> bool {
+/// feature.
+fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<String, u64>) {
     let EdgeRead::Generated {
         edges: members,
         native,
     } = edges
     else {
-        return false;
+        return;
     };
     let later = members.iter().any(|edge| {
         producers
@@ -1226,7 +1226,6 @@ fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<Stri
     if later {
         *edges = EdgeRead::Native(std::mem::take(native));
     }
-    later
 }
 
 /// Keeps the generated edges that earlier features produce, and names each on
@@ -1235,7 +1234,7 @@ pub(super) fn bind_generated(
     nodes: &[Node],
     operations: &mut Operations,
     results: &mut [FeatureResult],
-) -> Result<(), CodecError> {
+) {
     let producers = nodes
         .iter()
         .map(|node| (node.id.as_str().to_owned(), node.ordinal))
@@ -1250,12 +1249,8 @@ pub(super) fn bind_generated(
         let Some(operation) = operations.get_mut(&node.record) else {
             continue;
         };
-        let mut changed = false;
         for edges in operation.edges_mut() {
-            changed |= retain_producers(edges, node.ordinal, &producers);
-        }
-        if changed {
-            operation.definition()?;
+            retain_producers(edges, node.ordinal, &producers);
         }
         for edges in operation.edges() {
             let EdgeRead::Generated { edges, .. } = edges else {
@@ -1273,7 +1268,6 @@ pub(super) fn bind_generated(
             }
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

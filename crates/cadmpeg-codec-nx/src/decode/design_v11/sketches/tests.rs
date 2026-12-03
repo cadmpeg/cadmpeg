@@ -2,12 +2,12 @@
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::Unstated;
 
 use super::super::tests::{history, operation, project_history};
@@ -79,7 +79,10 @@ fn a_sketch_operation_states_its_sketch_with_its_native_points() {
     assert_eq!(sketch.name, None);
     assert!(sketch.source_settings.is_empty());
     assert_eq!(
-        sketch.native_ref.as_deref(),
+        sketch
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("nx:feature-history:operation-label#a")
     );
     let SketchPlane::Placed(plane) = &sketch.plane else {
@@ -114,7 +117,10 @@ fn a_sketch_operation_states_its_sketch_with_its_native_points() {
                 entity.sketch.as_str(),
                 kind.as_str(),
                 entity.construction,
-                entity.native_ref.as_deref(),
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
             )
         })
         .collect::<Vec<_>>();

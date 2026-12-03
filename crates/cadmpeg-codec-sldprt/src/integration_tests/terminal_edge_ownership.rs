@@ -1,5 +1,6 @@
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ops::dressup::FilletSet;
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks};
 
 use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
 use crate::test_support::container::{make_block, sldprt_with_body};
@@ -56,10 +57,23 @@ fn source(terminals: &[u32]) -> Vec<u8> {
     source
 }
 
-fn edges(definition: &FeatureDefinition) -> &EdgeSelection {
-    match definition {
-        FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => &groups[0].edges,
-        other => panic!("expected authored fillet, got {other:?}"),
+fn owner(definition: &FeatureDefinition) -> Option<&cadmpeg_ir::design::ids::FeatureId> {
+    let FeatureOperation::Fillet(fillet) = &definition.operation else {
+        panic!("fillet")
+    };
+    let FilletSet::Edges { edges, .. } = &fillet.sets[0] else {
+        panic!("edges")
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("named edges")
+    };
+    let PickTarget::Native { within } = &picks.as_slice()[0].target else {
+        panic!("native edge")
+    };
+    match within {
+        Some(NativeOwner::Feature(feature)) => Some(feature),
+        None => None,
+        other => panic!("unexpected owner: {other:?}"),
     }
 }
 
@@ -79,22 +93,18 @@ fn terminal_owner_refusal_survives_native_store_projection_and_loss_reporting() 
         assert_eq!(selection.producer_feature_refs.len(), 1);
         let consumer = result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.native_ref.as_deref() == Some(selection.feature_ref.as_str()))
+            .find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(selection.feature_ref.as_str())
+            })
             .unwrap();
-        if refused {
-            assert!(matches!(
-                edges(consumer.evaluation.definition()),
-                EdgeSelection::Native(_)
-            ));
-        } else {
-            assert!(matches!(
-                edges(consumer.evaluation.definition()),
-                EdgeSelection::Generated { .. }
-            ));
-        }
+        assert_eq!(owner(&consumer.definition).is_none(), refused);
         let losses = result
             .report()
             .losses
@@ -118,7 +128,7 @@ fn terminal_owner_refusal_survives_native_store_projection_and_loss_reporting() 
 }
 
 #[test]
-fn refused_configuration_terminal_is_not_refilled_from_valid_base_lane() {
+fn refused_configuration_terminal_remains_on_its_native_lane() {
     let result = super::decode(source(&[75, 92]));
     let native = sldprt_native(result.ir());
     let selections = native
@@ -129,29 +139,33 @@ fn refused_configuration_terminal_is_not_refilled_from_valid_base_lane() {
     assert_eq!(selections.len(), 2);
     let consumer = result
         .ir()
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(selections[0].feature_ref.as_str()))
+        .find(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(selections[0].feature_ref.as_str())
+        })
         .unwrap();
-    for (source_index, refused) in [(0, false), (1, true)] {
-        let configuration = result
-            .ir()
-            .model
-            .configurations
-            .iter()
-            .find(|configuration| configuration.source_index == Some(source_index))
-            .unwrap();
-        let state = &configuration.feature_states[&consumer.id];
-        if refused {
-            assert!(matches!(edges(&state.definition), EdgeSelection::Native(_)));
-        } else {
-            assert!(matches!(
-                edges(&state.definition),
-                EdgeSelection::Generated { .. }
-            ));
-        }
-    }
+    assert!(owner(&consumer.definition).is_some());
+    assert!(selections[0].terminal_feature_ref.is_some());
+    assert!(selections[1].terminal_feature_ref.is_none());
+    assert!(selections.iter().all(|selection| consumer
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        == Some(selection.feature_ref.as_str())));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(
+            |loss| loss.code.local_code() == "design.configuration-definition-unstated"
+                && loss.message.contains(consumer.id.as_str())
+        ));
     let losses = result
         .report()
         .losses

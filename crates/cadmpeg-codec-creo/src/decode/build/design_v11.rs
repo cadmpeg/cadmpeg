@@ -15,12 +15,13 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, IdentityNamespace, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
@@ -31,9 +32,8 @@ use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::Operation;
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::legacy::PrincipalUnitSystem;
-use crate::loss::CreoLossCode;
 
-mod names;
+pub(in crate::decode) mod names;
 mod operations;
 mod options;
 mod parameters;
@@ -53,12 +53,8 @@ pub(super) fn project(
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let timeline = carriers
-        .features()
-        .iter()
-        .filter(|record| !matches!(record.operation, Operation::Section(_)))
-        .collect::<Vec<_>>();
-    if carriers.features().is_empty() {
+    let timeline = carriers.features().iter().collect::<Vec<_>>();
+    if timeline.is_empty() && carriers.sections().is_empty() {
         return Ok(());
     }
     let length_unit = scan
@@ -80,9 +76,7 @@ pub(super) fn project(
     sketches::project(ctx, carriers.sections(), &timeline, &owners, &names, ir)?;
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names)?;
-    note_later_parents(&timeline, &owners, &names, losses);
     ir.design.names = names.table(ctx, ir)?;
-    names.restate_results(carriers.results(), ir);
     Ok(())
 }
 
@@ -135,24 +129,6 @@ pub(super) fn mark_inferred(
         }
     }
     Ok(())
-}
-
-/// A stored order that puts a feature before one it builds on is kept, and the
-/// dependency is not stated.
-fn note_later_parents(
-    timeline: &[&FeatureRecord],
-    owners: &sketches::Owners<'_>,
-    names: &names::Names,
-    losses: &mut Vec<LossNote>,
-) {
-    for record in timeline {
-        for parent in options::parents(record, names, owners).after {
-            losses.push(CreoLossCode::FeatureParentAfterFeature.note(format!(
-                "feature {} builds on {parent}, which the stored order puts after it",
-                record.id
-            )));
-        }
-    }
 }
 
 /// The kind of the model the archive's version line declares.
@@ -259,6 +235,7 @@ fn project_scope(
         });
         scope.roots.push(id.clone());
         ir.design.containers.push(Container::Ordered {
+            name: None,
             id,
             kind: OrderedKind::Timeline,
             members: timeline
@@ -285,6 +262,7 @@ fn project_scope(
         ctx.charge_entities(1, "project Creo v11 section group")?;
         scope.roots.push(id.clone());
         ir.design.containers.push(Container::Unordered {
+            name: None,
             id,
             kind: UnorderedKind::Group,
             members,
@@ -312,7 +290,7 @@ fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String
         placement: None,
         component: None,
         driven_by: None,
-        native_ref,
+        native_ref: native_ref.and_then(native_record_id),
     }
 }
 
@@ -323,7 +301,38 @@ fn project_feature(
     record: &FeatureRecord,
     stated: &operations::Stated<'_>,
 ) -> Result<Feature, CodecError> {
-    let projected = operations::operation(record, stated)?;
+    let mut projected = operations::operation(record, stated)?;
+    let settings = options::source_settings(record)?;
+    if !settings.is_empty() {
+        let destination = match &mut projected.operation {
+            FeatureOperation::Extrude(value) => Some(&mut value.source_settings),
+            FeatureOperation::Revolve(value) => Some(&mut value.source_settings),
+            FeatureOperation::Datum(value) => Some(&mut value.source_settings),
+            FeatureOperation::Hole(value) => Some(&mut value.source_settings),
+            FeatureOperation::Fillet(value) => Some(&mut value.source_settings),
+            FeatureOperation::Chamfer(value) => Some(&mut value.source_settings),
+            FeatureOperation::Draft(value) => Some(&mut value.source_settings),
+            FeatureOperation::Thicken(value) => Some(&mut value.source_settings),
+            FeatureOperation::Patch(value) => Some(&mut value.source_settings),
+            FeatureOperation::Curve(value) => Some(&mut value.source_settings),
+            FeatureOperation::Native {
+                source_settings, ..
+            }
+            | FeatureOperation::Unresolved {
+                source_settings, ..
+            } => Some(source_settings),
+            // The sketch owns the setting; sketches::project writes it there.
+            FeatureOperation::Sketch(_) => None,
+            _ => {
+                return Err(CodecError::malformed(
+                    "Creo recipe has no source-settings home",
+                ))
+            }
+        };
+        if let Some(destination) = destination {
+            destination.extend(settings);
+        }
+    }
     let typed = !matches!(
         projected.operation,
         FeatureOperation::Sketch(_)

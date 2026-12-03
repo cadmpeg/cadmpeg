@@ -3,15 +3,13 @@
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::design::ParameterValue;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::extents::{ExtrudeSide, LinearTermination};
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::CadIr;
@@ -31,7 +29,7 @@ use crate::{
     sketch::SketchInventory,
 };
 use operation::operands::{ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleHead, PlateSide};
-use operation::Operation;
+use operation::{Operation, PlaneSource, PlaneTarget, Termination};
 use result::FeatureResult;
 use sheet_metal::refusal::PlateError;
 
@@ -62,6 +60,7 @@ pub(crate) mod profile;
 pub(crate) mod result;
 pub(crate) mod revolve;
 pub(crate) mod sheet_metal;
+pub(crate) mod source_options;
 pub(crate) mod split;
 pub(crate) mod stitch;
 pub(crate) mod tagging;
@@ -232,10 +231,10 @@ pub(crate) struct FeatureInventory {
 }
 
 pub(crate) struct FeatureProjection {
+    /// Resolved source facts for their corresponding design feature.
+    pub(crate) feature_options: BTreeMap<FeatureId, cadmpeg_ir::design::options::NativeOptions>,
     /// The results that the feature records name, in history order.
     pub(crate) results: Vec<FeatureResult>,
-    /// What only the arena copies of the features hold.
-    pub(crate) extras: crate::arenas::Extras,
     pub(crate) unresolved_features: usize,
     pub(crate) unresolved_states: usize,
     pub(crate) extrusion_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -249,9 +248,6 @@ pub(crate) struct FeatureProjection {
     pub(crate) thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) plate_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Closed loops that resolved extrusion profiles append to sketch
-    /// profile tables, by sketch id, in table order.
-    pub(crate) added_profiles: HashMap<String, Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>>>,
     /// Operation records, before the body map resolves their operands.
     pub(crate) operations: BTreeMap<String, operation::Operation>,
     /// The history nodes, in history order.
@@ -2135,7 +2131,7 @@ pub(crate) struct ProjectionIndex<'a> {
     /// The values of the parameters that one read states, by record id.
     parameter_values: HashMap<&'a str, ParameterValue>,
     sketches: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcSketch>>,
-    sketch_ids: HashMap<&'a str, cadmpeg_ir::sketches::SketchId>,
+    sketch_ids: HashMap<&'a str, cadmpeg_ir::design::ids::SketchId>,
     sketches_by_id: HashMap<&'a str, &'a ReadSketch>,
     neutral_entities: HashMap<&'a str, &'a ReadEntity>,
     directions: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcDirection>>,
@@ -2198,8 +2194,8 @@ pub(crate) fn project(
     }
     if feature_tokens.len() > 1 {
         return Ok(FeatureProjection {
+            feature_options: BTreeMap::new(),
             results: Vec::new(),
-            extras: crate::arenas::Extras::default(),
             unresolved_features: total,
             unresolved_states: 0,
             extrusion_losses: Vec::new(),
@@ -2224,7 +2220,6 @@ pub(crate) fn project(
                 &[],
             ),
             nodes: Vec::new(),
-            added_profiles: HashMap::new(),
             operations: BTreeMap::new(),
         });
     }
@@ -2446,6 +2441,7 @@ pub(crate) fn project(
         &index.positions,
     );
     let mut projected = Vec::new();
+    let mut feature_options = BTreeMap::new();
     let mut extrusion_losses = Vec::new();
     let mut revolve_losses = Vec::new();
     let mut edge_treatment_losses = Vec::new();
@@ -2458,7 +2454,6 @@ pub(crate) fn project(
     let mut fold_refusals = sheet_metal::fold::Refusals::default();
     let mut face_refusals = BTreeMap::<String, &'static str>::new();
     let mut neutral = 0_usize;
-    let mut extras = crate::arenas::Extras::default();
     for feature in &inventory.features {
         let token = feature.identity.segment_token.as_str();
         if consumed.contains_key(&(token.to_owned(), feature.identity.record_ordinal)) {
@@ -2472,7 +2467,7 @@ pub(crate) fn project(
             match outcome {
                 Ok(projected) => {
                     label = Some(projected.label);
-                    extras.of(&feature.id()).properties = projected.properties;
+                    feature_options.insert(projected.result.output_of.clone(), projected.options);
                     Some(Some(projected.result))
                 }
                 Err(refusal) => {
@@ -2603,7 +2598,7 @@ pub(crate) fn project(
                 });
                 projected.push(HistoryItem {
                     record: feature.identity.record_ordinal,
-                    kind: history::HistoryNodeKind::Feature,
+
                     node,
                     label,
                     result,
@@ -2669,7 +2664,7 @@ pub(crate) fn project(
                 charge_history_feature(ctx)?;
                 projected.push(HistoryItem {
                     record: feature.identity.record_ordinal,
-                    kind: history::HistoryNodeKind::Feature,
+
                     node: node::Node::feature(
                         &feature.identity,
                         feature.id(),
@@ -2750,7 +2745,7 @@ pub(crate) fn project(
         }
         projected.push(HistoryItem {
             record: pattern.identity.record_ordinal,
-            kind: history::HistoryNodeKind::Pattern,
+
             node: node::Node::feature(
                 &pattern.identity,
                 pattern.id(),
@@ -2773,7 +2768,7 @@ pub(crate) fn project(
         charge_history_feature(ctx)?;
         projected.push(HistoryItem {
             record: record.identity.record_ordinal,
-            kind: history::HistoryNodeKind::Sketch,
+
             node: node::Node::new(
                 &record.identity,
                 record.id(),
@@ -2797,7 +2792,7 @@ pub(crate) fn project(
         charge_history_feature(ctx)?;
         projected.push(HistoryItem {
             record: record.identity.record_ordinal,
-            kind: history::HistoryNodeKind::WorkPlane,
+
             node: node::Node::new(
                 &record.identity,
                 record.id(),
@@ -2811,15 +2806,7 @@ pub(crate) fn project(
         });
     }
     let mut operations = index.operations.take();
-    extras.name_planes(&operations);
-    apply_history(
-        &mut projected,
-        &mut operations,
-        &history,
-        inventory,
-        token,
-        &mut extras,
-    )?;
+    apply_history(&mut projected, &history)?;
     let unresolved_states = projected
         .iter()
         .filter(|item| item.neutral && history.placement(item.record).is_none())
@@ -2862,7 +2849,6 @@ pub(crate) fn project(
         &mut operations,
         &index,
         inventory,
-        &mut extras,
     )?;
     loop {
         let rejected = sheet_metal::projection::reject_incomplete_pairs(
@@ -2890,7 +2876,7 @@ pub(crate) fn project(
         &index,
         inventory,
         &mut corner_losses,
-        &mut extras,
+        &mut feature_options,
     )?;
     projected.sort_unstable_by_key(|item| item.node.ordinal);
     // A record counts only where its feature is still the one it states.
@@ -2906,8 +2892,9 @@ pub(crate) fn project(
         nodes.push(item.node);
         results.extend(item.result);
     }
-    edge_selection::bind_generated(&nodes, &mut operations, &mut results)?;
-    extras.name_producers(&operations);
+    let admitted = nodes.iter().map(|node| &node.id).collect::<HashSet<_>>();
+    feature_options.retain(|id, _| admitted.contains(id));
+    edge_selection::bind_generated(&nodes, &mut operations, &mut results);
     sheet_metal::inputs::project(ctx, &nodes, &mut operations, inventory)?;
     edge_selection::historical::project(ctx, &nodes, &mut operations, inventory)?;
     face_selection::project(ctx, &nodes, &mut operations, inventory)?;
@@ -2945,6 +2932,7 @@ pub(crate) fn project(
         .filter(|(_, operation)| operation.has_native_section())
         .count();
     Ok(FeatureProjection {
+        feature_options,
         unresolved_features: total
             .checked_sub(neutral)
             .and_then(|unresolved| unresolved.checked_add(unread_chamfers.len()))
@@ -2975,8 +2963,6 @@ pub(crate) fn project(
             .collect(),
         mirror_losses: mirror::native_losses(&inventory.pattern_features, read, &mirror_refusals),
         results,
-        extras,
-        added_profiles: index.profiles.into_added_profiles(),
         operations,
         nodes,
     })
@@ -2985,7 +2971,6 @@ pub(crate) fn project(
 /// One projected history node and the record that supplies it.
 struct HistoryItem<'a> {
     record: u32,
-    kind: history::HistoryNodeKind,
     node: node::Node,
     label: Option<&'a PmDcFeatureLabel>,
     result: Option<FeatureResult>,
@@ -3004,14 +2989,10 @@ fn charge_history_feature(ctx: &DecodeContext<'_>) -> Result<(), CodecError> {
 }
 
 /// Apply browser order, suppression, and end-of-part state to the projected
-/// history nodes, and name the earlier nodes that each record consumes.
+/// history nodes.
 fn apply_history(
     projected: &mut [HistoryItem<'_>],
-    operations: &mut operation::Operations,
     history: &history::History,
-    inventory: &FeatureInventory,
-    token: Option<&str>,
-    extras: &mut crate::arenas::Extras,
 ) -> Result<(), CodecError> {
     if history.placements.is_empty() {
         return Ok(());
@@ -3032,18 +3013,6 @@ fn apply_history(
                 .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
         }
     }
-    let ids = projected
-        .iter()
-        .map(|item| (item.record, item.node.id.clone()))
-        .collect::<HashMap<_, _>>();
-    let patterns = inventory
-        .pattern_features
-        .iter()
-        .filter(|pattern| Some(pattern.identity.segment_token.as_str()) == token)
-        .map(|pattern| (pattern.identity.record_ordinal, pattern))
-        .collect::<HashMap<_, _>>();
-    let mirror_planes =
-        mirror::MirrorIndex::new(&inventory.properties, &[], &inventory.work_planes);
     for item in projected.iter_mut() {
         let Some(placement) = history.placement(item.record) else {
             continue;
@@ -3052,59 +3021,6 @@ fn apply_history(
         item.node.below_end = placement.below_end_of_part;
         item.node.flat_pattern = !placement.model_history;
         item.node.placed = true;
-        let consumed: Vec<u32> = match item.kind {
-            history::HistoryNodeKind::Sketch | history::HistoryNodeKind::WorkPlane => Vec::new(),
-            history::HistoryNodeKind::Feature => item
-                .label
-                .map(|label| {
-                    label
-                        .participants
-                        .references()
-                        .iter()
-                        .filter_map(|reference| reference.record_ordinal())
-                        .collect()
-                })
-                .unwrap_or_default(),
-            history::HistoryNodeKind::Pattern => patterns
-                .get(&item.record)
-                .map(|pattern| {
-                    pattern
-                        .participants
-                        .references()
-                        .iter()
-                        .filter_map(|reference| reference.record_ordinal())
-                        .collect()
-                })
-                .unwrap_or_default(),
-        };
-        let mut consumed = consumed;
-        let mut supplier = None;
-        if let (true, Some(token), Some(pattern)) =
-            (item.neutral, token, patterns.get(&item.record).copied())
-        {
-            supplier = mirror::supplying_plane(&mirror_planes, token, pattern);
-            consumed.extend(supplier);
-        }
-        for ordinal in consumed {
-            let Some(dependency) = ids.get(&ordinal) else {
-                continue;
-            };
-            if history
-                .placement(ordinal)
-                .is_none_or(|earlier| earlier.ordinal >= placement.ordinal)
-            {
-                continue;
-            }
-            extras
-                .of(&item.node.record)
-                .dependencies
-                .insert(dependency.clone());
-            if supplier == Some(ordinal) {
-                if let Some(operation) = operations.get_mut(&item.node.record) {
-                    mirror::without_supplied_plane_reference(operation);
-                }
-            }
-        }
     }
     Ok(())
 }
@@ -3143,48 +3059,45 @@ pub(crate) fn unrecognized_class_losses(
 }
 
 /// Native family of a feature-label class identifier.
-fn native_kind(class_id: Option<ClassId>) -> cadmpeg_ir::features::NativeFeatureKind {
-    use cadmpeg_ir::features::NativeFeatureKind;
+fn native_kind(class_id: Option<ClassId>) -> Cow<'static, str> {
     let Some(class_id) = class_id else {
-        return NativeFeatureKind::Other("InventorFeature".into());
+        return "InventorFeature".into();
     };
     if class_id == derived::CLASS_ID {
-        return NativeFeatureKind::Other(format!("InventorClass:{class_id}"));
+        return format!("InventorClass:{class_id}").into();
     }
     if let Some(family) = FeatureFamily::from_class_id(class_id) {
         return match family {
-            FeatureFamily::Base => NativeFeatureKind::Other("Base".into()),
-            FeatureFamily::Extrusion => NativeFeatureKind::Extrude,
-            FeatureFamily::SurfaceExtrusion => NativeFeatureKind::Other("ExtrudeSurface".into()),
-            FeatureFamily::Fillet => NativeFeatureKind::Fillet,
-            FeatureFamily::Chamfer => NativeFeatureKind::Chamfer,
-            FeatureFamily::Hole => NativeFeatureKind::Other("Hole".into()),
-            FeatureFamily::Plate => NativeFeatureKind::Other("Plate".into()),
-            FeatureFamily::Bend => NativeFeatureKind::Other("SheetMetalBend".into()),
-            FeatureFamily::Thicken => NativeFeatureKind::Other("Thicken".into()),
-            FeatureFamily::Shell => NativeFeatureKind::Other("Shell".into()),
-            FeatureFamily::Sweep => NativeFeatureKind::Other("Sweep".into()),
-            FeatureFamily::Loft => NativeFeatureKind::Other("Loft".into()),
-            FeatureFamily::SurfaceLoft => NativeFeatureKind::Other("LoftSurface".into()),
-            FeatureFamily::Revolve => NativeFeatureKind::Other("Revolve".into()),
-            FeatureFamily::Motion => NativeFeatureKind::Other(
-                NATIVE_CLASSES
-                    .iter()
-                    .find(|(bytes, _)| *bytes == class_id.0.into_inner())
-                    .map_or("MoveBody", |(_, name)| *name)
-                    .into(),
-            ),
-            FeatureFamily::Combine => NativeFeatureKind::Other("Combine".into()),
-            FeatureFamily::Split => NativeFeatureKind::Other("Split".into()),
-            FeatureFamily::Stitch => NativeFeatureKind::Other("Stitch".into()),
+            FeatureFamily::Base => "Base".into(),
+            FeatureFamily::Extrusion => "Extrude".into(),
+            FeatureFamily::SurfaceExtrusion => "ExtrudeSurface".into(),
+            FeatureFamily::Fillet => "Fillet".into(),
+            FeatureFamily::Chamfer => "Chamfer".into(),
+            FeatureFamily::Hole => "Hole".into(),
+            FeatureFamily::Plate => "Plate".into(),
+            FeatureFamily::Bend => "SheetMetalBend".into(),
+            FeatureFamily::Thicken => "Thicken".into(),
+            FeatureFamily::Shell => "Shell".into(),
+            FeatureFamily::Sweep => "Sweep".into(),
+            FeatureFamily::Loft => "Loft".into(),
+            FeatureFamily::SurfaceLoft => "LoftSurface".into(),
+            FeatureFamily::Revolve => "Revolve".into(),
+            FeatureFamily::Motion => NATIVE_CLASSES
+                .iter()
+                .find(|(bytes, _)| *bytes == class_id.0.into_inner())
+                .map_or("MoveBody", |(_, name)| *name)
+                .into(),
+            FeatureFamily::Combine => "Combine".into(),
+            FeatureFamily::Split => "Split".into(),
+            FeatureFamily::Stitch => "Stitch".into(),
         };
     }
     NATIVE_CLASSES
         .iter()
         .find(|(bytes, _)| *bytes == class_id.0.into_inner())
         .map_or_else(
-            || NativeFeatureKind::Other(format!("InventorClass:{class_id}")),
-            |(_, name)| NativeFeatureKind::Other((*name).to_owned()),
+            || format!("InventorClass:{class_id}").into(),
+            |(_, name)| (*name).into(),
         )
 }
 
@@ -3283,7 +3196,6 @@ fn project_thread(
         standard: thread_fields.standard,
         designation: thread_fields.designation,
     };
-    operation.arena()?;
     index.note_operation(&source.id(), operation);
     Some(Ok(()))
 }
@@ -3294,7 +3206,7 @@ struct BoundaryProfile<'a> {
     selections: Vec<String>,
     links: Vec<u32>,
     sketch: &'a crate::sketch::PmDcSketch,
-    sketch_id: cadmpeg_ir::sketches::SketchId,
+    sketch_id: cadmpeg_ir::design::ids::SketchId,
 }
 
 impl<'a> BoundaryProfile<'a> {
@@ -3363,19 +3275,18 @@ impl<'a> BoundaryProfile<'a> {
 
     /// The native selection of the profile curves. A surface extrusion keeps
     /// the selection: it does not state whether a closed ring is filled.
-    fn selection(self) -> Option<maps::ProfileRead> {
-        PlanarProfileRef::sketch_selection(self.sketch_id.clone(), self.selections.clone()).ok()?;
-        Some(maps::ProfileRead::Selection {
+    fn selection(self) -> maps::ProfileRead {
+        maps::ProfileRead::Selection {
             sketch: self.sketch_id,
             names: self.selections,
-        })
+        }
     }
 
     /// The selected sketch regions, or the native selection when they do not
     /// resolve. Resolution can append loops to the sketch profile table, so a
     /// projection resolves its profile after every other check.
-    fn resolve(self, index: &ProjectionIndex<'_>) -> Option<maps::ProfileRead> {
-        let regions = index
+    fn resolve(self, index: &ProjectionIndex<'_>) -> maps::ProfileRead {
+        index
             .sketches_by_id
             .get(self.sketch_id.as_str())
             .and_then(|neutral| {
@@ -3385,18 +3296,8 @@ impl<'a> BoundaryProfile<'a> {
                     neutral,
                     &self.links,
                 )
-            });
-        match regions {
-            Some(read) => Some(read),
-            None => {
-                PlanarProfileRef::sketch_selection(self.sketch_id.clone(), self.selections.clone())
-                    .ok()?;
-                Some(maps::ProfileRead::Selection {
-                    sketch: self.sketch_id,
-                    names: self.selections,
-                })
-            }
-        }
+            })
+            .unwrap_or_else(|| self.selection())
     }
 }
 
@@ -3418,7 +3319,7 @@ fn project_extrusion(
     let extrusion::Operands {
         op,
         direction,
-        start,
+        origin,
         extent,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Solid)?;
     let result = match feature_result(ctx, source, 26, index)? {
@@ -3429,11 +3330,17 @@ fn project_extrusion(
         return Some(Err(error));
     }
     let profile = match boundary {
-        Some(boundary) => boundary.resolve(index)?,
+        Some(boundary) => boundary.resolve(index),
         None => native_profile?,
     };
-    let operation = operation::Operation::extrude(profile, direction, &start, &extent, op, true)?;
-    operation.arena()?;
+    let operation = Operation::Extrude {
+        profile,
+        direction,
+        origin,
+        extent: Box::new(extent),
+        op,
+        solid: true,
+    };
     index.note_operation(&source.id(), operation);
     Some(Ok(result))
 }
@@ -3474,7 +3381,7 @@ fn surface_extrusion_profile(
         return None;
     }
     match BoundaryProfile::new(source, label, 1, index) {
-        Some(boundary) => boundary.selection(),
+        Some(boundary) => Some(boundary.selection()),
         None => extrusion::native_profile(source, label, index),
     }
 }
@@ -3489,11 +3396,17 @@ fn project_surface_extrusion(
     let extrusion::Operands {
         op,
         direction,
-        start,
+        origin,
         extent,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Surface)?;
-    let operation = operation::Operation::extrude(profile, direction, &start, &extent, op, false)?;
-    operation.arena()?;
+    let operation = Operation::Extrude {
+        profile,
+        direction,
+        origin,
+        extent: Box::new(extent),
+        op,
+        solid: false,
+    };
     index.note_operation(&source.id(), operation);
     let result = match body_result(ctx, source, 16, index)? {
         Ok(value) => value,
@@ -3514,7 +3427,7 @@ fn project_revolve(
 ) -> Option<Result<FeatureResult, CodecError>> {
     let revolve::Operands {
         axis,
-        extent,
+        angle,
         op,
         unresolved_control,
     } = revolve::indexed_operands(source, index).ok()?;
@@ -3526,7 +3439,7 @@ fn project_revolve(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
-    let profile = boundary.resolve(index)?;
+    let profile = boundary.resolve(index);
     if revolve::profile_crosses_axis(
         &profile,
         &axis,
@@ -3537,8 +3450,14 @@ fn project_revolve(
         losses.push(revolve::NativeReason::ProfileCrossesAxis.note());
         return None;
     }
-    let operation = operation::Operation::revolve(profile, &axis, &extent, op, unresolved_control)?;
-    operation.arena()?;
+    let operation = Operation::Revolve {
+        profile,
+        origin: axis.origin,
+        direction: axis.direction,
+        angle,
+        op,
+        unread_control: unresolved_control,
+    };
     index.note_operation(&source.id(), operation);
     if unresolved_control {
         losses.push(crate::loss::InventorLossCode::FeatureRevolveControlUnresolved.note(
@@ -3674,7 +3593,6 @@ fn project_plate(
         .ok()?,
         side: plate_side(source, index)?,
     };
-    operation.arena()?;
     let result = match plate_result(ctx, source, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -3689,10 +3607,7 @@ fn project_plate(
 fn plate_profile(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
-) -> Option<(
-    maps::ProfileRead,
-    cadmpeg_ir::features::geometry::FiniteVector3,
-)> {
+) -> Option<(maps::ProfileRead, cadmpeg_ir::units::FiniteVector3)> {
     let token = source.identity.segment_token.as_str();
     let selection = slot_property(source, 0, index)?;
     let PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } = &selection.kind else {
@@ -3711,7 +3626,6 @@ fn plate_profile(
     let profile = index
         .profiles
         .material(token, sketch_ordinal, neutral_sketch, &[link])?;
-    profile.arena_planar()?;
     Some((profile, neutral_sketch.axes.normal))
 }
 
@@ -3824,23 +3738,23 @@ fn extrusion_side(
     extent: u16,
     label: &PmDcFeatureLabel,
     direction: &cadmpeg_ir::units::UnitVector3,
-) -> Option<ExtrudeSide> {
+) -> Option<operation::Side> {
     let taper =
         cadmpeg_ir::scalar::SlopeAngle::try_from(angle_parameter(source, slots.taper, index)?)
             .ok()?;
     let termination = match extent {
-        EXTENT_DISTANCE | EXTENT_SYMMETRIC_DISTANCE => LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::from(
+        EXTENT_DISTANCE | EXTENT_SYMMETRIC_DISTANCE => {
+            Termination::Blind(cadmpeg_ir::scalar::NonZeroLength::from(
                 cadmpeg_ir::scalar::PositiveLength::try_from(length_parameter(
                     source,
                     slots.length,
                     index,
                 )?)
                 .ok()?,
-            ),
-        },
-        EXTENT_THROUGH_NEXT => LinearTermination::ThroughNext {},
-        EXTENT_THROUGH_ALL => LinearTermination::ThroughAll {},
+            ))
+        }
+        EXTENT_THROUGH_NEXT => Termination::ThroughNext,
+        EXTENT_THROUGH_ALL => Termination::ThroughAll,
         EXTENT_TO if side_has_point(source, slots) => {
             extrusion::work_point_plane(source, label, index, direction)?
         }
@@ -3849,11 +3763,7 @@ fn extrusion_side(
                 return None;
             }
             match extent_target_plane(source, index, 11, 13, 18) {
-                Some((plane, native, source)) => LinearTermination::ToPlane {
-                    plane,
-                    native,
-                    source: Some(source),
-                },
+                Some(target) => Termination::ToPlane(target),
                 None if extent == EXTENT_TO => {
                     extent_target_parametric_face(source, index, 11, 13, 18)?
                 }
@@ -3862,7 +3772,7 @@ fn extrusion_side(
         }
         _ => return None,
     };
-    Some(ExtrudeSide {
+    Some(operation::Side {
         termination,
         draft: (taper.get() != 0.0).then_some(taper),
     })
@@ -3942,11 +3852,7 @@ fn extent_target_plane(
     plane_slot: usize,
     flag_slot: usize,
     surface_slot: usize,
-) -> Option<(
-    cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame,
-    cadmpeg_core::text::NonBlankString,
-    cadmpeg_ir::features::extents::PlaneTargetSource,
-)> {
+) -> Option<PlaneTarget> {
     let references = source.properties.references();
     let plane = references.get(plane_slot)?.index();
     let flag = references.get(flag_slot)?.index();
@@ -3961,11 +3867,11 @@ fn extent_target_plane(
             .get(&(token, plane.checked_sub(1)?))
             .and_then(Option::as_ref)?;
         let (frame, native) = target_plane(plane.origin, plane.u_axis, plane.v_axis, plane.id())?;
-        return Some((
-            frame,
+        return Some(PlaneTarget {
+            plane: frame,
             native,
-            cadmpeg_ir::features::extents::PlaneTargetSource::WorkPlane,
-        ));
+            source: PlaneSource::WorkPlane,
+        });
     }
     let flag = resolve_property(token, flag, index)?;
     if flag.identity.type_id.as_str() != type_id_string(TERMINATION_FLAG_TYPE)
@@ -4004,11 +3910,11 @@ fn extent_target_plane(
         return None;
     }
     let (plane, native) = target_plane(origin, u_axis, v_axis, surface.id())?;
-    Some((
+    Some(PlaneTarget {
         plane,
         native,
-        cadmpeg_ir::features::extents::PlaneTargetSource::FaceSurface,
-    ))
+        source: PlaneSource::FaceSurface,
+    })
 }
 
 /// The extent-7 target that is a model face whose surface record has form 29
@@ -4020,7 +3926,7 @@ fn extent_target_parametric_face(
     plane_slot: usize,
     flag_slot: usize,
     surface_slot: usize,
-) -> Option<LinearTermination> {
+) -> Option<Termination> {
     let references = source.properties.references();
     if references.get(plane_slot)?.index() != 0 {
         return None;
@@ -4058,9 +3964,8 @@ fn extent_target_parametric_face(
     {
         return None;
     }
-    Some(LinearTermination::ToFace {
-        face: cadmpeg_ir::features::selections::FaceSelection::Native(surface.id()),
-        offset: None,
+    Some(Termination::ToFace {
+        native: surface.id(),
     })
 }
 
@@ -4071,15 +3976,12 @@ fn target_plane(
     u_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     v_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     native: String,
-) -> Option<(
-    cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame,
-    cadmpeg_core::text::NonBlankString,
-)> {
+) -> Option<(operation::PlaneFrame, cadmpeg_core::text::NonBlankString)> {
     let vector = |value: [cadmpeg_ir::scalar::FiniteReal; 3]| {
         Vector3::new(value[0].get(), value[1].get(), value[2].get())
     };
     let u_axis = vector(u_axis);
-    let plane = cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
+    let plane = operation::PlaneFrame::new(
         Point3::new(
             origin[0].get() * 10.0,
             origin[1].get() * 10.0,
@@ -4128,7 +4030,6 @@ fn project_fillet(
         })
         .collect::<Vec<_>>();
     let operation = Operation::Fillet { sets };
-    operation.arena()?;
     let result = match feature_result(ctx, source, 15, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -4174,7 +4075,6 @@ fn project_chamfer(
         size,
         flip: flip_direction,
     };
-    operation.arena()?;
     let result = match feature_result(ctx, source, 11, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -4226,7 +4126,6 @@ fn project_shell(
         },
         thickness,
     };
-    operation.arena()?;
     let result = match feature_result(ctx, source, 9, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -4305,7 +4204,6 @@ fn project_hole(
         direction,
         end,
     }));
-    operation.arena()?;
     let result = match feature_result(ctx, source, 24, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -4393,7 +4291,6 @@ fn project_thicken(
     inventory: &FeatureInventory,
 ) -> Option<Result<FeatureResult, CodecError>> {
     let operation = indexed_thicken_operation(source, index, inventory).ok()?;
-    operation.arena()?;
     let result = match feature_result(ctx, source, 15, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -4663,13 +4560,11 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 #[cfg(test)]
 pub(crate) mod tests {
-    pub(crate) mod copies;
     mod holes;
     mod sheet_metal;
     mod surface_extrusion;
     mod thicken;
 
-    use self::copies::{project_chamfer, project_extrusion, project_fillet, project_hole};
     use super::{
         inventory, json_wire, parse_boolean, parse_boundary_patch, parse_chamfer, parse_edge_item,
         parse_entity_style_link, parse_feature, parse_fillet_edge_selection, parse_fillet_edge_set,
@@ -4684,7 +4579,58 @@ pub(crate) mod tests {
         FEATURE_TYPE, FILLET_CLASS_ID, HOLE_CLASS_ID, MIRROR_FEATURE_TYPE, PLANE_SURFACE_FORM,
         RECTANGULAR_PATTERN_FEATURE_TYPE, SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
     };
+    fn read_fillet(
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        source: &PmDcFeature,
+        label: &PmDcFeatureLabel,
+        index: &ProjectionIndex<'_>,
+    ) -> Option<
+        Result<
+            (super::operation::Operation, super::result::FeatureResult),
+            cadmpeg_core::CodecError,
+        >,
+    > {
+        let result = super::project_fillet(ctx, source, label, index)?;
+        Some(result.map(|result| {
+            (
+                index
+                    .operations
+                    .borrow()
+                    .get(&source.id())
+                    .expect("operation")
+                    .clone(),
+                result,
+            )
+        }))
+    }
+
+    fn read_chamfer(
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        source: &PmDcFeature,
+        _: &PmDcFeatureLabel,
+        index: &ProjectionIndex<'_>,
+    ) -> Option<
+        Result<
+            (super::operation::Operation, super::result::FeatureResult),
+            cadmpeg_core::CodecError,
+        >,
+    > {
+        let result = super::project_chamfer(ctx, source, index)?;
+        Some(result.map(|result| {
+            (
+                index
+                    .operations
+                    .borrow()
+                    .get(&source.id())
+                    .expect("operation")
+                    .clone(),
+                result,
+            )
+        }))
+    }
+
     use crate::container::InventorContainer;
+    use crate::design::{ParameterValue, PmDcUnitDimension, ReadParameter};
     use crate::pmdc::{PmDcContentHeader, PmDcReferenceList, PmDcU32List};
     use crate::record_identity::Located;
     use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
@@ -4693,21 +4639,10 @@ pub(crate) mod tests {
     };
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, View};
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::features::edge_treatments::{ChamferSpec, RadiusSpec};
-    use cadmpeg_ir::features::evaluation::FeatureResultTopology;
-    use cadmpeg_ir::features::extents::{
-        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, LinearTermination,
-    };
-    use cadmpeg_ir::features::holes::{HoleKind, HolePlacement};
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::parameters::DesignParameter;
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::features::ParameterId;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::ids::ParameterId;
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, Length};
-    use cadmpeg_ir::sketches::Sketch;
-    use cadmpeg_ir::sketches::{SketchId, SketchPlacement};
     use std::collections::BTreeMap;
 
     #[test]
@@ -5212,23 +5147,59 @@ pub(crate) mod tests {
     pub(super) fn neutral_parameter(
         raw: &crate::design::PmDcParameter,
         value: ParameterValue,
-    ) -> DesignParameter {
-        DesignParameter {
-            product_definition: None,
+    ) -> ReadParameter {
+        let mut parameter = ReadParameter {
             id: ParameterId::mint(format!(
                 "inventor:design:parameter#{}",
                 raw.identity.record_ordinal
             ))
             .expect("identity grammar"),
             owner: None,
-            ordinal: raw.identity.record_ordinal,
+            source_ordinal: raw.identity.record_ordinal,
+            closure_ordinal: raw.identity.record_ordinal,
             name: raw.name.clone(),
             expression: String::new(),
-            display: None,
-            value: Some(value),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            properties: BTreeMap::new(),
-            pmi: None,
+            dependencies: Vec::new(),
+            dimension: PmDcUnitDimension::Dimensionless,
+            number: None,
+            symbol: None,
+            native_ref: raw.id(),
+        };
+        cache(&mut parameter, Some(value));
+        parameter
+    }
+
+    /// Set the cached value of `parameter`. `None` removes the cache.
+    pub(crate) fn cache(parameter: &mut ReadParameter, value: Option<ParameterValue>) {
+        let Some(value) = value else {
+            parameter.number = None;
+            return;
+        };
+        let (dimension, number) = match value {
+            ParameterValue::Length(value) => (PmDcUnitDimension::Length, value.get()),
+            ParameterValue::Angle(value) => (PmDcUnitDimension::Angle, value.get()),
+            ParameterValue::Real(value) => (PmDcUnitDimension::Dimensionless, value.get()),
+        };
+        parameter.dimension = dimension;
+        parameter.number = cadmpeg_ir::scalar::FiniteReal::new(number);
+    }
+
+    fn test_sketch(raw: &crate::sketch::PmDcSketch) -> crate::sketch::read::ReadSketch {
+        use crate::sketch::read::{frame_value, ReadSketch, SketchAxes};
+        let axes = SketchAxes::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("placement");
+        ReadSketch {
+            id: SketchId::mint(format!("inventor:design:sketch#{}-50", segment())).expect("id"),
+            owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
+                .expect("owner"),
+            name: None,
+            frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+            axes,
+            profiles: Vec::new(),
             native_ref: Some(raw.id()),
         }
     }
@@ -5238,9 +5209,9 @@ pub(crate) mod tests {
     pub(super) fn test_projection_index<'a>(
         properties: &'a [PmDcFeatureProperty],
         parameters: &'a [crate::design::PmDcParameter],
-        neutral_parameters: &'a [DesignParameter],
+        neutral_parameters: &'a [ReadParameter],
         sketches: &'a [crate::sketch::PmDcSketch],
-        neutral_sketches: &'a [Sketch],
+        neutral_sketches: &'a [crate::sketch::read::ReadSketch],
         directions: &'a [crate::sketch::PmDcDirection],
         transforms: &'a [crate::sketch::PmDcTransform],
         entity_style_links: &'a [PmDcEntityStyleLink],
@@ -5273,10 +5244,10 @@ pub(crate) mod tests {
             parameter_values: super::unique_index(
                 neutral_parameters
                     .iter()
-                    .filter_map(|parameter| Some((parameter.native_ref.as_deref()?, parameter))),
+                    .map(|parameter| (parameter.native_ref.as_str(), parameter)),
             )
             .into_iter()
-            .filter_map(|(record, parameter)| Some((record, parameter?.value.clone()?)))
+            .filter_map(|(record, parameter)| Some((record, parameter?.value()?)))
             .collect(),
             sketches: sketches
                 .iter()
@@ -5301,11 +5272,7 @@ pub(crate) mod tests {
                 .collect(),
             sketches_by_id: neutral_sketches
                 .iter()
-                .map(|sketch| {
-                    let read: &crate::sketch::read::ReadSketch =
-                        Box::leak(Box::new(crate::sketch::read::sketch_read(sketch)));
-                    (sketch.id.as_str(), read)
-                })
+                .map(|sketch| (sketch.id.as_str(), sketch))
                 .collect(),
             neutral_entities: std::collections::HashMap::new(),
             directions: directions
@@ -5559,7 +5526,8 @@ pub(crate) mod tests {
     fn generated_extrusion(
         selections: &[u32],
         policy: DecodePolicy,
-    ) -> Option<Result<copies::Copied, CodecError>> {
+    ) -> Option<Result<(super::operation::Operation, super::result::FeatureResult), CodecError>>
+    {
         let raw_length = raw_parameter(70);
         let raw_taper = raw_parameter(71);
         let neutral_parameters = vec![
@@ -5591,21 +5559,7 @@ pub(crate) mod tests {
             segment().clone(),
             50,
         );
-        let neutral_sketch = Sketch {
-            id: SketchId::mint(format!("inventor:design:sketch#{}-50", segment()))
-                .expect("valid test fixture"),
-            name: None,
-            configuration: None,
-            visible: None,
-            placement: SketchPlacement::try_resolved(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid test fixture"),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-            native_ref: Some(raw_sketch.id()),
-        };
+        let neutral_sketch = test_sketch(&raw_sketch);
         let direction = Located::new(
             crate::sketch::PmDcDirectionPayload {
                 save_version_major: 16,
@@ -5738,7 +5692,18 @@ pub(crate) mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("projection context");
-        project_extrusion(&ctx, &feature, &label, &index)
+        let result = super::project_extrusion(&ctx, &feature, &label, &index)?;
+        Some(result.map(|result| {
+            (
+                index
+                    .operations
+                    .borrow()
+                    .get(&feature.id())
+                    .expect("operation")
+                    .clone(),
+                result,
+            )
+        }))
     }
 
     #[test]
@@ -5753,26 +5718,23 @@ pub(crate) mod tests {
         let (projected, _) = generated_extrusion(&[4], DecodePolicy::service())
             .expect("extrusion candidate")
             .expect("extrusion projection");
-        assert!(matches!(
-            projected.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                direction: ExtrudeDirection::Explicit {
-                    vector: geometry_1,
-                    ..
-                },
-                extent: ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: actual_length
-                        },
-                        draft: Some(actual_draft),
-                        ..
-                    }
-                },
-                op: BooleanOp::NewBody,
-                ..
-            }) if ( actual_length.get() == 12.0 && actual_draft.get() == 0.1) && matches!(geometry_1.get(), Vector3 { z: -1.0, .. })
-        ));
+        let super::operation::Operation::Extrude {
+            direction,
+            extent,
+            op: super::operation::BodyBoolean::NewBody,
+            ..
+        } = projected
+        else {
+            panic!("extrude")
+        };
+        let super::operation::Extent::One(side) = *extent else {
+            panic!("one side")
+        };
+        assert!(
+            matches!(side.termination, super::operation::Termination::Blind(length) if length.get() == 12.0)
+        );
+        assert!(matches!(side.draft, Some(draft) if draft.get() == 0.1));
+        assert_eq!(*direction.as_raw(), Vector3::new(0.0, 0.0, -1.0));
     }
 
     #[test]
@@ -5914,30 +5876,26 @@ pub(crate) mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("projection context");
-        let (projected, _) = project_hole(&ctx, &feature, &label, &index)
+        super::project_hole(&ctx, &feature, &label, &index)
             .expect("hole candidate")
             .expect("hole projection");
+        let operations = index.operations.borrow();
+        let Some(super::operation::Operation::Hole(hole)) = operations.get(&feature.id()) else {
+            panic!("hole")
+        };
+        assert!(
+            matches!(hole.head, super::operation::operands::HoleHead::CounterboreDrilled { diameter, depth, tip }
+            if diameter.get() == 9.0 && depth.get() == 3.0 && tip.get() == 2.0)
+        );
+        assert_eq!(hole.diameter.get(), 5.0);
+        assert!(
+            matches!(hole.points.as_slice(), [point] if matches!(point.get(), Point3 { x: 10.0, y: 20.0, z: 30.0 }))
+        );
+        assert!(matches!(hole.direction.as_raw(), Vector3 { z: 1.0, .. }));
         assert!(matches!(
-            projected.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-                placements,
-                shape,
-
-                extent: Some(LinearTermination::ThroughAll {}),
-                ..
-            }) if matches!((shape.construction(), &shape.diameter(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                    kind: HoleKind::CounterboreDrilled {
-                        diameter: actual_diameter,
-                        depth: actual_depth,
-                        drill_point_angle: actual_drill_point_angle
-                    },
-                    ..
-                }, Some(actual_diameter_2),) if (matches!(
-                placements.as_deref(),
-                Some([HolePlacement::Directed {
-                    position: geometry_1,
-                    direction: geometry_2
-                }])
-             if matches!(geometry_1.get(), Point3 { x: 10.0, y: 20.0, z: 30.0 }) && matches!(geometry_2.get(), Vector3 { z: 1.0, .. }))) && actual_diameter.get() == 9.0 && actual_depth.get() == 3.0 && actual_drill_point_angle.get() == 2.0 && actual_diameter_2.get() == 5.0)));
+            hole.end,
+            super::operation::operands::HoleEnd::ThroughAll
+        ));
     }
 
     #[test]

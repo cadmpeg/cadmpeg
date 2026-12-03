@@ -11,16 +11,13 @@ use crate::history::parameters::project_parameters;
 use crate::history::parameters::ParameterAliases;
 use crate::history::parameters::{rewrite_parameter_expression, unquoted_expression_identifier};
 use crate::history::project::incomplete_history_reference_features;
-use crate::history::project::project_features;
-use crate::history::tests::design_configuration;
 use crate::history::tests::feature;
 use crate::history::tests::feature_input_lane;
-use crate::history::tests::with_configuration_id;
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
 use crate::records::FeatureSource;
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::Length;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -362,6 +359,42 @@ fn equation_driven_parameters_are_global() {
 }
 
 #[test]
+fn parameters_of_a_record_of_the_equations_class_are_global() {
+    let mut equations = feature("equations", Some("1"), 0);
+    equations.input_class = Some("moEqnFolder_c".into());
+    equations
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("Width"), "4mm".into());
+    let mut consumer = feature("consumer", Some("2"), 1);
+    consumer.parameters.insert(
+        cadmpeg_core::nonblank_literal!("Result"),
+        "Width * 2".into(),
+    );
+
+    let parameters = project_parameters(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &[FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![equations, consumer],
+        }],
+    )
+    .unwrap();
+
+    assert_eq!(
+        parameters[1].dependencies.as_slice(),
+        [parameters[0].id.clone()]
+    );
+    assert_eq!(
+        parameters[1].value,
+        Some(ParameterValue::Length(Length::new(8.0).unwrap()))
+    );
+}
+
+#[test]
 fn ordinary_feature_parameters_do_not_leak_globally() {
     let mut source = feature("source", Some("1"), 0);
     source
@@ -456,13 +489,6 @@ fn ambiguous_and_missing_history_references_do_not_bind_arbitrarily() {
         features: vec![first, second, dependent, malformed],
     };
 
-    let projected = project_features(
-        std::slice::from_ref(&history),
-        &crate::resolved_features::datums::Datums::default(),
-    )
-    .unwrap();
-
-    assert!(projected[2].dependencies.is_empty());
     assert_eq!(
         incomplete_history_reference_features(&[history],).unwrap(),
         4
@@ -471,17 +497,8 @@ fn ambiguous_and_missing_history_references_do_not_bind_arbitrarily() {
 
 #[test]
 fn stored_configuration_id_precedes_ordinal_fallback() {
-    let configurations = [
-        with_configuration_id(design_configuration("explicit", 0, Some(7), None), 1),
-        design_configuration("fallback", 1, None, None),
-    ];
+    let slots = [(Some("1"), 0), (None, 1)];
     let lanes = [feature_input_lane("lane", Some("1"))];
 
-    assert_eq!(
-        configuration_lane_assignments(
-            crate::arenas::configurations::slots(&configurations),
-            &lanes
-        ),
-        [(0, 0)]
-    );
+    assert_eq!(configuration_lane_assignments(slots, &lanes), [(0, 0)]);
 }

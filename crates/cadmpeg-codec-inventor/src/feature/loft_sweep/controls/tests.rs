@@ -5,7 +5,7 @@ use crate::feature::tests::{
     raw_parameter, reference, reference_list, test_feature, test_property,
 };
 use crate::record_identity::{Located, RecordTypeId};
-use cadmpeg_ir::scalar::{Angle, FiniteReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 struct Fixture {
     source: PmDcFeature,
@@ -99,7 +99,7 @@ impl Fixture {
         self.admitted_with_op().map(|(links, _)| links)
     }
 
-    fn admitted_with_op(&self) -> Result<([PmDcReference; 2], BooleanOp), NativeReason> {
+    fn admitted_with_op(&self) -> Result<([PmDcReference; 2], BodyBoolean), NativeReason> {
         sections(
             &self.source,
             |r| {
@@ -125,7 +125,7 @@ fn positional_sections_check_both_scalar_operands_and_their_units() {
         for field in 0..4 {
             let mut f = Fixture::new();
             if field == 2 {
-                f.values[parameter] = ParameterValue::Integer(0);
+                f.values[parameter] = ParameterValue::Length(Length::ZERO);
             } else if field == 3 {
                 let value = FiniteReal::new(2.0).expect("scalar");
                 f.values[parameter] = if parameter == 0 {
@@ -356,7 +356,7 @@ fn admission_checks_vector_lengths_controls_sections_and_both_scalars() {
             assert!(!accepts(&f));
         }
         let mut f = Fixture::new();
-        f.values[parameter] = ParameterValue::Integer(0);
+        f.values[parameter] = ParameterValue::Length(Length::ZERO);
         assert!(!accepts(&f));
     }
     for members in [&[7][..], &[7, 7], &[7, 8, 7]] {
@@ -386,10 +386,10 @@ fn part_operation_one_is_a_new_body_and_three_is_a_join() {
     let mut f = Fixture::new();
     assert_eq!(
         f.admitted_with_op().map(|(_, op)| op),
-        Ok(BooleanOp::NewBody)
+        Ok(BodyBoolean::NewBody)
     );
     for (value, expected) in [
-        (3, Ok(BooleanOp::Join)),
+        (3, Ok(BodyBoolean::Join)),
         (2, Err(NativeReason::Slot(1))),
         (4, Err(NativeReason::Slot(1))),
         (0, Err(NativeReason::Slot(1))),
@@ -576,7 +576,7 @@ fn only_a_surface_loft_with_a_native_section_counts_as_unresolved() {
         sections: vec![
             first,
             ProfileRead::Entities {
-                sketch: cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#section")
+                sketch: cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#section")
                     .expect("sketch"),
                 entities: Vec::new(),
             },
@@ -585,7 +585,7 @@ fn only_a_surface_loft_with_a_native_section_counts_as_unresolved() {
         solid,
     };
     let resolved = ProfileRead::Entities {
-        sketch: cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#first").expect("sketch"),
+        sketch: cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#first").expect("sketch"),
         entities: Vec::new(),
     };
     assert!(!loft(resolved, false).has_native_section());

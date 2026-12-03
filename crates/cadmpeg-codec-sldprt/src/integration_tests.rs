@@ -8,7 +8,6 @@ mod extrude_direction;
 mod mesh_bodies;
 mod native_skeleton;
 mod part_tolerances;
-mod profile_data;
 mod root_definition;
 mod saved_cadir;
 mod scalar_relation_values;
@@ -189,9 +188,9 @@ fn design_pipeline_correlates_feature_history_sketch_profiles_constraints_and_di
     let mut saw_parameter = false;
     for bytes in fixtures {
         let result = decode(bytes);
-        saw_feature |= !result.ir().model.features.is_empty();
-        saw_sketch |= !result.ir().model.sketches.is_empty();
-        saw_parameter |= !result.ir().model.parameters.is_empty();
+        saw_feature |= !result.ir().design.features.is_empty();
+        saw_sketch |= !result.ir().design.sketches.is_empty();
+        saw_parameter |= !result.ir().design.parameters.is_empty();
         assert_valid(&result);
     }
     assert!(saw_feature && saw_sketch && saw_parameter);
@@ -238,7 +237,7 @@ fn presentation_pipeline_binds_materials_face_colors_tessellation_and_pmi() {
     ));
     let pmi = decode(bytes);
     assert!(!sldprt_native(pmi.ir()).pmi_dimensions.is_empty());
-    assert!(!pmi.ir().model.parameters.is_empty());
+    assert!(!pmi.ir().design.parameters.is_empty());
     assert_valid(&pmi);
 }
 
@@ -287,7 +286,7 @@ fn retained_writer_pipeline_regenerates_geometry_and_preserves_unedited_sections
         round_trip.ir().geometry.points[0].position().get().x,
         edited.geometry.points[0].position().get().x
     );
-    assert!(!round_trip.ir().model.features.is_empty());
+    assert!(!round_trip.ir().design.features.is_empty());
     assert_valid(&round_trip);
 }
 
@@ -401,18 +400,15 @@ fn inherit_replays_a_versioned_part_and_names_its_dialect() {
     assert_eq!(classify(written), "sldprt:sw-version-12000-plus");
 }
 
-/// A document read back from CADIR JSON holds no feature history. Unedited,
-/// it replays its retained part; edited, it writes what the decoded part
-/// with the same edit writes, its history restored from the retained part
-/// rather than read as every feature removed.
+/// A document read back from CADIR JSON keeps its design. Unedited, it replays
+/// its retained part; edited, it writes what the decoded part with the same edit writes.
 #[test]
 fn a_cadir_read_part_replays_unedited_and_writes_an_edit_as_its_decode_does() {
     let source = versioned_part();
     let result = decode(source.clone());
-    assert!(!result.ir().model.features.is_empty());
+    assert!(!result.ir().design.features.is_empty());
     let mut read = cadmpeg_ir::CadIr::from_json(&result.ir().to_canonical_json().unwrap()).unwrap();
-    assert!(read.model.features.is_empty());
-    assert!(!read.model.omitted_arenas_held());
+    assert_eq!(read.design.features, result.ir().design.features);
 
     let unedited = SldprtCodec
         .plan(cadmpeg_ir::codec::write::EncodeInput::new(
@@ -488,15 +484,12 @@ fn inherit_writes_an_off_catalog_source_dialect_with_nothing_retained_as_the_row
     assert_eq!(classify(written), "sldprt:unknown");
 }
 
-/// A part read from CADIR JSON with no retained source holds native records
-/// whose history arenas it does not carry, so the patch of its source dialect
-/// refuses. The part is then synthesized at the catalog row (§3.4, Paths),
+/// A part read from CADIR JSON without retained source is synthesized at the catalog row (§3.4, Paths),
 /// and `sldprt/target.source-dialect-displaced` names both dialects.
 #[test]
 fn inherit_synthesizes_an_off_catalog_cadir_read_part_at_the_catalog_row() {
     let result = decode(versioned_part());
     let read = cadmpeg_ir::CadIr::from_json(&result.ir().to_canonical_json().unwrap()).unwrap();
-    assert!(!read.model.omitted_arenas_held());
     let plan = SldprtCodec
         .plan(cadmpeg_ir::codec::write::EncodeInput::new(&read, None))
         .expect("the part is synthesized at the catalog row");
@@ -568,7 +561,7 @@ fn the_patch_path_names_the_preserved_dialect() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -641,7 +634,7 @@ fn an_empty_wrapped_stream_gives_up_nothing_and_an_edit_patches() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,

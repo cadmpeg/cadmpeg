@@ -8,15 +8,17 @@ use super::{
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
+use crate::design::profiles::PlanarProfileRef;
+use crate::design::sketches::{Sketch, SketchGeometry};
 use crate::history_records::{
     AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
 };
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchEntityId, SketchGeometryDefinition};
 use std::collections::{HashMap, HashSet};
 
 const STRAIGHT_EDGE: f64 = 1.0e-9;
@@ -872,9 +874,7 @@ pub(in crate::design::profile_select) fn candidate(
             .note_join_envelope_capped(MAX_JOIN_ENVELOPE_COMPARISONS);
         return Ok(None);
     }
-    let Some(frame) = PlaneFrame::of_sketch(sketch) else {
-        return Ok(None);
-    };
+    let frame = PlaneFrame::of_sketch(sketch);
     let tolerance = resolution.linear_tolerance;
     let before_changed: Vec<_> = transition
         .topology
@@ -913,8 +913,8 @@ pub(in crate::design::profile_select) fn candidate(
     if members.is_empty()
         || members.iter().any(|entity| {
             !matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Line { .. }
+                &entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Line { .. })
             )
         })
     {
@@ -975,8 +975,7 @@ pub(in crate::design::profile_select) fn candidate(
             continue;
         }
         if members.iter().any(|entity| {
-            let SketchGeometryDefinition::Line { start, end } = *entity.geometry.definition()
-            else {
+            let SketchGeometry::Curve(PlanarCurve::Line { start, end }) = entity.geometry else {
                 return true;
             };
             let piece = Piece::Line(start.get(), end.get());

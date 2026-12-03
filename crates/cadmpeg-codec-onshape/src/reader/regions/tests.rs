@@ -179,7 +179,7 @@ fn frame_sketches() -> Vec<super::super::sketch::SolvedSketch> {
 
 fn stored_frame_sketches(clockwise: bool) -> Vec<super::super::sketch::SolvedSketch> {
     use super::super::sketch::{SketchFrame, SolvedEntity, SolvedSketch};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     let corners = if clockwise {
         [[-4.0, -1.0], [-4.0, 1.0], [-2.0, 1.0], [-2.0, -1.0]]
     } else {
@@ -243,7 +243,7 @@ fn unrelated_semicircle_does_not_enclose_the_rectangle_hole_witness() {
 #[test]
 fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
     let mut sketches = frame_sketches();
-    sketches[0].entities[0].id = cadmpeg_ir::sketches::SketchEntityId::mint(format!(
+    sketches[0].entities[0].id = cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
         "synthetic:model:sketch-entity#{}",
         "quoted\"".repeat(512)
     ))
@@ -451,7 +451,7 @@ fn line_contact_far_past_an_endpoint_is_separate() {
 
 fn tangent_sketches(sketch: &str) -> Vec<super::super::sketch::SolvedSketch> {
     use super::super::sketch::{Relation, SketchFrame, SolvedRelation, SolvedSketch};
-    use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
     let entity = |id: &str| SketchEntityId::mint(id).unwrap();
     vec![SolvedSketch {
         id: SketchId::mint(sketch).unwrap(),

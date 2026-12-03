@@ -18,7 +18,7 @@ use super::{Choice, ProcessDimension};
 use crate::design::ids::{MachineId, OperationId, ProgramId, SetupId};
 use crate::design::selection::SetSelection;
 use crate::design::units::UnitSymbol;
-use crate::ids::ProductDefinitionId;
+use crate::ids::{Identity, ProductDefinitionId};
 use crate::transform::Transform;
 
 /// One placement of workpieces on a machine.
@@ -94,7 +94,7 @@ pub struct Setup {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// A process family.
@@ -228,7 +228,7 @@ pub struct FunctionStep {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// An NC function that machines nothing.
@@ -303,7 +303,7 @@ pub struct Program {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// A step of a program, in output order.
@@ -380,7 +380,7 @@ cadmpeg_core::named_optional_field!(deserialize_folder, String, "folder");
 cadmpeg_core::named_optional_field!(deserialize_job, Choice<JobKind>, "job");
 cadmpeg_core::named_optional_field!(deserialize_machine, MachineId, "machine");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_placement, Transform, "placement");
 cadmpeg_core::named_optional_field!(deserialize_post, NonBlankString, "post");
 cadmpeg_core::named_optional_field!(deserialize_stock, Choice<StockRule>, "stock");

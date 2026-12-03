@@ -11,20 +11,24 @@ use cadmpeg_ir::design::construction::{
     FrameValue, InputReference, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::selection::{
+    Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
+};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::super::read::Read;
 use super::super::typed::{listed, named};
+use super::sizes::ANGLE;
+use super::Reader;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
@@ -88,18 +92,32 @@ impl Losses {
     }
 }
 
-/// The datum of `feature`, whose record is `record` and whose first dimension
-/// is an angle where it is `angled`.
-pub(super) fn read(
-    feature: &Feature,
-    record: &records::Feature,
-    read: &Read<'_>,
-    angled: bool,
-    losses: &mut Losses,
-) -> Option<FeatureOperation> {
-    let element = element(record, read)?;
-    let datum = || (feature.id.clone(), feature.name.clone());
-    if states_nothing(&element) {
+/// The datum that the record states.
+pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
+    let (record, read) = (reader.record, reader.context.read);
+    let mut element = element(record, read)?;
+    if let Some(owner) = read
+        .datums
+        .planes
+        .get(&record.id)
+        .and_then(|plane| plane.face_owner.as_ref())
+        .and_then(|owner| reader.context.features.get(owner))
+    {
+        if reader
+            .context
+            .order
+            .get(owner)
+            .zip(reader.context.order.get(&reader.feature.id))
+            .is_some_and(|(owner, feature)| owner < feature)
+        {
+            bind_face_owner(&mut element, owner);
+        }
+    }
+    let angled = reader.holds("D1", &ANGLE);
+    let datum = || (reader.feature.id.clone(), reader.feature.name.clone());
+    let losses = &mut reader.out.datums;
+    let silent = states_nothing(&element);
+    if silent {
         losses.unread.push(datum());
     }
     if let Some(plane) = read
@@ -114,12 +132,54 @@ pub(super) fn read(
             losses.angled_axis.push(datum());
         }
     }
+    if let (DatumElement::Plane(plane), true) =
+        (&element, read.datums.offsets.contains_key(&record.id))
+    {
+        for input in &plane.inputs {
+            if let Some(InputReference::Picks(reference)) = &input.reference {
+                if reference.picks == Picks::Unread && !silent {
+                    reader.unread("the reference of an offset plane");
+                }
+                reader.native_picks(&reference.picks);
+            }
+        }
+    }
     Some(FeatureOperation::Datum(Box::new(Datum {
         element,
         link: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
+}
+
+/// The legacy alias names a face through the feature that owns it.
+fn bind_face_owner(element: &mut DatumElement, owner: &FeatureId) {
+    let DatumElement::Plane(plane) = element else {
+        return;
+    };
+    let [input] = plane.inputs.as_mut_slice() else {
+        return;
+    };
+    let Some(InputReference::Picks(Selection {
+        picks: Picks::Named(picks),
+        ..
+    })) = &mut input.reference
+    else {
+        return;
+    };
+    let mut picks = picks.as_slice().to_vec();
+    let [pick] = picks.as_mut_slice() else { return };
+    if !matches!(&pick.target, PickTarget::Native { within: None }) || pick.native.is_none() {
+        return;
+    }
+    pick.target = PickTarget::Native {
+        within: Some(NativeOwner::Feature(owner.clone())),
+    };
+    if let Ok(named) = Members::new(picks) {
+        if let Some(InputReference::Picks(selection)) = &mut input.reference {
+            selection.picks = Picks::Named(named);
+        }
+    }
 }
 
 /// The datum that the datums of `read` hold for `record`.
@@ -176,6 +236,9 @@ pub(in crate::design_v11) fn picked(element: &DatumElement) -> impl Iterator<Ite
     });
     picks.filter_map(|pick| match &pick.target {
         PickTarget::Datum { feature, .. } => Some(feature),
+        PickTarget::Native {
+            within: Some(NativeOwner::Feature(feature)),
+        } => Some(feature),
         _ => None,
     })
 }
@@ -417,7 +480,7 @@ fn following<K: ConstructionKind>(value: Option<K::Value>) -> Construction<K> {
 }
 
 /// A construction with no inputs that resolves to `value`.
-fn resolved<K: ConstructionKind>(value: K::Value) -> Construction<K> {
+pub(super) fn resolved<K: ConstructionKind>(value: K::Value) -> Construction<K> {
     Construction {
         resolved: Some(value),
         ..resolved_none()

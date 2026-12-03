@@ -6,12 +6,10 @@ use super::{
     ScopedExtrudeProfileResolution,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::{
-    PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
-};
 
 pub(super) fn resolve(
     group: &DesignConstructionOperandGroup,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 /// The member-ring selection of `rings`.
 fn selection(
@@ -42,122 +43,102 @@ fn all_faces(
     .expect("the arrangement")
 }
 
+/// A curve of `sketch` outside the arrangement, a periodic NURBS, whose box
+/// centred at `center` reaches `reach` to each side.
+fn outside_curve(
+    sketch: &SketchId,
+    name: &str,
+    center: (f64, f64),
+    reach: (f64, f64),
+) -> SketchEntity {
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+
+    let corner = |u: f64, v: f64| Point2::new(center.0 + u * reach.0, center.1 + v * reach.1);
+    let curve = PcurveNurbs::from_lanes(
+        2,
+        vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        vec![
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+        ],
+        None,
+        true,
+    )
+    .unwrap();
+    SketchEntity::new(
+        SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+        sketch.clone(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+    )
+}
+
 #[test]
-fn a_full_ellipse_leaves_counted_members_without_a_region() {
-    let id = SketchId::mint("synthetic:test:id#ellipse-island").unwrap();
+fn an_outside_curve_leaves_counted_members_without_a_region() {
+    let id = SketchId::mint("synthetic:test:id#curve-island").unwrap();
     let outer = rectangle(&id, "outer", (0.0, 0.0), (40.0, 30.0));
     let sketch = sketch_with_loops(id.clone(), &[&outer]);
     let mut entities = outer.clone();
-    entities.push(SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#ellipse").unwrap(),
-        id,
-        SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-            center: Point2::new(20.0, 15.0),
-            major_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: Length::new(6.0).unwrap(),
-                minor_radius: Length::new(3.0).unwrap(),
-            },
-            bounds: None,
-        })
-        .unwrap(),
-    ));
+    entities.push(outside_curve(&id, "outside", (20.0, 15.0), (6.0, 3.0)));
     assert_eq!(
         member_regions(&sketch, &entities, &[ring(&outer, false)]),
         None
     );
 }
 
-/// A full ellipse of `sketch` centred at `center`, with radii 6 and 3.
-fn full_ellipse(sketch: &SketchId, center: (f64, f64)) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#far-ellipse").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-            center: Point2::new(center.0, center.1),
-            major_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: Length::new(6.0).unwrap(),
-                minor_radius: Length::new(3.0).unwrap(),
-            },
-            bounds: None,
-        })
-        .unwrap(),
-    )
+/// A curve outside the arrangement centred at `center`, of size 12 by 6.
+fn large_curve(sketch: &SketchId, center: (f64, f64)) -> SketchEntity {
+    outside_curve(sketch, "large-curve", center, (6.0, 3.0))
 }
 
 #[test]
-fn a_full_ellipse_beside_the_selected_face_keeps_the_selection() {
-    let id = SketchId::mint("synthetic:test:id#ellipse-far").unwrap();
+fn an_outside_curve_beside_the_selected_face_keeps_the_selection() {
+    let id = SketchId::mint("synthetic:test:id#curve-far").unwrap();
     let outer = rectangle(&id, "outer", (0.0, 0.0), (40.0, 30.0));
     let sketch = sketch_with_loops(id.clone(), &[&outer]);
     let rings = [ring(&outer, false)];
     let mut far = outer.clone();
-    far.push(full_ellipse(&id, (100.0, 100.0)));
+    far.push(large_curve(&id, (100.0, 100.0)));
     let (exterior, holes) = single_region(&sketch, &far, &rings);
     assert_eq!(exterior.len(), 4);
     assert!(holes.is_empty());
     assert!(!selection(&sketch, &far, &rings).island_absence);
-    // Radii 6 and 3 centred 5 beyond the side u = 40: the box spans u from
-    // 39 to 51, across the side.
+    // Centred 5 beyond the side u = 40: the box spans u from 39 to 51, across
+    // the side.
     let mut near = outer.clone();
-    near.push(full_ellipse(&id, (45.0, 15.0)));
+    near.push(large_curve(&id, (45.0, 15.0)));
     assert!(
         selection(&sketch, &near, &rings).island_absence,
-        "the face cannot exclude the ellipse"
+        "the face cannot exclude the curve"
     );
-    // The major axis along v: the exact box spans u from 41 to 47.
+    // The long side along v: the box spans u from 41 to 47.
     let mut turned = outer.clone();
-    turned.push(SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#turned-ellipse").unwrap(),
-        id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-            center: Point2::new(44.0, 15.0),
-            major_angle: cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: Length::new(6.0).unwrap(),
-                minor_radius: Length::new(3.0).unwrap(),
-            },
-            bounds: None,
-        })
-        .unwrap(),
-    ));
+    turned.push(outside_curve(&id, "turned", (44.0, 15.0), (3.0, 6.0)));
     assert!(!selection(&sketch, &turned, &rings).island_absence);
     let mut unbounded = outer.clone();
     unbounded.push(SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#far-reference").unwrap(),
         id,
-        SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-            origin: Point2::new(100.0, 100.0),
-            direction: Point2::new(1.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::Curve(PlanarCurve::InfiniteLine {
+            through: FinitePoint2::new(Point2::new(100.0, 100.0)).unwrap(),
+            direction: UnitVector2::new([1.0, 0.0]).unwrap(),
+        }),
     ));
     assert!(
         selection(&sketch, &unbounded, &rings).island_absence,
         "a reference line has no box"
     );
 }
-/// A full ellipse of `sketch` centred at `center`, with radii 3e-5 and 2e-5.
-fn tiny_ellipse(sketch: &SketchId, center: (f64, f64)) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#tiny-ellipse").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-            center: Point2::new(center.0, center.1),
-            major_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: Length::new(3.0e-5).unwrap(),
-                minor_radius: Length::new(2.0e-5).unwrap(),
-            },
-            bounds: None,
-        })
-        .unwrap(),
-    )
+/// A curve outside the arrangement centred at `center`, of size 6e-5 by 4e-5.
+fn tiny_curve(sketch: &SketchId, center: (f64, f64)) -> SketchEntity {
+    outside_curve(sketch, "tiny-curve", center, (3.0e-5, 2.0e-5))
 }
 
 #[test]
-fn an_ellipse_beyond_the_sampled_bounds_of_a_curved_face_is_found_by_the_exact_arc() {
+fn an_outside_curve_beyond_the_sampled_bounds_of_a_curved_face_is_found_by_the_exact_arc() {
     // A radius-10 arc over 180 degrees, closed by its diameter in two
     // halves. The arc's extreme point lies midway between two polyline
     // vertices, so the polyline box stops 1.9e-4 short of the arc. An
@@ -172,12 +153,12 @@ fn an_ellipse_beyond_the_sampled_bounds_of_a_curved_face_is_found_by_the_exact_a
         let arc = SketchEntity::new(
             SketchEntityId::mint("synthetic:test:id#d-arc").unwrap(),
             id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: Point2::new(0.0, 0.0),
-                radius: Length::new(10.0).unwrap(),
-                start_angle: Angle::new(f64::to_radians(start)).unwrap(),
-                end_angle: Angle::new(f64::to_radians(start + 180.0)).unwrap(),
-            })
+            SketchGeometry::arc(
+                Point2::new(0.0, 0.0),
+                Length::new(10.0).unwrap(),
+                Angle::new(f64::to_radians(start)).unwrap(),
+                Angle::new(f64::to_radians(start + 180.0)).unwrap(),
+            )
             .unwrap(),
         );
         let (top, bottom) = (point(start + 180.0), point(start));
@@ -196,21 +177,21 @@ fn an_ellipse_beyond_the_sampled_bounds_of_a_curved_face_is_found_by_the_exact_a
         // Far from the face, and inside the face box beyond the arc.
         for center in [(3.0 * extreme.0, 0.0), (0.8 * extreme.0, 8.0)] {
             let mut beside = curves.clone();
-            beside.push(tiny_ellipse(&id, center));
+            beside.push(tiny_curve(&id, center));
             assert!(
                 !selection(&sketch, &beside, &rings).island_absence,
-                "ellipse at {center:?}"
+                "curve at {center:?}"
             );
         }
         let mut inside = curves.clone();
-        inside.push(tiny_ellipse(&id, (0.999_99 * extreme.0, 0.0)));
+        inside.push(tiny_curve(&id, (0.999_99 * extreme.0, 0.0)));
         assert_eq!(
             member_regions(&sketch, &inside, &rings),
             None,
             "the face holds an island that no ring names"
         );
         let mut straddling = curves.clone();
-        straddling.push(tiny_ellipse(&id, extreme));
+        straddling.push(tiny_curve(&id, extreme));
         let (exterior, holes) = single_region(&sketch, &straddling, &rings);
         assert_eq!(exterior.len(), 3, "arc from {start} degrees");
         assert!(holes.is_empty());
@@ -229,11 +210,7 @@ fn the_innermost_container_holds_the_island() {
         SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
             id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(0.0, 0.0),
-                radius: Length::new(radius).unwrap(),
-            })
-            .unwrap(),
+            SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap()).unwrap(),
         )
     };
     let square = rectangle(&id, "core", (-1.0, -1.0), (1.0, 1.0));
@@ -266,11 +243,7 @@ fn an_island_near_a_face_boundary_takes_the_side_its_pieces_give() {
     let disk = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#disk").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(1.0e4).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(1.0e4).unwrap()).unwrap(),
     );
     let faces = |island: &[SketchEntity]| {
         let mut entities = vec![disk.clone()];
@@ -294,11 +267,7 @@ fn an_island_near_a_face_boundary_takes_the_side_its_pieces_give() {
     let small = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#small-disk").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(10.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(10.0).unwrap()).unwrap(),
     );
     let tip = (0.0, 10.0 - 5.0e-8);
     let triangle = vec![
@@ -331,36 +300,17 @@ fn an_island_near_a_face_boundary_takes_the_side_its_pieces_give() {
     assert!(!found.island_absence_assumed);
 }
 #[test]
-fn an_ellipse_clear_of_the_exact_face_box_keeps_the_selection() {
-    // The upper half of a radius-10 disk, and an ellipse 0.03 beyond the
+fn an_outside_curve_clear_of_the_exact_face_box_keeps_the_selection() {
+    // The upper half of a radius-10 disk, and a curve 0.03 beyond the
     // disk on the x axis.
     let id = SketchId::mint("synthetic:test:id#upper-half").unwrap();
     let disk = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#half-disk").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(10.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(10.0).unwrap()).unwrap(),
     );
     let diameter = line_entity(&id, "diameter", (-10.0, 0.0), (10.0, 0.0));
-    let ellipse = |center: (f64, f64)| {
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#clear-ellipse").unwrap(),
-            id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-                center: Point2::new(center.0, center.1),
-                major_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-                radii: cadmpeg_ir::sketches::EllipseRadii {
-                    major_radius: Length::new(0.01).unwrap(),
-                    minor_radius: Length::new(0.005).unwrap(),
-                },
-                bounds: None,
-            })
-            .unwrap(),
-        )
-    };
+    let outside = |center: (f64, f64)| outside_curve(&id, "clear", center, (0.01, 0.005));
     let curves = vec![disk.clone(), diameter.clone()];
     let sketch = sketch_with_loops(id.clone(), &[&curves]);
     let ring = [vec![(&disk, false), (&diameter, false)]];
@@ -369,11 +319,11 @@ fn an_ellipse_clear_of_the_exact_face_box_keeps_the_selection() {
     // Beside the disk, and inside the lower half, which the selected upper
     // half's box excludes.
     for center in [(10.04, 0.0), (0.0, -5.0)] {
-        let mut with_ellipse = curves.clone();
-        with_ellipse.push(ellipse(center));
+        let mut with_curve = curves.clone();
+        with_curve.push(outside(center));
         assert!(
-            !selection(&sketch, &with_ellipse, &ring).island_absence,
-            "ellipse at {center:?}"
+            !selection(&sketch, &with_curve, &ring).island_absence,
+            "curve at {center:?}"
         );
     }
 }
@@ -388,8 +338,8 @@ fn a_point_beside_an_exact_edge_of_a_face_with_a_curved_edge_selects_the_face() 
     let top = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#nurbs-top-curve").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Nurbs {
-            curve: PcurveNurbs::new(
+        SketchGeometry::Curve(PlanarCurve::Nurbs(
+            PcurveNurbs::new(
                 2,
                 vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
                 PcurveNurbsPoles::from_lanes(
@@ -404,8 +354,7 @@ fn a_point_beside_an_exact_edge_of_a_face_with_a_curved_edge_selects_the_face() 
                 false,
             )
             .unwrap(),
-        })
-        .unwrap(),
+        )),
     );
     let entities = vec![
         line_entity(&id, "nurbs-bottom", (0.0, 0.0), (100.0, 0.0)),
@@ -470,12 +419,12 @@ fn a_point_between_an_arc_and_its_polyline_selects_the_face_the_arc_bounds() {
     let arc = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#bulge-arc").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(0.0, 10.0),
-            radius: Length::new(radius).unwrap(),
-            start_angle: Angle::new(-std::f64::consts::FRAC_PI_4).unwrap(),
-            end_angle: Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(0.0, 10.0),
+            Length::new(radius).unwrap(),
+            Angle::new(-std::f64::consts::FRAC_PI_4).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
+        )
         .unwrap(),
     );
     let mut entities = rectangle(&id, "frame", (0.0, 0.0), (20.0, 20.0));
@@ -522,26 +471,25 @@ fn a_reversed_arc_use_keeps_the_face_its_arc_bounds() {
     let arc = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#reversed-arc").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(0.0, 10.0),
-            radius: Length::new(200.0_f64.sqrt()).unwrap(),
-            start_angle: Angle::new(-std::f64::consts::FRAC_PI_4).unwrap(),
-            end_angle: Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(0.0, 10.0),
+            Length::new(200.0_f64.sqrt()).unwrap(),
+            Angle::new(-std::f64::consts::FRAC_PI_4).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
+        )
         .unwrap(),
     );
     let mut entities = rectangle(&id, "frame", (0.0, 0.0), (20.0, 20.0));
     let right = entities[1].id().clone();
     entities.push(arc.clone());
     let mut sketch = sketch_with_loops(id, &[&entities]);
-    sketch.profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(vec![entities
+    sketch.profiles = vec![entities
         .iter()
         .map(|entity| SketchEntityUse {
             entity: entity.id().clone(),
             reversed: entity.id() == arc.id(),
         })
-        .collect::<Vec<_>>()])
-    .unwrap();
+        .collect::<Vec<_>>()];
     for (point, on_right) in [((12.0, 10.0), false), ((17.0, 10.0), true)] {
         let found = crate::test_support::with_decode_context(|ctx| {
             super::super::super::arrangement_region_containing_points(
@@ -567,13 +515,13 @@ fn a_reversed_arc_use_keeps_the_face_its_arc_bounds() {
 }
 
 #[test]
-fn an_ellipse_across_a_face_of_every_curve_reaches_each_path_as_an_assumption() {
-    // A 10 x 10 square in a Sketch without profile loops, and a 6 x 3
-    // ellipse centred on its right side.
+fn an_outside_curve_across_a_face_of_every_curve_reaches_each_path_as_an_assumption() {
+    // A 10 x 10 square in a Sketch without profile loops, and a 12 x 6
+    // curve centred on its right side.
     let id = SketchId::mint("synthetic:test:id#square-and-ellipse").unwrap();
     let square = rectangle(&id, "square", (0.0, 0.0), (10.0, 10.0));
     let mut entities = square.clone();
-    entities.push(full_ellipse(&id, (10.0, 5.0)));
+    entities.push(large_curve(&id, (10.0, 5.0)));
     let sketch = plain_sketch(id);
     let found = crate::test_support::with_decode_context(|ctx| {
         super::super::super::arrangement_region_containing_points(
@@ -608,7 +556,7 @@ fn an_ellipse_across_a_face_of_every_curve_reaches_each_path_as_an_assumption() 
 }
 
 #[test]
-fn an_ellipse_in_a_crossing_loop_face_shapes_the_split() {
+fn an_outside_curve_in_a_crossing_loop_face_shapes_the_split() {
     // The four triangles of the x-braced window, one walk over all of them.
     let (sketch, window) = x_braced_window();
     let program = curve_ids(
@@ -618,9 +566,9 @@ fn an_ellipse_in_a_crossing_loop_face_shapes_the_split() {
             "rise", "fall",
         ],
     );
-    let split = |ellipse: SketchEntity| {
+    let split = |curve: SketchEntity| {
         let mut entities = window.clone();
-        entities.push(ellipse);
+        entities.push(curve);
         crate::test_support::with_decode_context(|ctx| {
             super::super::super::arrangement_regions_of_crossing_loop(
                 &sketch,
@@ -635,35 +583,35 @@ fn an_ellipse_in_a_crossing_loop_face_shapes_the_split() {
     };
     // Across the right side, from the right triangle: the split keeps the
     // triangle and assumes no island in it.
-    let across = split(full_ellipse(&sketch.id, (10.0, 5.0))).expect("four triangles");
+    let across = split(large_curve(&sketch.id, (10.0, 5.0))).expect("four triangles");
     assert_eq!(across.regions.len(), 4);
     assert!(across.island_absence_assumed);
     // Inside the bottom triangle: that face holds an island, so no set of
     // the other faces reaches the curve counts.
-    assert!(split(tiny_ellipse(&sketch.id, (5.0, 2.0))).is_none());
+    assert!(split(tiny_curve(&sketch.id, (5.0, 2.0))).is_none());
 }
 
 #[test]
-fn an_ellipse_lies_in_the_smallest_face_that_holds_it() {
-    // A 40 x 30 face with a square island 5..10: an ellipse beside the
-    // island lies in the outer region, which no ring names it in; an ellipse
+fn an_outside_curve_lies_in_the_smallest_face_that_holds_it() {
+    // A 40 x 30 face with a square island 5..10: a curve beside the
+    // island lies in the outer region, which no ring names it in; a curve
     // in the island lies outside the outer region.
-    let id = SketchId::mint("synthetic:test:id#ellipse-with-hole").unwrap();
+    let id = SketchId::mint("synthetic:test:id#curve-with-hole").unwrap();
     let outer = rectangle(&id, "outer", (0.0, 0.0), (40.0, 30.0));
     let island = rectangle(&id, "island", (5.0, 5.0), (10.0, 10.0));
     let sketch = sketch_with_loops(id.clone(), &[&outer, &island]);
     let rings = [ring(&outer, false), ring(&island, true)];
-    let with_ellipse = |center: (f64, f64)| {
+    let with_curve = |center: (f64, f64)| {
         let mut entities = outer.clone();
         entities.extend(island.iter().cloned());
-        entities.push(tiny_ellipse(&id, center));
+        entities.push(tiny_curve(&id, center));
         entities
     };
     assert_eq!(
-        member_regions(&sketch, &with_ellipse((30.0, 20.0)), &rings),
+        member_regions(&sketch, &with_curve((30.0, 20.0)), &rings),
         None
     );
-    let in_island = with_ellipse((7.5, 7.5));
+    let in_island = with_curve((7.5, 7.5));
     let (_, holes) = single_region(&sketch, &in_island, &rings);
     assert_eq!(holes.len(), 1);
     assert!(!selection(&sketch, &in_island, &rings).island_absence);
@@ -701,12 +649,12 @@ fn a_ray_through_a_fillet_end_counts_the_boundary_once() {
     let fillet = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#fillet").unwrap(),
         id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(14.0, 10.0),
-            radius: Length::new(2.0).unwrap(),
-            start_angle: Angle::new(std::f64::consts::PI).unwrap(),
-            end_angle: Angle::new(1.5 * std::f64::consts::PI).unwrap(),
-        })
+        SketchGeometry::arc(
+            Point2::new(14.0, 10.0),
+            Length::new(2.0).unwrap(),
+            Angle::new(std::f64::consts::PI).unwrap(),
+            Angle::new(1.5 * std::f64::consts::PI).unwrap(),
+        )
         .unwrap(),
     );
     let mut outline = vec![

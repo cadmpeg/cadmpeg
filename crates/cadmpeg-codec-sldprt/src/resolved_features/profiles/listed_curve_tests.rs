@@ -6,10 +6,11 @@
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
+use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchId;
 
 use super::{
     marker_is_construction, project_marker_backed_sketches, HeldMarkerGeometry,
@@ -198,23 +199,15 @@ fn projection(
             content: Vec::new(),
         }],
     }];
-    let mut features = vec![Feature {
-        product_definition: None,
+    let mut nodes = vec![Node {
         id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
         name: Some("generated-profile".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(sketch),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
+        suppressed: false,
+        native_ref: "feature-native".into(),
+        role: Role::Sketch(sketch),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     }];
     let lanes = vec![FeatureInputLane {
         id: "lane".into(),
@@ -247,23 +240,21 @@ fn projection(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("fixture fits service policy");
-    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
-        project_marker_backed_sketches(
-            &ctx,
-            read_nodes,
-            &mut sketches,
-            MarkerSketchEntities {
-                projected: &mut entities,
-                held: &mut held,
-            },
-            MarkerSources {
-                histories: &histories,
-                lanes: &lanes,
-                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-            },
-            &mut losses,
-        )
-    })
+    project_marker_backed_sketches(
+        &ctx,
+        &mut nodes,
+        &mut sketches,
+        MarkerSketchEntities {
+            projected: &mut entities,
+            held: &mut held,
+        },
+        MarkerSources {
+            histories: &histories,
+            lanes: &lanes,
+            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+        },
+        &mut losses,
+    )
     .expect("projection fits service policy");
     (kind, marker_id, entities, held, losses)
 }

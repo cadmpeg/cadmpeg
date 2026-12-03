@@ -56,7 +56,10 @@ fn f30_insertions_follow_the_captured_owner_subtree_move() {
                 .model
                 .occurrences
                 .iter()
-                .find(|o| o.native_ref.as_deref() == Some(reference.id.as_str()))
+                .find(|o| {
+                    o.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
+                        == Some(reference.id.as_str())
+                })
                 .unwrap();
             let local = occurrence.transform.unwrap().rows();
             assert!((local[0][3] - 10.0).abs() < EPS_F30_POSE);

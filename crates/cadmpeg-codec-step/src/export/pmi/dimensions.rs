@@ -16,6 +16,7 @@ use cadmpeg_ir::units::NonzeroVector;
 
 use super::{ValueFormat, Writer, SHAPE_ASPECT};
 use crate::geometry;
+use crate::pmi_words;
 use crate::reader::pmi::dimensions::number_format;
 use crate::reader::pmi::named_zone;
 use crate::writer::{refs, string, Ref};
@@ -72,7 +73,7 @@ impl<'a> Writer<'_, 'a> {
         };
         let characteristic = self.characteristic(annotation, dimension, &ends, path);
         self.record(annotation, characteristic, shape);
-        self.represent(annotation, dimension, characteristic);
+        self.represent(annotation, dimension, characteristic, quantity);
         self.plus_minus(annotation, dimension, characteristic, quantity);
         if matches!(dimension.tolerance, Some(Tolerance::General)) {
             let definition = self.contexts.of_dimension(annotation, dimension);
@@ -171,9 +172,16 @@ impl<'a> Writer<'_, 'a> {
         path: Option<Ref>,
     ) -> Ref {
         let kind = &dimension.dimension;
-        let angular = kind.is_angular()
-            || matches!(kind, PmiDimensionKind::Other(name) if name.as_str() == "angular_size"
-                || dimension.quantity() == Some(PmiQuantity::Angle));
+        // The reader names a kind that its entity alone gives by that entity.
+        let entity = match kind {
+            PmiDimensionKind::Native(name) if name.codec.as_str() == "step" => {
+                pmi_words::free_text(name, |_| false)
+            }
+            _ => None,
+        };
+        let native = matches!(kind, PmiDimensionKind::Native(_));
+        let angular =
+            kind.is_angular() || native && dimension.quantity() == Some(PmiQuantity::Angle);
         let own = Self::name(annotation);
         // The name of a size states its category.
         let name = match (kind, ends) {
@@ -213,9 +221,7 @@ impl<'a> Writer<'_, 'a> {
         };
         let assumed = match kind {
             PmiDimensionKind::Linear | PmiDimensionKind::Angular | PmiDimensionKind::Extent => true,
-            PmiDimensionKind::Other(name) => {
-                !matches!(name.as_str(), "angular_size" | "dimensional_size")
-            }
+            PmiDimensionKind::Native(_) => entity != Some("dimensional_size"),
             _ => false,
         };
         if assumed {
@@ -254,23 +260,36 @@ impl<'a> Writer<'_, 'a> {
         annotation: &'a PmiAnnotation,
         dimension: &PmiDimension,
         characteristic: Ref,
+        quantity: Option<PmiQuantity>,
     ) {
         let nominal = dimension.literal_nominal();
         let mut items = self.values(annotation, dimension, nominal);
         if matches!(dimension.tolerance, Some(Tolerance::Basic)) {
-            if nominal.is_some() {
-                items.push(self.note("theoretical"));
-            } else {
-                self.charges
-                    .reduced(annotation, "the basic tolerance of a value not stated");
-            }
+            items.push(self.note(pmi_words::THEORETICAL));
         }
         if let Some(MeasuredAlong::Direction(direction)) = &dimension.along {
             items.extend(self.orientation(direction));
         }
         let mut notes = Vec::new();
         let mut principle = "";
+        // The reader takes the note of a dimension with no other tolerance as basic.
+        let toleranced = match dimension.tolerance {
+            Some(Tolerance::Fit { .. }) => true,
+            Some(Tolerance::Deviations(_)) => quantity.is_some(),
+            Some(Tolerance::SingleLimit(_)) => nominal.is_some(),
+            Some(Tolerance::Basic | Tolerance::General) | None => {
+                let limit = |name| native_limit(annotation, name).is_some();
+                nominal.is_none() && limit("step:lower_limit") && limit("step:upper_limit")
+            }
+        };
         for modifier in &dimension.modifiers {
+            if !toleranced && pmi_words::is_theoretical_modifier(modifier) {
+                self.charges.reduced(
+                    annotation,
+                    "the note theoretical beside a tolerance that the file does not hold",
+                );
+                continue;
+            }
             let text = match modifier {
                 DimensionModifier::Reference => {
                     items.push(self.note("auxiliary"));
@@ -280,7 +299,21 @@ impl<'a> Writer<'_, 'a> {
                 DimensionModifier::ControlledRadius => "controlled radius",
                 DimensionModifier::Envelope => "envelope requirement",
                 DimensionModifier::Independency => "independency",
-                DimensionModifier::Other(text) => text.as_str(),
+                DimensionModifier::TheoreticallyExact => {
+                    items.push(self.note(pmi_words::THEORETICAL));
+                    continue;
+                }
+                DimensionModifier::Native(name) => {
+                    let Some(text) = pmi_words::free_text(name, pmi_words::is_dimension_note)
+                    else {
+                        self.charges.reduced(
+                            annotation,
+                            "a modifier of a dimension, which STEP has no name for",
+                        );
+                        continue;
+                    };
+                    text
+                }
             };
             let principled = matches!(
                 modifier,
@@ -487,7 +520,18 @@ impl<'a> Writer<'_, 'a> {
         let source = match &fit.source {
             Some(FitStandard::Iso286) => "ISO 286",
             Some(FitStandard::AnsiB41) => "ANSI B4.1",
-            Some(FitStandard::Native(name)) => name.as_str(),
+            Some(FitStandard::Native(name)) => {
+                match pmi_words::free_text(name, pmi_words::is_fit_standard) {
+                    Some(text) => text,
+                    None => {
+                        self.charges.reduced(
+                            annotation,
+                            "the standard of a fit, which STEP has no name for",
+                        );
+                        ""
+                    }
+                }
+            }
             None => "",
         };
         self.b.emitter.emit(

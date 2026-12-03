@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native Keywords parameter projection and equation evaluation.
 
-use crate::classification::{
-    classify, native_object_class, FeatureClass, NativeClassKind, TreeNodeRole,
-};
+use crate::classification::{classify, FeatureClass, NativeClassKind, TreeNodeRole};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::{Feature, FeatureHistory};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::history::classify::{
-    feature_family, feature_input_class, is_chamfer, is_extrude, is_fillet, is_offset_plane,
-    HistoryMetadata, EQUATION_DRIVEN_TOKEN,
+    feature_family, feature_input_class, feature_tree_node_role, is_chamfer, is_extrude, is_fillet,
+    is_offset_plane, HistoryMetadata,
 };
 use crate::history::literals::{
     dimension_display, format_angle_rad, format_f64_literal, format_length_mm,
@@ -89,7 +86,7 @@ use self::eval::{exact_integer_f64, ParameterExpressionParser};
 
 /// The name of each feature of `histories` that has one, and the features
 /// that own the global variables.
-fn owners(
+pub(crate) fn owners(
     histories: &[FeatureHistory],
 ) -> Result<(HashMap<FeatureId, String>, HashSet<FeatureId>), CodecError> {
     let mut names = HashMap::new();
@@ -101,7 +98,8 @@ fn owners(
                 continue;
             }
             let id = neutral_feature_id(&feature.id)?;
-            if feature.kind.eq_ignore_ascii_case("EquationDriven") {
+            let role = feature_tree_node_role(feature, &history.features);
+            if role == Some(TreeNodeRole::Equations) {
                 globals.insert(id.clone());
             }
             if !feature.name.is_empty() {
@@ -216,18 +214,6 @@ fn formatted_text_dimension_value<'a>(name: &str, expression: &'a str) -> Option
         rest = &after_start[end + 1..];
     }
     (tags > 0 && !rest.contains('>')).then_some(expression)
-}
-
-pub(crate) fn is_global_parameter_owner(feature: &cadmpeg_ir::features::Feature) -> bool {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) => {
-            kind.as_str().eq_ignore_ascii_case(EQUATION_DRIVEN_TOKEN)
-        }
-        FeatureDefinition::Operation(FeatureOperation::TreeNode { role, .. }) => {
-            *role == FeatureTreeNodeRole::Equations
-        }
-        _ => false,
-    }
 }
 
 /// Replace evaluable expressions with canonical literals in a temporary history projection.
@@ -639,13 +625,7 @@ pub(crate) fn evaluate_parameters(
     histories: &[FeatureHistory],
     parameters: &mut [Parameter],
 ) -> Result<(), CodecError> {
-    let (names, mut globals) = owners(histories)?;
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        let class = feature.input_class.as_deref().map(native_object_class);
-        if class.and_then(NativeClassKind::tree_node) == Some(TreeNodeRole::Equations) {
-            globals.insert(neutral_feature_id(&feature.id)?);
-        }
-    }
+    let (names, globals) = owners(histories)?;
     evaluate_parameter_expressions(ctx, parameters, &names, &globals)
 }
 

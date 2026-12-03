@@ -4,12 +4,9 @@ use crate::records::{
     FeatureInputClass, FeatureInputName, FeatureSource, ObjectId, SketchInputEntity,
     SketchInputKind,
 };
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{FeatureContent, FeatureId, SketchFeatureBinding};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 use std::collections::BTreeMap;
 
 pub(super) fn lane(payload: Vec<u8>) -> FeatureInputLane {
@@ -224,31 +221,27 @@ fn native(id: &str, source: u32, class: &str) -> crate::records::Feature {
     }
 }
 
-fn feature(id: &str, definition: FeatureDefinition) -> Feature {
-    Feature {
-        id: FeatureId::mint(format!("test:model:feature#{id}")).unwrap(),
-        ordinal: u64::from(id != "source"),
-        product_definition: None,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        native_ref: Some(id.into()),
-        evaluation: FeatureEvaluation::from_definition(definition),
-    }
-}
-
 struct Input {
-    features: Vec<Feature>,
+    nodes: Vec<Node>,
     history: FeatureHistory,
     lane: FeatureInputLane,
     source: usize,
     sketches: Vec<Sketch>,
     entities: Vec<SketchEntity>,
     spatial_entities: Vec<SpatialSketchEntity>,
+}
+
+fn node(id: &str, role: Role) -> Node {
+    Node {
+        id: FeatureId::mint(format!("test:model:feature#{id}")).unwrap(),
+        name: None,
+        suppressed: false,
+        native_ref: id.into(),
+        role,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    }
 }
 
 fn input(spatial: bool, circular: bool) -> Input {
@@ -295,10 +288,10 @@ fn input(spatial: bool, circular: bool) -> Input {
         ],
     };
     let mut sketches = Vec::new();
-    let source_definition = if spatial {
-        FeatureOperation::SpatialSketch {
-            sketch: Some(SpatialSketchId::mint("test:model:spatial-sketch#source").unwrap()),
-        }
+    let source_role = if spatial {
+        Role::SpatialSketch(Some(
+            SpatialSketchId::mint("test:model:spatial-sketch#source").unwrap(),
+        ))
     } else {
         let id = SketchId::mint("test:model:sketch#source").unwrap();
         sketches.push(Sketch {
@@ -314,44 +307,20 @@ fn input(spatial: bool, circular: bool) -> Input {
             profiles: SketchProfiles::default(),
             native_ref: None,
         });
-        FeatureOperation::Sketch {
-            sketch: SketchFeatureBinding::Planar(Some(id)),
-        }
+        Role::Sketch(Some(id))
     };
-    let mode = if circular {
-        cadmpeg_ir::features::sweeps::SweepMode::Unresolved {}
-    } else {
-        cadmpeg_ir::features::sweeps::SweepMode::Solid {
-            op: SolidSweepOperation::Join,
-        }
-    };
-    let features = vec![
-        feature("source", FeatureDefinition::Operation(source_definition)),
-        feature(
+    let nodes = vec![
+        node("source", source_role),
+        node(
             "sweep",
-            FeatureDefinition::Operation(FeatureOperation::Sweep {
-                shape: SweepShape::sheet_sections(
-                    mode,
-                    SweepSection::Profile(PlanarProfileRef::Native("authored-section".into())),
-                    Vec::new(),
-                ),
-                path: None,
-                orientation: None,
-                transition: None,
-                transformation: None,
-                path_tangent: false,
-                linearize: false,
-                twist: None,
-                path_extent: None,
-                guide_rail: None,
-                taper: None,
-                scale: None,
-                allow_multi_profile_faces: None,
-            }),
+            Role::Sweep {
+                profile: crate::design_read::nodes::Profile::Unread,
+                path: false,
+            },
         ),
     ];
     Input {
-        features,
+        nodes,
         history,
         lane,
         source,
@@ -363,8 +332,8 @@ fn input(spatial: bool, circular: bool) -> Input {
 
 fn apply(input: &mut Input) -> Vec<LossNote> {
     let mut losses = Vec::new();
-    let sweeps = sweeps(
-        &crate::test_support::design_read::nodes(&input.features),
+    sweeps(
+        &input.nodes,
         std::slice::from_ref(&input.history),
         std::slice::from_ref(&input.lane),
         Geometry {
@@ -374,50 +343,54 @@ fn apply(input: &mut Input) -> Vec<LossNote> {
         },
         &mut losses,
     );
-    bind(&mut input.features, sweeps, &mut losses);
     losses
 }
 
 #[test]
-fn circular_spatial_path_binds_curves_and_keeps_diameter() {
+fn circular_spatial_path_reads_curves_and_radius() {
     let mut input = input(true, true);
-    let losses = apply(&mut input);
-    let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
-        input.features[1].evaluation.definition()
-    else {
-        panic!("sweep")
-    };
-    let Some(GeneratedSweepSection::CircularRegion { region }) = shape.generated_section() else {
-        panic!("circular section")
-    };
-    assert_eq!(region.outer_radius().get(), 4.0);
-    assert!(matches!(path, Some(PathRef::SpatialSketchCurves { curves, .. }) if curves.len() == 2));
+    let operand = operands(
+        &input.history.features[1],
+        &[input.history.clone()],
+        &[input.lane.clone()],
+    )
+    .unwrap();
+    assert_eq!(operand.path.as_deref(), Some("source"));
+    assert_eq!(operand.radius.unwrap().get(), 4.0);
+    apply(&mut input);
     assert_eq!(input.spatial_entities.len(), 2);
-    assert!(input.features[1]
-        .dependencies
-        .contains(&input.features[0].id));
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepMergeAssumed.kind()));
 }
 
 #[test]
-fn planar_path_keeps_its_independent_section() {
+fn planar_path_reads_its_curves() {
     let mut input = input(false, false);
     apply(&mut input);
-    let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
-        input.features[1].evaluation.definition()
-    else {
-        panic!("sweep")
-    };
-    assert!(matches!(path, Some(PathRef::SketchCurves { curves, .. }) if curves.len() == 3));
-    assert!(
-        matches!(shape.referenced_profile(), Some(PlanarProfileRef::Native(section)) if section == "authored-section")
-    );
     assert_eq!(input.entities.len(), 3);
-    assert!(input.features[1]
-        .dependencies
-        .contains(&input.features[0].id));
+}
+
+#[test]
+fn resolved_paths_return_exact_curve_ids() {
+    use crate::design_read::SweepPath;
+    for spatial in [false, true] {
+        let mut input = input(spatial, false);
+        let mut losses = Vec::new();
+        let paths = sweeps(
+            &input.nodes,
+            std::slice::from_ref(&input.history),
+            std::slice::from_ref(&input.lane),
+            Geometry {
+                sketches: &input.sketches,
+                entities: &mut input.entities,
+                spatial_entities: &mut input.spatial_entities,
+            },
+            &mut losses,
+        );
+        match paths.get("sweep").unwrap() {
+            SweepPath::Planar(ids) if !spatial => assert_eq!(ids.len(), 3),
+            SweepPath::Spatial(ids) if spatial => assert_eq!(ids.len(), 2),
+            path => panic!("unexpected resolved path: {path:?}"),
+        }
+    }
 }
 
 #[test]
@@ -425,16 +398,7 @@ fn malformed_source_is_a_native_path_loss() {
     let mut input = input(false, false);
     input.lane.native_payload[input.source + 32] = 0;
     let losses = apply(&mut input);
-    assert!(matches!(
-        input.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sweep {
-            path: Some(PathRef::Native(_)),
-            ..
-        })
-    ));
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepPathRetained.kind()));
+    assert!(charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
     assert!(input.entities.is_empty());
 }
 
@@ -445,15 +409,9 @@ fn a_duplicate_producer_keeps_its_native_path() {
         .history
         .features
         .push(native("duplicate", 11, "moProfileFeature_c"));
-    apply(&mut input);
-    assert!(matches!(
-        input.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sweep {
-            path: Some(PathRef::Native(_)),
-            ..
-        })
-    ));
-    assert!(input.features[1].dependencies.is_empty());
+    let losses = apply(&mut input);
+    assert!(charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
+    assert!(input.entities.is_empty());
 }
 
 #[test]
@@ -463,13 +421,7 @@ fn an_unreadable_wire_contact_is_a_loss() {
     let body = offset + 6 + "moWireContact_c".len();
     input.lane.native_payload[body + 24..body + 28].copy_from_slice(&7u32.to_le_bytes());
     let losses = apply(&mut input);
-    assert!(matches!(
-        input.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sweep { path: None, .. })
-    ));
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepPathRetained.kind()));
+    assert!(charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
     assert!(input.entities.is_empty());
 }
 
@@ -480,16 +432,11 @@ fn an_extended_path_header_has_a_pinned_loss() {
     payload.splice(input.source..input.source, 17000u32.to_le_bytes());
     input.lane.native_payload = payload.into();
     let losses = apply(&mut input);
-    assert!(matches!(
-        input.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sweep {
-            path: Some(PathRef::SketchCurves { .. }),
-            ..
-        })
+    assert_eq!(input.entities.len(), 3);
+    assert!(charged(
+        &losses,
+        SldprtLossCode::FeatureSweepPathHeaderAssumed
     ));
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepPathHeaderAssumed.kind()));
 }
 
 #[test]
@@ -517,8 +464,8 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
     let point = sketch.point(2).unwrap();
     other.native_payload[point + 82..point + 90].copy_from_slice(&0.010f64.to_le_bytes());
     let mut losses = Vec::new();
-    let sweeps = sweeps(
-        &crate::test_support::design_read::nodes(&input.features),
+    sweeps(
+        &input.nodes,
         &[input.history],
         &[input.lane, other],
         Geometry {
@@ -528,33 +475,19 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
         },
         &mut losses,
     );
-    bind(&mut input.features, sweeps, &mut losses);
-    assert!(matches!(
-        input.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sweep {
-            path: Some(PathRef::Native(_)),
-            ..
-        })
-    ));
     assert!(input.spatial_entities.is_empty());
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepPathRetained.kind()));
+    assert!(charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
 }
 
 #[test]
-fn an_existing_path_keeps_its_operand() {
+fn an_existing_path_is_not_replaced() {
     let mut input = input(false, false);
-    input.features[1].evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Sweep { path, .. }) = definition {
-            *path = Some(PathRef::Native("authored-path".into()));
-        }
-    });
+    let Role::Sweep { path, .. } = &mut input.nodes[1].role else {
+        panic!("sweep")
+    };
+    *path = true;
     assert!(apply(&mut input).is_empty());
     assert!(input.entities.is_empty());
-    assert!(
-        matches!(input.features[1].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { path: Some(PathRef::Native(path)), .. }) if path == "authored-path")
-    );
 }
 
 fn set(input: &mut Input, marker: usize, at: usize, bytes: &[u8]) {
@@ -562,15 +495,6 @@ fn set(input: &mut Input, marker: usize, at: usize, bytes: &[u8]) {
     let mut payload = input.lane.native_payload.to_vec();
     payload[offset..offset + bytes.len()].copy_from_slice(bytes);
     input.lane.native_payload = payload.into();
-}
-
-fn bound_path(input: &Input) -> Option<&PathRef> {
-    let FeatureDefinition::Operation(FeatureOperation::Sweep { path, .. }) =
-        input.features[1].evaluation.definition()
-    else {
-        panic!("sweep")
-    };
-    path.as_ref()
 }
 
 fn charged(losses: &[LossNote], code: SldprtLossCode) -> bool {
@@ -592,10 +516,7 @@ fn an_identifier_trailer_path_line_reads_its_point_record_positions() {
         &1u32.to_le_bytes(),
     );
     let losses = apply(&mut input);
-    assert!(matches!(
-        bound_path(&input),
-        Some(PathRef::SketchCurves { .. })
-    ));
+    assert_eq!(input.entities.len(), 3);
     for code in [
         SldprtLossCode::FeatureSweepPathRetained,
         SldprtLossCode::FeatureSweepPathRosterAssumed,
@@ -618,10 +539,7 @@ fn a_planar_path_arc_on_the_geometry_locus_charges_the_index_basis_assumption() 
         &GEOMETRY_LOCUS,
     );
     let losses = apply(&mut input);
-    assert!(matches!(
-        bound_path(&input),
-        Some(PathRef::SketchCurves { curves, .. }) if curves.len() == 3
-    ));
+    assert_eq!(input.entities.len(), 3);
     assert!(charged(
         &losses,
         SldprtLossCode::SketchPointRecordIndexBasisAssumed
@@ -641,10 +559,7 @@ fn a_spatial_path_line_on_the_geometry_locus_charges_the_index_basis_assumption(
     );
     set(&mut input, 0, 68, &0u32.to_le_bytes());
     let losses = apply(&mut input);
-    assert!(matches!(
-        bound_path(&input),
-        Some(PathRef::SpatialSketchCurves { curves, .. }) if curves.len() == 2
-    ));
+    assert_eq!(input.spatial_entities.len(), 2);
     assert!(charged(
         &losses,
         SldprtLossCode::SketchPointRecordIndexBasisAssumed
@@ -663,10 +578,7 @@ fn an_unframed_spatial_trailer_line_charges_the_roster_assumption() {
     let mut plain = input(true, false);
     unframe(&mut plain.lane);
     let losses = apply(&mut plain);
-    assert!(matches!(
-        bound_path(&plain),
-        Some(PathRef::SpatialSketchCurves { .. })
-    ));
+    assert_eq!(plain.spatial_entities.len(), 2);
     assert!(!charged(
         &losses,
         SldprtLossCode::FeatureSweepPathRosterAssumed
@@ -680,10 +592,7 @@ fn an_unframed_spatial_trailer_line_charges_the_roster_assumption() {
         &1u32.to_le_bytes(),
     );
     let losses = apply(&mut input);
-    assert!(matches!(
-        bound_path(&input),
-        Some(PathRef::SpatialSketchCurves { curves, .. }) if curves.len() == 2
-    ));
+    assert_eq!(input.spatial_entities.len(), 2);
     assert!(charged(
         &losses,
         SldprtLossCode::FeatureSweepPathRosterAssumed
@@ -705,51 +614,23 @@ fn a_represented_path_curve_keeps_its_model_identity() {
     );
     apply(&mut input);
     assert_eq!(input.entities.len(), 3);
-    assert!(
-        matches!(input.features[1].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { path: Some(PathRef::SketchCurves { curves, .. }), .. }) if curves.first() == Some(&id))
-    );
+    assert_eq!(input.entities[0].id(), &id);
 }
 
 #[test]
-fn a_solid_shape_with_a_circular_region_charges_the_merge_assumption() {
+fn a_declared_reference_curve_path_keeps_the_radius() {
     let mut input = input(false, true);
-    input.features[1].evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) = definition {
-            *shape = SweepShape::Solid {
-                op: SolidSweepOperation::Join,
-                section: SweepSection::Profile(PlanarProfileRef::Native("authored-section".into())),
-                sections: Vec::new(),
-            };
-        }
-    });
-    let losses = apply(&mut input);
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepMergeAssumed.kind()));
-}
-
-#[test]
-fn a_declared_reference_curve_path_keeps_its_native_path_and_applies_the_circular_section() {
-    let mut input = input(false, true);
-    let native = "sldprt:feature-input:component-reference-curve:1:0";
-    input.features[1].evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Sweep { path, .. }) = definition {
-            *path = Some(PathRef::Native(native.into()));
-        }
-    });
-    let losses = apply(&mut input);
-    let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path, .. }) =
-        input.features[1].evaluation.definition()
-    else {
+    let Role::Sweep { path, .. } = &mut input.nodes[1].role else {
         panic!("sweep")
     };
-    let Some(GeneratedSweepSection::CircularRegion { region }) = shape.generated_section() else {
-        panic!("circular section")
-    };
-    assert_eq!(region.outer_radius().get(), 4.0);
-    assert!(matches!(path, Some(PathRef::Native(path)) if path == native));
+    *path = true;
+    let operand = operands(
+        &input.history.features[1],
+        &[input.history.clone()],
+        &[input.lane.clone()],
+    )
+    .unwrap();
+    assert_eq!(operand.radius.unwrap().get(), 4.0);
+    apply(&mut input);
     assert!(input.entities.is_empty());
-    assert!(losses
-        .iter()
-        .any(|note| note.code == SldprtLossCode::FeatureSweepMergeAssumed.kind()));
 }

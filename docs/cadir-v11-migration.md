@@ -2,7 +2,7 @@
 
 # CADIR v11: migration from the branch types
 
-`docs/cadir-v11.md` states the v11 wire. This note maps the v10 types to their v11 form for the codec ports that move a decoder or writer from one to the other. It is not part of the specification: where the two differ, the specification holds. The section numbers are the specification's.
+`docs/cadir-v11.md` states the v11 wire. This note maps the v10 types, which the code no longer holds, to their v11 form. It is not part of the specification: where the two differ, the specification holds. The section numbers are the specification's.
 
 | Branch | v11 |
 |---|--- |
@@ -53,6 +53,8 @@
 | `units` written `{"length": "millimeter"}`; `fragment` left out when `false` | `CanonicalUnits` with `length`, `angle`, `mass`, and `time`; `fragment` always written (§2) |
 | `DatumReferences`, with `DatumReference.common_group` | `Vec<DatumReference>`, with no `common_group`: references with one `precedence` are one compartment (§8) |
 | `PmiDefinition::GeometricTolerance.magnitude: PmiMagnitude` | `Option<PmiMagnitude>` (§8) |
+| `GeometricTolerance.modifiers` and `DatumReference.modifiers: Vec<String>`, `defined_area_unit: Option<String>` | `Vec<ToleranceModifier>`, `Vec<DatumModifier>`, and `Option<DefinedAreaUnit>`: an arm for each name, a value typed in its arm, and `Native(NativeName)` (§8) |
+| `Other` in `PmiDimensionKind`, `DimensionModifier`, `DatumTargetForm`, `GeometricToleranceKind`, and `ToleranceZoneForm`, and `FitStandard::Native(NonBlankString)` | `Native(NativeName)`, with the codec; `DimensionModifier::TheoreticallyExact` for STEP's `theoretical` beside a tolerance (§8) |
 | `TemplateText.height: PositiveLength` | `Option<PositiveLength>`, `None` where the source gives no height (§8) |
 | `IR_VERSION = "10"` in code, `"11"` in docs | `"11"` in code, with a refusal test for `main`'s v10 |
 

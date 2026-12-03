@@ -8,13 +8,15 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::assembly::{Member, MemberTable, MemberTableStop, RowFault};
+use crate::assembly::{Member, MemberKind, MemberTable, MemberTableStop, RowFault};
 use crate::container::ContainerScan;
 use crate::loss::CreoLossCode;
 
@@ -100,13 +102,17 @@ pub(super) fn transfer_assembly_members(
                 ctx.charge_entities(1, "admit Creo assembly member definitions")?;
                 let mut external = ProductDefinition::new(
                     definition.clone(),
-                    Storage::External(
-                        document
-                            .as_ref()
-                            .map_or_else(ExternalDocument::default, ExternalDocument::path),
-                    ),
+                    Storage::External(ExternalDocument::default().with_object(&member.name)),
                 );
                 external.source_name = Some(member.name.clone());
+                external.kind = match member.kind {
+                    MemberKind::Assembly => Some(ProductDefinitionKind::Assembly),
+                    MemberKind::Part => Some(ProductDefinitionKind::Part),
+                    MemberKind::Other(_) => None,
+                };
+                if document.is_none() {
+                    external.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
                 definitions.push(external);
                 if let Some(path) = &document {
                     external_documents.insert(path.clone(), definition.clone());
@@ -299,12 +305,10 @@ pub(super) fn give_up_unread_tables(
     Ok(given_up)
 }
 
-/// The child model file a row names: the model name with the extension its
-/// type selects. A family name that differs from the model name names a
-/// family-table instance, which the row does not resolve to a file.
+/// Key the generic model by its type and name; family instances remain unresolved.
 fn member_document(member: &Member) -> Option<String> {
-    let extension = member.kind.extension()?;
-    (member.name == member.family_name).then(|| format!("{}.{extension}", member.name))
+    let kind = member.kind.extension()?;
+    (member.name == member.family_name).then(|| format!("{kind}:{}", member.name))
 }
 
 /// The placement whose columns are the child axes and origin.

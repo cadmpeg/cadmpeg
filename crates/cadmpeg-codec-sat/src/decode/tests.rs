@@ -351,7 +351,7 @@ fn known_sphere_record_retains_source_offset_tag_and_derived_fields() {
     assert_eq!(provenance.stream(), "sat:stream");
     assert_eq!(
         provenance.offset,
-        cadmpeg_core::decode::u64_from_index(expected_offset)
+        Some(cadmpeg_core::decode::u64_from_index(expected_offset))
     );
     assert_eq!(provenance.tag.as_deref(), Some("sphere-surface"));
     let fields = fidelity.annotations.exactness()[surface_id.as_str()].fields();

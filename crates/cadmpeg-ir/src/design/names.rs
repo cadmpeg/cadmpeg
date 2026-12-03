@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use super::ids::ContainerId;
 use super::refs::EntityRef;
-use crate::features::FeatureId;
-use crate::sketches::{SketchEntityId, SpatialSketchEntityId};
+use crate::design::ids::FeatureId;
+use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
 
 /// A text `codec:name` (§2.7): a codec id, `:`, and a name that holds a
 /// character that is not white space. Build a compile-time name with
@@ -239,6 +239,17 @@ pub struct NativeName {
     pub codec: CodecId,
     /// The name as the source stores it.
     pub value: NativeNameValue,
+}
+
+impl NativeName {
+    /// A text name of `codec`.
+    #[must_use]
+    pub fn text(codec: CodecId, name: NonBlankString) -> Self {
+        Self {
+            codec,
+            value: NativeNameValue::Text(name),
+        }
+    }
 }
 
 /// The stored form of a native name.

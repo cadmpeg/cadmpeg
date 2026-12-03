@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
 use crate::test_support::extrusion::distance;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SketchPlacement, SketchProfiles,
-};
 
 const TOLERANCE: f64 = 1.0e-6;
 
@@ -65,16 +63,15 @@ fn select_along(
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:sketch#two-sided").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     };
     let entities: Vec<_> = [
         ((0.0, 0.0), (2.0, 0.0)),
@@ -89,11 +86,7 @@ fn select_along(
         SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:curve#{index}")).unwrap(),
             sketch.id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
         )
     })
     .collect();

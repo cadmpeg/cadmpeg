@@ -15,7 +15,7 @@ use super::configuration::{ArrangementRef, ParameterOverride};
 use super::evaluation::CurrentState;
 use super::ids::{ArrangementId, ContainerId};
 use super::refs::ConfigurationRef;
-use crate::features::{ConfigurationId, ParameterId};
+use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 
 /// The design of one product definition.

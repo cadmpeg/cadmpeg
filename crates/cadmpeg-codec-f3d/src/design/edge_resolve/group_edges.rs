@@ -18,8 +18,8 @@ use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::topology::historical_context::AsmFaceBoundary;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeSet, HashMap};
@@ -131,51 +131,91 @@ pub(crate) struct Resolved<'a> {
     groups: Vec<(&'a DesignConstructionOperandGroup, GroupEdges)>,
 }
 
-/// The records of one scope.
-struct ScopeRecords<'a> {
+/// A scope: its stream and its record index.
+type ScopeKey<'a> = (Option<&'a str>, u32);
+
+/// The records by the scope that each names.
+struct Index<'a> {
     sources: Sources<'a>,
-    scope: &'a DesignParameterScope,
-    owners: Vec<&'a DesignParameterOwner>,
+    groups: HashMap<ScopeKey<'a>, Vec<&'a DesignConstructionOperandGroup>>,
+    radius_groups: HashMap<ScopeKey<'a>, Vec<&'a DesignFilletRadiusGroup>>,
+    owners: HashMap<ScopeKey<'a>, Vec<&'a DesignParameterOwner>>,
+    operands: BTreeSet<(ScopeKey<'a>, u32)>,
+    /// The kinds of the parameters at each record.
+    kinds: HashMap<ScopeKey<'a>, Vec<&'a str>>,
 }
 
-impl<'a> ScopeRecords<'a> {
-    fn new(sources: Sources<'a>, scope: &'a DesignParameterScope) -> Self {
-        let stream = native_stream(&scope.id);
-        let mut owners = sources
-            .owners
-            .iter()
-            .filter(|owner| {
-                native_stream(owner.id()) == stream
-                    && owner.scope_record_index() == scope.record_index
-            })
-            .collect::<Vec<_>>();
-        owners.sort_by_key(|owner| owner.local_ordinal());
-        Self {
+impl<'a> Index<'a> {
+    fn new(sources: Sources<'a>) -> Self {
+        let mut index = Self {
             sources,
-            scope,
-            owners,
+            groups: HashMap::new(),
+            radius_groups: HashMap::new(),
+            owners: HashMap::new(),
+            operands: BTreeSet::new(),
+            kinds: HashMap::new(),
+        };
+        for group in sources.groups {
+            let key = (native_stream(&group.id), group.scope_record_index);
+            index.groups.entry(key).or_default().push(group);
         }
+        for group in sources.radius_groups {
+            let key = (native_stream(&group.id), group.scope_record_index);
+            index.radius_groups.entry(key).or_default().push(group);
+        }
+        for owner in sources.owners {
+            let key = (native_stream(owner.id()), owner.scope_record_index());
+            index.owners.entry(key).or_default().push(owner);
+        }
+        for operand in sources.operands {
+            let key = (native_stream(&operand.id), operand.scope_record_index);
+            index.operands.insert((key, operand.record_index()));
+        }
+        for parameter in sources.parameters {
+            let key = (native_stream(&parameter.id), parameter.record_index);
+            let kinds = index.kinds.entry(key).or_default();
+            kinds.push(parameter.source_kind_str());
+        }
+        for groups in index.groups.values_mut() {
+            groups.sort_by_key(|group| group.scope_reference_ordinal);
+        }
+        for groups in index.radius_groups.values_mut() {
+            groups.sort_by_key(|group| group.group_ordinal);
+        }
+        for owners in index.owners.values_mut() {
+            owners.sort_by_key(|owner| owner.local_ordinal());
+        }
+        index
+    }
+}
+
+/// The records of one scope.
+struct ScopeRecords<'i, 'a> {
+    index: &'i Index<'a>,
+    scope: &'a DesignParameterScope,
+}
+
+impl<'a> ScopeRecords<'_, 'a> {
+    fn key(&self) -> ScopeKey<'a> {
+        (native_stream(&self.scope.id), self.scope.record_index)
     }
 
     /// The groups of the scope, in reference order.
     fn all_groups(&self) -> Vec<&'a DesignConstructionOperandGroup> {
-        let mut groups = self
-            .sources
-            .groups
-            .iter()
-            .filter(|group| {
-                native_stream(&group.id) == native_stream(&self.scope.id)
-                    && group.scope_record_index == self.scope.record_index
-            })
-            .collect::<Vec<_>>();
-        groups.sort_by_key(|group| group.scope_reference_ordinal);
-        groups
+        let groups = self.index.groups.get(&self.key());
+        groups.cloned().unwrap_or_default()
+    }
+
+    /// The scalar owners of the scope, in local order.
+    fn owners(&self) -> &[&'a DesignParameterOwner] {
+        let owners = self.index.owners.get(&self.key());
+        owners.map_or(&[], Vec::as_slice)
     }
 
     fn millimetres(&self, scalar: Scalar<'_>) -> Option<f64> {
         match scalar {
             Scalar::Owner(record) => self
-                .owners
+                .owners()
                 .iter()
                 .find(|owner| owner.record_index() == record)
                 .map(|owner| owner.evaluated_value().get() * MM_PER_CM),
@@ -185,7 +225,7 @@ impl<'a> ScopeRecords<'a> {
     }
 }
 
-impl<'a> treatment_sets::Records<'a> for ScopeRecords<'a> {
+impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
     fn groups(&self) -> Vec<&'a DesignConstructionOperandGroup> {
         let mut groups = self.all_groups();
         groups.retain(|group| !group.members().is_empty());
@@ -193,44 +233,29 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'a> {
     }
 
     fn radius_groups(&self) -> Vec<&'a DesignFilletRadiusGroup> {
-        let mut groups = self
-            .sources
-            .radius_groups
-            .iter()
-            .filter(|group| {
-                native_stream(&group.id) == native_stream(&self.scope.id)
-                    && group.scope_record_index == self.scope.record_index
-            })
-            .collect::<Vec<_>>();
-        groups.sort_by_key(|group| group.group_ordinal);
-        groups
+        let groups = self.index.radius_groups.get(&self.key());
+        groups.cloned().unwrap_or_default()
     }
 
     fn owner(&self, parameter: u32) -> Option<u32> {
-        self.owners
+        self.owners()
             .iter()
             .find(|owner| owner.parameter_record_index() == parameter)
             .map(|owner| owner.record_index())
     }
 
     fn is_edge(&self, record: u32) -> bool {
-        self.sources.operands.iter().any(|operand| {
-            native_stream(&operand.id) == native_stream(&self.scope.id)
-                && operand.scope_record_index == self.scope.record_index
-                && operand.record_index() == record
-        })
+        self.index.operands.contains(&(self.key(), record))
     }
 
     fn ordered(&self, roles: &[&str], _: Quantity) -> Vec<Scalar<'a>> {
         let stream = native_stream(&self.scope.id);
-        self.owners
+        self.owners()
             .iter()
             .filter(|owner| {
-                self.sources.parameters.iter().any(|parameter| {
-                    parameter.record_index == owner.parameter_record_index()
-                        && native_stream(&parameter.id) == stream
-                        && roles.contains(&parameter.source_kind_str())
-                })
+                let parameter = (stream, owner.parameter_record_index());
+                let kinds = self.index.kinds.get(&parameter);
+                kinds.is_some_and(|kinds| kinds.iter().any(|kind| roles.contains(kind)))
             })
             .map(|owner| Scalar::Owner(owner.record_index()))
             .collect()
@@ -249,8 +274,12 @@ pub(crate) fn resolve<'a>(
         treatments: Vec::new(),
         groups: Vec::new(),
     };
+    let index = Index::new(sources);
     for scope in sources.scopes {
-        let records = ScopeRecords::new(sources, scope);
+        let records = ScopeRecords {
+            index: &index,
+            scope,
+        };
         let previous = scope.previous_history_state_id();
         let edge_groups = || {
             let mut groups = records.all_groups();
@@ -312,11 +341,12 @@ pub(crate) fn resolve<'a>(
 
 fn treatment<'a>(
     ctx: &DecodeContext<'_>,
-    records: &ScopeRecords<'a>,
+    records: &ScopeRecords<'_, 'a>,
     histories: &[AsmHistory],
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<Treatment<'a>>, CodecError> {
-    let ScopeRecords { sources, scope, .. } = *records;
+    let ScopeRecords { index, scope } = *records;
+    let sources = index.sources;
     let feature = crate::ids::neutral_feature_id(scope);
     let mut notes = Vec::new();
     let (fillet, sets) = match scope.payload() {
@@ -338,7 +368,6 @@ fn treatment<'a>(
                 vertex_operands: sources.vertices,
                 histories,
                 previous_state_id: scope.previous_history_state_id(),
-                feature_id: &feature,
             };
             let selections = fillet_scope_groups(&rounds, inputs, ctx)?;
             let sets = rounds
@@ -370,7 +399,6 @@ fn treatment<'a>(
                             vertex_operands: sources.vertices,
                             histories,
                             previous_state_id: scope.previous_history_state_id(),
-                            feature_id: &feature,
                             treatment_radius: None,
                         },
                         None,
@@ -399,8 +427,6 @@ fn treatment<'a>(
         }
         _ => return Ok(None),
     };
-    // The feature arena charges the same notes for the groups that it reads.
-    notes.retain(|note| !losses.contains(note));
     losses.append(&mut notes);
     Ok(Some(Treatment {
         scope,

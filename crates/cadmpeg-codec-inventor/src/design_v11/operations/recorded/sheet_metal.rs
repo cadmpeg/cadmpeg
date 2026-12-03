@@ -5,12 +5,12 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal as sheet;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
-use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::FeatureDirection3;
 
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::PlateSide;
-use crate::feature::operation::{ContourSide, Operation};
+use crate::feature::operation::Operation;
 
 use super::super::selections::SketchData;
 use super::super::{selections, swept, Projected};
@@ -68,7 +68,6 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
         distance,
         thickness,
         inside_radius,
-        side,
         neutral,
     } = operation
     else {
@@ -108,16 +107,9 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
     } else {
         (Limit::AtOrigin, Limit::Amount(Dimension::Literal(amount)))
     };
-    let thickness = Some(match *side {
-        ContourSide::Centered => Thickness::Symmetric(Dimension::Literal(*thickness)),
-        ContourSide::Left => Thickness::OneSide {
-            value: Some(Dimension::Literal(*thickness)),
-            side: Some(WallSide::Left),
-        },
-        ContourSide::Right => Thickness::OneSide {
-            value: Some(Dimension::Literal(*thickness)),
-            side: Some(WallSide::Right),
-        },
+    let thickness = Some(Thickness::OneSide {
+        value: Some(Dimension::Literal(*thickness)),
+        side: Some(WallSide::Right),
     });
     Ok(sheet::SheetMetalKind::ContourFlange {
         profile: selections::state_profile(Some(profile), sketches)?,
