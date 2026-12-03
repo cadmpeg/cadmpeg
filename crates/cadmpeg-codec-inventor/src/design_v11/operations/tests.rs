@@ -102,6 +102,7 @@ fn admit(operation: &operation::Operation) -> FeatureOperation {
 fn project_over(
     ir: &mut Fixture,
     records: &[crate::feature::PmDcFeature],
+    properties: &[crate::feature::PmDcFeatureProperty],
     parameters: &[crate::design::PmDcParameter],
     operations: &BTreeMap<String, operation::Operation>,
     reads: super::super::Reads<'_>,
@@ -124,7 +125,7 @@ fn project_over(
         &ctx,
         &mut ir.ir,
         records,
-        &[],
+        properties,
         parameters,
         reads,
         &mut losses,
@@ -185,7 +186,7 @@ fn project_sketched(
         sketches: &sketches,
         ..super::super::Reads::EMPTY
     };
-    project_over(ir, &[], &[], &BTreeMap::from([(key, recorded)]), reads)
+    project_over(ir, &[], &[], &[], &BTreeMap::from([(key, recorded)]), reads)
 }
 
 /// The read of the sketch `synthetic`, with no read frame.
@@ -785,7 +786,14 @@ fn extrusion_sides_bind_their_source_parameter_slots() {
         parameters: &read,
         ..super::super::Reads::EMPTY
     };
-    let losses = project_over(&mut ir, &[record], &[first, second], &operations, reads);
+    let losses = project_over(
+        &mut ir,
+        &[record],
+        &[],
+        &[first, second],
+        &operations,
+        reads,
+    );
     assert!(losses.is_empty());
     let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
         panic!("extrude")
@@ -827,7 +835,7 @@ fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
         parameters: &read,
         ..super::super::Reads::EMPTY
     };
-    project_over(&mut ir, &[record], &raw, &operations, reads);
+    project_over(&mut ir, &[record], &[], &raw, &operations, reads);
     let FeatureOperation::Hole(hole) = &ir.design.features[0].definition.operation else {
         panic!("hole")
     };
@@ -1484,6 +1492,34 @@ fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
     ));
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.contains("next-material exit"));
+    assert!(losses[0].message.contains("profile"));
+
+    let patch = crate::feature::tests::test_property(
+        70,
+        crate::feature::PmDcFeaturePropertyKind::References {
+            family: crate::feature::PmDcFeatureReferenceFamily::BoundaryPatch,
+            items: crate::pmdc::PmDcReferenceList::new(2, None, Vec::new()).expect("list"),
+        },
+    );
+    let record = crate::feature::tests::test_feature(100, 2, &[(1, 70)]);
+    let mut ir = part(&recorded);
+    ir.node.record = record.id();
+    let operations = BTreeMap::from([(record.id(), recorded)]);
+    let losses = project_over(
+        &mut ir,
+        &[record],
+        std::slice::from_ref(&patch),
+        &[],
+        &operations,
+        super::super::Reads::EMPTY,
+    );
+    let FeatureOperation::Extrude(extrude) = &ir.design.features[0].definition.operation else {
+        panic!("extrude");
+    };
+    assert_eq!(
+        extrude.profile.native.as_ref().expect("native profile")[0],
+        patch.id()
+    );
     assert!(losses[0].message.contains("profile"));
 }
 
