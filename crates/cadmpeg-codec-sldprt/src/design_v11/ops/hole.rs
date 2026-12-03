@@ -300,7 +300,20 @@ impl<'a> Reader<'a> {
     /// The hole that the dimensions of the sketch `profile` and what it draws
     /// state.
     fn hole_profile(&self, profile: &'a records::Feature) -> Option<DrawnHole<'a>> {
-        if let Some(hole) = drawn_hole(profile) {
+        let owner = self.context.features.get(&profile.id);
+        let length = |name: &str, text: &str| {
+            let held = owner
+                .and_then(|owner| self.context.entries.owned(owner, name))
+                .and_then(|id| self.context.entries.held(id));
+            match held {
+                Some((kind, Some(value))) if *kind == LENGTH => PositiveLength::new(*value),
+                _ => crate::history::literals::parse_length_mm(
+                    strip_diameter_modifier(text).unwrap_or(text),
+                )
+                .and_then(|value| PositiveLength::try_from(value).ok()),
+            }
+        };
+        if let Some(hole) = drawn_hole(profile, &length) {
             return Some(hole);
         }
         let context = self.context;
@@ -327,7 +340,7 @@ impl<'a> Reader<'a> {
                 EntityDefinition::Defined { solved: None, .. } => {}
             }
         }
-        axial_hole_profile(profile, &geometry)
+        axial_hole_profile(profile, &geometry, &length)
     }
 }
 

@@ -713,6 +713,7 @@ fn same<Q: Copy + Into<f64>>(
 pub(crate) fn axial_hole_profile<'a>(
     profile: &'a crate::records::Feature,
     ProfileGeometry { lines, points }: &ProfileGeometry,
+    length: &impl Fn(&str, &str) -> Option<cadmpeg_ir::scalar::PositiveLength>,
 ) -> Option<DrawnHole<'a>> {
     let has_source_dimensions = profile
         .content
@@ -722,16 +723,23 @@ pub(crate) fn axial_hole_profile<'a>(
     let mut angles = Vec::new();
     let mut lengths = Vec::new();
     let mut flat_bottom = false;
+    let mut unread_length = false;
     let mut add_expression = |name: &'a str, value: &str| {
-        let name = Some(name);
-        if let Some(value) = crate::history::literals::strip_diameter_modifier(value)
-            .and_then(crate::history::literals::parse_dimension_length_mm)
-            .and_then(|value| cadmpeg_ir::scalar::PositiveLength::try_from(value).ok())
-        {
-            diameters.push(Shown { name, value });
+        if crate::history::literals::strip_diameter_modifier(value).is_some() {
+            if let Some(value) = length(name, value) {
+                diameters.push(Shown {
+                    name: Some(name),
+                    value,
+                });
+            } else {
+                unread_length = true;
+            }
         }
         if let Some(angle) = crate::history::literals::parse_bounded_angle_rad(value) {
-            angles.push(Shown { name, value: angle });
+            angles.push(Shown {
+                name: Some(name),
+                value: angle,
+            });
         }
         flat_bottom |= crate::history::literals::parse_angle_rad(value).is_some_and(|angle| {
             (angle.get() - std::f64::consts::PI).abs() <= EPS_HOLE_EXACT_GEOMETRY
@@ -739,13 +747,14 @@ pub(crate) fn axial_hole_profile<'a>(
         if crate::history::literals::strip_diameter_modifier(value).is_none()
             && crate::history::literals::parse_bounded_angle_rad(value).is_none()
         {
-            if let Some(length) = crate::history::literals::parse_dimension_length_mm(value)
-                .and_then(|value| cadmpeg_ir::scalar::PositiveLength::try_from(value).ok())
-            {
+            if let Some(value) = length(name, value) {
                 lengths.push(Shown {
-                    name,
-                    value: length,
+                    name: Some(name),
+                    value,
                 });
+            } else if crate::history::literals::parse_positive_dimension_length_mm(value).is_some()
+            {
+                unread_length = true;
             }
         }
     };
@@ -763,13 +772,16 @@ pub(crate) fn axial_hole_profile<'a>(
             add_expression(name.as_str(), value);
         }
     }
+    if unread_length {
+        return None;
+    }
     diameters.sort_by(|left, right| left.get().total_cmp(&right.get()));
     diameters.dedup_by(|later, kept| same(later, kept, EPS_HOLE_GEOMETRY));
     angles.sort_by(|left, right| left.get().total_cmp(&right.get()));
     angles.dedup_by(|later, kept| same(later, kept, EPS_HOLE_EXACT_GEOMETRY));
     lengths.sort_by(|left, right| left.get().total_cmp(&right.get()));
     lengths.dedup_by(|later, kept| same(later, kept, EPS_HOLE_GEOMETRY));
-    let dimension_only = drawn_hole(profile).filter(|_| {
+    let dimension_only = drawn_hole(profile, length).filter(|_| {
         matches!(
             (diameters.as_slice(), lengths.as_slice(), angles.as_slice()),
             ([_], [_], [] | [_])

@@ -37,7 +37,16 @@ fn hole(
         dimensions
             .iter()
             .map(|(name, text)| {
-                [r#"<Dimension Name=""#, name, r#"">"#, text, "</Dimension>"].concat()
+                let unit = if text.ends_with('°') { "" } else { "mm" };
+                [
+                    r#"<Dimension Name=""#,
+                    name,
+                    r#"">"#,
+                    text,
+                    unit,
+                    "</Dimension>",
+                ]
+                .concat()
             })
             .collect::<String>()
     };
@@ -633,7 +642,10 @@ fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
                 ("D4", "10"),
                 ("D5", "118°"),
             ]
-            .map(|(name, text)| format!(r#"<Dimension Name="{name}">{text}</Dimension>"#))
+            .map(|(name, text)| {
+                let unit = if text.ends_with('°') { "" } else { "mm" };
+                format!(r#"<Dimension Name="{name}">{text}{unit}</Dimension>"#)
+            })
             .concat();
             format!(
                 r#"<Sketch Name="Sketch{source}" id="{source}">{dimensions}</Sketch><Feature Name="Hole{source}" id="{hole}" DissectableChildren="{source}"/>"#,
