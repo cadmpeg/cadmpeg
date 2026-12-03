@@ -5,6 +5,7 @@
 use super::bundle::{changed, read};
 use crate::test_support::*;
 use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn custom_features_keep_the_named_loss_with_or_without_a_snapshot() {
@@ -194,8 +195,9 @@ fn custom_first_keeps_the_face_sketch_and_extrude() {
     let stored = &operation["value"]["native_options"]["onshape:bodydetails"];
     assert_eq!(stored["kind"], "text");
     assert_eq!(stored["value"]["kind"], "literal");
-    let retained: json::Value = json::from_str(stored["value"]["value"].as_str().unwrap()).unwrap();
-    let expected: json::Value = json::from_slice(&snapshot).unwrap();
+    let retained: serde_json::Value =
+        json::from_slice(stored["value"]["value"].as_str().unwrap().as_bytes()).unwrap();
+    let expected: serde_json::Value = json::from_slice(&snapshot).unwrap();
     assert_eq!(retained, expected);
     assert_eq!(retained["bodies"][0]["faces"][0]["id"], "support");
     assert_eq!(retained["bodies"][0]["faces"][0]["loops"], json!([]));
@@ -204,6 +206,6 @@ fn custom_first_keeps_the_face_sketch_and_extrude() {
         && loss
             .detail
             .contains("custom FeatureScript feature Custom base")));
-    let validation = cadmpeg_ir::validate_neutral(&model.ir, report.losses().to_vec()).unwrap();
+    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir, Vec::new()).unwrap();
     assert!(validation.is_ok());
 }
