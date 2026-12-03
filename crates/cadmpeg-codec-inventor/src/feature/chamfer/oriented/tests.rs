@@ -420,15 +420,11 @@ fn whole_projection(inventory: FeatureInventory) -> crate::feature::FeatureProje
     let neutral = [
         neutral_parameter(
             &raw[0],
-            cadmpeg_ir::features::parameters::ParameterValue::Length(
-                Length::new(SLOT_FIRST).expect("length"),
-            ),
+            crate::design::ParameterValue::Length(Length::new(SLOT_FIRST).expect("length")),
         ),
         neutral_parameter(
             &raw[1],
-            cadmpeg_ir::features::parameters::ParameterValue::Length(
-                Length::new(SLOT_SECOND).expect("length"),
-            ),
+            crate::design::ParameterValue::Length(Length::new(SLOT_SECOND).expect("length")),
         ),
     ];
     crate::feature::fillet::tests::project_inventory_fixture(inventory, raw, &neutral)

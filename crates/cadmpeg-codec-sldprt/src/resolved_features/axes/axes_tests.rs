@@ -26,7 +26,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3, UnitVector3};
 use std::collections::{BTreeMap, HashSet};
 
 fn compact_line_reference_directions_test(
@@ -60,7 +60,7 @@ fn profile_roster_construction_axis_test(
     profile_native: &str,
     sketch: &Sketch,
     surfaces: &[Surface],
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
+) -> Option<(FinitePoint3, FeatureDirection3)> {
     let profile = PlacedProfile {
         record: profile_native,
         sketch: &sketch.id,
@@ -68,11 +68,7 @@ fn profile_roster_construction_axis_test(
         local: false,
     };
     let axis = profile_roster_construction_axis(lane, &profile, surfaces)?;
-    Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-        origin: axis.origin,
-        direction: axis.direction.into(),
-        reference: None,
-    })
+    Some((axis.origin, axis.direction.into()))
 }
 
 fn temporary_axis_reference(
@@ -676,12 +672,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
 
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
-                .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
     let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
     assert_eq!(
@@ -710,12 +704,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.sketch_entities[3].reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
-                .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
 
     lane.native_payload[200..292].fill(0);
@@ -735,12 +727,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.sketch_entities[3].reclassify(SketchInputKind::Relation(SketchRelationKind::Vertical));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
-                .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
 
     lane.native_payload[200..312].fill(0);
@@ -766,12 +756,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.sketch_entities[3].reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
-                .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
 }
 
@@ -848,12 +836,10 @@ fn compact_profile_construction_role_places_a_revolution_axis() {
 
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
-                .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
     lane.sketch_entities[0].reclassify(SketchInputKind::Arc);
     assert!(profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]).is_some());
@@ -937,12 +923,10 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
 
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0))
-                .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 
     lane.sketch_entities.push(marker(
@@ -1032,12 +1016,10 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
         .push(marker("axis-end", 460, None, Some([0.0, 0.02])));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0))
-                .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 
     lane.sketch_entities.truncate(4);
@@ -1049,12 +1031,10 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
     lane.native_payload[curve + 58..curve + 60].copy_from_slice(&2u16.to_le_bytes());
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0))
-                .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 
     lane.native_payload[76..80].copy_from_slice(&1u32.to_le_bytes());
@@ -1062,12 +1042,10 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
     lane.native_payload[curve + 58..curve + 60].copy_from_slice(&3u16.to_le_bytes());
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            direction: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0))
-                .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 }
 

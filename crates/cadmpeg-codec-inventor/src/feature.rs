@@ -4630,6 +4630,7 @@ pub(crate) mod tests {
     }
 
     use crate::container::InventorContainer;
+    use crate::design::{ParameterValue, PmDcUnitDimension, ReadParameter};
     use crate::pmdc::{PmDcContentHeader, PmDcReferenceList, PmDcU32List};
     use crate::record_identity::Located;
     use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
@@ -4640,8 +4641,6 @@ pub(crate) mod tests {
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::design::ids::SketchId;
-    use cadmpeg_ir::features::parameters::DesignParameter;
-    use cadmpeg_ir::features::parameters::ParameterValue;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, Length};
     use std::collections::BTreeMap;
@@ -5148,25 +5147,41 @@ pub(crate) mod tests {
     pub(super) fn neutral_parameter(
         raw: &crate::design::PmDcParameter,
         value: ParameterValue,
-    ) -> DesignParameter {
-        DesignParameter {
-            product_definition: None,
+    ) -> ReadParameter {
+        let mut parameter = ReadParameter {
             id: ParameterId::mint(format!(
                 "inventor:design:parameter#{}",
                 raw.identity.record_ordinal
             ))
             .expect("identity grammar"),
             owner: None,
-            ordinal: raw.identity.record_ordinal,
+            source_ordinal: raw.identity.record_ordinal,
+            closure_ordinal: raw.identity.record_ordinal,
             name: raw.name.clone(),
             expression: String::new(),
-            display: None,
-            value: Some(value),
-            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: Some(raw.id()),
-        }
+            dependencies: Vec::new(),
+            dimension: PmDcUnitDimension::Dimensionless,
+            number: None,
+            symbol: None,
+            native_ref: raw.id(),
+        };
+        cache(&mut parameter, Some(value));
+        parameter
+    }
+
+    /// Set the cached value of `parameter`. `None` removes the cache.
+    pub(crate) fn cache(parameter: &mut ReadParameter, value: Option<ParameterValue>) {
+        let Some(value) = value else {
+            parameter.number = None;
+            return;
+        };
+        let (dimension, number) = match value {
+            ParameterValue::Length(value) => (PmDcUnitDimension::Length, value.get()),
+            ParameterValue::Angle(value) => (PmDcUnitDimension::Angle, value.get()),
+            ParameterValue::Real(value) => (PmDcUnitDimension::Dimensionless, value.get()),
+        };
+        parameter.dimension = dimension;
+        parameter.number = cadmpeg_ir::scalar::FiniteReal::new(number);
     }
 
     fn test_sketch(raw: &crate::sketch::PmDcSketch) -> crate::sketch::read::ReadSketch {
@@ -5194,7 +5209,7 @@ pub(crate) mod tests {
     pub(super) fn test_projection_index<'a>(
         properties: &'a [PmDcFeatureProperty],
         parameters: &'a [crate::design::PmDcParameter],
-        neutral_parameters: &'a [DesignParameter],
+        neutral_parameters: &'a [ReadParameter],
         sketches: &'a [crate::sketch::PmDcSketch],
         neutral_sketches: &'a [crate::sketch::read::ReadSketch],
         directions: &'a [crate::sketch::PmDcDirection],
@@ -5229,12 +5244,10 @@ pub(crate) mod tests {
             parameter_values: super::unique_index(
                 neutral_parameters
                     .iter()
-                    .filter_map(|parameter| Some((parameter.native_ref.as_deref()?, parameter))),
+                    .map(|parameter| (parameter.native_ref.as_str(), parameter)),
             )
             .into_iter()
-            .filter_map(|(record, parameter)| {
-                Some((record, crate::test_support::records::value(parameter?)?))
-            })
+            .filter_map(|(record, parameter)| Some((record, parameter?.value()?)))
             .collect(),
             sketches: sketches
                 .iter()

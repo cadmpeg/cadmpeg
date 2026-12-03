@@ -1,44 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::BTreeMap;
 
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::members::DistinctMembers;
 use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_ir::{
-    design::ids::FeatureId,
-    features::{
-        Feature, FeatureContent, FeatureDefinition, FeatureOperation, SketchFeatureBinding,
-    },
-};
 
 use super::*;
 use crate::feature::history_states::{StateRef, UnboundReason};
+use crate::feature::node::{Node, NodeKind};
 use crate::kernel::parse_carrier;
 use crate::test_support::history_carrier::{
     carrier_bytes, carrier_bytes_with_name, framed_carrier, CURRENT_BODY_KEY, SPHERE_BODY_KEY,
 };
 
-fn feature(native: &str) -> Feature {
-    Feature {
-        product_definition: None,
-        id: FeatureId::mint(format!("inventor:model:feature#{native}")).expect("identity"),
-        ordinal: 0,
-        name: None,
+fn feature(native: &str) -> Node {
+    Node {
         suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Unresolved,
-            },
-        )),
-        native_ref: Some(native.to_owned()),
+        placed: true,
+        ..crate::test_support::records::node(
+            &format!("inventor:model:feature#{native}"),
+            native,
+            NodeKind::Sketch,
+        )
     }
 }
 
@@ -278,7 +261,7 @@ fn build_from(
     width: RefWidth,
     dangling: bool,
     records: &[FeatureHistoryState],
-    features: &[Feature],
+    features: &[Node],
 ) -> Built {
     let payload = framed_carrier(&carrier_bytes(width, dangling));
     build_with_budget(&payload, &DecodePolicy::default(), records, features)
@@ -288,7 +271,7 @@ fn build_with_budget(
     payload: &[u8],
     policy: &DecodePolicy,
     records: &[FeatureHistoryState],
-    features: &[Feature],
+    features: &[Node],
 ) -> Built {
     let arena = DecodeArena::new();
     let (ctx, view) =
@@ -312,14 +295,7 @@ fn build_with_budget(
         *chain,
         crate::feature::history_states::StateIndex::default(),
     );
-    let built = build(
-        &ctx,
-        &carrier,
-        &closed,
-        records,
-        crate::test_support::records::read(features).nodes,
-    )
-    .expect("build");
+    let built = build(&ctx, &carrier, &closed, records, features).expect("build");
     assert!(ctx.resource_refusal().is_none());
     built
 }

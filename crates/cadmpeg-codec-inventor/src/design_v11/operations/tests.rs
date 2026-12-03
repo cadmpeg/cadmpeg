@@ -766,7 +766,7 @@ fn part(_recorded: &operation::Operation) -> Fixture {
 
 #[test]
 fn extrusion_sides_bind_their_source_parameter_slots() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
+    use crate::design::ParameterValue;
     let record = crate::feature::tests::test_feature(100, 28, &[(4, 70), (27, 71)]);
     let (first, first_value) =
         crate::feature::fillet::tests::parameter(70, ParameterValue::Length(length(8.0)));
@@ -774,8 +774,7 @@ fn extrusion_sides_bind_their_source_parameter_slots() {
         crate::feature::fillet::tests::parameter(71, ParameterValue::Length(length(3.0)));
     let mut ir = part(&extrude_record());
     ir.node.record = record.id();
-    let read =
-        crate::test_support::records::read_parameters(&[first_value.clone(), second_value.clone()]);
+    let read = [first_value.clone(), second_value.clone()];
     let operations = BTreeMap::from([(record.id(), extrude_record())]);
     let reads = super::super::Reads {
         parameters: &read,
@@ -798,7 +797,7 @@ fn extrusion_sides_bind_their_source_parameter_slots() {
 
 #[test]
 fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
+    use crate::design::ParameterValue;
     let record =
         crate::feature::tests::test_feature(100, 7, &[(1, 70), (2, 71), (3, 72), (4, 73), (6, 74)]);
     let pairs: Vec<_> = (70..=74)
@@ -815,8 +814,7 @@ fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
         .collect();
     let mut ir = part(&hole_record());
     ir.node.record = record.id();
-    let values = pairs.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>();
-    let read = crate::test_support::records::read_parameters(&values);
+    let read = pairs.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>();
     let mut raw: Vec<_> = pairs.iter().map(|(p, _)| p.clone()).collect();
     raw.push(raw[3].clone());
     let operations = BTreeMap::from([(record.id(), hole_record())]);
@@ -1419,7 +1417,7 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
 fn trimmed_profile_intervals_keep_native_operation_and_loss() {
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#synthetic")
         .expect("sketch");
-    let boundary = cadmpeg_ir::features::profiles::SketchProfileBoundaryUse {
+    let boundary = maps::BoundaryPiece {
         entity: cadmpeg_ir::design::ids::SketchEntityId::mint("inventor:design:entity#synthetic")
             .expect("entity"),
         parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
@@ -1435,11 +1433,7 @@ fn trimmed_profile_intervals_keep_native_operation_and_loss() {
     *profile = maps::ProfileRead::Regions {
         sketch,
         regions: vec![maps::RegionRead::Trimmed {
-            outer: vec![maps::BoundaryPiece {
-                entity: boundary.entity,
-                parameter_range: boundary.parameter_range,
-                reversed: boundary.reversed,
-            }],
+            outer: vec![boundary],
             holes: Vec::new(),
         }],
     };
@@ -1458,16 +1452,15 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
     let entity = cadmpeg_ir::design::ids::SketchEntityId::mint("inventor:design:entity#synthetic")
         .expect("entity");
     let source = crate::sketch::read::ReadSketch {
-        frame: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("placement")
-        .resolved()
-        .and_then(|(origin, normal, u_axis)| {
-            crate::sketch::read::frame_value(origin, normal, u_axis)
-        }),
+        frame: {
+            let axes = crate::sketch::read::SketchAxes::new(
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("placement");
+            crate::sketch::read::frame_value(axes.origin, axes.normal, axes.u_axis)
+        },
         ..sketch_read()
     };
     let recorded = operation::Operation::Contour {

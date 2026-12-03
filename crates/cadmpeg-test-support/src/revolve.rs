@@ -2,8 +2,9 @@
 //! The region a CADIR revolution sweeps, computed from the turn sense that
 //! `docs/cad-ir.md` states, so a decoder test can predict where a revolve lands.
 
-use cadmpeg_ir::features::extents::AngularTermination;
-use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveExtent};
+use std::ops::RangeInclusive;
+
+use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::math::Point3;
 
 /// Half turns from `atan2`'s range to the far end of a travel of at most one
@@ -11,17 +12,9 @@ use cadmpeg_ir::math::Point3;
 const HALF_TURNS_REACHED: i32 = 3;
 
 /// `point` turned right-handed about `axis` by `radians`.
-///
-/// # Panics
-///
-/// Panics when the axis direction has no unit form.
 #[must_use]
-pub fn turned(point: Point3, axis: &RevolutionAxis, radians: f64) -> Point3 {
-    let direction = axis
-        .direction
-        .get()
-        .unit()
-        .expect("a nonzero axis direction");
+pub fn turned(point: Point3, axis: &AxisValue, radians: f64) -> Point3 {
+    let direction = *axis.direction.as_raw();
     let origin = axis.origin.get();
     let offset = point.vector_from(origin);
     let along = direction.dot(offset);
@@ -34,33 +27,18 @@ pub fn turned(point: Point3, axis: &RevolutionAxis, radians: f64) -> Point3 {
     )
 }
 
-/// The lowest and highest coordinates of `points` over the angular travel of
-/// `extent`.
-///
-/// # Panics
-///
-/// Panics when a termination is not a fixed angle.
+/// The lowest and highest coordinates of `points` over the angular `travel`,
+/// in radians measured from the profile.
 #[must_use]
 pub fn swept_box(
     points: &[Point3],
-    axis: &RevolutionAxis,
-    extent: &RevolveExtent,
+    axis: &AxisValue,
+    travel: RangeInclusive<f64>,
 ) -> ([f64; 3], [f64; 3]) {
-    let angle = |termination: &AngularTermination| match termination {
-        AngularTermination::Angle { angle } => angle.get(),
-        other => panic!("a swept box needs a fixed angle, not {other:?}"),
-    };
-    let (start, end) = match extent {
-        RevolveExtent::OneSided { termination } => (0.0, angle(termination)),
-        RevolveExtent::TwoSided { first, second } => (-angle(second), angle(first)),
-        RevolveExtent::Symmetric { termination } => {
-            (-angle(termination) / 2.0, angle(termination) / 2.0)
-        }
-    };
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
     for point in points {
-        for radians in extreme_angles(*point, axis, start, end) {
+        for radians in extreme_angles(*point, axis, &travel) {
             let at = turned(*point, axis, radians);
             for (index, value) in [at.x, at.y, at.z].into_iter().enumerate() {
                 low[index] = low[index].min(value);
@@ -75,16 +53,12 @@ pub fn swept_box(
 /// `point` is stationary. Each coordinate of a turned point is
 /// `c + a cos θ + b sin θ`, which is stationary at `atan2(b, a)` plus whole half
 /// turns.
-fn extreme_angles(point: Point3, axis: &RevolutionAxis, start: f64, end: f64) -> Vec<f64> {
-    let direction = axis
-        .direction
-        .get()
-        .unit()
-        .expect("a nonzero axis direction");
+fn extreme_angles(point: Point3, axis: &AxisValue, travel: &RangeInclusive<f64>) -> Vec<f64> {
+    let direction = *axis.direction.as_raw();
     let offset = point.vector_from(axis.origin.get());
     let along = direction.dot(offset);
     let across = direction.cross(offset);
-    let mut angles = vec![start, end];
+    let mut angles = vec![*travel.start(), *travel.end()];
     for (cosine, sine) in [
         (offset.x - direction.x * along, across.x),
         (offset.y - direction.y * along, across.y),
@@ -93,7 +67,7 @@ fn extreme_angles(point: Point3, axis: &RevolutionAxis, start: f64, end: f64) ->
         let stationary = sine.atan2(cosine);
         for half_turns in -HALF_TURNS_REACHED..=HALF_TURNS_REACHED {
             let angle = stationary + f64::from(half_turns) * std::f64::consts::PI;
-            if (start..=end).contains(&angle) {
+            if travel.contains(&angle) {
                 angles.push(angle);
             }
         }
@@ -105,28 +79,18 @@ fn extreme_angles(point: Point3, axis: &RevolutionAxis, start: f64, end: f64) ->
 mod tests {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-    use cadmpeg_ir::features::extents::AngularTermination;
-    use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveExtent};
+    use cadmpeg_ir::design::construction::AxisValue;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::scalar::PositiveAngle;
-    use cadmpeg_ir::units::UnitVector3;
-    use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
     use super::{swept_box, turned};
 
     const EPS_SWEEP: f64 = 1.0e-9;
 
-    fn about_z(direction: UnitVector3) -> RevolutionAxis {
-        RevolutionAxis {
+    fn about_z(direction: UnitVector3) -> AxisValue {
+        AxisValue {
             origin: FinitePoint3::ZERO,
-            direction: FeatureDirection3::from(direction),
-            reference: None,
-        }
-    }
-
-    fn fixed(radians: f64) -> AngularTermination {
-        AngularTermination::Angle {
-            angle: PositiveAngle::new(radians).expect("a positive angle"),
+            direction,
         }
     }
 
@@ -167,51 +131,26 @@ mod tests {
     }
 
     #[test]
-    fn each_extent_sweeps_the_stated_interval() {
+    fn each_travel_sweeps_the_stated_interval() {
         let axis = about_z(UnitVector3::Z_AXIS);
         let point = [Point3::new(1.0, 0.0, 0.0)];
         assert_box(
-            swept_box(
-                &point,
-                &axis,
-                &RevolveExtent::OneSided {
-                    termination: fixed(FRAC_PI_2),
-                },
-            ),
+            swept_box(&point, &axis, 0.0..=FRAC_PI_2),
             [0.0, 0.0, 0.0],
             [1.0, 1.0, 0.0],
         );
         assert_box(
-            swept_box(
-                &point,
-                &axis,
-                &RevolveExtent::TwoSided {
-                    first: fixed(FRAC_PI_2),
-                    second: fixed(FRAC_PI_4),
-                },
-            ),
+            swept_box(&point, &axis, -FRAC_PI_4..=FRAC_PI_2),
             [0.0, -FRAC_PI_4.sin(), 0.0],
             [1.0, 1.0, 0.0],
         );
         assert_box(
-            swept_box(
-                &point,
-                &axis,
-                &RevolveExtent::OneSided {
-                    termination: fixed(3.0 * FRAC_PI_2),
-                },
-            ),
+            swept_box(&point, &axis, 0.0..=3.0 * FRAC_PI_2),
             [-1.0, -1.0, 0.0],
             [1.0, 1.0, 0.0],
         );
         assert_box(
-            swept_box(
-                &point,
-                &axis,
-                &RevolveExtent::Symmetric {
-                    termination: fixed(PI),
-                },
-            ),
+            swept_box(&point, &axis, -PI / 2.0..=PI / 2.0),
             [0.0, -1.0, 0.0],
             [1.0, 1.0, 0.0],
         );

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::design::ParameterValue;
 use crate::feature::maps::BodyDecision;
 use crate::feature::node::{Node, Nodes};
 use crate::feature::operation::{Operation, PatternLaw, Seed};
 use crate::feature::tests::{
-    neutral_parameter, raw_parameter, reference, reference_list, segment, test_header,
+    cache, neutral_parameter, raw_parameter, reference, reference_list, segment, test_header,
     test_projection_index, test_property,
 };
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::test_fixtures::{content_at, parse as with_bytes};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::parameters::ParameterValue;
 use cadmpeg_ir::scalar::Length;
 
 fn suppression(version: u8, pairs: &[[u32; 2]]) -> Vec<u8> {
@@ -685,9 +685,12 @@ fn project_fixture_with_spacings(
     for axis in 0..axes {
         for spacing in [0.0, -1.0] {
             let mut altered = neutral.clone();
-            altered[axis].value = Some(ParameterValue::Length(
-                Length::new(spacing).expect("finite spacing"),
-            ));
+            cache(
+                &mut altered[axis],
+                Some(ParameterValue::Length(
+                    Length::new(spacing).expect("finite spacing"),
+                )),
+            );
             let altered_index =
                 test_projection_index(&properties, &raw, &altered, &[], &[], &[], &transforms, &[]);
             assert!(!reads(source, &altered_index, &operands));

@@ -4,6 +4,7 @@ use crate::feature::PmDcFeatureReferenceFamily as Family;
 use crate::pmdc::{PmDcListMetadata, PmDcU32List};
 use crate::test_support::sheet_metal::{list, property};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::math::Point3;
 
 fn edge_item(sources: &[u32]) -> Kind {
     Kind::EdgeItem {
@@ -240,8 +241,9 @@ fn decoded_attachment_preserves_other_reserved_slot_checks() {
 fn edge_attached_loss_names_the_decoded_edge_count() {
     let mut refusals = Refusals::default();
     refusals.insert("plate".to_owned(), ContourRefusal::EdgeAttached(4));
-    let losses = refusals.losses(crate::test_support::records::read(&[native(
-        "attached", "plate",
+    let losses = refusals.losses(crate::test_support::records::read(vec![(
+        native("attached", "plate"),
+        None,
     )]));
     assert_eq!(losses.len(), 1);
     let text = json::to_string(&losses).expect("loss");

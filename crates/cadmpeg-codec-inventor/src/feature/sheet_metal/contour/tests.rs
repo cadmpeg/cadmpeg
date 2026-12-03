@@ -1,65 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::node::Node;
 use crate::feature::{PmDcFeatureEnumFamily as EnumFamily, PmDcFeaturePropertyKind as Kind};
 use crate::test_support::sheet_metal::{feature, reference, ContourFixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::sheet_metal::SheetMetalContourFlangeConstruction;
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::members::DistinctMembers;
-use cadmpeg_ir::{
-    design::ids::{SketchEntityId, SketchId},
-    sketches::{Sketch, SketchPlacement, SketchProfiles},
-};
 
 fn context_run(test: impl FnOnce(&DecodeContext<'_>)) {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     test(&ctx);
-}
-
-fn sketch(name: &str) -> Sketch {
-    Sketch {
-        id: SketchId::mint(format!("test:design:sketch#{name}")).expect("id"),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
-        profiles: SketchProfiles::default(),
-        native_ref: None,
-    }
-}
-
-fn curves(names: &[&str]) -> Vec<SketchEntityId> {
-    names
-        .iter()
-        .map(|name| SketchEntityId::mint(format!("test:design:sketch-entity#{name}")).expect("id"))
-        .collect()
-}
-
-fn open_construction(fixture: &ContourFixture) -> SheetMetalContourFlangeConstruction {
-    let sketch = sketch("open");
-    let profile = PlanarProfileRef::sketch_entities(sketch.id.clone(), curves(&["floor", "wall"]))
-        .expect("profile");
-    let operands = fixture.operands().expect("contour operands");
-    SheetMetalContourFlangeConstruction {
-        profile: Some(profile),
-        direction: None,
-        extent: None,
-        thickness: Some(operands.thickness),
-        inside_radius: Some(operands.inside_radius),
-        side: Some(cadmpeg_ir::features::sheet_metal::SheetMetalContourThicknessSide::Right),
-        neutral_factor: None,
-    }
 }
 
 #[test]
@@ -390,25 +341,14 @@ fn contour_refusal_details_are_pinned() {
     );
 }
 
-fn native(id: &str, native_ref: &str) -> Feature {
-    Feature {
-        product_definition: None,
-        id: FeatureId::mint(format!("test:model:feature#{id}")).expect("feature identity"),
+fn native(id: &str, native_ref: &str) -> Node {
+    Node {
         ordinal: 1,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Native {
-                kind: cadmpeg_ir::features::NativeFeatureKind::Other("Plate".into()),
-                parameters: BTreeMap::new(),
-            },
-        )),
-        native_ref: Some(native_ref.to_owned()),
+        ..crate::test_support::records::feature(
+            &format!("test:model:feature#{id}"),
+            native_ref,
+            "Plate",
+        )
     }
 }
 
@@ -417,9 +357,9 @@ fn refused_contours_report_one_loss_for_each_native_plate() {
     let mut refusals = Refusals::default();
     refusals.insert("plate".to_owned(), ContourRefusal::Bend);
     refusals.insert("plate".to_owned(), ContourRefusal::Corner);
-    let losses = refusals.losses(crate::test_support::records::read(&[
-        native("a", "plate"),
-        native("b", "other"),
+    let losses = refusals.losses(crate::test_support::records::read(vec![
+        (native("a", "plate"), None),
+        (native("b", "other"), None),
     ]));
     assert_eq!(losses.len(), 1);
     let text = json::to_string(&losses).expect("losses");
@@ -525,15 +465,22 @@ fn the_contour_result_is_the_new_body_collection_of_the_plate() {
 
 #[test]
 fn projected_contours_report_retained_controls_and_style_forms() {
-    let fixture = ContourFixture::new();
-    let mut feature = native("contour", "plate");
-    feature.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::SheetMetalContourFlange {
-            construction: open_construction(&fixture),
-        },
-    ));
-    let losses =
-        super::super::retained_control_losses(crate::test_support::records::read(&[feature]));
+    let feature = Node {
+        kind: crate::feature::node::NodeKind::Feature("InventorFeature".to_owned()),
+        ..native("contour", "plate")
+    };
+    let contour = crate::feature::operation::Operation::Contour {
+        profile: crate::feature::maps::ProfileRead::Native("profile".to_owned()),
+        direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        distance: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("distance"),
+        thickness: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("thickness"),
+        inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.0).expect("radius"),
+        neutral: None,
+    };
+    let losses = super::super::retained_control_losses(crate::test_support::records::read(vec![(
+        feature,
+        Some(contour),
+    )]));
     assert_eq!(losses.len(), 2);
     let text = json::to_string(&losses).expect("losses");
     assert!(text.contains("feature.sheet-metal-contour-controls-retained"));
