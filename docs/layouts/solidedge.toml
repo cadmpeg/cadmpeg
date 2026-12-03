@@ -1294,3 +1294,52 @@ offset = 28
 type = "u32"
 source = "spec"
 anchor = "| 28 | `u32` name count `n` |"
+
+[[record]]
+name = "assembly_copy_header"
+kind = "byte"
+size = 16
+endianness = "little"
+section = "9.7"
+anchor = "Its header has this layout:"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+
+[[record.gap]]
+offset = 0
+size = 12
+note = "Object frame and four bytes."
+
+[[record.field]]
+name = "name_units"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` name code-unit count `n` |"
+
+[[record]]
+name = "assembly_copy_links"
+kind = "byte"
+size = 12
+endianness = "little"
+section = "9.7"
+anchor = "Let `T` = 16 + 2 × `n`."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "Word before the reference link."
+
+[[record.field]]
+name = "reference"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "The `u32` at `T` + 4 names a"
+
+[[record.field]]
+name = "plane"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "For a mirror copy, the `u32` at `T` + 8"

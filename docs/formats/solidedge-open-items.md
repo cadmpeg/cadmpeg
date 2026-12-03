@@ -92,13 +92,13 @@
 
 **Need.** A circular pattern of three instances 30 degrees apart, and a mirror of two features.
 
-### DR-1100. Associative assembly mirror definition
+### DR-1100. Associative assembly mirror seed and reversal
 
-**Question.** Which objects store the plane, seed link and local reversal of an associative assembly mirror?
+**Question.** Which objects store the seed selection and local reversal of an associative assembly mirror, and does an assembly mirror use the assembly copy definition?
 
-**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17. The group link and document site remain equal when the mirror plane or seed changes. The copy placement changes with those controls. These fields state the independent copy (§9.6).
+**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.6). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 4 links to `CLSID_JAssemblyCopyReference`; the word at relative offset 8 links to its `JAsmRefPlane` (§9.7). The plane link changes with the selected plane.
 
-**Need.** Save an associative assembly mirror with its feature definition retained. Change only the plane, then only the seed, then the reversal control. Compare the mirror definition objects and their links. Use the assembly mirror feature API rather than the occurrence copy API.
+**Need.** Retain an assembly mirror feature through save and reopen. Change only its seed selection, then only its reversal control. Compare the definition and reference objects. Compare an assembly mirror feature with an assembly mirror copy of the same source. Read both `AssemblyCopies.CountEx` and `AssemblyMirrors.Count` on reopen.
 
 ### DR-1101. Declaration link word
 

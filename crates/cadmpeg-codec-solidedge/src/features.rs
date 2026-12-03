@@ -8,10 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
@@ -359,6 +361,109 @@ fn timeline(listed: &[Listed], losses: &mut Vec<LossNote>) -> Option<Vec<Feature
     Some(features)
 }
 
+/// Preserve assembly copy definitions independently of the part navigator.
+fn assembly_copies(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    definition: &ProductDefinitionId,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    let listed: Vec<_> = cluster
+        .objects()
+        .filter(|object| {
+            types.class_name(object.form, object.flags) == Some("CLSID_JAssemblyCopyFeature")
+        })
+        .map(|object| Listed {
+            object: object.id,
+            kind: Kind::Other("CLSID_JAssemblyCopyFeature".into()),
+        })
+        .collect();
+    let Some(mut features) = timeline(&listed, losses) else {
+        return;
+    };
+    if features.is_empty() {
+        return;
+    }
+    for feature in &mut features {
+        let Some(object) = cluster
+            .objects()
+            .find(|object| feature_id(object.id) == feature.id)
+        else {
+            continue;
+        };
+        let Some((name, reference, plane)) = copy_header(object.bytes) else {
+            losses.push(
+                SolidEdgeLossCode::AssemblyCopyHeaderUnread.note(
+                    "an assembly copy header does not read; its name and links are not stated",
+                ),
+            );
+            continue;
+        };
+        feature.name = Some(name);
+        if let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation {
+            for (key, value) in [
+                ("copy-reference-object", reference),
+                ("mirror-plane-object", plane),
+            ] {
+                if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), key) {
+                    native_options.insert(
+                        key,
+                        NativeOption::Integer(Dimension::Literal(i64::from(value))),
+                    );
+                }
+            }
+        }
+    }
+    let id = ContainerId::from(cadmpeg_ir::ids::Identity::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+        cadmpeg_ir::identity_key!("assembly-copies"),
+    ));
+    ir.design.containers.push(Container::Unordered {
+        id: id.clone(),
+        kind: UnorderedKind::Group,
+        members: features
+            .iter()
+            .map(|feature| Member::Feature(feature.id.clone()))
+            .collect(),
+    });
+    if let Some(scope) = ir
+        .design
+        .scopes
+        .iter_mut()
+        .find(|scope| &scope.definition == definition)
+    {
+        scope.roots.push(id);
+    } else {
+        ir.design.scopes.push(DesignScope {
+            definition: definition.clone(),
+            roots: vec![id],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+        });
+    }
+    ir.design.features.extend(features);
+    losses.push(SolidEdgeLossCode::AssemblyCopyOperandsPending.note("assembly copy definitions retain native object links; source selection and reversal are not decoded"));
+}
+
+fn copy_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
+    use crate::layout::{assembly_copy_header as header, assembly_copy_links as links};
+    let count = usize::try_from(View::u32_le_at(bytes, header::NAME_UNITS)?).ok()?;
+    let end = header::LEN.checked_add(count.checked_mul(2)?)?;
+    let units = (0..count)
+        .map(|unit| View::u16_le_at(bytes, header::LEN.checked_add(unit.checked_mul(2)?)?))
+        .collect::<Option<Vec<_>>>()?;
+    let name = String::from_utf16(&units).ok()?;
+    Some((
+        name,
+        View::u32_le_at(bytes, end.checked_add(links::REFERENCE)?)?,
+        View::u32_le_at(bytes, end.checked_add(links::PLANE)?)?,
+    ))
+}
+
 /// Read the feature order of the document and state it as one timeline on
 /// `definition`. A stream that does not parse adds `feature.storage-unread`.
 /// A document with feature objects and no navigator adds
@@ -409,6 +514,7 @@ pub(crate) fn project<'a>(
     let listed = match navigator(&cluster, &types) {
         Navigator::Features(listed) => listed,
         Navigator::Absent => {
+            assembly_copies(&cluster, &types, definition, ir, losses);
             if has_feature_objects(&cluster, &types) {
                 losses.push(SolidEdgeLossCode::FeatureNavigatorAbsent.note(
                     "the document has feature objects and no part feature navigator; the feature \

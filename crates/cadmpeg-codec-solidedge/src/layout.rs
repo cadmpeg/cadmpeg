@@ -432,3 +432,23 @@ pub(crate) mod parts_lite_body_entry {
     /// Offset of `name_count` (`u32`, little-endian). Spec §12.2.
     pub(crate) const NAME_COUNT: usize = 28;
 }
+
+/// Byte offsets for the `assembly_copy_header` record.
+///
+/// Spec §9.7. Record length 16 B.
+pub(crate) mod assembly_copy_header {
+    /// Record length in bytes. Spec §9.7.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `name_units` (`u32`, little-endian). Spec §9.7.
+    pub(crate) const NAME_UNITS: usize = 12;
+}
+
+/// Byte offsets for the `assembly_copy_links` record.
+///
+/// Spec §9.7. Record length 12 B.
+pub(crate) mod assembly_copy_links {
+    /// Offset of `reference` (`u32`, little-endian). Spec §9.7.
+    pub(crate) const REFERENCE: usize = 4;
+    /// Offset of `plane` (`u32`, little-endian). Spec §9.7.
+    pub(crate) const PLANE: usize = 8;
+}

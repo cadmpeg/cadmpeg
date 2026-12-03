@@ -750,6 +750,23 @@ does not list is suppressed. Its `CLSID_JAsmReference` object and the
 references collection are the same as for an active occurrence. A hidden
 occurrence keeps its entry.
 
+### 9.7 Assembly copy definitions
+
+`CLSID_JAssemblyCopyFeature` stores an assembly copy definition independently
+of the part feature navigator. Its header has this layout:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | 8-byte object frame |
+| 8 | 4 bytes |
+| 12 | `u32` name code-unit count `n` |
+| 16 | `n` UTF-16LE code units, without a terminator |
+
+Let `T` = 16 + 2 × `n`. The `u32` at `T` + 4 names a
+`CLSID_JAssemblyCopyReference`. For a mirror copy, the `u32` at `T` + 8
+names the assembly reference plane (`JAsmRefPlane`). A plane change changes
+this link. The name length determines both link positions.
+
 ## 10. Kernel stream map
 
 The `PARASOLID` storage contains binary kernel streams. A primary partition

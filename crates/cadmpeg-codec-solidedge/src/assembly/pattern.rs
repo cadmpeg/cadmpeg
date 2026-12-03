@@ -397,15 +397,24 @@ pub(super) fn project(
         rollback: None,
         placement: None,
     });
-    ir.design.scopes.push(DesignScope {
-        definition: root.clone(),
-        roots: vec![id],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced: BTreeSet::new(),
-    });
+    if let Some(scope) = ir
+        .design
+        .scopes
+        .iter_mut()
+        .find(|scope| &scope.definition == root)
+    {
+        scope.roots.push(id);
+    } else {
+        ir.design.scopes.push(DesignScope {
+            definition: root.clone(),
+            roots: vec![id],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+        });
+    }
     ir.design.features.extend(features);
 }
 
