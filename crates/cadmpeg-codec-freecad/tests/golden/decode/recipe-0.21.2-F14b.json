@@ -24,6 +24,7 @@
                 "value": "fcstd:design:feature#SketchDatumPoint"
               }
             ],
+            "name": "Body",
             "rollback": {
               "kind": "before",
               "value": {

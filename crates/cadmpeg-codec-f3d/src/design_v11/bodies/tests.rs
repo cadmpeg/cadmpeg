@@ -452,6 +452,20 @@ fn a_removal_states_the_bodies_of_its_group() {
     assert_eq!(deleted.retain, Some(Retention::DeleteSelected));
 }
 
+#[test]
+fn a_removal_states_no_bodies_from_an_empty_group_or_another_role() {
+    for (members, role) in [(&[][..], BODIES), (&[101][..], SHEETS)] {
+        let stated = Document::new([scope(DesignFeatureKind::RemoveBody)])
+            .groups([group(0, 100, members, role)])
+            .stated();
+        assert!(!stated.complete(), "{role:?}");
+        assert!(
+            stated.noted(F3dLossCode::FeatureDesignOperandOmitted),
+            "{role:?}"
+        );
+    }
+}
+
 fn offset(stated: &Stated) -> (&Offset, &OffsetSet) {
     let FeatureOperation::Offset(offset) = &stated.operation else {
         panic!("expected an offset")

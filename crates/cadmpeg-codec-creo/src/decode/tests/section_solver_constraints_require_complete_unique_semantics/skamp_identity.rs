@@ -2,9 +2,7 @@
 
 use super::super::{declared_solver_rows, section_skamp_constraints, synchronize_skamp_count};
 use super::fixtures::base_definition;
-use crate::decode::section::relation::{
-    NativeOperand, OperandField, SectionLocus, SectionRelationKind,
-};
+use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
 use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::feature::definitions::test_support::append_points;
@@ -40,35 +38,14 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
         &equivalent_skamp,
         &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
     );
-    let mut first_definition = equivalent_constraints[0].0.kind.clone();
-    let mut redundant_definition = equivalent_constraints
-        .last()
-        .expect("redundant")
-        .0
-        .kind
-        .clone();
-    let SectionRelationKind::Native {
-        native_properties: first_properties,
-        ..
-    } = &mut first_definition
-    else {
-        panic!("incomplete incidence table must remain native");
-    };
-    let SectionRelationKind::Native {
-        native_properties: redundant_properties,
-        ..
-    } = &mut redundant_definition
-    else {
-        panic!("incomplete incidence table must remain native");
-    };
-    assert_eq!(first_properties.get("id").map(String::as_str), Some("3"));
+    assert!(matches!(
+        &equivalent_constraints[0].0.kind,
+        SectionRelationKind::Native { .. }
+    ));
     assert_eq!(
-        redundant_properties.get("id").map(String::as_str),
-        Some("100")
+        equivalent_constraints[0].0.kind,
+        equivalent_constraints.last().expect("redundant").0.kind
     );
-    first_properties.clear();
-    redundant_properties.clear();
-    assert_eq!(first_definition, redundant_definition);
     assert_ne!(
         equivalent_constraints[0].0.id,
         equivalent_constraints.last().expect("redundant").0.id
@@ -114,40 +91,16 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
             .as_str(),
         "creo:featdefs:sketch_constraint#917:skamp:offset:500"
     );
-    for (constraint, _) in [
-        &duplicate_constraints[0],
-        duplicate_constraints.last().expect("duplicate"),
-    ] {
-        let SectionRelationKind::Native {
-            native_properties, ..
-        } = &constraint.kind
-        else {
-            panic!("duplicate incidence must remain native");
-        };
-        assert_eq!(native_properties.get("id").map(String::as_str), Some("3"));
-    }
     assert_eq!(
         constraints[2].0.kind,
         SectionRelationKind::Native {
             native_kind: NonBlankString::new("creo:skamp:7").expect("nonempty native kind"),
-            native_state: Some(1),
-            native_flags: Some(0),
-            native_properties: std::collections::BTreeMap::new(),
             entities: vec![
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ],
             parameter: None,
-            operands: vec![NativeOperand {
-                native_kind: NonBlankString::new("skamp_ptr")
-                    .expect("source operand kind is nonempty"),
-                field: Some(OperandField {
-                    name: NonBlankString::new("items.entity_id")
-                        .expect("source field name is nonempty"),
-                    role: Some(4)
-                }),
-                object_index: 12,
-            }],
+            indexed: true,
         }
     );
     let mut unavailable_skamp_entity = definition.clone();
@@ -169,14 +122,9 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
         &unavailable_skamp_constraints[2].0.kind,
         SectionRelationKind::Native {
             entities,
-            operands,
+            indexed: true,
             ..
         } if entities.is_empty()
-            && operands == &[NativeOperand {
-                native_kind: NonBlankString::new("skamp_ptr").expect("source operand kind is nonempty"),
-                field: Some(OperandField { name: NonBlankString::new("items.entity_id").expect("source field name is nonempty"), role: Some(4) }),
-                object_index: 999,
-            }]
     ));
     let mut stored_skamp_state = definition.clone();
     stored_skamp_state
@@ -188,26 +136,13 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
         .expect("skamp table")
         .rows_mut()[2]
         .status = 34;
-    stored_skamp_state
-        .relations
-        .as_mut()
-        .expect("relations")
-        .skamps
-        .as_mut()
-        .expect("skamp table")
-        .rows_mut()[2]
-        .flags = 0x4000;
     let stored_skamp_state = section_skamp_constraints(
         &stored_skamp_state,
         &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
     );
     assert!(matches!(
         &stored_skamp_state[2].0.kind,
-        SectionRelationKind::Native {
-            native_state: Some(34),
-            native_flags: Some(0x4000),
-            ..
-        }
+        SectionRelationKind::Native { .. }
     ));
     assert_eq!(stored_skamp_state[2].0.active, Some(false));
     assert!(matches!(

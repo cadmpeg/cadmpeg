@@ -126,6 +126,56 @@ fn the_surface_features_state_their_distances() {
 }
 
 #[test]
+fn surface_offset_keeps_its_stored_face_path() {
+    use crate::records::{
+        FeatureInputComponentPathEntry, FeatureInputSurfaceSelection,
+        FeatureInputSurfaceSelectionKind,
+    };
+    use crate::test_support::hops::EdgeLane;
+    use cadmpeg_ir::design::names::NativeNameValue;
+
+    dressed(
+        ("Feature", "moOffsetRefSurface_c"),
+        &[("D1", "2mm")],
+        |record| {
+            let mut lane = EdgeLane::new().lane();
+            lane.surface_selections.push(FeatureInputSurfaceSelection {
+                id: "face".into(),
+                parent: "lane".into(),
+                ordinal: 0,
+                offset: 12,
+                selector: 0,
+                kind: FeatureInputSurfaceSelectionKind::Component,
+                object_name_ref: "name".into(),
+                feature_ref: record.into(),
+                producer_feature_refs: Vec::new(),
+                terminal_feature_ref: None,
+                components: vec![FeatureInputComponentPathEntry {
+                    instance: Some(1),
+                    type_signature: [0; 12].into(),
+                    local_id: Some(7),
+                }],
+            });
+            vec![lane]
+        },
+        |feature, _, _| {
+            let Operation::Offset(offset) = &feature.definition.operation else {
+                panic!("offset")
+            };
+            let Picks::Named(picks) = &offset.sets[0].faces.picks else {
+                panic!("face")
+            };
+            let [pick] = picks.as_slice() else {
+                panic!("one face")
+            };
+            assert!(
+                matches!(&pick.native.as_ref().unwrap().value, NativeNameValue::Text(path) if path.as_str().ends_with(":7"))
+            );
+        },
+    );
+}
+
+#[test]
 fn a_helix_states_its_pitch_and_turns_else_its_height() {
     let all = [("D3", "20mm"), ("D4", "2mm"), ("D5", "10"), ("D7", "90°")];
     for (dimensions, pitch) in [(&all[..], true), (&all[2..], false)] {
@@ -165,12 +215,75 @@ fn a_helix_states_its_pitch_and_turns_else_its_height() {
 }
 
 #[test]
+fn a_fitted_helix_states_its_axis_radius_and_advance() {
+    use cadmpeg_ir::design::ops::shared::RadialDimension;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{Angle, NonZeroLength};
+
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
+        &[("moHelix_c", "Coil", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = native.feature_histories[0]
+        .features
+        .iter()
+        .find(|feature| feature.name == "Coil")
+        .unwrap();
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.helix_fits.insert(
+        record.id.clone(),
+        crate::resolved_features::helix::Fit {
+            origin: Point3::new(1.0, 2.0, 3.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+            first: Point3::new(5.0, 2.0, 3.0),
+            radius: PositiveLength::new(4.0).unwrap(),
+            pitch: NonZeroLength::new(-2.5).unwrap(),
+            start_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+            clockwise: true,
+        },
+    );
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Coil");
+    let Operation::Curve(curve) = &feature.definition.operation else {
+        panic!("curve")
+    };
+    let CurveDefinition::Helix(helix) = &curve.definition else {
+        panic!("helix")
+    };
+    assert!(matches!(
+        &helix.hand,
+        Some(Dimension::Literal(cadmpeg_ir::design::options::Hand::Left))
+    ));
+    let frame = helix.placement.resolved.as_ref().expect("fitted frame");
+    assert_eq!(frame.origin.get(), Point3::new(1.0, 2.0, 3.0));
+    assert_eq!(Vector3::from(frame.z_axis), Vector3::new(0.0, 0.0, -1.0));
+    assert!(
+        matches!(&helix.start, Some(HelixStart::Radius { radius: Some(RadialDimension::Radius(Dimension::Literal(radius))), .. }) if radius.get() == 4.0)
+    );
+    assert!(
+        matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Parameter(pitch)), .. }), .. } if typed.bound.iter().any(|(id, _)| id == pitch))
+    );
+    assert!(typed
+        .inferred
+        .iter()
+        .any(|(id, path)| id == &feature.id && path.ends_with("placement.resolved")));
+    assert_eq!(record.parameters.get("D4").map(String::as_str), Some("2mm"));
+}
+
+#[test]
 fn a_body_feature_whose_lane_stores_nothing_states_unread_bodies() {
     bare("moCombineBodies_c", &[], |operation, _| {
         let Operation::Combine(combine) = operation else {
             panic!("expected combine")
         };
-        assert_eq!((&combine.target, &combine.op), (&None, &None));
+        assert!(combine.target.as_ref().is_some_and(is_unread));
+        assert_eq!(combine.op, None);
         assert!(is_unread(&combine.tools));
     });
     dressed(
@@ -200,6 +313,363 @@ fn a_body_feature_whose_lane_stores_nothing_states_unread_bodies() {
             );
         });
     }
+}
+
+#[test]
+fn a_body_deletion_states_its_selected_bodies_and_retention() {
+    use crate::records::{BodyRetention, FeatureInputBodySelection};
+    use crate::test_support::hops::EdgeLane;
+    use cadmpeg_ir::design::ops::body::Retention;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+
+    for duplicate in [false, true] {
+        dressed(
+            ("Feature", "moDeleteBody_c"),
+            &[],
+            |record| {
+                let mut lane = EdgeLane::new().lane();
+                lane.body_selections.push(FeatureInputBodySelection {
+                    id: "bodies".into(),
+                    parent: "lane".into(),
+                    ordinal: 0,
+                    offset: 0,
+                    object_name_ref: "name".into(),
+                    feature_ref: record.into(),
+                    local_body_ids: if duplicate { vec![3, 3] } else { vec![3, 4] },
+                    body_state_ids: Vec::new(),
+                    mode: Some(BodyRetention::KeepSelected),
+                });
+                vec![lane]
+            },
+            |feature, _, _| {
+                let Operation::DeleteBodies(delete) = &feature.definition.operation else {
+                    panic!("expected body deletion")
+                };
+                assert_eq!(delete.retain, Some(Retention::KeepSelected));
+                if duplicate {
+                    assert!(matches!(&delete.bodies.picks, Picks::Unread));
+                } else {
+                    let Picks::Named(picks) = &delete.bodies.picks else {
+                        panic!("bodies")
+                    };
+                    assert_eq!(picks.as_slice().len(), 2);
+                    assert!(picks
+                        .as_slice()
+                        .iter()
+                        .all(|pick| matches!(&pick.target, PickTarget::Native { .. })
+                            && pick.native.is_some()));
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn draft_faces_keep_their_native_paths_without_duplicate_picks() {
+    use crate::records::FeatureInputComponentPathEntry;
+    use crate::resolved_features::drafts::{DraftAnchor, DraftOperands};
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::units::UnitVector3;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Draft1" id="9"/></Keywords>"#,
+        &[("moDraft_c", "Draft1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = &native.feature_histories[0].features[0];
+    let path = |local_id| {
+        vec![FeatureInputComponentPathEntry {
+            instance: None,
+            type_signature: [0; 12].into(),
+            local_id: Some(local_id),
+        }]
+    };
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.drafts.insert(
+        record.id.clone(),
+        DraftOperands {
+            anchor: DraftAnchor::NeutralPlane(path(4)),
+            faces: vec![path(7), path(7), path(9)],
+            pull_direction: UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        },
+    );
+    let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+    let Operation::Draft(draft) = &timeline_feature(&timeline, "Draft1").definition.operation
+    else {
+        panic!("draft")
+    };
+    let Picks::Named(picks) = &draft.sets[0].faces.as_ref().unwrap().picks else {
+        panic!("faces")
+    };
+    let paths = picks
+        .as_slice()
+        .iter()
+        .map(|pick| match &pick.native.as_ref().unwrap().value {
+            NativeNameValue::Text(path) => path.as_str(),
+            _ => panic!("native path"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paths,
+        [
+            "sldprt:feature-input:surface-component-ids:7",
+            "sldprt:feature-input:surface-component-ids:9"
+        ]
+    );
+}
+
+#[test]
+fn surface_cut_uses_the_target_and_tool_in_stored_order() {
+    use crate::records::{
+        FeatureInputComponentPathEntry, FeatureInputSurfaceSelection,
+        FeatureInputSurfaceSelectionKind,
+    };
+    use crate::test_support::hops::EdgeLane;
+    use cadmpeg_ir::design::ops::body::SplitTool;
+    use cadmpeg_ir::design::selection::NativeOwner;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Target" id="10"/><Feature Name="Tool" id="20"/><Feature Name="Cut" id="30"/></Keywords>"#,
+        &[("moExtrusion_c", "Target", 10), ("moExtrusion_c", "Tool", 20), ("moSurfCut_c", "Cut", 30)],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = |name: &str| {
+        native.feature_histories[0]
+            .features
+            .iter()
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let (target, tool, cut) = (record("Target"), record("Tool"), record("Cut"));
+    let mut lane = EdgeLane::new().lane();
+    lane.surface_selections = [(target, vec![0, 3, 2]), (tool, vec![0, 7])]
+        .into_iter()
+        .zip(0_u32..)
+        .map(|((owner, path), ordinal)| FeatureInputSurfaceSelection {
+            id: format!("selection:{ordinal}"),
+            parent: "lane".into(),
+            ordinal,
+            offset: u64::from(ordinal),
+            selector: if ordinal == 0 { 7 } else { 1 },
+            kind: FeatureInputSurfaceSelectionKind::Component,
+            object_name_ref: "name".into(),
+            feature_ref: cut.clone(),
+            producer_feature_refs: vec![owner.clone()],
+            terminal_feature_ref: Some(owner),
+            components: path
+                .into_iter()
+                .map(|local| FeatureInputComponentPathEntry {
+                    instance: Some(1),
+                    type_signature: [0; 12].into(),
+                    local_id: Some(local),
+                })
+                .collect(),
+        })
+        .collect();
+    native.feature_input_lanes = vec![lane];
+    let (timeline, _, typed) = typed_timeline(&ir, &native);
+    let cut = timeline_feature(&timeline, "Cut");
+    let Operation::Split(split) = &cut.definition.operation else {
+        panic!("split")
+    };
+    let SplitMode::ByTools {
+        targets: Some(targets),
+        tools: SplitTool::Geometry { tools, .. },
+        ..
+    } = &split.mode
+    else {
+        panic!("cut operands")
+    };
+    for (selection, name, suffix) in [(targets, "Target", ":0,3,2"), (tools, "Tool", ":0,7")] {
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("named operand")
+        };
+        let [pick] = picks.as_slice() else {
+            panic!("one operand")
+        };
+        let owner = &timeline_feature(&timeline, name).id;
+        assert_eq!(
+            pick.target,
+            PickTarget::Native {
+                within: Some(NativeOwner::Feature(owner.clone()))
+            }
+        );
+        assert!(
+            matches!(&pick.native.as_ref().unwrap().value, cadmpeg_ir::design::names::NativeNameValue::Text(path) if path.as_str().ends_with(suffix))
+        );
+        assert!(typed.named.contains(&(owner.clone(), cut.id.clone())));
+    }
+}
+
+#[test]
+fn split_line_keeps_targets_from_distinct_producers() {
+    use crate::records::{
+        FeatureInputComponentPathEntry, FeatureInputSurfaceSelection,
+        FeatureInputSurfaceSelectionKind,
+    };
+    use crate::test_support::hops::EdgeLane;
+    use cadmpeg_ir::design::selection::NativeOwner;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="First" id="10"/><Feature Name="Second" id="20"/><Feature Name="Split" id="30"/></Keywords>"#,
+        &[("moExtrusion_c", "First", 10), ("moExtrusion_c", "Second", 20), ("moPLine_c", "Split", 30)],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = |name: &str| {
+        native.feature_histories[0]
+            .features
+            .iter()
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let (first, second, split) = (record("First"), record("Second"), record("Split"));
+    let mut lane = EdgeLane::new().lane();
+    lane.surface_selections = [(first, 7), (second, 9)]
+        .into_iter()
+        .zip(0_u32..)
+        .map(|((owner, local), ordinal)| FeatureInputSurfaceSelection {
+            id: format!("face:{ordinal}"),
+            parent: "lane".into(),
+            ordinal,
+            offset: u64::from(ordinal),
+            selector: 0,
+            kind: FeatureInputSurfaceSelectionKind::Component,
+            object_name_ref: "name".into(),
+            feature_ref: split.clone(),
+            producer_feature_refs: vec![owner.clone()],
+            terminal_feature_ref: Some(owner),
+            components: vec![FeatureInputComponentPathEntry {
+                instance: Some(1),
+                type_signature: [0; 12].into(),
+                local_id: Some(local),
+            }],
+        })
+        .collect();
+    native.feature_input_lanes = vec![lane];
+    let (timeline, _, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Split");
+    let Operation::Split(split) = &feature.definition.operation else {
+        panic!("split")
+    };
+    let SplitMode::ByTools {
+        targets: Some(targets),
+        ..
+    } = &split.mode
+    else {
+        panic!("targets")
+    };
+    let Picks::Named(picks) = &targets.picks else {
+        panic!("named faces")
+    };
+    assert_eq!(picks.as_slice().len(), 2);
+    for (name, suffix) in [("First", ":7"), ("Second", ":9")] {
+        let producer = &timeline_feature(&timeline, name).id;
+        assert!(picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: Some(NativeOwner::Feature(producer.clone())) }
+            && matches!(&pick.native.as_ref().unwrap().value, cadmpeg_ir::design::names::NativeNameValue::Text(path) if path.as_str().ends_with(suffix))));
+        assert!(typed
+            .named
+            .contains(&(producer.clone(), feature.id.clone())));
+    }
+}
+
+#[test]
+fn native_surface_paths_order_their_named_producers_before_the_consumer() {
+    use crate::records::{
+        FeatureInputComponentPathEntry, FeatureInputSurfaceSelection,
+        FeatureInputSurfaceSelectionKind,
+    };
+    use crate::test_support::hops::EdgeLane;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Plane" id="30"/><Feature Name="First" id="10"/><Feature Name="Second" id="20"/></Keywords>"#,
+        &[("moPlanarSurface_c", "Plane", 30), ("moExtrusion_c", "First", 10), ("moExtrusion_c", "Second", 20)],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = |name: &str| {
+        native.feature_histories[0]
+            .features
+            .iter()
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let (plane, first, second) = (record("Plane"), record("First"), record("Second"));
+    let mut lane = EdgeLane::new().lane();
+    lane.surface_selections = [first.clone(), second.clone()]
+        .into_iter()
+        .zip(0_u32..)
+        .map(|(owner, ordinal)| FeatureInputSurfaceSelection {
+            id: format!("face:{ordinal}"),
+            parent: "lane".into(),
+            ordinal,
+            offset: u64::from(ordinal),
+            selector: 0,
+            kind: FeatureInputSurfaceSelectionKind::Component,
+            object_name_ref: "name".into(),
+            feature_ref: plane.clone(),
+            producer_feature_refs: vec![owner.clone()],
+            terminal_feature_ref: Some(owner),
+            components: vec![FeatureInputComponentPathEntry {
+                instance: Some(1),
+                type_signature: [0; 12].into(),
+                local_id: Some(ordinal + 1),
+            }],
+        })
+        .collect();
+    native.feature_input_lanes = vec![lane];
+    let (timeline, _, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Plane");
+    assert!(matches!(
+        &feature.definition.operation,
+        Operation::Native { .. }
+    ));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(plane.as_str())
+    );
+    for name in ["First", "Second"] {
+        let producer = &timeline_feature(&timeline, name).id;
+        assert!(typed
+            .named
+            .contains(&(producer.clone(), feature.id.clone())));
+    }
+    assert_eq!(
+        native.feature_input_lanes[0].surface_selections[0].producer_feature_refs,
+        [first]
+    );
+    assert_eq!(
+        native.feature_input_lanes[0].surface_selections[1].producer_feature_refs,
+        [second]
+    );
 }
 
 #[test]
@@ -342,6 +812,91 @@ fn the_bodies_of_a_combine_are_named_natively() {
 }
 
 #[test]
+fn combine_body_paths_keep_their_producers_and_local_identifiers() {
+    use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Target" id="42"/><Feature Name="Tool" id="43"/><Feature Name="Combine1" id="44"/></Keywords>"#,
+        &[("moICE_c", "Target", 42), ("moICE_c", "Tool", 43), ("moCombineBodies_c", "Combine1", 44)],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut payload = vec![0; 200];
+    for (marker, source, local) in [(12usize, 42u32, 6u32), (112, 43, 7)] {
+        payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
+        payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
+        payload[marker..marker + 16]
+            .copy_from_slice(&crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER);
+        let entry = marker + 18;
+        payload[entry..entry + 4].copy_from_slice(&[0x32, 0x80, 0, 0]);
+        payload[entry + 4..entry + 16].fill(1);
+        payload[entry + 8..entry + 12].copy_from_slice(&source.to_le_bytes());
+        payload[entry + 16..entry + 20].copy_from_slice(&local.to_le_bytes());
+    }
+    let lane = crate::records::FeatureInputLane {
+        id: "lane#7".into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names: Vec::new(),
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    native.feature_input_lanes.push(lane);
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let record = native.feature_histories[0]
+        .features
+        .iter()
+        .find(|feature| feature.name == "Combine1")
+        .unwrap()
+        .id
+        .clone();
+    objects.combines.insert(
+        record,
+        CombineSelection {
+            target: "sldprt:feature-input:body-path:7:12".into(),
+            tools: "sldprt:feature-input:body-path:7:112".into(),
+            operation: Some(BooleanOp::Join),
+        },
+    );
+    let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+    let target = timeline_feature(&timeline, "Target");
+    let tool = timeline_feature(&timeline, "Tool");
+    let Operation::Combine(combine) = &timeline_feature(&timeline, "Combine1").definition.operation
+    else {
+        panic!("combine")
+    };
+    let Picks::Named(target_picks) = &combine.target.as_ref().unwrap().picks else {
+        panic!("named target")
+    };
+    let Picks::Named(tool_picks) = &combine.tools.picks else {
+        panic!("named tools")
+    };
+    for (picks, producer, local) in [
+        (target_picks.as_slice(), &target.id, "6"),
+        (tool_picks.as_slice(), &tool.id, "7"),
+    ] {
+        let [body] = picks else { panic!("one body") };
+        assert!(
+            matches!(&body.target, PickTarget::Entity(TopoName::Generated { kind: NameKind::Body, feature, .. }) if feature == producer)
+        );
+        assert!(
+            matches!(&body.native.as_ref().unwrap().value, NativeNameValue::Text(value) if value.as_str() == local)
+        );
+    }
+}
+
+#[test]
 fn a_thin_class_or_kind_states_no_form_of_its_result() {
     for (tag, kind, class) in [
         ("Extrusion", "BossExtrude", "moBossThin_c"),
@@ -465,21 +1020,23 @@ fn an_expression_is_the_size_that_its_dimension_names() {
 #[test]
 fn a_rib_takes_the_one_sketch_it_owns() {
     let ir = part_with_history(
-        br#"<Keywords Name="Part"><Extrusion Name="Boss1" id="5"/><Sketch Name="Sketch2" id="8"/><Feature Name="Rib1" id="9" DissectableChildren="8"><Dimension Name="D1">2mm</Dimension></Feature></Keywords>"#,
+        br#"<Keywords Name="Part"><Extrusion Name="Boss" id="5"/><Sketch Name="Sketch1" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Feature Name="Rib1" id="9" DissectableChildren="8"><Dimension Name="D1">2mm</Dimension></Feature></Keywords>"#,
         &[
-            ("moExtrusion_c", "Boss1", 5),
-            ("moProfileFeature_c", "Sketch2", 8),
+            ("moExtrusion_c", "Boss", 5),
+            ("moProfileFeature_c", "Sketch1", 8),
             ("moRib_c", "Rib1", 9),
         ],
     );
+    let (ir, read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
     .unwrap();
-    let (timeline, _, _) = typed_timeline(&ir, &native);
-    let Operation::Sketch(sketch) = &timeline_feature(&timeline, "Sketch2").definition.operation
+    let objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let (timeline, _, _) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let Operation::Sketch(sketch) = &timeline_feature(&timeline, "Sketch1").definition.operation
     else {
         panic!("expected sketch")
     };
@@ -541,4 +1098,97 @@ fn a_line_that_no_record_names_is_inferred() {
             Some(&Exactness::Inferred)
         );
     }
+}
+
+#[test]
+fn a_lane_sweep_path_does_not_claim_the_entire_sketch() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part">
+            <Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch>
+            <Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion>
+            <Feature Name="Sweep1" Type="Sweep" id="9"/>
+        </Keywords>"#,
+        &[("moProfileFeature_c", "Sketch1", 8), ("moExtrusion_c", "Boss", 7), ("moSweep_c", "Sweep1", 9)],
+    );
+    let (ir, read) = super::state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let history = &native.feature_histories[0];
+    let source = history
+        .features
+        .iter()
+        .find(|record| record.name == "Sketch1")
+        .unwrap();
+    let target = history
+        .features
+        .iter()
+        .find(|record| record.name == "Sweep1")
+        .unwrap();
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.sweeps.insert(
+        target.id.clone(),
+        SweepOperands {
+            path: Some(source.id.clone()),
+            radius: None,
+        },
+    );
+    let (timeline, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let feature = timeline_feature(&timeline, "Sweep1");
+    let Operation::Sweep(sweep) = &feature.definition.operation else {
+        panic!("sweep")
+    };
+    assert!(is_unread(&sweep.path));
+    assert!(unread(feature, &typed).contains("the path of a sweep"));
+
+    let mut read = read.clone();
+    let selected = read.sketch_entities[0].id().clone();
+    read.sweep_paths.insert(
+        target.id.clone(),
+        crate::design_read::SweepPath::Planar(vec![selected.clone()]),
+    );
+    let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.sweeps.insert(
+        target.id.clone(),
+        SweepOperands {
+            path: Some(source.id.clone()),
+            radius: None,
+        },
+    );
+    let (timeline, _, _) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let Operation::Sweep(sweep) = &timeline_feature(&timeline, "Sweep1").definition.operation
+    else {
+        panic!("sweep")
+    };
+    let Picks::Named(picks) = &sweep.path.picks else {
+        panic!("resolved curve")
+    };
+    assert!(
+        matches!(picks.as_slice(), [pick] if pick.target == PickTarget::SketchEntity(selected))
+    );
+}
+
+#[test]
+fn a_configuration_sketch_without_its_lane_link_is_named() {
+    let (ir, mut read) = super::state_zero::read_fixture(10.0);
+    read.sketches[0].configuration = Some("Config-unknown".into());
+    read.sketches[0].native_ref = None;
+    let sketch = read.sketches[0].id.clone();
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let (_, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let note = noted(
+        &typed.sketch_notes,
+        SldprtLossCode::DesignConfigurationDefinitionUnstated,
+    )
+    .expect("missing lane link is named");
+    assert!(note.message.contains(sketch.as_str()) && note.message.contains("Config-unknown"));
 }

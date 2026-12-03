@@ -13,7 +13,9 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::bodies::assume_references;
 use super::body::{construction, Source, MM_PER_CM};
-use crate::design::feature_project::direct_face::move_face_motion;
+use cadmpeg_ir::math::Vector3;
+const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
+const EPS_MOVE_FACE_MOTION_ROUNDING: f64 = 32.0 * f64::EPSILON;
 use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::DesignMoveOperation;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -78,6 +80,12 @@ pub(super) fn move_faces(
         }
     }
     let bound = source.read.bound_move_faces(source.feature);
+    if bound.is_none() && group.is_some() {
+        source.assume(
+            F3dLossCode::FeatureMoveFaceSelectionUnbound,
+            "the source history and member recipes do not select one face set",
+        );
+    }
     let faces = match bound {
         Some(picks) => source.selection(picks, "the moved faces"),
         None => source.members(group, "the moved faces"),
@@ -133,3 +141,186 @@ fn marked(stored: &DesignMoveOperation, record: u32) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+pub(super) fn move_face_motion(
+    transform: &[[f64; 4]; 4],
+) -> Option<cadmpeg_ir::features::direct_edit::FaceMotion> {
+    use cadmpeg_ir::features::direct_edit::FaceMotion;
+    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
+
+    let translation = Vector3::new(
+        transform[0][3] * DESIGN_LENGTH_TO_MILLIMETRE,
+        transform[1][3] * DESIGN_LENGTH_TO_MILLIMETRE,
+        transform[2][3] * DESIGN_LENGTH_TO_MILLIMETRE,
+    );
+    if let Some(rotation) = matrix_axis_angle(transform) {
+        let axis = rotation.direction.get();
+        if translation.dot(axis) == 0.0 {
+            let cotangent = (rotation.angle.get() * 0.5).tan().recip();
+            let origin = (translation + axis.cross(translation).scale(cotangent)).scale(0.5);
+            if let Some(axis_origin) =
+                FinitePoint3::new(cadmpeg_ir::math::Point3::new(origin.x, origin.y, origin.z))
+            {
+                if move_face_rotation_preserves_matrix(transform, translation, &rotation, origin) {
+                    return Some(FaceMotion::Rotate {
+                        axis_origin,
+                        axis_dir: rotation.direction,
+                        angle: rotation.angle,
+                    });
+                }
+            }
+        }
+    } else if (0..3).all(|row| {
+        (0..3).all(|column| transform[row][column] == if row == column { 1.0 } else { 0.0 })
+    }) {
+        if let (Some(direction), Some(distance)) = (
+            cadmpeg_ir::units::UnitVector3::normalized(translation),
+            cadmpeg_ir::scalar::Length::new(translation.norm()),
+        ) {
+            let direction = FeatureDirection3::from(direction);
+            let rebuilt = direction.get().scale(distance.get());
+            if [
+                (translation.x, rebuilt.x),
+                (translation.y, rebuilt.y),
+                (translation.z, rebuilt.z),
+            ]
+            .into_iter()
+            .all(|(source, rebuilt)| move_face_component_preserved(source, rebuilt))
+            {
+                return Some(FaceMotion::Translate {
+                    direction,
+                    distance,
+                });
+            }
+        }
+    }
+    let mut rows = [transform[0], transform[1], transform[2]];
+    for (row, component) in rows
+        .iter_mut()
+        .zip([translation.x, translation.y, translation.z])
+    {
+        row[3] = component;
+    }
+    Some(FaceMotion::Transform {
+        transform: cadmpeg_ir::transform::Transform::affine(rows)?,
+    })
+}
+
+fn move_face_rotation_preserves_matrix(
+    transform: &[[f64; 4]; 4],
+    translation: Vector3,
+    rotation: &cadmpeg_ir::features::direct_edit::AxisAngle,
+    origin: Vector3,
+) -> bool {
+    let axis = rotation.direction.get();
+    let coordinates = [axis.x, axis.y, axis.z];
+    let (sine, cosine) = rotation.angle.get().sin_cos();
+    let cross = [
+        [0.0, -axis.z, axis.y],
+        [axis.z, 0.0, -axis.x],
+        [-axis.y, axis.x, 0.0],
+    ];
+    let basis = std::array::from_fn::<_, 3, _>(|row| {
+        std::array::from_fn::<_, 3, _>(|column| {
+            let diagonal = if row == column { cosine } else { 0.0 };
+            diagonal
+                + (1.0 - cosine) * coordinates[row] * coordinates[column]
+                + sine * cross[row][column]
+        })
+    });
+    let point = [origin.x, origin.y, origin.z];
+    let target = [translation.x, translation.y, translation.z];
+    (0..3).all(|row| {
+        (0..3)
+            .all(|column| move_face_component_preserved(transform[row][column], basis[row][column]))
+            && move_face_component_preserved(
+                target[row],
+                point[row]
+                    - (0..3)
+                        .map(|column| basis[row][column] * point[column])
+                        .sum::<f64>(),
+            )
+    })
+}
+
+fn move_face_component_preserved(source: f64, rebuilt: f64) -> bool {
+    if source == 0.0 {
+        rebuilt.abs() <= EPS_MOVE_FACE_MOTION_ROUNDING
+    } else {
+        rebuilt != 0.0 && (source - rebuilt).abs() <= EPS_MOVE_FACE_MOTION_ROUNDING * source.abs()
+    }
+}
+
+fn matrix_axis_angle(
+    transform: &[[f64; 4]; 4],
+) -> Option<cadmpeg_ir::features::direct_edit::AxisAngle> {
+    use cadmpeg_ir::features::direct_edit::AxisAngle;
+    use cadmpeg_ir::scalar::Angle;
+
+    let trace = transform[0][0] + transform[1][1] + transform[2][2];
+    let sine = 0.5
+        * (transform[2][1] - transform[1][2])
+            .hypot(transform[0][2] - transform[2][0])
+            .hypot(transform[1][0] - transform[0][1]);
+    let angle = sine.atan2(((trace - 1.0) * 0.5).clamp(-1.0, 1.0));
+    if angle.abs() <= EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E12 {
+        return None;
+    }
+    let (x, y, z) =
+        if (std::f64::consts::PI - angle).abs() <= EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E8 {
+            // The largest diagonal supplies a nonzero axis component at a half-turn.
+            // Recover the other signs from its row; the X component may be zero.
+            let pivot = (0..3).max_by(|&a, &b| transform[a][a].total_cmp(&transform[b][b]))?;
+            let mut axis = [0.0; 3];
+            axis[pivot] = ((transform[pivot][pivot] + 1.0) * 0.5).max(0.0).sqrt();
+            if axis[pivot] == 0.0 {
+                return None;
+            }
+            for other in 0..3 {
+                if other != pivot {
+                    axis[other] =
+                        (transform[pivot][other] + transform[other][pivot]) / (4.0 * axis[pivot]);
+                }
+            }
+            // Away from an exact half-turn the skew terms still state the
+            // orientation. The diagonal alone cannot distinguish opposite axes.
+            let skew = [
+                transform[2][1] - transform[1][2],
+                transform[0][2] - transform[2][0],
+                transform[1][0] - transform[0][1],
+            ];
+            if axis
+                .iter()
+                .zip(skew)
+                .map(|(axis, skew)| axis * skew)
+                .sum::<f64>()
+                < 0.0
+            {
+                axis = axis.map(|value| -value);
+            }
+            (axis[0], axis[1], axis[2])
+        } else {
+            let scale = 2.0 * angle.sin();
+            (
+                (transform[2][1] - transform[1][2]) / scale,
+                (transform[0][2] - transform[2][0]) / scale,
+                (transform[1][0] - transform[0][1]) / scale,
+            )
+        };
+    let norm = x.hypot(y).hypot(z);
+    (norm > EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E12).then_some(AxisAngle {
+        origin: cadmpeg_ir::features::geometry::FinitePoint3::ZERO,
+        direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
+            x / norm,
+            y / norm,
+            z / norm,
+        ))?,
+        angle: Angle::new(angle)?,
+    })
+}
+
+pub(super) mod binding;
+mod surface_rows;
+
+const EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E12: f64 = 1.0e-12;
+const EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E8: f64 = 1.0e-8;

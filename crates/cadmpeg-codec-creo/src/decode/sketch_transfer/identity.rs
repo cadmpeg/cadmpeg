@@ -226,7 +226,6 @@ pub(in super::super) fn unresolved_saved_section_entity(
             },
             construction: true,
             endpoint_refs: Vec::new(),
-            geometry_ref: None,
             native_ref: Some(sketch_native_ref(sketch)),
         },
         offset,

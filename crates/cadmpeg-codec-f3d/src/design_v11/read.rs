@@ -76,6 +76,7 @@ type EdgeSlot = (Option<i64>, i64);
 /// records have names neither of them.
 pub(super) struct Index<'a> {
     assets: &'a [Asset],
+    combine_deletions: HashMap<String, bool>,
     pub(super) face_operands: &'a [DesignFaceOperand],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
     groups: HashMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
@@ -107,6 +108,8 @@ pub(super) struct Index<'a> {
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
     /// The features as the history left them.
     history: &'a [Feature],
+    records: &'a Records,
+    scope_histories: HashMap<String, String>,
     states: HashMap<&'a FeatureInputTopologyId, &'a FeatureInputTopology>,
 }
 
@@ -138,9 +141,31 @@ impl<'a> Index<'a> {
     pub(super) fn new(
         records: &'a Records,
         assets: &'a [Asset],
+        scope_histories: Option<&HashMap<String, String>>,
         (bodies, cages): (&'a [Body], &'a [SubdSurface]),
         (history, states): (&'a [Feature], &'a [FeatureInputTopology]),
     ) -> Self {
+        let empty = HashMap::new();
+        let scope_histories = scope_histories.unwrap_or(&empty);
+        let combine_deletions = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| {
+                let combine = scope.combine_operation()?;
+                if !combine.keep_tools
+                    || combine.operation
+                        != cadmpeg_ir::features::operation_settings::BooleanKind::Join
+                {
+                    return None;
+                }
+                let deleted = crate::history::feature_outputs::combine_deletes_solid(
+                    scope,
+                    &records.histories,
+                    scope_histories,
+                )?;
+                Some((scope.id.clone(), deleted))
+            })
+            .collect();
         let mut groups = HashMap::<_, Vec<_>>::new();
         for group in &records.design_construction_operand_groups {
             if let Some(stream) = native_stream(&group.id) {
@@ -278,6 +303,7 @@ impl<'a> Index<'a> {
         }
         Self {
             assets,
+            combine_deletions,
             threads,
             face_operands: &records.design_face_operands,
             design_types: &records.design_types,
@@ -395,6 +421,8 @@ impl<'a> Index<'a> {
             bodies: bodies.iter().map(|body| (&body.id, body)).collect(),
             cages: cages.iter().map(|cage| (&cage.id, cage)).collect(),
             history,
+            records,
+            scope_histories: scope_histories.clone(),
             states: states.iter().map(|state| (&state.id, state)).collect(),
             bindings,
             meshes,
@@ -475,6 +503,11 @@ impl<'a> Read<'a> {
         let distinct = bodies.iter().collect::<BTreeSet<_>>();
         let held = |body: &&BodyId| self.index.bodies.contains_key(*body);
         (distinct.len() == bodies.len() && distinct.iter().all(held)).then_some(bodies)
+    }
+
+    /// Whether the scope's history transition deletes a solid body.
+    pub(super) fn combine_deletes_solid(&self, scope: &DesignParameterScope) -> Option<bool> {
+        self.index.combine_deletions.get(&scope.id).copied()
     }
 
     /// The control cages `ids`.
@@ -757,6 +790,17 @@ impl<'a> Read<'a> {
     /// The picks of the faces that the history binding selects for the Move
     /// Face `feature`, each with the geometry that its input state stores.
     pub(super) fn bound_move_faces(&self, feature: &FeatureId) -> Option<Vec<Picked>> {
+        if let Some(scope) = self
+            .index
+            .records
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| crate::ids::neutral_feature_id(scope) == *feature)
+        {
+            if let Some(picks) = self.source_move_faces(scope) {
+                return Some(picks);
+            }
+        }
         let held = self.index.history.iter().find(|held| held.id == *feature)?;
         let cadmpeg_ir::features::FeatureOperation::MoveFace { faces, .. } =
             held.evaluation.definition().operation()
@@ -764,6 +808,106 @@ impl<'a> Read<'a> {
             return None;
         };
         self.historical_faces(faces)
+    }
+
+    fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
+        use crate::records::feature::scope::DesignScopePayload;
+        use cadmpeg_ir::features::direct_edit::FaceMotion;
+        let records = self.index.records;
+        let current = scope.history_state_id()?;
+        let previous = crate::history::history_states::effective_scope_previous_history_state_id(
+            scope,
+            &records.histories,
+        )?;
+        let bound = self.index.scope_histories.get(&scope.id);
+        let mut histories = records.histories.iter().filter(|history| {
+            bound.is_none_or(|id| *id == history.id)
+                && history
+                    .states()
+                    .iter()
+                    .filter(|row| row.state_id == current)
+                    .count()
+                    == 1
+                && history
+                    .states()
+                    .iter()
+                    .filter(|row| row.state_id == previous)
+                    .count()
+                    == 1
+        });
+        let history = histories.next()?;
+        if histories.next().is_some() {
+            return None;
+        }
+        let state = history
+            .states()
+            .iter()
+            .find(|row| row.state_id == current)?;
+        let before = history
+            .states()
+            .iter()
+            .find(|row| row.state_id == previous)?;
+        let motion = match scope.payload() {
+            DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
+                super::move_faces::move_face_motion(stored.transform.as_ref())?
+            }
+            DesignScopePayload::OffsetFaces(Some(stored)) => FaceMotion::Offset {
+                distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
+            },
+            _ => return None,
+        };
+        let mut groups = self
+            .groups(scope)
+            .iter()
+            .filter(|group| group.role() == DesignOperandRole::ROLE_0X10);
+        let group = groups.next()?;
+        if groups.next().is_some() {
+            return None;
+        }
+        let members = group
+            .members()
+            .iter()
+            .map(|member| member.value)
+            .collect::<Vec<_>>();
+        let operands = self.direct_faces(scope).iter().copied().collect::<Vec<_>>();
+        let slots = super::move_faces::binding::selected(
+            &members,
+            &motion,
+            &records.histories,
+            history,
+            state,
+            before,
+            &operands,
+        )?;
+        let topology = history.topology(before)?;
+        Some(
+            slots
+                .into_iter()
+                .map(|slot| {
+                    let mut pick = named(PickTarget::Native { within: None }, slot);
+                    pick.witness = topology
+                        .face_samples
+                        .iter()
+                        .find(|sample| sample.face == slot)
+                        .map(|sample| {
+                            selections::face_witness(
+                                &cadmpeg_ir::features::evaluation::HistoricalFaceGeometry {
+                                    face: crate::ids::history_input_face_id(
+                                        &crate::ids::feature_input_prefix(
+                                            &crate::ids::neutral_feature_id(scope),
+                                            previous,
+                                        ),
+                                        slot,
+                                    ),
+                                    surface: sample.surface.clone(),
+                                    reversed: sample.reversed,
+                                },
+                            )
+                        });
+                    pick
+                })
+                .collect(),
+        )
     }
 
     /// The picks of the faces that a historical face selection names, each
