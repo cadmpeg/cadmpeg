@@ -13830,3 +13830,23 @@ pub(crate) mod local_component_occurrence_attributed_source_matrix {
     /// Offset of `source_matrix` (`bytes[128]`). Spec §3.1.
     pub(crate) const SOURCE_MATRIX: usize = 1;
 }
+
+/// Byte offsets for the `circular_pattern_linked_axis_record` record.
+///
+/// Spec §Assembly operands. Record length 241 B.
+///
+/// ```text
+/// The paired header starts at offset 241.
+/// ```
+pub(crate) mod circular_pattern_linked_axis_record {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 241;
+    /// Offset of `negative_ones` (`f64[3]`, little-endian). Spec §Assembly operands.
+    pub(crate) const NEGATIVE_ONES: usize = 94;
+    /// Offset of `selection_link_one` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_ONE: usize = 133;
+    /// Offset of `selection_link_two` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_TWO: usize = 144;
+    /// Offset of `auxiliary_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const AUXILIARY_COUNT: usize = 155;
+}

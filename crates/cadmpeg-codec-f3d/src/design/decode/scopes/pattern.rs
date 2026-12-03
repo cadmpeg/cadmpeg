@@ -247,6 +247,7 @@ fn exact_pattern_direction_frame(
     circular_axis: bool,
 ) -> Option<patterns::DesignRectangularPatternDirection> {
     use crate::layout::circular_pattern_axis_record as circular;
+    use crate::layout::circular_pattern_linked_axis_record as linked_circular;
     use crate::layout::rectangular_pattern_compact_extent_direction_record as compact_extent;
     use crate::layout::rectangular_pattern_compact_spacing_direction_record as compact;
     use crate::layout::rectangular_pattern_direction_record as frame;
@@ -259,6 +260,11 @@ fn exact_pattern_direction_frame(
     let shift = match (length, distance_type) {
         (frame::LEN, 8) => 0,
         (circular::LEN, circular::CONTROL_VALUE) if circular_axis => 0,
+        (linked_circular::LEN, circular::CONTROL_VALUE)
+            if circular_axis && bytes.get(start + spacing::SPACING_FLAG) == Some(&0) =>
+        {
+            1
+        }
         (spacing::LEN, 7 | 10) if bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
         (compact::LEN, 7 | 8)
         | (compact_extent::LEN, 8 | 10)
@@ -266,13 +272,18 @@ fn exact_pattern_direction_frame(
         | (linked_extent::LEN, 8) => 0,
         _ => return None,
     };
+    let circular_links = circular_axis && length == linked_circular::LEN;
     let compact_spacing = length == compact::LEN;
     let linked_unflagged = length == linked_extent::LEN;
     let linked_record = length == linked::LEN || linked_unflagged;
     let extent_form = length == compact_extent::LEN || linked_record;
     let at = |offset| {
         start
-            + if linked_unflagged && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
+            + if circular_links && offset >= frame::AUXILIARY_COUNT {
+                offset + (linked_circular::AUXILIARY_COUNT - frame::AUXILIARY_COUNT)
+            } else if circular_links && offset >= frame::NEGATIVE_ONES {
+                offset + (linked_circular::NEGATIVE_ONES - frame::NEGATIVE_ONES)
+            } else if linked_unflagged && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
                 offset - (frame::INDEX_PLUS_ONE_REFERENCE - linked_extent::INDEX_PLUS_ONE_REFERENCE)
             } else if linked_record && offset >= frame::AUXILIARY_COUNT {
                 offset - (frame::AUXILIARY_COUNT - linked::AUXILIARY_COUNT)
@@ -305,10 +316,17 @@ fn exact_pattern_direction_frame(
         || View::u32_le_at(bytes, at(frame::SELECTION_COUNT)) != Some(1)
         || marked_record_reference(bytes, at(frame::SELECTION_REFERENCE))
             != Some(selection_record_index)
-        || if linked_record {
-            [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO]
-                .into_iter()
-                .any(|offset| marked_record_reference(bytes, start + offset).is_none())
+        || if linked_record || circular_links {
+            if circular_links {
+                [
+                    linked_circular::SELECTION_LINK_ONE,
+                    linked_circular::SELECTION_LINK_TWO,
+                ]
+            } else {
+                [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO]
+            }
+            .into_iter()
+            .any(|offset| marked_record_reference(bytes, start + offset).is_none())
         } else {
             bytes.get(at(frame::ZERO_RUN_2)..at(frame::AUXILIARY_COUNT)) != Some(&[0; 2])
         }
@@ -1406,13 +1424,14 @@ fn exact_extended_circular_pattern_axis(
     scope_record_index: u32,
 ) -> Option<patterns::DesignCircularPatternAxis> {
     use crate::layout::circular_pattern_axis_record as circular;
+    use crate::layout::circular_pattern_linked_axis_record as linked_circular;
     use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
 
     match paired_at.checked_sub(start)? {
         circular::LEN
             if View::u32_le_at(bytes, start + circular::CONTROL)
                 == Some(circular::CONTROL_VALUE) => {}
-        spacing::LEN => {}
+        spacing::LEN | linked_circular::LEN => {}
         _ => return None,
     }
     let record = exact_pattern_direction_frame(

@@ -16360,6 +16360,44 @@ Parsed by:
 | 157 | 60 | `repeated_target` | `bytes[60]` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 | 217 | 1 | `identity_flag` | `u8` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 
+## `circular_pattern_linked_axis_record`
+
+Spec §Assembly operands · layout: byte offsets · size: 241 B
+
+The paired header starts at offset 241.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 21 | 4 | `selection_kind` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. · value `8` |
+| 25 | 24 | `origin` | `f64[3]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 49 | 24 | `displacement` | `f64[3]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 89 | 4 | `control` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. · value `7` |
+| 93 | 1 | `spacing_flag` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. · value `0` |
+| 94 | 24 | `negative_ones` | `f64[3]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 118 | 4 | `selection_count` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 122 | 11 | `selection_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 133 | 11 | `selection_link_one` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 144 | 11 | `selection_link_two` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 155 | 4 | `auxiliary_count` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 159 | 11 | `auxiliary_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 170 | 8 | `role` | `u64` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 178 | 10 | `zero_run_after_role` | `bytes[10]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 188 | 4 | `opaque_index` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 192 | 8 | `opaque_scalar` | `f64` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 200 | 4 | `opaque_index_repeat` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 204 | 11 | `index_plus_two_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 215 | 1 | `separator_flag` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 216 | 2 | `separator_zero_run` | `bytes[2]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 218 | 11 | `index_plus_one_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 229 | 1 | `scope_separator` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 230 | 11 | `scope_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
