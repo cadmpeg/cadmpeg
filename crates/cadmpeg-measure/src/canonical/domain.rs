@@ -24,7 +24,21 @@ impl<'ir> Carrier<'ir> {
         surface: &'ir Surface,
         body: Placement,
     ) -> Measure<Self> {
-        Self::resolve_procedural(owners, surface, body, true)
+        let carrier = Self::resolve_procedural(owners, surface, body, true)?;
+        if matches!(carrier.shape, Shape::Unsupported { .. }) {
+            if let Some((geometry, fit)) = owners
+                .sampled
+                .and_then(|items| items.get(surface.id.as_str()))
+            {
+                let mut sampled = Self::resolve_geometry(surface, geometry, body)?;
+                sampled.chain.insert(0, "procedural:sampled".to_owned());
+                sampled.kind = SurfaceKind::Procedural;
+                sampled.leaf = None;
+                sampled.fit = *fit;
+                return Ok(sampled);
+            }
+        }
+        Ok(carrier)
     }
 
     /// `resolve_in`; a curve-bounded construction is followed to its support

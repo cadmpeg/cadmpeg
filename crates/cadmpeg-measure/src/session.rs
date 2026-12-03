@@ -262,6 +262,59 @@ impl<'ir> Measurer<'ir> {
         ctx: &DecodeContext<'_>,
         selection: &Selection,
     ) -> Result<MeasureReport, MeasureError> {
+        let mut sampled = std::collections::BTreeMap::new();
+        let mut approximator =
+            cadmpeg_ir::codec::write::approximation::Approximator::new(self.input.ir, ctx);
+        for surface in &self.input.ir.geometry.surfaces {
+            if !matches!(
+                surface.geometry,
+                cadmpeg_ir::geometry::SurfaceGeometry::Procedural { .. }
+            ) {
+                continue;
+            }
+            let carrier = settle(Carrier::resolve_in(
+                &self.owners,
+                surface,
+                Placement::identity(),
+            ))?;
+            let Ok(carrier) = carrier else { continue };
+            if carrier.chart().is_ok() {
+                continue;
+            }
+            let free_before = approximator.free_form_blend_fits().0;
+            let analytic_before = approximator.analytic_blend_fits().0;
+            if let Some(geometry) = approximator.surface(surface.id.as_str()) {
+                let fit = if approximator.free_form_blend_fits().0 > free_before {
+                    approximator.free_form_blend_fits().1
+                } else if approximator.analytic_blend_fits().0 > analytic_before {
+                    approximator.analytic_blend_fits().1
+                } else {
+                    approximator.residual_limit()
+                };
+                sampled.insert(surface.id.as_str().to_owned(), (geometry, fit));
+            }
+        }
+        if let Some(limit) = approximator.resource_limit() {
+            return Err(limit.into());
+        }
+        if sampled.is_empty() {
+            return self.measure_rows(ctx, selection);
+        }
+        let mut owners = Owners::new(self.input.ir);
+        owners.sampled = Some(&sampled);
+        let prepared = Measurer {
+            input: self.input,
+            options: self.options.clone(),
+            owners,
+        };
+        prepared.measure_rows(ctx, selection)
+    }
+
+    fn measure_rows(
+        &self,
+        ctx: &DecodeContext<'_>,
+        selection: &Selection,
+    ) -> Result<MeasureReport, MeasureError> {
         let geometry = &self.input.ir.geometry;
         let space = match &selection.occurrence {
             None => None,

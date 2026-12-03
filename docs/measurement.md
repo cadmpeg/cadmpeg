@@ -980,6 +980,18 @@ includes the void faces. No declared values are compared when the document
 has no declarations. This pass uses the regular measurement allowance and
 does not replace the orientation findings pass.
 
+## Procedural carrier sampling
+
+A procedural surface without an admitted measurement chart uses the IR's
+parameter-preserving surface sampler. The STEP writer uses the same sampler.
+A successful fit supplies a NURBS chart. Its sampled residual limit enters
+the face's model uncertainty. An unsuccessful fit retains the carrier's
+unavailable reason. A session resource refusal ends the measurement.
+
+Sampling has the IR sampler's shared evaluation, sample and pole limits.
+The reported measurement work covers chart integration and boundary work;
+it excludes sampler work. Existing charts retain their evaluation path.
+
 ## Pass allowance
 
 One measurement pass owns a work allowance of

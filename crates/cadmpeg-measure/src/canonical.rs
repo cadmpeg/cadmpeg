@@ -151,7 +151,9 @@ impl<'ir> Carrier<'ir> {
                 leaf: None,
                 shape: Shape::Unsupported {
                     reason: UnavailableReason::CarrierProceduralUnevaluated,
-                    message: "procedural carriers are not measured in this build".to_owned(),
+                    message:
+                        "the procedural carrier has no admitted chart or sampled evaluator result"
+                            .to_owned(),
                 },
             }),
             SurfaceGeometry::Solved(geometry) => Self::resolve_geometry(surface, geometry, body),
