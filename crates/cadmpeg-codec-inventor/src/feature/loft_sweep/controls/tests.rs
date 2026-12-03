@@ -576,7 +576,7 @@ fn only_a_surface_loft_with_a_native_section_counts_as_unresolved() {
         sections: vec![
             first,
             ProfileRead::Entities {
-                sketch: cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#section")
+                sketch: cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#section")
                     .expect("sketch"),
                 entities: Vec::new(),
             },
@@ -585,7 +585,7 @@ fn only_a_surface_loft_with_a_native_section_counts_as_unresolved() {
         solid,
     };
     let resolved = ProfileRead::Entities {
-        sketch: cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#first").expect("sketch"),
+        sketch: cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#first").expect("sketch"),
         entities: Vec::new(),
     };
     assert!(!loft(resolved, false).has_native_section());

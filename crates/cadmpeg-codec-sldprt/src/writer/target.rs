@@ -136,8 +136,8 @@ fn stored_losses(
                     ArenaKind::Model(name) => ArenaName::ALL
                         .iter()
                         .position(|candidate| *candidate == name)
-                        .map_or(EntityKind::Feature, |index| EntityKind::ALL[index]),
-                    ArenaKind::DesignNames | ArenaKind::Native { .. } => EntityKind::Feature,
+                        .map_or(EntityKind::DesignFeature, |index| EntityKind::ALL[index]),
+                    ArenaKind::DesignNames | ArenaKind::Native { .. } => EntityKind::DesignFeature,
                 };
                 edit_dropped(
                     kind,
@@ -158,7 +158,7 @@ fn stored_losses(
         return Ok(losses);
     }
     Ok(vec![edit_dropped_note(
-        EntityKind::Feature,
+        EntityKind::DesignFeature,
         format!(
             "The SLDPRT output is the source part as stored ({}), without the document's edits: \
              {why}.",

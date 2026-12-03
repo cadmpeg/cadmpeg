@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
 fn plane_sketch(id: &SketchId) -> ReadSketch {
@@ -15,7 +15,8 @@ fn plane_sketch(id: &SketchId) -> ReadSketch {
     .expect("plane");
     ReadSketch {
         id: id.clone(),
-        owner: cadmpeg_ir::features::FeatureId::mint("test:design:feature#sketch").expect("owner"),
+        owner: cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#sketch")
+            .expect("owner"),
         name: None,
         frame: frame_value(axes.origin, axes.normal, axes.u_axis),
         axes,

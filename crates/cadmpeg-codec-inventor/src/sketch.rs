@@ -6,11 +6,11 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
@@ -3019,18 +3019,16 @@ fn line_carrier_matches(
     start: [f64; 2],
     end: [f64; 2],
 ) -> bool {
-    let Some(unit) = cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(
-        direction[0],
-        direction[1],
-        0.0,
-    ))
-    .and_then(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero) else {
+    let Some(unit) =
+        cadmpeg_ir::units::FiniteVector3::new(Vector3::new(direction[0], direction[1], 0.0))
+            .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
+    else {
         return false;
     };
     let span = Vector3::new(end[0] - start[0], end[1] - start[1], 0.0);
     let span_scale = span.x.abs().max(span.y.abs());
-    let Some(span) = cadmpeg_ir::features::geometry::FiniteVector3::new(span)
-        .and_then(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero)
+    let Some(span) = cadmpeg_ir::units::FiniteVector3::new(span)
+        .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
     else {
         return false;
     };
@@ -5200,11 +5198,11 @@ pub(crate) mod tests {
         curve: cadmpeg_ir::design::ops::sketch::PlanarCurve,
     ) -> super::read::ReadEntity {
         super::read::ReadEntity {
-            id: cadmpeg_ir::sketches::SketchEntityId::mint(format!(
+            id: cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
                 "inventor:test:entity#{ordinal}"
             ))
             .expect("entity id"),
-            sketch: cadmpeg_ir::sketches::SketchId::mint("inventor:test:sketch#1")
+            sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:test:sketch#1")
                 .expect("sketch id"),
             curve: super::read::ReadCurve::geometric(curve),
             construction: false,

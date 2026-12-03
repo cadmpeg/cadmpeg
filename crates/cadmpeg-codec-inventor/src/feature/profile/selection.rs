@@ -215,7 +215,7 @@ impl ProfileIndex<'_> {
         ordinal: u32,
         sketch_ordinal: u32,
         sketch: &ReadSketch,
-    ) -> Option<Vec<cadmpeg_ir::sketches::SketchEntityId>> {
+    ) -> Option<Vec<cadmpeg_ir::design::ids::SketchEntityId>> {
         if self
             .incomplete_sketches
             .contains_key(&(token, sketch_ordinal))
@@ -392,7 +392,7 @@ impl ProfileIndex<'_> {
             })
             .collect::<Option<Vec<_>>>()?;
         let mut curves: Vec<(i64, SweepCurve)> = Vec::new();
-        let mut owners: Vec<(i64, &cadmpeg_ir::sketches::SketchEntityId)> = Vec::new();
+        let mut owners: Vec<(i64, &cadmpeg_ir::design::ids::SketchEntityId)> = Vec::new();
         for (edge, name) in wire.edges.iter().zip(&names) {
             let id = self
                 .curves

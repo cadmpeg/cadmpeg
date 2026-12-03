@@ -3,9 +3,9 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::{NonZeroLength, NonZeroReal};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::dressup::{ReadOffsetJoin, ReadOffsetMode};

@@ -37,61 +37,6 @@ pub(super) fn check_products_with(
         }
     });
     decode_set::check_component_records(records, findings);
-    for (id, owner) in ir
-        .model
-        .features
-        .iter()
-        .map(|row| (row.id.as_str(), row.product_definition.as_ref()))
-        .chain(
-            ir.model
-                .parameters
-                .iter()
-                .map(|row| (row.id.as_str(), row.product_definition.as_ref())),
-        )
-    {
-        if let Some(owner) = owner {
-            if !definitions.contains(owner.as_str()) {
-                record_finding(
-                    findings,
-                    Check::ReferentialIntegrity,
-                    crate::report::Severity::Error,
-                    Some(id),
-                    crate::rule!(
-                        "products.invalid-product-definition-owner",
-                        "invalid product definition owner"
-                    ),
-                );
-            }
-        }
-    }
-    for feature in &ir.model.features {
-        if let Some(owner) = &feature.product_definition {
-            if let Some(definition) = ir
-                .model
-                .product_definitions
-                .iter()
-                .find(|row| &row.id == owner)
-            {
-                if feature
-                    .evaluation
-                    .outputs()
-                    .iter()
-                    .any(|body| !definition.bodies.contains(body))
-                {
-                    record_finding(
-                        findings,
-                        Check::ReferentialIntegrity,
-                        crate::report::Severity::Error,
-                        Some(feature.id.as_str()),
-                        crate::rule!(
-                            "products.feature-output-not-owned-product-definition",
-                            "feature output is not owned by its product definition"
-                        ),
-                    );
-                }
-            }
-        }
-    }
     let occurrences = BorrowedIdentities::build(|add| {
         for occurrence in &ir.model.occurrences {
             add(occurrence.id.as_str(), ());
@@ -102,36 +47,7 @@ pub(super) fn check_products_with(
             add(body.id.as_str(), ());
         }
     });
-    let sketches = BorrowedIdentities::build(|add| {
-        for sketch in &ir.model.sketches {
-            add(sketch.id.as_str(), ());
-        }
-    });
-    let mut sketch_owners = std::collections::BTreeMap::new();
     for definition in &ir.model.product_definitions {
-        for sketch in &definition.sketches {
-            let message = if !sketches.contains(sketch.as_str()) {
-                Some("invalid product sketch reference")
-            } else if let Some(owner) = sketch_owners.insert(sketch, &definition.id) {
-                Some(if owner == &definition.id {
-                    "duplicate product sketch reference"
-                } else {
-                    "sketch has multiple product definitions"
-                })
-            } else {
-                None
-            };
-            if let Some(message) = message {
-                record_finding(
-                    findings,
-                    Check::ReferentialIntegrity,
-                    crate::report::Severity::Error,
-                    Some(definition.id.as_str()),
-                    crate::rule!("products.sketch-owning-definition", "{message}"),
-                );
-                break;
-            }
-        }
         for body in &definition.bodies {
             if !bodies.contains(body.as_str()) {
                 record_finding(
@@ -413,6 +329,5 @@ fn placement_cycle<'ir>(
 mod tests {
     mod admission;
     mod body_owners;
-    mod history_owners;
     mod root;
 }

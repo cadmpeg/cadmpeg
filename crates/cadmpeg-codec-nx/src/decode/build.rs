@@ -42,7 +42,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
@@ -58,6 +57,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, BodyKind, Point, Region, Shell, Vertex};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
@@ -2592,13 +2592,11 @@ fn finalize_point_topology(
         derived.id_from_display(&cadmpeg_ir::identity_component!("point-region"), 0)?;
     let shell_id: ShellId =
         derived.id_from_display(&cadmpeg_ir::identity_component!("point-shell"), 0)?;
-    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     for key in [
         cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
         cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
         cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
     ] {
-        annotations.note(&key, &stream, 0, Some("derived_point_topology"));
         annotations.exactness(&key, Exactness::Inferred);
     }
 
@@ -2607,7 +2605,6 @@ fn finalize_point_topology(
     for (index, point) in ir.geometry.points.iter().enumerate() {
         let vertex_id: VertexId =
             derived.id_from_display(&cadmpeg_ir::identity_component!("point-vertex"), index)?;
-        annotations.note(&vertex_id, &stream, 0, Some("derived_point_topology"));
         annotations.exactness(&vertex_id, Exactness::Inferred);
         ir.geometry.vertices.push(Vertex {
             id: vertex_id.clone(),

@@ -17,6 +17,7 @@ use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Coupling, Joint, JointConnector, JointKind, JointMotion,
@@ -30,7 +31,6 @@ use cadmpeg_ir::design::selection::{
     StepRef,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
@@ -67,6 +67,7 @@ pub(super) fn project(
     ir: &CadIr,
     root: &ProductDefinitionId,
     assembly: &super::Assembly<'_>,
+    source: &super::Source<'_>,
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
@@ -271,10 +272,7 @@ pub(super) fn project(
                 joints.features.push(Feature {
                     unstated: None,
                     id,
-                    name: products
-                        .names
-                        .get(record.object())
-                        .map(|name| (*name).to_owned()),
+                    name: source.label(record.object()),
                     suppressed: record.parameters().suppressed().map(Dimension::Literal),
                     definition: FeatureDefinition {
                         operation: FeatureOperation::Joint(Box::new(joint)),
@@ -299,6 +297,7 @@ pub(super) fn project(
             continue;
         };
         joints.groups.push(Container::Unordered {
+            name: source.label(group),
             id,
             kind: UnorderedKind::Group,
             members,

@@ -19,7 +19,6 @@ use crate::validate::validate_neutral;
 use crate::{diff, CadIr};
 
 mod append;
-mod feature_parents;
 mod scope;
 mod unknowns;
 
@@ -214,9 +213,6 @@ fn entity_schema_registry_covers_arenas_and_unit_cube_references_resolve() {
         };
     }
     super::arena_registry!(visit_arenas);
-    for parent in ir.model.feature_regeneration_parents.0.values() {
-        visit(parent.as_str()).unwrap();
-    }
     assert!(missing.is_empty(), "unresolved references: {missing:?}");
 }
 
@@ -241,126 +237,6 @@ fn arena_registry_drives_counts_and_diff_dispatch() {
             "entity counts omitted registered arena {name}"
         );
     }
-}
-
-/// A tree node `parent` that owns `child`, its one history child.
-fn tree_node_model() -> (
-    Model,
-    crate::features::FeatureId,
-    crate::features::FeatureId,
-) {
-    use crate::features::tree::FeatureTreeNodeRole;
-    use crate::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
-    let parent_id = FeatureId::mint("test:model:feature#1-parent").expect("identity grammar");
-    let child_id = FeatureId::mint("test:model:feature#2-child").expect("identity grammar");
-    let parent = Feature {
-        product_definition: None,
-        id: parent_id.clone(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::History,
-                children: crate::features::tree::TreeChildren::new(
-                    vec![child_id.clone()],
-                    Some(child_id.clone()),
-                )
-                .unwrap(),
-            }),
-        ),
-        native_ref: None,
-    };
-    let child = Feature {
-        product_definition: None,
-        id: child_id.clone(),
-        ordinal: 1,
-        name: None,
-        suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-        ),
-        native_ref: None,
-    };
-    let model = Model {
-        features: vec![parent, child],
-        ..Model::default()
-    };
-    (model, parent_id, child_id)
-}
-
-/// The structural edge is on the wire once, inside the owning tree node's
-/// ordered children, and a tree child states no regeneration parent.
-#[test]
-fn feature_parent_wire_is_derived_from_its_single_owner() {
-    use crate::features::{Feature, FeatureDefinition, FeatureOperation};
-
-    let (model, parent_id, child_id) = tree_node_model();
-    let value = json::to_value(model.sorted_omitted()).unwrap();
-    assert!(value["features"][1].get("parent").is_none());
-    assert!(value["features"][1].get("regeneration_parent").is_none());
-    assert_eq!(
-        value["features"][0]["definition"]["value"]["value"]["children"]["children"][0],
-        child_id.as_str()
-    );
-    assert_eq!(model.feature_parent(&child_id), Some(&parent_id));
-
-    let mut regeneration = Model {
-        features: vec![
-            Feature {
-                product_definition: None,
-                id: parent_id.clone(),
-                ordinal: 0,
-                name: None,
-                suppressed: None,
-                dependencies: crate::features::selections::DistinctMembers::default(),
-                source_properties: std::collections::BTreeMap::default(),
-                source_tag: None,
-                source_text: None,
-                source_content: crate::features::FeatureContent::default(),
-                evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-                ),
-                native_ref: None,
-            },
-            Feature {
-                product_definition: None,
-                id: child_id.clone(),
-                ordinal: 1,
-                name: None,
-                suppressed: None,
-                dependencies: crate::features::selections::DistinctMembers::default(),
-                source_properties: std::collections::BTreeMap::default(),
-                source_tag: None,
-                source_text: None,
-                source_content: crate::features::FeatureContent::default(),
-                evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-                ),
-                native_ref: None,
-            },
-        ],
-        ..Model::default()
-    };
-    regeneration
-        .set_feature_regeneration_parent(&(child_id), &(parent_id.clone()))
-        .unwrap();
-    let value = json::to_value(regeneration.sorted_omitted()).unwrap();
-    assert_eq!(
-        value["features"][1]["regeneration_parent"],
-        parent_id.as_str()
-    );
 }
 
 #[test]
@@ -583,7 +459,7 @@ fn json_round_trip_preserves_ulp_edge_scalars_exactly() {
     {
         let moved = point.position().get();
         point.set_position(
-            crate::features::geometry::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
+            crate::units::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
                 .expect("a finite position is a point"),
         );
     }
@@ -715,19 +591,23 @@ fn current_document_excludes_source_byte_accounting() {
     assert!(json.get("byte_ledger").is_none());
 }
 
-fn parameter(id: &str) -> crate::features::parameters::DesignParameter {
-    crate::features::parameters::DesignParameter {
-        product_definition: None,
-        id: crate::features::ParameterId::mint(id).unwrap(),
+fn parameter(id: &str) -> crate::design::parameter::DesignParameter {
+    crate::design::parameter::DesignParameter {
+        id: crate::design::ids::ParameterId::mint(id).unwrap(),
+        scope: crate::ids::ProductDefinitionId::mint("test:model:product-definition#root").unwrap(),
         owner: None,
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "1mm".into(),
-        display: None,
+        position: None,
+        name: None,
+        kind: None,
+        unit: None,
+        definition: crate::design::parameter::ParameterDefinition::Driven,
         value: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        properties: std::collections::BTreeMap::new(),
-        pmi: None,
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
         native_ref: None,
     }
 }
@@ -860,11 +740,11 @@ fn a_document_with_records_of_an_excluded_class_reads_and_names_each_arena() {
 fn a_design_record_outside_the_scope_is_kept_on_set_and_on_write() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.set_scope(ContentScope::geometry());
-    ir.model
+    ir.design
         .parameters
         .push(parameter("synthetic:test:parameter#depth"));
     let violation = ScopeViolation::Populated {
-        arena: ArenaName::parse("parameters").unwrap(),
+        arena: ArenaName::parse("design.parameters").unwrap(),
     };
     assert_eq!(ir.scope_violations(), [violation]);
     ir.set_scope(ContentScope::geometry());
@@ -887,17 +767,6 @@ fn every_design_arena_is_classified_design() {
     assert_eq!(
         design,
         [
-            "features",
-            "feature_input_topologies",
-            "feature_result_topologies",
-            "configurations",
-            "parameters",
-            "sketches",
-            "sketch_entities",
-            "sketch_constraints",
-            "spatial_sketches",
-            "spatial_sketch_entities",
-            "spatial_sketch_constraints",
             "design.scopes",
             "design.containers",
             "design.features",
@@ -982,116 +851,6 @@ fn a_classified_source_carries_its_format_once() {
 }
 
 #[test]
-fn parent_only_wire_preserves_regeneration_without_tree_membership() {
-    use crate::features::tree::FeatureTreeNodeRole;
-    use crate::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
-    let parent_id = FeatureId::mint("test:model:feature#1-parent").expect("identity grammar");
-    let child_id = FeatureId::mint("test:model:feature#2-child").expect("identity grammar");
-    let mut model = Model {
-        features: vec![
-            Feature {
-                product_definition: None,
-                id: parent_id.clone(),
-                ordinal: 0,
-                name: None,
-                suppressed: None,
-                dependencies: crate::features::selections::DistinctMembers::default(),
-                source_properties: std::collections::BTreeMap::default(),
-                source_tag: None,
-                source_text: None,
-                source_content: crate::features::FeatureContent::default(),
-                evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                        role: FeatureTreeNodeRole::SolidBodies,
-                        children: crate::features::tree::TreeChildren::default(),
-                    }),
-                ),
-                native_ref: None,
-            },
-            Feature {
-                product_definition: None,
-                id: child_id.clone(),
-                ordinal: 1,
-                name: None,
-                suppressed: None,
-                dependencies: crate::features::selections::DistinctMembers::default(),
-                source_properties: std::collections::BTreeMap::default(),
-                source_tag: None,
-                source_text: None,
-                source_content: crate::features::FeatureContent::default(),
-                evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-                ),
-                native_ref: None,
-            },
-        ],
-        ..Model::default()
-    };
-    model
-        .set_feature_regeneration_parent(&(child_id.clone()), &(parent_id.clone()))
-        .unwrap();
-    assert_eq!(model.feature_tree_parent(&child_id), None);
-    assert_eq!(model.feature_parent(&child_id), Some(&parent_id));
-    let wire = json::to_value(model.sorted_omitted()).unwrap();
-    assert_eq!(
-        wire["features"][0]["definition"]["value"]["value"]["children"],
-        cadmpeg_core::json!({"children": []})
-    );
-    assert_eq!(
-        wire["features"][1]["regeneration_parent"],
-        parent_id.as_str()
-    );
-    assert!(wire["features"][1].get("parent").is_none());
-}
-
-/// Every optional feature key is left out when it holds no value, so a stated
-/// `null` is refused by name.
-#[test]
-fn a_stated_null_is_refused_on_every_feature_key_written_by_omission() {
-    use crate::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:model:feature#0").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-        ),
-        native_ref: None,
-    });
-    let feature = json::to_value(&ir.model.features[0]).unwrap();
-
-    for key in [
-        "product_definition",
-        "name",
-        "suppressed",
-        "source_tag",
-        "source_text",
-        "native_ref",
-    ] {
-        let mut value = feature.clone();
-        value
-            .as_object_mut()
-            .unwrap()
-            .insert(key.to_owned(), serde_json::Value::Null);
-        let error = json::from_value::<Feature>(value).unwrap_err().to_string();
-        assert!(
-            error.contains("this key states a value or is left out; it does not state null"),
-            "feature.{key}: {error}"
-        );
-    }
-}
-
-#[test]
 fn geometry_snapshot_matches_filtered_model_wire_without_intermediate_tree() {
     let geometry = Topology::default();
     let model = Model::default();
@@ -1148,11 +907,11 @@ fn a_model_reference_into_the_design_outside_the_scope_is_refused() {
         values,
     };
     let configuration =
-        crate::features::ConfigurationId::mint("synthetic:test:configuration#large").unwrap();
+        crate::design::ids::ConfigurationId::mint("synthetic:test:configuration#large").unwrap();
     let state = crate::design::refs::StateRef {
         configuration: Some(configuration.clone()),
         of: crate::design::refs::Evaluated::Tool(
-            crate::features::FeatureId::mint("synthetic:test:feature#cut").unwrap(),
+            crate::design::ids::FeatureId::mint("synthetic:test:feature#cut").unwrap(),
         ),
     };
     let attributes = ArenaName::parse("attributes").unwrap();
@@ -1164,7 +923,7 @@ fn a_model_reference_into_the_design_outside_the_scope_is_refused() {
         attribute(
             AttributeTarget::Document.into(),
             vec![Some(AttributeValue::Parameter(
-                crate::features::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+                crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
             ))],
         ),
         attribute(
@@ -1227,7 +986,7 @@ fn a_solver_setting_of_a_joint_reads_the_design() {
             solver: "physx".to_owned(),
             schema: "PhysxJointAPI".to_owned(),
             target: crate::physics::solver::SolverTarget::Joint {
-                joint: crate::features::FeatureId::mint("synthetic:test:feature#hinge").unwrap(),
+                joint: crate::design::ids::FeatureId::mint("synthetic:test:feature#hinge").unwrap(),
             }
             .into(),
             values: std::collections::BTreeMap::new(),
@@ -1264,9 +1023,8 @@ fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
     );
     let mut repeated = ir.clone();
     let mut later = repeated.geometry.points[0].clone();
-    later.set_position(
-        crate::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"),
-    );
+    later
+        .set_position(crate::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"));
     repeated.geometry.points.insert(0, later);
     let wire = json::to_value(&repeated).expect("a repeated id writes");
     let points = wire["geometry"]["points"].as_array().unwrap();
@@ -1288,7 +1046,7 @@ fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
 /// The wire writes every `model` arena but those the registry marks omitted,
 /// and the reader refuses those.
 #[test]
-fn model_wire_omits_exactly_the_marked_arenas() {
+fn model_wire_writes_every_model_arena() {
     let value = json::to_value(super::Model::default()).unwrap();
     let written: std::collections::BTreeSet<&str> = value
         .as_object()
@@ -1299,23 +1057,7 @@ fn model_wire_omits_exactly_the_marked_arenas() {
     let expected: std::collections::BTreeSet<&str> = super::ArenaName::ALL
         .iter()
         .filter(|arena| arena.home() == super::ArenaHome::Model)
-        .filter(|arena| !super::ArenaName::WIRE_OMITTED.contains(arena))
         .map(|arena| arena.key())
         .collect();
     assert_eq!(written, expected);
-    assert!(super::ArenaName::WIRE_OMITTED
-        .iter()
-        .all(|arena| arena.home() == super::ArenaHome::Model));
-    assert_eq!(super::ArenaName::WIRE_OMITTED.len(), 11);
-}
-
-/// A model read from CADIR JSON says it does not hold the omitted arenas, and
-/// equality compares records only.
-#[test]
-fn cadir_read_marks_omitted_arenas_not_read() {
-    let ir = crate::examples::unit_cube().unwrap();
-    let read = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
-    assert!(ir.model.omitted_arenas_held());
-    assert!(!read.model.omitted_arenas_held());
-    assert_eq!(read, ir);
 }

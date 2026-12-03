@@ -16,6 +16,7 @@
                 "value": "fcstd:design:feature#AdditiveBox"
               }
             ],
+            "name": "Body",
             "rollback": {
               "kind": "end"
             }
@@ -2073,20 +2074,7 @@
       },
       "kind": "classified"
     },
-    "losses": [
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.body-name-not-stated",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "Body fcstd:design:feature#Body is named \"Body\"; its design container has no name.",
-        "severity": "warning"
-      }
-    ],
+    "losses": [],
     "notes": [
       "SchemaVersion=4",
       "FileVersion=1",

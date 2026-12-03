@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference,
 };
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 
 use crate::decode::operation::{Edges, Faces, Operand};

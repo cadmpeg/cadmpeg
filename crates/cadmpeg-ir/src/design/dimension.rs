@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ids::ProcessParameterId;
 use super::selection::OccurrencePath;
-use crate::features::ParameterId;
+use crate::design::ids::ParameterId;
 use crate::ids::ProductDefinitionId;
 
 /// A value that a parameter can drive: a literal, or a binding to a

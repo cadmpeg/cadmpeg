@@ -239,11 +239,11 @@ fn projects_generated_fillet_and_chamfer() {
         &[],
         &[],
     );
-    let generated_edge = cadmpeg_ir::features::selections::GeneratedEdgeRef {
+    let generated_edge = crate::feature::operation::operands::GeneratedEdge {
         feature: crate::feature::history_feature_id(&test_feature(90, 0, &[]).identity)
             .expect("valid named feature fixture"),
-        local_id: cadmpeg_ir::features::selections::SelectionReference::new(
-            "inventor:nmx:INV_NMX_SWEEPGENERATED_TAG:3:0:18".into(),
+        local_id: cadmpeg_core::text::NonBlankString::new(
+            "inventor:nmx:INV_NMX_SWEEPGENERATED_TAG:3:0:18",
         )
         .expect("valid named feature fixture"),
     };
@@ -256,11 +256,7 @@ fn projects_generated_fillet_and_chamfer() {
                 .to_owned(),
             42,
         ),
-        Some(crate::feature::operation::operands::GeneratedEdge {
-            feature: generated_edge.feature.clone(),
-            local_id: cadmpeg_core::text::NonBlankString::new(generated_edge.local_id.as_str())
-                .expect("name"),
-        }),
+        Some(generated_edge.clone()),
     );
     let (named, _) = read_fillet(&ctx, &fillet, &label, &named_index)
         .expect("named fillet candidate")
@@ -357,11 +353,7 @@ fn projects_generated_fillet_and_chamfer() {
                 .to_owned(),
             17,
         ),
-        Some(crate::feature::operation::operands::GeneratedEdge {
-            feature: generated_edge.feature.clone(),
-            local_id: cadmpeg_core::text::NonBlankString::new(generated_edge.local_id.as_str())
-                .expect("name"),
-        }),
+        Some(generated_edge.clone()),
     );
     let (named, _) = read_chamfer(&ctx, &chamfer, &label, &named_index)
         .expect("named chamfer candidate")

@@ -3,6 +3,7 @@
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::{
     body as body_ops, dressup as dressup_ops,
     shared::{Limit, LinearLayout, PatternLayout, Spacing, Span},
@@ -10,7 +11,6 @@ use cadmpeg_ir::design::ops::{
 };
 use cadmpeg_ir::design::options::{BodyForm, Boolean, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::{Picks, Selection};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use std::collections::BTreeMap;
 
@@ -27,27 +27,25 @@ fn positive(value: f64) -> PositiveLength {
 const SELECTION: &str = "inventor:pmdc:selection#synthetic";
 const PROFILE_NAME: &str = "inventor:pmdc:profile#synthetic";
 
-fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::features::geometry::FeatureDirection3 {
-    cadmpeg_ir::features::geometry::FeatureDirection3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FeatureDirection3 {
+    cadmpeg_ir::units::FeatureDirection3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
         .expect("direction")
 }
 
 fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::UnitVector3 {
     cadmpeg_ir::units::UnitVector3::normalized_nonzero(
-        cadmpeg_ir::features::geometry::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+        cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
             .expect("vector"),
     )
     .expect("unit")
 }
 
-fn vector(x: f64, y: f64, z: f64) -> cadmpeg_ir::features::geometry::FiniteVector3 {
-    cadmpeg_ir::features::geometry::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
-        .expect("vector")
+fn vector(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FiniteVector3 {
+    cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z)).expect("vector")
 }
 
-fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::features::geometry::FinitePoint3 {
-    cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z))
-        .expect("point")
+fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
+    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).expect("point")
 }
 
 fn feature_id(name: &str) -> FeatureId {
@@ -188,7 +186,7 @@ fn project_sketched(
 /// The read of the sketch `synthetic`, with no read frame.
 fn sketch_read() -> crate::sketch::read::ReadSketch {
     crate::sketch::read::ReadSketch {
-        id: cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#synthetic")
+        id: cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#synthetic")
             .expect("sketch"),
         owner: feature_id("inventor:design:feature#sketch"),
         name: None,
@@ -769,7 +767,7 @@ fn part(_recorded: &operation::Operation) -> Fixture {
 
 #[test]
 fn extrusion_sides_bind_their_source_parameter_slots() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
+    use crate::design::ParameterValue;
     let record = crate::feature::tests::test_feature(100, 28, &[(4, 70), (27, 71)]);
     let (first, first_value) =
         crate::feature::fillet::tests::parameter(70, ParameterValue::Length(length(8.0)));
@@ -777,8 +775,7 @@ fn extrusion_sides_bind_their_source_parameter_slots() {
         crate::feature::fillet::tests::parameter(71, ParameterValue::Length(length(3.0)));
     let mut ir = part(&extrude_record());
     ir.node.record = record.id();
-    let read =
-        crate::test_support::records::read_parameters(&[first_value.clone(), second_value.clone()]);
+    let read = [first_value.clone(), second_value.clone()];
     let operations = BTreeMap::from([(record.id(), extrude_record())]);
     let reads = super::super::Reads {
         parameters: &read,
@@ -801,7 +798,7 @@ fn extrusion_sides_bind_their_source_parameter_slots() {
 
 #[test]
 fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
+    use crate::design::ParameterValue;
     let record =
         crate::feature::tests::test_feature(100, 7, &[(1, 70), (2, 71), (3, 72), (4, 73), (6, 74)]);
     let pairs: Vec<_> = (70..=74)
@@ -818,8 +815,7 @@ fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
         .collect();
     let mut ir = part(&hole_record());
     ir.node.record = record.id();
-    let values = pairs.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>();
-    let read = crate::test_support::records::read_parameters(&values);
+    let read = pairs.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>();
     let mut raw: Vec<_> = pairs.iter().map(|(p, _)| p.clone()).collect();
     raw.push(raw[3].clone());
     let operations = BTreeMap::from([(record.id(), hole_record())]);
@@ -856,8 +852,8 @@ fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
 #[test]
 fn shell_wall_and_thicken_bind_their_thickness() {
     use cadmpeg_ir::design::options::Thickness;
-    let id =
-        cadmpeg_ir::features::ParameterId::mint("inventor:design:parameter#thickness").expect("id");
+    let id = cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#thickness")
+        .expect("id");
     let bound = |recorded: &operation::Operation, thickness_slot| {
         let (mut stated, _, _) = recorded::stated(recorded, selections::SketchData::default());
         bind_operands(&mut stated, recorded, &|slot| {
@@ -1322,7 +1318,7 @@ fn body_move_applies_rotation_before_translation() {
 fn body_move_without_translation_keeps_one_rotation() {
     let FeatureOperation::TransformBodies(value) = admit(&operation::Operation::MoveBody {
         bodies: body_name(SELECTION),
-        translation: cadmpeg_ir::features::geometry::FiniteVector3::ZERO,
+        translation: cadmpeg_ir::units::FiniteVector3::ZERO,
         rotation: Some(operation::Turn {
             origin: point(0.0, 0.0, 0.0),
             direction: direction(0.0, 0.0, 1.0),
@@ -1369,10 +1365,10 @@ fn unsupported_symmetric_indices_stay_native() {
 
 #[test]
 fn whole_profile_regions_keep_outer_and_hole_members() {
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#synthetic")
+        .expect("sketch");
     let ids = ["outer", "hole"].map(|key| {
-        cadmpeg_ir::sketches::SketchEntityId::mint(format!("inventor:design:entity#{key}"))
+        cadmpeg_ir::design::ids::SketchEntityId::mint(format!("inventor:design:entity#{key}"))
             .expect("entity")
     });
     let mut recorded = extrude_record();
@@ -1420,10 +1416,10 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
 
 #[test]
 fn trimmed_profile_intervals_keep_native_operation_and_loss() {
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
-    let boundary = cadmpeg_ir::features::profiles::SketchProfileBoundaryUse {
-        entity: cadmpeg_ir::sketches::SketchEntityId::mint("inventor:design:entity#synthetic")
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#synthetic")
+        .expect("sketch");
+    let boundary = maps::BoundaryPiece {
+        entity: cadmpeg_ir::design::ids::SketchEntityId::mint("inventor:design:entity#synthetic")
             .expect("entity"),
         parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
             0.25, 0.75,
@@ -1438,11 +1434,7 @@ fn trimmed_profile_intervals_keep_native_operation_and_loss() {
     *profile = maps::ProfileRead::Regions {
         sketch,
         regions: vec![maps::RegionRead::Trimmed {
-            outer: vec![maps::BoundaryPiece {
-                entity: boundary.entity,
-                parameter_range: boundary.parameter_range,
-                reversed: boundary.reversed,
-            }],
+            outer: vec![boundary],
             holes: Vec::new(),
         }],
     };
@@ -1458,19 +1450,18 @@ fn trimmed_profile_intervals_keep_native_operation_and_loss() {
 }
 
 fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read::ReadSketch) {
-    let entity = cadmpeg_ir::sketches::SketchEntityId::mint("inventor:design:entity#synthetic")
+    let entity = cadmpeg_ir::design::ids::SketchEntityId::mint("inventor:design:entity#synthetic")
         .expect("entity");
     let source = crate::sketch::read::ReadSketch {
-        frame: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("placement")
-        .resolved()
-        .and_then(|(origin, normal, u_axis)| {
-            crate::sketch::read::frame_value(origin, normal, u_axis)
-        }),
+        frame: {
+            let axes = crate::sketch::read::SketchAxes::new(
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("placement");
+            crate::sketch::read::frame_value(axes.origin, axes.normal, axes.u_axis)
+        },
         ..sketch_read()
     };
     let recorded = operation::Operation::Contour {

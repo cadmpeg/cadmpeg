@@ -4,12 +4,12 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::ArrangementId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::check::Check;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Body, BodyKind};
 
 use super::*;
@@ -1076,8 +1076,8 @@ fn a_body_operand_is_of_the_state_that_enters_its_operation() {
 #[test]
 fn a_hole_axis_is_a_coincidence_and_no_direction() {
     use cadmpeg_ir::design::ops::dressup::HolePositions;
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 
     use crate::native::operation::{Hole, HoleHead, HolePosition};
 

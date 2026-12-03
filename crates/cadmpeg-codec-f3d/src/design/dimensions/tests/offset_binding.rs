@@ -34,9 +34,9 @@ fn offset_binding_fixture() -> (Vec<SketchConstraint>, Vec<DesignParameter>) {
     })
     .expect("generated parameter");
     let parameter_id = neutral_parameter_id(&parameter);
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#1").unwrap();
-    let source = cadmpeg_ir::sketches::SketchEntityId::mint("test:model:entity#source").unwrap();
-    let result = cadmpeg_ir::sketches::SketchEntityId::mint("test:model:entity#result").unwrap();
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#1").unwrap();
+    let source = cadmpeg_ir::design::ids::SketchEntityId::mint("test:model:entity#source").unwrap();
+    let result = cadmpeg_ir::design::ids::SketchEntityId::mint("test:model:entity#result").unwrap();
     let operand = |kind| SketchNativeOperand {
         native_kind: cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
         field: None,
@@ -61,7 +61,7 @@ fn offset_binding_fixture() -> (Vec<SketchConstraint>, Vec<DesignParameter>) {
         parameter: None,
     };
     let constraint = |ordinal, definition: SketchConstraintDefinition| SketchConstraint {
-        id: cadmpeg_ir::sketches::SketchConstraintId::mint(format!(
+        id: cadmpeg_ir::design::ids::SketchConstraintId::mint(format!(
             "test:model:constraint#{ordinal}"
         ))
         .unwrap(),

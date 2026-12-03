@@ -3,6 +3,8 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::swept::{
     Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep, SweepControls,
     SweepSection,
@@ -13,9 +15,7 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Selection,
 };
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::sketches::SketchId;
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::profile;

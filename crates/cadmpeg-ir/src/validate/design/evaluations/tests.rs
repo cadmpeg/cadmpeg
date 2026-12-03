@@ -70,6 +70,7 @@ fn evaluation_keys_and_positions() {
 fn an_evaluation_after_an_ordered_container_is_refused() {
     let mut ir = document();
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "body"),
         kind: OrderedKind::Body,
         members: Vec::new(),
@@ -502,6 +503,7 @@ fn nested_body(rollback: Option<Rollback>, at: Position) -> CadIr {
     };
     members.push(Member::Container(id("container", "body")));
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "body"),
         kind: OrderedKind::Body,
         members: vec![Member::Feature(feature("pad"))],

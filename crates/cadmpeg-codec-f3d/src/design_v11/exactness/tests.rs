@@ -3,8 +3,8 @@
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::SelectionRule;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::*;
 use crate::design_v11::body::ruled;
@@ -100,7 +100,12 @@ fn a_mark_names_the_field_of_the_feature() {
         panic!("expected one mark")
     };
     let mut annotations = Annotations::default();
-    annotate(&mut annotations, stated.marks.clone()).unwrap();
+    annotate(
+        &cadmpeg_ir::CadIr::empty(),
+        &mut annotations,
+        stated.marks.clone(),
+    )
+    .unwrap();
     let note = annotations.exactness().values().next().unwrap();
     assert_eq!(
         note.fields()
@@ -142,4 +147,81 @@ fn the_set_is_marked_under_each_rule_of_its_members() {
         field.ends_with("resolved") && *exactness == Exactness::Inferred
     };
     assert!(found.marks.iter().any(resolved));
+}
+
+#[test]
+fn sketch_annotations_keep_only_entities_the_design_states() {
+    use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::ids::SketchId;
+    use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
+    use cadmpeg_ir::ids::Identity;
+
+    let held = SketchId::mint("f3d:model:sketch#held").unwrap();
+    let omitted = Identity::new("f3d:model:sketch-entity#omitted").unwrap();
+    let native = Identity::new("f3d:design:sketch-point#native").unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.design.sketches.push(Sketch {
+        id: held.clone(),
+        owner: FeatureId::mint("f3d:model:feature#owner").unwrap(),
+        name: None,
+        plane: SketchPlane::Block,
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        native_options: std::collections::BTreeMap::default(),
+        source_settings: std::collections::BTreeMap::default(),
+        native_ref: None,
+    });
+    let line =
+        cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap();
+    let point =
+        |x| cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(x, 0.0)).unwrap();
+    let entity = cadmpeg_ir::design::ops::sketch::SketchEntity {
+        id: line.clone(),
+        sketch: held.clone(),
+        definition: cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+            cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
+                start: point(0.0),
+                end: point(1.0),
+            },
+        ),
+        roles: Vec::new(),
+        construction: Some(false),
+        centerline: None,
+        native: None,
+        native_options: std::collections::BTreeMap::default(),
+        source_settings: std::collections::BTreeMap::default(),
+        native_ref: None,
+    };
+    let wire = cadmpeg_core::serde_erase::json::to_value(&entity).unwrap();
+    assert!(wire.pointer("/definition/value/value/start").is_some());
+    ir.design.sketch_entities.push(entity);
+    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("f3d:native"));
+    let mut builder = AnnotationBuilder::new();
+    builder.note(&held, &stream, 0, Some("sketch"));
+    builder.note(&line, &stream, 1, Some("sketch_entity"));
+    builder.derived(&line, "geometry.start").unwrap();
+    builder.derived(&line, "geometry.end").unwrap();
+    builder.note(&omitted, &stream, 1, Some("sketch_entity"));
+    builder.exactness(&omitted, Exactness::Derived);
+    builder.note(&native, &stream, 2, Some("sketch_point"));
+    let mut annotations = builder.build();
+    annotate(&ir, &mut annotations, Vec::new()).unwrap();
+    assert!(annotations.provenance.contains_key(held.as_str()));
+    assert!(!annotations.provenance.contains_key(omitted.as_str()));
+    assert!(!annotations.exactness().contains_key(omitted.as_str()));
+    assert!(annotations.provenance.contains_key(native.as_str()));
+    let fields = annotations.exactness()[line.as_str()].fields();
+    assert_eq!(
+        fields.get("definition.value.value.start"),
+        Some(&Exactness::Derived)
+    );
+    assert_eq!(
+        fields.get("definition.value.value.end"),
+        Some(&Exactness::Derived)
+    );
+    assert!(!fields.contains_key("geometry.start"));
 }

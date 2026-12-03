@@ -17,9 +17,9 @@ use cadmpeg_ir::design::configuration::{
 };
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::{CadIr, SourceFidelity};
@@ -333,7 +333,7 @@ fn naming<'a>(losses: &'a [LossNote], path: &str) -> Vec<&'a LossNote> {
 }
 
 /// The id of the active configuration of the scope of `ir` that has one.
-fn active(ir: &CadIr) -> Option<&cadmpeg_ir::features::ConfigurationId> {
+fn active(ir: &CadIr) -> Option<&cadmpeg_ir::design::ids::ConfigurationId> {
     ir.design
         .scopes
         .iter()
@@ -411,7 +411,7 @@ pub(crate) fn own(ir: &CadIr, parameter: &ParameterId) -> (String, f64) {
 
 /// The text of the cell of row `row` in the column of the document property
 /// `key` of the table document at `entry` of `ir`.
-fn property_cell(ir: &CadIr, entry: &str, row: &str, key: &str) -> Option<String> {
+pub(super) fn property_cell(ir: &CadIr, entry: &str, row: &str, key: &str) -> Option<String> {
     let table = stored_table(ir, entry);
     let column = table
         .columns
@@ -614,7 +614,8 @@ fn a_configuration_added_through_cadir_is_a_row_of_the_written_table() {
     let (decoded, fixture) = fixture(true);
     let mut read = saved(decoded.ir());
     let mut added = named(&read, "B").clone();
-    added.id = cadmpeg_ir::features::ConfigurationId::mint("test:configuration:variant#d").unwrap();
+    added.id =
+        cadmpeg_ir::design::ids::ConfigurationId::mint("test:configuration:variant#d").unwrap();
     added.name = cadmpeg_core::text::NonBlankString::new("D");
     added.position = None;
     added.native_ref = None;
@@ -999,7 +1000,7 @@ fn resolved_millimetres(ir: &CadIr, name: &str, parameter: &ParameterId) -> f64 
 /// expression and value.
 pub(crate) fn pinned<'a>(
     losses: &'a [LossNote],
-    configuration: &cadmpeg_ir::features::ConfigurationId,
+    configuration: &cadmpeg_ir::design::ids::ConfigurationId,
     parameter: &ParameterId,
 ) -> Vec<&'a LossNote> {
     losses
@@ -1020,8 +1021,8 @@ pub(crate) fn pinned<'a>(
 /// override states only a value keeps the previous expression.
 #[test]
 fn every_other_configuration_keeps_its_value_when_the_base_takes_the_active_one() {
+    use cadmpeg_ir::design::ids::ConfigurationId;
     use cadmpeg_ir::design::parameter::ParameterDefinition;
-    use cadmpeg_ir::features::ConfigurationId;
     let (decoded, fixture) = fixture(true);
     let mut ir = decoded.ir().clone();
     let (_, millimetres) = own(&ir, &fixture.width);
