@@ -5,9 +5,9 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::selection::SketchRegion;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_axis, AxisValue, "axis");

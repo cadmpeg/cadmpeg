@@ -19,8 +19,8 @@ use super::names::NameEntry;
 use super::read;
 use super::refs::{EntityRef, Evaluated, Position, RecordRef};
 use super::selection::OccurrencePath;
+use crate::design::ids::ConfigurationId;
 use crate::document::Topology;
-use crate::features::ConfigurationId;
 use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 

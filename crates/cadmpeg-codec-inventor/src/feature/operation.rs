@@ -7,15 +7,15 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3, FiniteVector3};
 
 use super::maps::{BodyOperand, ProfileRead};
 

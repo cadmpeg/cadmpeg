@@ -89,58 +89,6 @@ fn native_topology_link_must_resolve() {
 }
 
 #[test]
-fn parameter_native_ref_must_resolve() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    // The document holds the native namespace that the links name.
-    ir.native.namespace_mut(crate::codec_id!("native"));
-    let id = crate::features::ParameterId::mint("synthetic:test:parameter#native-ref")
-        .expect("identity grammar");
-    ir.model
-        .parameters
-        .push(crate::features::parameters::DesignParameter {
-            product_definition: None,
-            id: id.clone(),
-            owner: Some(
-                crate::features::FeatureId::mint("synthetic:test:feature#missing")
-                    .expect("identity grammar"),
-            ),
-            ordinal: 0,
-            name: "D1".into(),
-            expression: "1mm".into(),
-            display: None,
-            value: None,
-            dependencies: crate::features::selections::DistinctMembers::default(),
-            properties: std::collections::BTreeMap::new(),
-            pmi: Some(crate::features::parameters::ParameterPmi {
-                subtype: crate::features::parameters::PmiDimensionSubtype::Linear,
-                precision: 2,
-                display_text: None,
-                basic: false,
-                inspection: false,
-                reference_only: false,
-                native_ref: "native:pmi-missing#0".into(),
-            }),
-            native_ref: Some("native:missing#0".into()),
-        });
-    assert!(validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding.check == Check::NativeLinks && finding.entity.as_deref() == Some(id.as_str())
-        }));
-    assert!(validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding.check == Check::NativeLinks
-                && finding.message.contains("PMI native_ref")
-                && finding.entity.as_deref() == Some(id.as_str())
-        }));
-}
-
-#[test]
 fn unresolved_unknown_record_link_is_reported_once() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.set_native_unknowns(
@@ -422,7 +370,7 @@ fn cube_with_vertex_state() -> (crate::CadIr, crate::design::ids::EvaluationId) 
         scope: crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
         configuration: None,
         of: crate::design::refs::Evaluated::Tool(
-            crate::features::FeatureId::mint("test:design:feature#1").unwrap(),
+            crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
         ),
         status: EvaluationStatus::Current,
         content: Some(StateContent {
@@ -567,45 +515,6 @@ fn a_field_path_of_a_design_record_is_checked_against_that_record() {
                 && finding.entity.as_deref() == Some("test:design:feature#fillet")
                 && finding.rule.as_str() == "annotations_native.exactness-field-path-does-not-resolve"
                 && finding.message.contains("`not_a_serialized_field`")),
-        "{findings:?}"
-    );
-}
-
-/// A design record and the model record it restates share an id, and the
-/// CADIR wire carries the design record alone: a field path names a field of
-/// the design record.
-#[test]
-fn a_design_record_takes_no_field_path_from_the_model_record_it_restates() {
-    use crate::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-    let mut ir = crate::validate::design::fixture::document();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:design:feature#fillet").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-        ),
-        native_ref: None,
-    });
-    let mut annotations = crate::AnnotationBuilder::new();
-    for field in ["definition", "ordinal"] {
-        annotations
-            .derived("test:design:feature#fillet", field)
-            .unwrap();
-    }
-    let findings = annotation_findings(&ir, annotations.build());
-    assert!(
-        matches!(findings.as_slice(), [finding]
-            if finding.severity == crate::report::Severity::Warning
-                && finding.entity.as_deref() == Some("test:design:feature#fillet")
-                && finding.message.contains("`ordinal`")),
         "{findings:?}"
     );
 }

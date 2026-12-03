@@ -231,7 +231,7 @@ fn root_bodies(ir: &CadIr) -> BTreeSet<String> {
 }
 
 fn feature(id: &str) -> Member {
-    Member::Feature(cadmpeg_ir::features::FeatureId::mint(id).unwrap())
+    Member::Feature(cadmpeg_ir::design::ids::FeatureId::mint(id).unwrap())
 }
 
 const GROUP: &str = "fcstd:design:container#document:group";
@@ -947,8 +947,7 @@ fn objects_outside_a_body_are_group_members_with_their_parameters() {
     assert_eq!(
         operation("fcstd:design:feature#Sheet"),
         FeatureOperation::Spreadsheet(
-            cadmpeg_ir::spreadsheets::SpreadsheetId::mint("fcstd:design:spreadsheet#Sheet")
-                .unwrap()
+            cadmpeg_ir::design::ids::SpreadsheetId::mint("fcstd:design:spreadsheet#Sheet").unwrap()
         )
     );
     let length = ir
@@ -960,7 +959,7 @@ fn objects_outside_a_body_are_group_members_with_their_parameters() {
     assert_eq!(
         length.owner,
         Some(ParameterOwner::Feature(
-            cadmpeg_ir::features::FeatureId::mint("fcstd:design:feature#Box").unwrap()
+            cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Box").unwrap()
         ))
     );
     let (written, omitted) = cadir_round_trip(&ir);

@@ -197,13 +197,16 @@ fn withhold_planes(operation: &mut FeatureOperation, tolerances: &Tolerances) ->
 fn bind_operands(
     operation: &mut FeatureOperation,
     recorded: &Operation,
-    binding: &impl Fn(usize) -> Option<cadmpeg_ir::features::ParameterId>,
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
 ) {
     use cadmpeg_ir::design::ops::dressup::{HoleBottom, HoleHead, HoleShape};
     use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
     use cadmpeg_ir::design::options::Thickness;
 
-    fn set<T>(dimension: &mut Option<Dimension<T>>, id: Option<cadmpeg_ir::features::ParameterId>) {
+    fn set<T>(
+        dimension: &mut Option<Dimension<T>>,
+        id: Option<cadmpeg_ir::design::ids::ParameterId>,
+    ) {
         if let (Some(dimension), Some(id)) = (dimension, id) {
             *dimension = Dimension::Parameter(id);
         }

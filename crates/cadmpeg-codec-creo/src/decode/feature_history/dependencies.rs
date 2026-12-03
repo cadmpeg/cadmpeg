@@ -11,8 +11,8 @@ use crate::decode::sketch_transfer::recipe::{
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::feature::rows::agreed_feature_affected_ids;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn admitted_recipe_operations<'a>(
