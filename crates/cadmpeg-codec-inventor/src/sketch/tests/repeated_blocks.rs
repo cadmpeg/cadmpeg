@@ -7,7 +7,7 @@ use super::{block_definition, block_instance, half_disc_inventory, real, PmDcSke
 
 pub(crate) fn repeated_block_lines(
     sketch: &cadmpeg_ir::sketches::SketchId,
-) -> Vec<cadmpeg_ir::sketches::SketchEntity> {
+) -> Vec<crate::sketch::read::ReadEntity> {
     let mut inventory = half_disc_inventory();
     inventory.entities = block_definition();
     for (index, u) in [(2, 0.0), (3, 0.5)] {
@@ -47,11 +47,10 @@ pub(crate) fn repeated_block_lines(
             .expect("placed definition")
             .0
         })
-        .filter_map(|curve| crate::arenas::sketch::arena_entity(&curve))
         .filter(|entity| {
             matches!(
-                entity.geometry.definition(),
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Line { .. }
+                entity.curve.planar,
+                Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. })
             )
         })
         .collect()

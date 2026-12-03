@@ -177,10 +177,6 @@ pub(crate) enum RegionRead {
     Loops {
         outer: Vec<SketchEntityId>,
         holes: Vec<Vec<SketchEntityId>>,
-        /// Profile-table index of the exterior loop.
-        table_outer: u32,
-        /// Profile-table indices of the holes.
-        table_holes: Vec<u32>,
     },
     Trimmed {
         outer: Vec<BoundaryPiece>,

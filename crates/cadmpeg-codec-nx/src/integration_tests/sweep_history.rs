@@ -2,7 +2,7 @@
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use std::io::Cursor;
 
 #[test]
@@ -14,16 +14,15 @@ fn sweep_history_keeps_branches_and_body_links_without_inventing_policies() {
     let ir = decoded.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
     let sweeps = ir
-        .model
+        .design
         .features
         .iter()
         .filter(|f| f.name.as_deref() == Some("SWP104"))
         .collect::<Vec<_>>();
     assert_eq!(sweeps.len(), 2);
     for sweep in sweeps {
-        assert!(sweep.evaluation.outputs().is_empty());
-        assert!(matches!(sweep.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "SWP104"));
+        assert!(matches!(&sweep.definition.operation,
+            FeatureOperation::Native { kind, .. } if kind.as_str() == "nx:SWP104"));
     }
     let arenas = ir.native.namespace("nx").unwrap().arenas();
     assert_eq!(arenas["feature_operation_body_writes"].len(), 2);

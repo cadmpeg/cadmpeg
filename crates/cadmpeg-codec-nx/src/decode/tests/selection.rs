@@ -1103,8 +1103,8 @@ fn container_only_does_not_decode_bounded_object_model_records() {
     let result = NxCodec.decode(&mut cur, &opts).unwrap();
 
     assert_eq!(result.ir().entity_count(), 0);
-    assert!(result.ir().model.features.is_empty());
-    assert!(result.ir().model.sketches.is_empty());
+    assert!(result.ir().design.features.is_empty());
+    assert!(result.ir().design.sketches.is_empty());
     assert!(result
         .ir()
         .native_unknowns("nx")

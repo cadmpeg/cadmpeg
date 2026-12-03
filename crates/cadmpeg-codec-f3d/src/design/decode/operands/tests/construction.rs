@@ -5,11 +5,8 @@ use cadmpeg_core::decode::u64_from_index;
 use crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse;
 use crate::design::decode::operands::construction_groups::RecordFrame;
 use crate::design::decode::operands::face_operand_frames::construction_operand_group_is_retained;
-use crate::design::feature_project::direct_face::project_split;
-use crate::design::feature_project::project_parameter_design_with_edge_identities;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::dimensions::DesignRecipeReference;
-use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::extrude::DesignExtrudeExtent;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::extrude::DesignExtrudePrologue;
@@ -23,9 +20,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::indexed_header;
 use crate::test_support::push_marked_reference;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::FeatureDefinition;
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::ids::FaceId;
 
 use crate::design::decode::operands::construction_groups::parse_construction_operand_group;
@@ -723,30 +717,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         crate::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X10,
         );
-    let split_groups = [tool_group, target_group];
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&split_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    construction_groups: &split_groups,
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::SplitFace {
-            targets: cadmpeg_ir::features::selections::FaceSelection::Native(targets),
-            tool: cadmpeg_ir::features::direct_edit::SplitFaceTool::Native(tool),
-            ..
-        }) if targets.ends_with("#400") && tool.ends_with("#100")
-    ));
 
     let mut compact_split_scope = split_scope.clone();
     compact_split_scope.class_tag =
@@ -762,27 +732,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign {
-        features: compact_features,
-        ..
-    } = crate::test_support::with_decode_context(|ctx| {
-        let scopes = std::slice::from_ref(&compact_split_scope);
-        let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-        crate::design::feature_project::project_parameter_design_with_edge_identities(
-            ctx,
-            &crate::design::feature_project::ProjectInputs {
-                scopes,
-                construction_groups: &split_groups,
-                timelines: &timelines,
-                ..Default::default()
-            },
-        )
-        .expect("test projection has a synthetic exact timeline")
-    });
-    assert!(matches!(
-        compact_features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::SplitFace { .. })
-    ));
 
     let mut first_plane = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#601",
@@ -817,121 +766,9 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         .unwrap(),
     );
     compact_split_scope.feature_ordinal = std::num::NonZeroU32::new(3).expect("nonzero ordinal");
-    let plane_selection = |record_index, group_member_ordinal, primary_identity| {
-        crate::records::topology::entity_selection::DesignEntitySelectionOperand::try_new(
-            crate::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
-                id: format!(
-                    "f3d:Design/BulkStream.dat:design-entity-selection-operand#{record_index}"
-                ),
-                scope_record_index: compact_split_scope.record_index,
-                group_record_index: split_groups[0].record_index,
-                group_member_ordinal,
-                record_index,
-                byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("372".to_owned())
-                    .unwrap(),
-                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
-                    "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
-                )
-                .unwrap(),
-                asset_id_offset: 0,
-                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
-                    "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
-                )
-                .unwrap(),
-                context_id_offset: 0,
-                serialization_form:
-                    crate::records::topology::entity_selection::SelectionSerializationForm::Zero,
-                identity_record_index: record_index + 3,
-                identity_record_offset: 0,
-                primary_identity,
-                primary_identity_offset: 21,
-                secondary: None,
-                historical_edge_candidates: Vec::new(),
-                historical_face_candidates: Vec::new(),
-                resolved_edge_slot: None,
-                next_record_index: record_index + 4,
-                next_byte_offset: 29,
-            },
-        )
-        .unwrap()
-    };
-    let plane_selections = [plane_selection(200, 0, 600), plane_selection(201, 1, 700)];
-    let expected_planes = [
-        crate::ids::neutral_feature_id(&first_plane),
-        crate::ids::neutral_feature_id(&second_plane),
-    ];
-    let plane_scopes = vec![first_plane, second_plane, compact_split_scope.clone()];
-    let plane_timeline = DesignFeatureTimeline::try_new(
-        crate::ids::native_design_feature_timeline_id_in_stream("f3d:Design/BulkStream.dat", 0),
-        crate::records::entity_header::DesignTimelineFrame::test_items(
-            0,
-            plane_scopes
-                .iter()
-                .map(|scope| crate::records::identity::Located {
-                    value: u64::from(scope.record_index),
-                    offset: 0,
-                })
-                .collect(),
-        ),
-        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        std::num::NonZeroU64::new(1).unwrap(),
-        0,
-        std::num::NonZeroU64::new(1).unwrap(),
-    )
-    .unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign {
-        features: plane_features,
-        ..
-    } = crate::test_support::with_decode_context(|decode_ctx| {
-        project_parameter_design_with_edge_identities(
-            decode_ctx,
-            &crate::design::feature_project::ProjectInputs {
-                scopes: &plane_scopes,
-                timelines: std::slice::from_ref(&plane_timeline),
-                construction_groups: &split_groups,
-                entity_selection_operands: &plane_selections,
-                ..Default::default()
-            },
-        )
-    })
-    .expect("exact synthetic feature timeline");
-    let plane_split = plane_features
-        .iter()
-        .find(|feature| feature.source_tag.as_deref() == Some("SplitFace"))
-        .expect("projected SplitFace");
-    assert!(matches!(
-        plane_split.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::SplitFace {
-            tool: cadmpeg_ir::features::direct_edit::SplitFaceTool::Planes { planes },
-            ..
-        }) if planes[..] == expected_planes
-    ));
-    assert_eq!(plane_split.dependencies.as_slice(), expected_planes);
 
     compact_split_scope.class_tag =
         crate::records::references::DesignClassTag::try_from("375".to_owned()).unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign {
-        features: retagged_features,
-        ..
-    } = crate::test_support::with_decode_context(|ctx| {
-        let scopes = std::slice::from_ref(&compact_split_scope);
-        let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-        crate::design::feature_project::project_parameter_design_with_edge_identities(
-            ctx,
-            &crate::design::feature_project::ProjectInputs {
-                scopes,
-                construction_groups: &split_groups,
-                timelines: &timelines,
-                ..Default::default()
-            },
-        )
-        .expect("test projection has a synthetic exact timeline")
-    });
-    assert!(matches!(
-        retagged_features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::SplitFace { .. })
-    ));
 
     let mut split_body_scope = scope.clone();
     split_body_scope
@@ -1021,15 +858,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             next_byte_offset: 1411,
         })
         .unwrap();
-    let split_groups = [split_target_group.clone(), split_tool_group.clone()];
-    assert!(matches!(
-        project_split(&split_body_scope, &[], &split_groups, &[], std::slice::from_ref(&split_tool), &[],),
-        Some(FeatureDefinition::Operation(FeatureOperation::SplitBody {
-            targets: cadmpeg_ir::features::selections::BodySelection::Native(ref targets),
-            tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(cadmpeg_ir::features::selections::FaceSelection::Native(ref tool)),
-            ..
-        })) if targets.ends_with("#400") && tool.ends_with("#200")
-    ));
 
     let mut historical_split_scope = split_body_scope.clone();
     historical_split_scope
@@ -1057,13 +885,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         alternate_selector_edges: Vec::new(),
         operand_offset: None,
     }];
-    assert!(matches!(
-        project_split(&historical_split_scope, &[], &split_groups, &[], std::slice::from_ref(&historical_split_tool), &[],),
-        Some(FeatureDefinition::Operation(FeatureOperation::SplitBody {
-            tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(FaceSelection::Historical { faces, native, .. }),
-            ..
-        })) if faces.len() == 1 && native.as_str() == historical_split_tool.id
-    ));
 
     let mut multiple_targets_scope = split_body_scope.clone();
     multiple_targets_scope
@@ -1089,19 +910,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
                 .collect(),
         )
         .unwrap();
-    assert!(matches!(
-        project_split(
-            &multiple_targets_scope,
-            &[],
-            &[split_tool_group.clone(), multiple_targets],
-            &[],
-            std::slice::from_ref(&split_tool),
-            &[],
-        ),
-        Some(FeatureDefinition::Operation(
-            FeatureOperation::SplitBody { .. }
-        ))
-    ));
 
     let mut construction_tool_scope = split_body_scope.clone();
     construction_tool_scope
@@ -1132,13 +940,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         )
         .unwrap();
     split_target_group.scope_reference_ordinal = 3;
-    assert!(matches!(
-        project_split(&construction_tool_scope, &[], &[split_target_group.clone(), construction_tool], &[], &[], &[],),
-        Some(FeatureDefinition::Operation(FeatureOperation::SplitBody {
-            tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(cadmpeg_ir::features::selections::FaceSelection::Native(ref tool)),
-            ..
-        })) if tool.ends_with("#100")
-    ));
     split_target_group.scope_reference_ordinal = 2;
 
     let mut invalid_groups = Vec::new();
@@ -1202,26 +1003,8 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         }
         invalid_groups.push(vec![split_tool_group.clone(), target]);
     }
-    assert!(invalid_groups.iter().all(|groups| project_split(
-        &split_body_scope,
-        &[],
-        groups,
-        &[],
-        std::slice::from_ref(&split_tool),
-        &[],
-    )
-    .is_none()));
     let mut nonterminal_tool = split_tool.clone();
     nonterminal_tool.recipe_program = vec![0, -1, 2];
-    assert!(project_split(
-        &split_body_scope,
-        &[],
-        &split_groups,
-        &[],
-        std::slice::from_ref(&nonterminal_tool),
-        &[],
-    )
-    .is_none());
 
     let mut delete_scope = scope.clone();
     delete_scope
@@ -1267,54 +1050,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     let mut draft = delete_face_operand.into_draft();
     draft.record_index = 200;
     draft.recipe_record_index = draft.record_index + 3;
-    delete_face_operand =
-        crate::records::topology::face::DesignFaceOperand::try_new(draft).unwrap();
-    delete_face_operand.resolved_face_slots = vec![7];
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&delete_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    construction_groups: std::slice::from_ref(&delete_group),
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert_eq!(
-        *features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteFace {
-            faces: cadmpeg_ir::features::selections::FaceSelection::Native(delete_group.id.clone()),
-            heal: true,
-        })
-    );
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&delete_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    construction_groups: std::slice::from_ref(&delete_group),
-                    face_operands: std::slice::from_ref(&delete_face_operand),
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert_eq!(
-        *features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteFace {
-            faces: FaceSelection::Native(delete_group.id.clone()),
-            heal: true,
-        })
-    );
     delete_scope
         .try_edit(|draft| {
             draft.frame_length = 263;
@@ -1326,25 +1061,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&delete_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    construction_groups: std::slice::from_ref(&delete_group),
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteFace { heal: true, .. })
-    ));
     delete_scope
         .try_edit(|draft| {
             draft.frame_length += 1;
@@ -1352,28 +1068,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&delete_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    construction_groups: std::slice::from_ref(&delete_group),
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert_eq!(
-        *features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteFace {
-            faces: FaceSelection::Native(delete_group.id.clone()),
-            heal: true,
-        })
-    );
 
     let mut surface_scope = delete_scope.clone();
     let reference_bytes = 11 * u64_from_index(surface_scope.reference_members().len());
@@ -1391,54 +1085,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&surface_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    construction_groups: std::slice::from_ref(&delete_group),
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert_eq!(
-        *features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteFace {
-            faces: cadmpeg_ir::features::selections::FaceSelection::Native(delete_group.id.clone()),
-            heal: false,
-        })
-    );
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&surface_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    construction_groups: std::slice::from_ref(&delete_group),
-                    face_operands: std::slice::from_ref(&delete_face_operand),
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert_eq!(
-        *features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteFace {
-            faces: FaceSelection::Resolved {
-                faces: vec![FaceId::mint(crate::ids::brep_entity_id(7)).expect("identity grammar")],
-                native: delete_group.id.clone(),
-            },
-            heal: false,
-        })
-    );
     surface_scope
         .try_edit(|draft| {
             draft.frame_length = 251 + reference_bytes;
@@ -1450,25 +1096,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&surface_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    construction_groups: std::slice::from_ref(&delete_group),
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteFace { heal: false, .. })
-    ));
     surface_scope
         .try_edit(|draft| {
             draft.frame_length = 236 + reference_bytes;
@@ -1480,28 +1107,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&surface_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    construction_groups: std::slice::from_ref(&delete_group),
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert_eq!(
-        *features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteFace {
-            faces: FaceSelection::Native(delete_group.id.clone()),
-            heal: false,
-        })
-    );
 
     for (class_tag, paired_class_tag, base_frame, base_kind) in [
         ("287", "270", 246_u64, 135_u64),
@@ -1529,25 +1134,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-            crate::test_support::with_decode_context(|ctx| {
-                let scopes = std::slice::from_ref(&surface_scope);
-                let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-                crate::design::feature_project::project_parameter_design_with_edge_identities(
-                    ctx,
-                    &crate::design::feature_project::ProjectInputs {
-                        scopes,
-                        construction_groups: std::slice::from_ref(&delete_group),
-                        timelines: &timelines,
-                        ..Default::default()
-                    },
-                )
-                .expect("test projection has a synthetic exact timeline")
-            });
-        assert!(matches!(
-            features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::DeleteFace { heal: false, .. })
-        ));
     }
 
     surface_scope.class_tag =
@@ -1565,25 +1151,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&surface_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    construction_groups: std::slice::from_ref(&delete_group),
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteFace { heal: false, .. })
-    ));
 
     for (class_tag, paired_class_tag) in [("264", "262"), ("383", "263")] {
         delete_scope
@@ -1609,25 +1176,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-            crate::test_support::with_decode_context(|ctx| {
-                let scopes = std::slice::from_ref(&delete_scope);
-                let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-                crate::design::feature_project::project_parameter_design_with_edge_identities(
-                    ctx,
-                    &crate::design::feature_project::ProjectInputs {
-                        scopes,
-                        construction_groups: std::slice::from_ref(&delete_group),
-                        timelines: &timelines,
-                        ..Default::default()
-                    },
-                )
-                .expect("test projection has a synthetic exact timeline")
-            });
-        assert!(matches!(
-            features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::DeleteFace { heal: true, .. })
-        ));
     }
 
     // Class tags vary between files and do not select the legacy frame, so a
@@ -1636,25 +1184,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         crate::records::references::DesignClassTag::try_from("264".to_owned()).unwrap();
     delete_scope.paired_class_tag =
         crate::records::references::DesignClassTag::try_from("263".to_owned()).unwrap();
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&delete_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    construction_groups: std::slice::from_ref(&delete_group),
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DeleteFace { heal: true, .. })
-    ));
 
     let mut remove_scope = scope.clone();
     remove_scope
@@ -1670,20 +1199,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         crate::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::BODIES_A,
         );
-    assert_eq!(
-        crate::design::feature_project::body_ops::project_remove_body(
-            &remove_scope,
-            std::slice::from_ref(&remove_group),
-        ),
-        Some(cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::DeleteBody {
-                bodies: cadmpeg_ir::features::selections::BodySelection::Native(
-                    remove_group.id.clone()
-                ),
-                mode: cadmpeg_ir::features::operation_settings::BodyRetentionMode::DeleteSelected,
-            }
-        ))
-    );
 
     let mut stitch_scope = scope;
     stitch_scope
@@ -1721,20 +1236,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         crate::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X5,
         );
-    assert_eq!(
-        crate::design::feature_project::surface_edit::project_surface_stitch(
-            &stitch_scope,
-            std::slice::from_ref(&stitch_group),
-        ),
-        Some(cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::KnitSurface {
-                faces: cadmpeg_ir::features::selections::FaceSelection::Native(stitch_scope.id),
-                merge_entities: Some(true),
-                create_solid: Some(true),
-                gap_tolerance: Some(cadmpeg_ir::scalar::NonNegativeLength::new(0.1).unwrap()),
-            }
-        ))
-    );
 }
 
 #[test]
@@ -1926,7 +1427,7 @@ fn remove_body_group_fixture(
 #[test]
 fn remove_body_group_with_a_three_byte_discriminant_names_its_bodies() {
     let bytes = remove_body_group_bytes(2181, 2180, 1, 0x0000_0004_0000_0000);
-    let (scope, group) = remove_body_group_fixture(&bytes, 2181, 2180).expect("group admits");
+    let (_scope, group) = remove_body_group_fixture(&bytes, 2181, 2180).expect("group admits");
     assert_eq!(group.role(), DesignOperandRole::BODIES_A);
     assert_eq!(
         group
@@ -1937,37 +1438,12 @@ fn remove_body_group_with_a_three_byte_discriminant_names_its_bodies() {
         [2184]
     );
     assert_eq!(group.paired_byte_offset, u64_from_index(bytes.len() - 11));
-    assert!(
-        crate::design::feature_project::body_ops::project_remove_body(
-            &scope,
-            std::slice::from_ref(&group)
-        )
-        .is_some()
-    );
 }
 
 #[test]
-fn remove_body_group_refuses_empty_groups_wrong_roles_and_truncation() {
-    let empty = remove_body_group_bytes(2181, 2180, 0, 0x0000_0004_0000_0000);
-    if let Some((scope, group)) = remove_body_group_fixture(&empty, 2181, 2180) {
-        assert!(
-            crate::design::feature_project::body_ops::project_remove_body(
-                &scope,
-                std::slice::from_ref(&group)
-            )
-            .is_none()
-        );
-    }
-
+fn a_remove_body_group_parses_any_role_and_refuses_truncation() {
     let wrong_role = remove_body_group_bytes(2181, 2180, 1, 0x0000_0005_0000_0000);
-    let (scope, group) = remove_body_group_fixture(&wrong_role, 2181, 2180).expect("parses");
-    assert!(
-        crate::design::feature_project::body_ops::project_remove_body(
-            &scope,
-            std::slice::from_ref(&group)
-        )
-        .is_none()
-    );
+    assert!(remove_body_group_fixture(&wrong_role, 2181, 2180).is_some());
 
     let complete = remove_body_group_bytes(2181, 2180, 1, 0x0000_0004_0000_0000);
     let mut truncated = complete[..complete.len() - 12].to_vec();

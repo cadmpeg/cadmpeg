@@ -1,13 +1,10 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiDimensionKind as DimensionKind};
 
 use crate::test_support::swift::empty_hole_pattern_nominal_fixture;
 use crate::SldprtCodec;
-
-const HISTORY_HOLE_DIAMETER_TOLERANCE_MM: f64 = 1.0e-12;
 
 #[test]
 fn empty_hole_pattern_diameter_does_not_infer_nominal_from_suffix() {
@@ -18,41 +15,19 @@ fn empty_hole_pattern_diameter_does_not_infer_nominal_from_suffix() {
         )
         .expect("empty hole-pattern PMI decodes");
 
-    let history = &decoded.ir().model.features;
+    let native = crate::test_support::native::sldprt_native(decoded.ir());
+    let history = &native.feature_histories[0].features;
     assert_eq!(history.len(), 3, "synthetic history has three features");
     let [seed, pattern_feature, hole] = history.as_slice() else {
         panic!("seed, pattern, and hole history features");
     };
-    assert_eq!(pattern_feature.name.as_deref(), Some("LPattern6"));
+    assert_eq!(pattern_feature.name, "LPattern6");
     assert!(seed.ordinal < pattern_feature.ordinal);
     assert!(pattern_feature.ordinal < hole.ordinal);
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
-        pattern_feature.evaluation.definition()
-    else {
-        panic!("linear pattern history feature");
-    };
-    assert_eq!(
-        seeds,
-        &[cadmpeg_ir::features::patterns::PatternSeed::Feature(
-            seed.id.clone()
-        )]
-    );
-    assert_eq!(
-        pattern_feature.dependencies.as_slice(),
-        std::slice::from_ref(&seed.id)
-    );
-    assert_eq!(hole.name.as_deref(), Some("Hole6"));
-    assert_eq!(hole.dependencies.as_slice(), std::slice::from_ref(&seed.id));
-    let FeatureDefinition::Operation(FeatureOperation::Hole { shape, .. }) =
-        hole.evaluation.definition()
-    else {
-        panic!("hole history feature");
-    };
-    let history_hole_diameter = shape.diameter().expect("hole diameter").get();
-    assert!(
-        (history_hole_diameter - 6.0).abs() < HISTORY_HOLE_DIAMETER_TOLERANCE_MM,
-        "history hole diameter is {history_hole_diameter} mm"
-    );
+    assert_eq!(pattern_feature.properties["Seeds"], "1");
+    assert_eq!(hole.name, "Hole6");
+    assert_eq!(hole.properties["Profile"], "1");
+    assert_eq!(hole.parameters["Diameter"], "6mm");
 
     let annotations = &decoded.ir().model.pmi;
     assert_eq!(

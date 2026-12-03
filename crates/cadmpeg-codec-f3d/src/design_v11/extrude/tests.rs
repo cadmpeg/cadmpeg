@@ -17,8 +17,8 @@ use cadmpeg_ir::Exactness;
 
 use super::*;
 use crate::design_v11::body::tests::{
-    datum, entity, group, names, picks, reference, scope, state, work_plane, Document, Stated,
-    SCOPE, STREAM,
+    datum, entity, face_operand, group, names, picks, reference, scope, state, work_plane,
+    Document, Stated, STREAM,
 };
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
@@ -32,7 +32,6 @@ use crate::records::topology::construction::{
 use crate::records::topology::extrude_selection::{
     DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
 };
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
 };
@@ -163,41 +162,6 @@ fn end(ordinal: u32, record: u32, member: u32) -> DesignConstructionOperandGroup
     faces(ordinal, record, member, DesignExtrudeFaceRole::Termination)
 }
 
-fn face(record: u32, slot: i64) -> DesignFaceOperand {
-    DesignFaceOperand::try_new(DesignFaceOperandDraft {
-        id: format!("{STREAM}:face-operand#{record}"),
-        scope_record_index: SCOPE,
-        scope_reference_ordinal: 0,
-        group: None,
-        record_index: record,
-        byte_offset: 10,
-        class_tag: "256".to_owned().try_into().unwrap(),
-        paired_byte_offset: 30,
-        paired_class_tag: "257".to_owned().try_into().unwrap(),
-        recipe_record_index: record + 3,
-        recipe_record_byte_offset: 40,
-        recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
-        recipe_prefix_offset: 51,
-        recipe_prefix_bytes: Vec::new(),
-        recipe_references: Vec::new(),
-        recipe_kind: crate::records::recipes::ConstructionRecipeKind::BoundedFace,
-        recipe_program_offset: 60,
-        recipe_program: vec![0, -1],
-        recipe_nodes: Vec::new(),
-        candidate_faces: Vec::new(),
-        unreferenced_candidate_faces: Vec::new(),
-        alternate_selector_candidate_faces: Vec::new(),
-        preceding_candidate_faces: Vec::new(),
-        changed_candidate_faces: Vec::new(),
-        historical_support_contexts: Vec::new(),
-        resolved_face_slots: vec![slot],
-        resolved_active_face: None,
-        next_record_index: record + 20,
-        next_byte_offset: 70,
-    })
-    .unwrap()
-}
-
 /// An extrusion of the sketch on the xy plane, with a plane face of slot 7 at
 /// the operand record 121. `normal` is the normal of the face's plane.
 fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
@@ -242,7 +206,10 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
             paired_class_tag: "257".to_owned().try_into().unwrap(),
             display_name: None,
         });
-    document.records.design_face_operands.push(face(121, 7));
+    document
+        .records
+        .design_face_operands
+        .push(face_operand(121, 7));
     let across = Vector3::new(0.0, 1.0, 0.0);
     let plane = PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), normal, across).unwrap();
     let face = DesignInputEntity {

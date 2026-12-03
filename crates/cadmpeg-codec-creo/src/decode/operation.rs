@@ -317,10 +317,8 @@ pub(super) enum HelixAxis {
     },
     /// A helix in a frame the decoder does not read.
     Native {
-        record: NonBlankString,
         radius: PositiveLength,
         rise: Length,
-        pitch: Length,
     },
 }
 
@@ -337,8 +335,6 @@ pub(super) enum TreeNode {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Operation {
     Sketch(Option<SketchId>),
-    /// A section no feature lists. Its record is for the arena copy alone.
-    Section(SketchId),
     DatumPlane(Option<PlaneFrame>),
     CoordinateSystem(Option<CoordinateFrame>),
     /// A feature that geometry names and no row lists.
@@ -368,8 +364,6 @@ pub(super) enum Operation {
     CurveEquation {
         /// The frame the relation's coordinates are in.
         frame: Option<CoordinateFrame>,
-        entity_id: u32,
-        assignments: usize,
     },
     /// An operation whose meaning is not established.
     Native {
@@ -388,10 +382,9 @@ impl Operation {
         };
         match &mut stored {
             Self::DatumPlane(Some(frame)) => scale_finite_point3(&mut frame.origin, scale)?,
-            Self::CoordinateSystem(Some(frame))
-            | Self::CurveEquation {
-                frame: Some(frame), ..
-            } => scale_finite_point3(&mut frame.origin, scale)?,
+            Self::CoordinateSystem(Some(frame)) | Self::CurveEquation { frame: Some(frame) } => {
+                scale_finite_point3(&mut frame.origin, scale)?;
+            }
             Self::Extrude(extrude) => match &mut extrude.extent {
                 Some(ExtrudeExtent::OneSided(length) | ExtrudeExtent::Symmetric(length)) => {
                     scale_nonzero_length(length, scale)?;
@@ -451,19 +444,12 @@ impl Operation {
                     scale_positive_length(radius, scale)?;
                     scale_nonzero_length(pitch, scale)?;
                 }
-                HelixAxis::Native {
-                    radius,
-                    rise,
-                    pitch,
-                    ..
-                } => {
+                HelixAxis::Native { radius, rise } => {
                     scale_positive_length(radius, scale)?;
                     scale_length(rise, scale)?;
-                    scale_length(pitch, scale)?;
                 }
             },
             Self::Sketch(_)
-            | Self::Section(_)
             | Self::DatumPlane(None)
             | Self::CoordinateSystem(None)
             | Self::StoredGeometry

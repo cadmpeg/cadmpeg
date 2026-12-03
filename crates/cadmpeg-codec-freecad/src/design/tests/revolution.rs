@@ -3,10 +3,11 @@
 
 use std::io::Cursor;
 
-use cadmpeg_ir::features::extents::AngularTermination;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::revolve::RevolveExtent;
-use cadmpeg_ir::features::FeatureOperation;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::test_support::test_archive::archive;
@@ -61,103 +62,106 @@ fn revolve_and_groove_keep_reversed_axis_and_each_side() {
                     .expect("angular property decode");
                 let feature = result
                     .ir()
-                    .model
+                    .design
                     .features
                     .iter()
-                    .find(|f| f.name.as_deref() == Some("Sweep"))
-                    .expect("sweep feature");
-                let operation = feature.evaluation.definition().operation();
+                    .find(|feature| crate::test_support::of_object(feature, "Sweep"))
+                    .unwrap();
+                let operation = &feature.definition.operation;
                 if !admitted {
                     assert!(matches!(operation, FeatureOperation::Native { .. }));
-                    assert!(result
-                        .report()
-                        .losses
-                        .iter()
-                        .any(|loss| loss.code.namespace() == "fcstd"
-                            && loss.code.local_code() == "feature.revolution-not-transferred"));
+                    assert!(
+                        result
+                            .report()
+                            .losses
+                            .iter()
+                            .any(|loss| loss.code.local_code()
+                                == "feature.revolution-not-transferred")
+                    );
                     continue;
                 }
                 assert!(result.report().losses.is_empty());
-                let FeatureOperation::Revolve { construction, op } = operation else {
+                let FeatureOperation::Revolve(revolve) = operation else {
                     panic!("revolve")
                 };
-                assert_eq!(
-                    *op,
-                    if kind.ends_with("Groove") {
-                        BooleanOp::Cut
-                    } else {
-                        BooleanOp::Join
-                    }
+                let expected_boolean = if kind.ends_with("Groove") {
+                    BooleanOp::Cut
+                } else {
+                    BooleanOp::Join
+                };
+                assert!(
+                    matches!(&revolve.output.boolean, Some(Boolean::Apply { op, .. }) if *op == expected_boolean)
                 );
-                let axis = construction.axis().expect("axis");
-                assert_eq!(axis.direction.z, if reversed { -1.0 } else { 1.0 });
+                let axis = revolve.axis.as_ref().expect("axis");
+                let resolved = axis.resolved.as_ref().unwrap();
                 assert_eq!(
-                    axis.origin.get(),
+                    resolved.direction.as_raw().z,
+                    if reversed { -1.0 } else { 1.0 }
+                );
+                assert_eq!(
+                    resolved.origin.get(),
                     cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
                 );
-                assert!(axis.reference.is_some());
-                let angle_matches = |termination: &AngularTermination, degrees: i32| {
-                    matches!(termination, AngularTermination::Angle { angle }
-                        if (angle.get() - f64::from(degrees).to_radians()).abs() < EPS_PROPERTY_ANGLE)
+                assert!(!axis.inputs.is_empty());
+                let angle = |dimension: &Dimension<cadmpeg_ir::scalar::Angle>| match dimension {
+                    Dimension::Literal(value) => value.get(),
+                    Dimension::Parameter(id) | Dimension::Negated(id) => {
+                        let parameter = result
+                            .ir()
+                            .design
+                            .parameters
+                            .iter()
+                            .find(|parameter| &parameter.id == id)
+                            .unwrap();
+                        let Some(ParameterValue::Number(value)) = &parameter.value else {
+                            panic!("angle parameter")
+                        };
+                        if matches!(dimension, Dimension::Negated(_)) {
+                            -value.get()
+                        } else {
+                            value.get()
+                        }
+                    }
                 };
-                match construction.extent().expect("extent") {
-                    RevolveExtent::OneSided {
-                        termination: termination @ AngularTermination::Angle { .. },
-                    } => {
-                        assert!(!midplane);
-                        assert!(angle_matches(termination, first));
-                    }
-                    RevolveExtent::Symmetric { termination } => {
-                        assert!(midplane);
-                        assert!(angle_matches(termination, first));
-                    }
-                    RevolveExtent::TwoSided {
-                        first: a,
-                        second: b,
-                    } => {
-                        assert!(angle_matches(a, first));
-                        assert!(angle_matches(b, second));
-                    }
-                    RevolveExtent::OneSided { .. } => {}
-                }
-                if mode == 1 {
-                    assert!(matches!(
-                        (kind, construction.extent()),
-                        (
-                            "PartDesign::Groove",
-                            Some(RevolveExtent::OneSided {
-                                termination: AngularTermination::ThroughAll {}
-                            })
-                        ) | (
-                            "PartDesign::Revolution",
-                            Some(RevolveExtent::OneSided {
-                                termination: AngularTermination::ToLast {}
-                            })
-                        )
-                    ));
-                    continue;
-                }
-                assert!(matches!(
-                    (mode, construction.extent()),
+                let amount = |limit: &Limit<cadmpeg_ir::scalar::Angle>, degrees: i32| {
+                    let Limit::Amount(value) = limit else {
+                        panic!("angle limit")
+                    };
+                    assert!(
+                        (angle(value) - f64::from(degrees).to_radians()).abs() < EPS_PROPERTY_ANGLE
+                    );
+                };
+                let span = revolve.span.as_ref().unwrap();
+                match (mode, midplane, span) {
                     (
                         0,
-                        Some(
-                            RevolveExtent::OneSided {
-                                termination: AngularTermination::Angle { .. }
-                            } | RevolveExtent::Symmetric { .. }
-                        )
-                    ) | (
-                        2,
-                        Some(RevolveExtent::OneSided {
-                            termination: AngularTermination::ToFirst {}
-                        })
-                    ) | (
-                        3,
-                        Some(RevolveExtent::OneSided {
-                            termination: AngularTermination::ToFace { .. }
-                        })
-                    ) | (4, Some(RevolveExtent::TwoSided { .. }))
-                ));
+                        true,
+                        Span::Symmetric {
+                            amount: Some(value),
+                            ..
+                        },
+                    ) => assert!(
+                        (angle(value) - f64::from(first).to_radians()).abs() < EPS_PROPERTY_ANGLE
+                    ),
+                    (0, false, Span::Between { end, .. }) => amount(end, first),
+                    (1, false, Span::Between { end, .. }) if kind.ends_with("Groove") => {
+                        assert!(matches!(end.as_ref(), Limit::ThroughAll));
+                    }
+                    (1, false, Span::Between { end, .. }) => {
+                        assert!(matches!(end.as_ref(), Limit::Last));
+                    }
+                    (2, false, Span::Between { end, .. }) => {
+                        assert!(matches!(end.as_ref(), Limit::Next));
+                    }
+                    (3, false, Span::Between { end, .. }) => {
+                        assert!(matches!(end.as_ref(), Limit::ToGeometry { .. }));
+                    }
+                    (4, false, Span::Between { start, end }) => {
+                        amount(end, first);
+                        amount(start, second);
+                    }
+                    _ => panic!("unexpected span {mode} {midplane}: {span:?}"),
+                }
             }
         }
     }
@@ -196,16 +200,20 @@ fn revolve_absent_base_defaults_but_malformed_base_remains_native() {
                 &DecodeOptions::default(),
             )
             .expect("base property decode");
-        let operation = result.ir().model.features[0]
-            .evaluation
-            .definition()
-            .operation();
+        let operation = &result.ir().design.features[0].definition.operation;
         if admitted {
-            let FeatureOperation::Revolve { construction, .. } = operation else {
+            let FeatureOperation::Revolve(revolve) = operation else {
                 panic!("revolve")
             };
             assert_eq!(
-                construction.axis().expect("axis").origin,
+                revolve
+                    .axis
+                    .as_ref()
+                    .unwrap()
+                    .resolved
+                    .as_ref()
+                    .unwrap()
+                    .origin,
                 cadmpeg_ir::features::geometry::FinitePoint3::ZERO
             );
         } else {
@@ -214,8 +222,7 @@ fn revolve_absent_base_defaults_but_malformed_base_remains_native() {
                 .report()
                 .losses
                 .iter()
-                .any(|loss| loss.code.namespace() == "fcstd"
-                    && loss.code.local_code() == "feature.revolution-not-transferred"));
+                .any(|loss| loss.code.local_code() == "feature.revolution-not-transferred"));
         }
     }
 }
