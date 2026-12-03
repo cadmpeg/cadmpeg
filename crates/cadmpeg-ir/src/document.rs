@@ -571,14 +571,21 @@ macro_rules! declare_homes {
     };
 }
 
+macro_rules! declare_home_zero {
+    ($home:ident, {$($field:ident),* $(,)?}) => {
+        impl crate::one_zero::OneZero for $home {
+            fn one_zero(&mut self) {
+                let Self { $($field,)* } = self;
+                $(crate::one_zero::OneZero::one_zero($field);)*
+            }
+        }
+    };
+}
+
 /// Methods every home struct derives from its own arenas.
 macro_rules! declare_home_arenas {
     ($home:ident, $($field:ident: $ty:ty;)*) => {
         impl $home {
-            fn one_zero_arenas(&mut self) {
-                $(crate::one_zero::OneZero::one_zero(&mut self.$field);)*
-            }
-
             /// Total number of admitted neutral entities across this home's arenas.
             pub fn entity_count(&self) -> usize {
                 0 $(+ self.$field.len())*
@@ -682,6 +689,7 @@ macro_rules! declare_topology {
         }
 
         declare_home_arenas!(Topology, $($field: $ty;)*);
+        declare_home_zero!(Topology, {$($field,)*});
         declare_home_rewrite!(Topology, $($field: $ty;)*);
 
         impl crate::schema::rewrite::typed::RewriteIdentities for Topology {
@@ -948,6 +956,7 @@ macro_rules! declare_model {
         }
 
         declare_home_arenas!(Model, $($field: $ty;)*);
+        declare_home_zero!(Model, {$($field,)*});
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
@@ -999,6 +1008,7 @@ macro_rules! declare_design {
         }
 
         declare_home_arenas!(Design, $($field: $ty;)*);
+        declare_home_zero!(Design, {$($field,)* names});
 
         /// Every design arena borrowed in canonical identity order.
         #[derive(Serialize)]
@@ -1066,6 +1076,7 @@ macro_rules! declare_process {
         }
 
         declare_home_arenas!(Process, $($field: $ty;)*);
+        declare_home_zero!(Process, {$($field,)*});
 
         /// Every process arena borrowed in canonical identity order.
         #[derive(Serialize)]
@@ -2452,27 +2463,6 @@ pub struct CadIr {
     pub process: Process,
     /// Per-format native namespaces, each an arena map.
     pub native: Native,
-}
-
-macro_rules! one_zero_home {
-    ($($home:ty),* $(,)?) => {
-        $(
-            impl crate::one_zero::OneZero for $home {
-                fn one_zero(&mut self) {
-                    self.one_zero_arenas();
-                }
-            }
-        )*
-    };
-}
-
-one_zero_home!(Topology, Model, Process);
-
-impl crate::one_zero::OneZero for Design {
-    fn one_zero(&mut self) {
-        self.one_zero_arenas();
-        crate::one_zero::OneZero::one_zero(&mut self.names);
-    }
 }
 
 impl crate::one_zero::OneZero for CadIr {

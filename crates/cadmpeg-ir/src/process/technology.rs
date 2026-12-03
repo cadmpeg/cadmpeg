@@ -866,5 +866,3 @@ cadmpeg_core::named_optional_field!(
     "tip_offset"
 );
 cadmpeg_core::named_optional_field!(deserialize_width, ProcessDimension<Length>, "width");
-
-impl crate::one_zero::ZeroFree for FeedRole {}

@@ -2187,5 +2187,3 @@ cadmpeg_core::named_optional_field!(deserialize_second<T>, T, "second");
 cadmpeg_core::named_optional_field!(deserialize_center<T>, T, "center");
 cadmpeg_core::named_optional_field!(deserialize_width<T>, T, "width");
 cadmpeg_core::named_optional_field!(deserialize_mirrored<T>, T, "mirrored");
-
-impl crate::one_zero::ZeroFree for CenterSource {}

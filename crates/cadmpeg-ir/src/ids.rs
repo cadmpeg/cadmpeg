@@ -1319,7 +1319,6 @@ macro_rules! id_type {
         #[serde(transparent)]
         pub struct $name($crate::ids::Identity);
 
-        impl $crate::one_zero::ZeroFree for $name {}
         impl $crate::one_zero::OneZero for $name {
             fn one_zero(&mut self) {}
         }
@@ -1445,7 +1444,6 @@ macro_rules! local_id_type {
         #[serde(transparent)]
         pub struct $name(#[serde(deserialize_with = "crate::ids::deserialize_local_id")] String);
 
-        impl $crate::one_zero::ZeroFree for $name {}
         impl $crate::one_zero::OneZero for $name {
             fn one_zero(&mut self) {}
         }

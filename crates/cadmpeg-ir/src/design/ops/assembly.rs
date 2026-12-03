@@ -376,5 +376,3 @@ cadmpeg_core::named_optional_field!(deserialize_orientation<T>, T, "orientation"
 cadmpeg_core::named_optional_field!(deserialize_packaged<T>, T, "packaged");
 cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
 cadmpeg_core::named_optional_field!(deserialize_scale<T>, T, "scale");
-
-impl crate::one_zero::ZeroFree for ContextEffect {}

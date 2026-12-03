@@ -297,9 +297,3 @@ pub enum HeightFrom {
 cadmpeg_core::named_optional_field!(deserialize_from, Choice<HeightFrom>, "from");
 cadmpeg_core::named_optional_field!(deserialize_offset, ProcessDimension<Length>, "offset");
 cadmpeg_core::named_optional_field!(deserialize_point, Choice<LimitPoint>, "point");
-
-impl crate::one_zero::ZeroFree for HeightRole {}
-
-impl crate::one_zero::ZeroFree for RadiusRole {}
-
-impl crate::one_zero::ZeroFree for AxialRole {}

@@ -145,5 +145,3 @@ one_zero_enum!(super::AngleSelection; {Small, Large, Equal});
 one_zero_enum!(super::HorizontalAnchor; {Left, Center, Right});
 one_zero_enum!(super::VerticalAnchor; {Top, Middle, Baseline, Bottom});
 one_zero_record!(super::TextAnchor; {horizontal, vertical});
-
-impl crate::one_zero::ZeroFree for DimensionModifier {}

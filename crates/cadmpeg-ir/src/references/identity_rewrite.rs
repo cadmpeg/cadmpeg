@@ -4,5 +4,3 @@
 use super::InstanceTarget;
 
 rewrite_record!(InstanceTarget<E>, [E]; {entity, path, state});
-
-impl<E: crate::one_zero::ZeroFree> crate::one_zero::ZeroFree for InstanceTarget<E> {}

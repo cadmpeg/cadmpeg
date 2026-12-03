@@ -30,7 +30,6 @@ use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
 pub struct CodecName(String);
 
 one_zero_wrapper!(CodecName);
-impl crate::one_zero::ZeroFree for CodecName {}
 
 /// A static `codec:name` whose form was admitted during const evaluation:
 /// a codec id, `:`, and a name that starts with an ASCII character that is

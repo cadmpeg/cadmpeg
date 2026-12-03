@@ -5,12 +5,9 @@ pub(crate) trait OneZero {
     fn one_zero(&mut self);
 }
 
-pub(crate) trait ZeroFree {}
-
 macro_rules! zero_free {
     ($($ty:ty),* $(,)?) => {
         $(
-            impl ZeroFree for $ty {}
             impl OneZero for $ty {
                 fn one_zero(&mut self) {}
             }
@@ -84,7 +81,7 @@ macro_rules! spatial {
 
 spatial!(crate::math::Point3, crate::math::Vector3);
 
-impl<K: ZeroFree + Ord, V: OneZero> OneZero for std::collections::BTreeMap<K, V> {
+impl<K: Ord, V: OneZero> OneZero for std::collections::BTreeMap<K, V> {
     fn one_zero(&mut self) {
         for value in self.values_mut() {
             value.one_zero();
@@ -92,22 +89,9 @@ impl<K: ZeroFree + Ord, V: OneZero> OneZero for std::collections::BTreeMap<K, V>
     }
 }
 
-impl<T: ZeroFree + Ord> OneZero for std::collections::BTreeSet<T> {
+impl<T: Ord> OneZero for std::collections::BTreeSet<T> {
     fn one_zero(&mut self) {}
 }
-
-impl<K: ZeroFree + Eq + std::hash::Hash, V: OneZero, S: std::hash::BuildHasher> OneZero
-    for std::collections::HashMap<K, V, S>
-{
-    fn one_zero(&mut self) {
-        for value in self.values_mut() {
-            value.one_zero();
-        }
-    }
-}
-
-impl<T: ZeroFree> ZeroFree for Option<T> {}
-impl<T: ZeroFree, const N: usize> ZeroFree for [T; N] {}
 
 macro_rules! tuples {
     ($($type:ident : $index:tt),+ $(,)?) => {
@@ -116,33 +100,12 @@ macro_rules! tuples {
                 $(self.$index.one_zero();)+
             }
         }
-        impl<$($type: ZeroFree),+> ZeroFree for ($($type,)+) {}
     };
 }
 
 tuples!(A: 0, B: 1);
 tuples!(A: 0, B: 1, C: 2);
 tuples!(A: 0, B: 1, C: 2, D: 3);
-
-impl OneZero for serde_json::Value {
-    fn one_zero(&mut self) {
-        let mut pending = vec![self];
-        while let Some(value) = pending.pop() {
-            match value {
-                Self::Array(items) => pending.extend(items.iter_mut()),
-                Self::Object(entries) => pending.extend(entries.values_mut()),
-                Self::Number(number)
-                    if number
-                        .as_f64()
-                        .is_some_and(|n| n == 0.0 && n.is_sign_negative()) =>
-                {
-                    *value = Self::from(0.0);
-                }
-                Self::Null | Self::Bool(_) | Self::Number(_) | Self::String(_) => {}
-            }
-        }
-    }
-}
 
 impl<T: OneZero> OneZero for Option<T> {
     fn one_zero(&mut self) {

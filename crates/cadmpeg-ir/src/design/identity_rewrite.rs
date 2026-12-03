@@ -378,26 +378,19 @@ one_zero_enum!(NativeNameValue; {Text(value), Integers(value), Bytes(value)});
 one_zero_record!(Fragment; {index, count});
 one_zero_enum!(DatumPart; {Principal(value), Point(value)});
 one_zero_enum!(Continuity; {G0, G1, G2, G3, Native(value)});
-impl crate::one_zero::ZeroFree for Ordered {}
 impl crate::one_zero::OneZero for Ordered {
     fn one_zero(&mut self) {}
 }
-impl crate::one_zero::ZeroFree for Unordered {}
 impl crate::one_zero::OneZero for Unordered {
     fn one_zero(&mut self) {}
 }
 
-impl crate::one_zero::ZeroFree for TopoName {}
-impl crate::one_zero::ZeroFree for EntityRef {}
 one_zero_record!(super::names::NameEntry; {name, native});
 one_zero_enum!(GenerationRole; {Start, End, Side, Seam, Body, Hole(value), Other(value)});
 one_zero_enum!(ConfigurationRef; {Local(value), Named(value)});
 one_zero_record!(InputRole; {subject, relation});
 
 one_zero_record!(super::units::Quantity; {length, mass, angle, time});
-
-impl crate::one_zero::ZeroFree for Member {}
-impl crate::one_zero::ZeroFree for OccurrencePath {}
 
 impl crate::one_zero::OneZero for Picked {
     fn one_zero(&mut self) {

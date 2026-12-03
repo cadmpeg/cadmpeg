@@ -274,7 +274,6 @@ macro_rules! rewrite_enum_identity {
 
 macro_rules! rewrite_enum {
     ($type:ty, []; {$($variant:ident),* $(,)?}) => {
-        impl crate::one_zero::ZeroFree for $type {}
         impl crate::one_zero::OneZero for $type {
             fn one_zero(&mut self) { match self { $(Self::$variant => {},)* } }
         }
