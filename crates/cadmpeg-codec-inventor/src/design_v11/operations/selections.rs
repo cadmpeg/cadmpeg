@@ -2,12 +2,12 @@
 //! Input selections for feature operands.
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, Selection, SetSelection, SketchRegion, Witness,
 };
-use cadmpeg_ir::sketches::SketchEntityId;
 
 use super::Projected;
 
@@ -30,7 +30,7 @@ pub(super) struct SketchData<'a> {
 impl SketchData<'_> {
     fn arrangement(
         self,
-        sketch: &cadmpeg_ir::sketches::SketchId,
+        sketch: &cadmpeg_ir::design::ids::SketchId,
     ) -> Projected<std::rc::Rc<regions::Arrangement>> {
         match self.arrangements {
             Some(cache) => cache.get(self.entities, sketch),

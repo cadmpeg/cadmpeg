@@ -3209,7 +3209,6 @@ fn build_ir(
         {
             retention.undelivered_embedded_design();
         }
-        ir.model.drop_omitted_arenas();
         retired_states::retire(
             &mut ir,
             &mut read.configurations,
@@ -3288,7 +3287,7 @@ fn finish_design_projection(
     let replaced = projection
         .shared_point_relations
         .iter()
-        .map(cadmpeg_ir::SketchConstraintId::as_str)
+        .map(cadmpeg_ir::design::ids::SketchConstraintId::as_str)
         .collect::<HashSet<_>>();
     annotations.retain_provenance(|id| !replaced.contains(id));
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
@@ -3849,7 +3848,7 @@ struct DesignHistory {
     configuration_samples: crate::history::configuration::ConfigurationSamples,
     datums: crate::resolved_features::datums::Datums,
     configuration_datums: Vec<(
-        cadmpeg_ir::features::ConfigurationId,
+        cadmpeg_ir::design::ids::ConfigurationId,
         crate::resolved_features::datums::Datums,
     )>,
 }
@@ -4115,9 +4114,8 @@ fn assign_configuration_bodies(
             // A native record without a decoded partition keeps its body
             // membership unresolved instead of resolving to an empty set.
             if let Some(bodies) = partition_map.remove(&source_index) {
-                configuration.bodies = Some(
-                    cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies)?,
-                );
+                configuration.bodies =
+                    Some(cadmpeg_ir::members::DistinctMembers::try_from(bodies)?);
             }
         }
     }
@@ -4126,9 +4124,8 @@ fn assign_configuration_bodies(
             bind_active_configuration_partition(configurations, source)
         {
             if let Some(bodies) = partition_map.remove(&active_index) {
-                configurations[position].bodies = Some(
-                    cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies)?,
-                );
+                configurations[position].bodies =
+                    Some(cadmpeg_ir::members::DistinctMembers::try_from(bodies)?);
             }
         }
     }
@@ -4152,7 +4149,7 @@ fn assign_configuration_bodies(
             None => 0,
         };
         configurations.push(Configuration {
-            id: cadmpeg_ir::features::ConfigurationId::compose(
+            id: cadmpeg_ir::design::ids::ConfigurationId::compose(
                 &cadmpeg_ir::identity_namespace!("sldprt", "model", "configuration"),
                 cadmpeg_ir::identity_key!("partition:").then(source_index),
             ),
@@ -4162,9 +4159,7 @@ fn assign_configuration_bodies(
             name: name.into(),
             material: None,
             properties: std::collections::BTreeMap::new(),
-            bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                bodies,
-            )?),
+            bodies: Some(cadmpeg_ir::members::DistinctMembers::try_from(bodies)?),
             native_ref: None,
         });
     }

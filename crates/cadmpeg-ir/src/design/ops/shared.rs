@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::design::construction::{kinds, Construction, FrameAxis, ScalarDimension};
 use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
+use crate::design::ids::ParameterId;
 use crate::design::options::{LimitOffset, NativeOptions, PathRef, SymmetricMeasure};
 use crate::design::selection::{OrderedSelection, SetSelection};
-use crate::features::ParameterId;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveReal,
 };

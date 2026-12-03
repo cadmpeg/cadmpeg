@@ -8,6 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, Sketch,
     SketchEntity, SketchPlane, SketchSolve,
@@ -15,7 +16,6 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::math::{portable::Portable, Point2};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 

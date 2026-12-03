@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, CenterSource, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
     Thread, ThreadLength, ThreadSpec,
@@ -14,7 +15,6 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::options::{NativeOptions, Targets};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 

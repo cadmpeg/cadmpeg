@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
+use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::names::InstanceIndex;
 use crate::design::ops::shared::{
     Alignment, JointConnector, JointKind, Locus, PatternLayout, ToolDisposition,
@@ -27,7 +28,6 @@ use crate::design::ops::shared::{
 use crate::design::ops::surface::ExtendMethod;
 use crate::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
 use crate::design::selection::{OrderedSelection, SetSelection};
-use crate::features::{FeatureId, ParameterId};
 use crate::ids::OccurrenceId;
 use crate::products::ExternalDocument;
 use crate::scalar::{Angle, FiniteReal, Length, NonNegativeLength, NonZeroReal, PositiveLength};

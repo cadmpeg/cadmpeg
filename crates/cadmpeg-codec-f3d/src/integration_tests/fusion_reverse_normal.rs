@@ -142,7 +142,8 @@ fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
         .iter()
         .any(|loss| loss.code == F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind());
     (
-        cadmpeg_test_support::wire::in_memory_json(result.ir()),
+        cadmpeg_core::serde_erase::json::to_value(result.ir())
+            .expect("serialize the decoded document"),
         inferred,
     )
 }
