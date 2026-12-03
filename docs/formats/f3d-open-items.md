@@ -3505,6 +3505,8 @@ A start group with one bounded-face member and a 123-byte primary frame has zero
 
 The 13-node member has one empty prefix-face lane. The 62-node member has 63 prefix operands, each with a nonempty face lane, and its selected-face candidate lane is empty.
 
+The selected historical slots of an extent group can have zero or several model face identities in the BREP source of the bound ASM history. Such a slot keeps its native pick and historical witness. The relation between these slots and model faces requires a state-qualified identity proof.
+
 **Need.** The mapping of a saved boundary edge to a chain of preceding edges, and the binding of empty prefix-face lanes (DR-170). Independent selections before and after a boundary split must distinguish a selected face from its adjacent faces.
 
 **Conflict.** None.

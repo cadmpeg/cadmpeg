@@ -445,7 +445,7 @@ pub(crate) fn project(
             .iter()
             .map(|feature| feature.id.clone())
             .collect::<BTreeSet<_>>();
-        let read = read::Read::new(
+        let mut read = read::Read::new(
             &index,
             &scope_sketches,
             &features,
@@ -457,6 +457,9 @@ pub(crate) fn project(
                 inserted: inserted.as_ref(),
             },
         );
+        if let Some(sources) = sources {
+            read.bind_model_faces(&ir.geometry.faces, sources.scope_histories);
+        }
         marks.extend(body::project(
             ctx,
             &mut projected.features,

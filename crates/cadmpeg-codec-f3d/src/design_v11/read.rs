@@ -111,6 +111,7 @@ pub(super) struct Read<'a> {
     pub(super) index: &'a Index<'a>,
     pub(super) features: &'a BTreeSet<FeatureId>,
     scope: Scope<'a>,
+    model_faces: HashMap<String, Vec<cadmpeg_ir::ids::FaceId>>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     sketches: BTreeSet<&'a SketchId>,
     entity_ids: BTreeSet<&'a SketchEntityId>,
@@ -435,6 +436,7 @@ impl<'a> Read<'a> {
             index,
             features,
             scope,
+            model_faces: HashMap::new(),
             sketch_entities: unique(planar.chain(spatial)),
             sketches: sketches.records.iter().map(|sketch| &sketch.id).collect(),
             entity_ids: sketches.entities.iter().map(|entity| &entity.id).collect(),
@@ -734,6 +736,33 @@ impl<'a> Read<'a> {
         }
     }
 
+    pub(super) fn bind_model_faces(
+        &mut self,
+        faces: &[cadmpeg_ir::topology::Face],
+        histories: &HashMap<String, String>,
+    ) {
+        for (scope, history) in histories {
+            let Some(source) = crate::history::face_resolution::historical_brep_source(history)
+            else {
+                continue;
+            };
+            self.index_faces(scope, source, faces);
+        }
+    }
+
+    fn index_faces(&mut self, scope: &str, source: &str, faces: &[cadmpeg_ir::topology::Face]) {
+        self.model_faces.insert(
+            scope.to_owned(),
+            faces
+                .iter()
+                .filter(|face| {
+                    crate::history::face_resolution::entity_in_brep_source(face.id.as_str(), source)
+                })
+                .map(|face| face.id.clone())
+                .collect(),
+        );
+    }
+
     /// The picks of the members of `group`.
     pub(super) fn members(
         &self,
@@ -761,7 +790,7 @@ impl<'a> Read<'a> {
             Picks::Named(seeds) => seeds,
             _ => return None,
         };
-        let together = Members::new(Self::together(scope, group))
+        let together = Members::new(self.together(scope, group))
             .ok()
             .filter(|together| !together.as_slice().is_empty());
         let picks = match together {
@@ -786,6 +815,7 @@ impl<'a> Read<'a> {
     /// The entities that the members of `group` select together, where they are
     /// more than the entities that its members select each.
     fn together(
+        &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
     ) -> Vec<Picked> {
@@ -802,6 +832,16 @@ impl<'a> Read<'a> {
             .map(|slot| {
                 let held = Self::input(scope, selected.state_id, selected.entity, *slot)?;
                 Some(Picked {
+                    resolved: (selected.entity == DesignGroupEntity::Face
+                        && group.extrude_face_role().is_some()
+                        && group.members().iter().all(|member| {
+                            self.face(scope, member.value).is_some_and(|operand| {
+                                operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+                            })
+                        }))
+                    .then(|| unique_model_face(self.model_faces.get(&scope.id)?, *slot))
+                    .flatten()
+                    .map(|face| vec![cadmpeg_ir::design::refs::EntityRef::Face(face)]),
                     witness: Some(held.witness.clone()),
                     ..selections::picked(PickTarget::Native { within: None })
                 })
@@ -1361,4 +1401,32 @@ pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {
 pub(super) fn record<O: MemberOrder>(name: impl Into<i64>) -> Selection<O> {
     let pick = named(PickTarget::Native { within: None }, name);
     selections::selection(vec![pick]).unwrap_or_else(|_| selections::unread())
+}
+
+fn unique_model_face(
+    faces: &[cadmpeg_ir::ids::FaceId],
+    slot: i64,
+) -> Option<cadmpeg_ir::ids::FaceId> {
+    let mut matching = faces
+        .iter()
+        .filter(|face| crate::history::body_closures::stable_ref(face.as_str()) == Some(slot));
+    let face = matching.next()?;
+    matching.next().is_none().then(|| face.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unique_model_face;
+    use cadmpeg_ir::ids::FaceId;
+
+    #[test]
+    fn historical_face_slot_requires_one_model_identity() {
+        let face = |id| FaceId::mint(id).unwrap();
+        let a = face("f3d:brep/a:entity#7");
+        let b = face("f3d:brep/b:entity#7");
+        assert_eq!(unique_model_face(&[a.clone()], 7), Some(a.clone()));
+        assert_eq!(unique_model_face(&[a.clone()], 8), None);
+        assert_eq!(unique_model_face(&[], 7), None);
+        assert_eq!(unique_model_face(&[a, b], 7), None);
+    }
 }
