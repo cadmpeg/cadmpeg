@@ -1015,9 +1015,7 @@ fn operation_surface_selection_candidates(
             &COMPACT_EDGE_VECTOR_MARKER,
         ) {
             let marker = start + relative;
-            let Some(selector) = marker
-                .checked_sub(8)
-                .and_then(|at| payload.get(at..at + 4))
+            let Some(selector) = marker.checked_sub(8).and_then(|at| payload.get(at..at + 4))
             else {
                 continue;
             };
