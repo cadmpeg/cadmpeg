@@ -30,7 +30,7 @@ use crate::persistence::Vocabulary;
 
 /// What resolving a [`cadmpeg_ir::codec::write::target::TargetRequest`] against the source decided.
 ///
-/// This writer has one capability. It patches the retained
+/// The retained-document path patches the retained
 /// `Document.xml` and regenerates none, so the only dialect it can deliver is
 /// the one the retained document declares, and a request for another row is
 /// written as that dialect (§3.4, Refusals). Only [`resolve`] and
@@ -106,30 +106,19 @@ const PATCH_ONLY: &str =
     "this writer patches the retained FCStd Document.xml and regenerates none, so it writes \
      the dialect the retained document declares";
 
-/// Resolve the request against the source, then plan the export it names.
-///
-/// `Explicit(id)` refuses an id that names no row of the synthesis catalog
-/// and no replay row ([`crate::dialect::REPLAY_ROWS`]). Otherwise the retained
-/// document is written back as the dialect its `Document.xml` declares: `id`
-/// when it declares `id`, and the declared dialect, with
-/// `target.request-displaced` naming both, when it declares another.
-///
-/// `Inherit` asks for preservation instead. This writer repacks the retained
-/// entry set and patches `Document.xml` inside it, which reproduces whatever
-/// schema the source declared — schema 2 and schema 3 included, neither of which
-/// is a synthesis target. With no recorded source dialect, the resolution
-/// names the newest catalog row and the file is the dialect the retained
-/// `Document.xml` declares.
-///
-/// The source bytes are the archive entries the document's `fcstd` records
-/// hold (§3.4, Paths), whatever format `ir.source` names. A document that holds
-/// no such entry with a readable `Document.xml` gives this writer, which has no
-/// synthesis path, nothing to write.
+/// Patch an available FCStd graph, or construct schema 4 from neutral topology
+/// when the input has no retained FCStd graph.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
+    if input.ir.native.namespace("fcstd").is_none_or(|namespace| {
+        !input.ir.geometry.bodies.is_empty()
+            && namespace.arenas().get("entries").is_none_or(Vec::is_empty)
+    }) {
+        return super::synthesis::plan(input, resolved);
+    }
     let (resolution, written_row) = resolve(ctx, input.ir, resolved)?;
     let baseline = admit_unedited(ctx, input.ir, input.fidelity)?;
     let mut body = finish(ctx, &resolution, input.fidelity, baseline)?;

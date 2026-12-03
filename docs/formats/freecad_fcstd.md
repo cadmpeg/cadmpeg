@@ -2603,3 +2603,28 @@ rule, and the decoder reads past it:
   table, or a mapped name names a persistent string id that its string table does not hold (§7).
 
 No other FreeCAD code carries a strict floor.
+
+## 15. Writer
+
+The schema-4 target constructs a new document when the input has no retained FCStd
+archive graph. Each supported body becomes a `Part::Feature`. Its `Shape` property
+requests a text B-rep member. Body placement is stored in the root shape location
+and the `Placement` property. Product definitions become `App::Part` containers;
+occurrences become `App::Link` objects with `LinkedObject` and `LinkPlacement`.
+`GuiDocument.xml` stores body RGB color, transparency, and visibility. RGB channels
+have eight-bit precision; transparency is a percentage.
+
+Construction supports face shells with analytic surfaces, circular cones, and
+non-periodic NURBS surfaces with forward normals. Edge carriers support lines,
+conics, and non-periodic NURBS curves. Lines and open curves need a stated edge
+parameter interval. Closed circles and ellipses use a full turn when the interval
+is absent; `fcstd/writer.interval-assumed` names that assumption. Partial boundaries, non-face shell members, and unsupported carriers
+omit the affected body with `fcstd/writer.record-omitted`. The same code names
+unwritten topology and geometry, product fields, face display fields, and reduced
+color precision. The export arena vocabulary reports omitted features, PMI,
+materials, drawings, pcurves, and other unrepresented arenas. Native records from
+other formats are reported through native dispositions.
+
+An input with a retained FCStd archive graph uses the retained-document path. That
+path preserves its target resolution, archive members, property patching, and
+loss accounting. Schema 2 and schema 3 remain retained-document targets.

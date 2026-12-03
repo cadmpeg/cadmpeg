@@ -52,34 +52,17 @@ pub(crate) fn write_target_and_source_requirements_are_explicit() {
         "unknown_explicit"
     );
 
-    // A STEP document with no retained FCStd graph gives this writer, which
-    // has no synthesis path, nothing to write.
-    let mut step_source = cadmpeg_ir::CadIr::empty();
-    step_source.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("step:ap242"),
-        )),
-        std::collections::BTreeMap::new(),
-    ));
-    let missing_graph = FcstdCodec
+    let step_source = cadmpeg_ir::CadIr::empty();
+    let mut bytes = Vec::new();
+    FcstdCodec
         .plan(EncodeInput::new(&step_source, None))
-        .and_then(|plan| plan.write_to(&mut Vec::new()))
-        .expect_err("missing graph must fail");
-    let EncodeError::UnsupportedTarget(refusal) = &missing_graph else {
-        panic!("expected a target refusal, got {missing_graph}");
-    };
-    assert_eq!(
-        json::to_value(refusal).expect("serialize refusal")["refusal"],
-        cadmpeg_core::json!({
-            "kind": "default_unavailable",
-            "target": "fcstd:schema-4",
-            "source": {"kind": "foreign_format", "value": "step"},
-            "reason": "the document holds no FCStd archive entry with a readable Document.xml, \
-                       and this writer regenerates no Document.xml, so the target cannot be \
-                       written",
-        })
-    );
-    assert_eq!(refusal.format(), "fcstd");
+        .unwrap()
+        .write_to(&mut bytes)
+        .unwrap();
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded.ir().geometry.bodies.is_empty());
 
     // An explicit replay row that the document cannot reach is refused
     // naming that row.
