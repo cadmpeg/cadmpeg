@@ -44,6 +44,7 @@ fn fixture_with_flags(
     geometry: Vec<SketchGeometry>,
     profile_entities: &[&[usize]],
     members: &[(u32, bool)],
+    piece_words: [u32; 2],
 ) -> (
     Sketch,
     Vec<SketchEntity>,
@@ -108,7 +109,7 @@ fn fixture_with_flags(
             json!({
                 "kind": 3, "kind_offset": 0, "curve_primary_id": primary,
                 "curve_primary_id_offset": 4,
-                "incidence_words": [0, 0, 0, u32::from(*reversed), 3, 8, 0, 0],
+                "incidence_words": [0, 0, 0, u32::from(*reversed), piece_words[0], piece_words[1], 0, 0],
                 "incidence_words_offset": 8,
             })
         })
@@ -348,17 +349,33 @@ fn rotate_sides(after: &mut AsmHistoricalTopology, sides: &[(i64, bool, f64)]) {
     }
 }
 fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<SketchEntity>) {
+    bind_cut_selection(both, &[(99, false), (surviving, false)], false, true)
+}
+
+fn bind_cut_selection(
+    both: bool,
+    members: &[(u32, bool)],
+    named_ring: bool,
+    certificate: bool,
+) -> (ProfileRef, Vec<LossNote>, Vec<SketchEntity>) {
     let outline = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)];
     let mut geometry = Vec::new();
     for k in 0..4 {
         geometry.push(line(outline[k], outline[(k + 1) % 4]));
     }
     geometry.push(line((2.0, 0.0), (2.0, 2.0)));
-    let (mut sketch, entities, curves, scope) = fixture_with_flags(
+    let (mut sketch, mut entities, mut curves, scope) = fixture_with_flags(
         geometry,
         &[&[0, 1, 2, 3]],
-        &[(99, false), (surviving, false)],
+        members,
+        if named_ring { [1, 1] } else { [3, 8] },
     );
+    if named_ring {
+        for (index, (entity, curve)) in entities.iter_mut().zip(&mut curves).enumerate() {
+            curve.tail_marker = Some(u8::from(index == 4));
+            *entity = entity.clone().with_native_ref(Some(curve.id.clone()));
+        }
+    }
     sketch.frame = SketchFrame::new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
@@ -368,8 +385,8 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
     let mut draft = scope.into_draft();
     draft.frame_length = 124;
     draft.paired_byte_offset = 124;
-    draft.history_state_id = Some(2);
-    draft.previous_history_state_id = Some(1);
+    draft.history_state_id = certificate.then_some(2);
+    draft.previous_history_state_id = certificate.then_some(1);
     let previous_offset =
         crate::design::decode::scopes::parameter_scope::parameter_scope_previous_history_offset(
             "Extrude",
@@ -378,8 +395,8 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
             false,
         )
         .unwrap();
-    draft.previous_history_state_id_offset =
-        Some(draft.feature_ordinal_offset + u64::try_from(previous_offset).unwrap());
+    draft.previous_history_state_id_offset = certificate
+        .then_some(draft.feature_ordinal_offset + u64::try_from(previous_offset).unwrap());
     let scope = DesignParameterScope::try_new(draft).unwrap();
     let plate = vec![(-1.0, -1.0), (4.0, -1.0), (4.0, 3.0), (-1.0, 3.0)];
     let left = if both { 0.0 } else { 2.0 };
@@ -441,7 +458,11 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
                     entities: &entities,
                     spatial_sketches: &[],
                     spatial_entities: &[],
-                    histories: std::slice::from_ref(&history),
+                    histories: if certificate {
+                        std::slice::from_ref(&history)
+                    } else {
+                        &[]
+                    },
                     scope_histories: &HashMap::new(),
                     linear_tolerance: REGION_TOLERANCE,
                     angular_tolerance: ANGULAR_TOLERANCE,
@@ -512,4 +533,72 @@ fn stale_region_count_keeps_the_native_selection_when_both_regions_are_cut() {
 fn stale_region_keeps_the_native_selection_when_an_owned_member_bounds_the_other_side() {
     let (profile, losses, _) = bind_cut(false, 4);
     assert_native(profile, &losses);
+}
+
+#[test]
+fn counted_named_ring_uses_the_certified_atomic_region() {
+    let (profile, losses, entities) = bind_cut_selection(
+        false,
+        &[(1, false), (2, false), (3, false), (4, false)],
+        true,
+        true,
+    );
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
+        panic!("certified region");
+    };
+    assert_eq!(regions.len(), 1);
+    let SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    } = &regions[0]
+    else {
+        panic!("trimmed region");
+    };
+    assert!(hole_boundaries.is_empty());
+    assert_eq!(outer_boundary.len(), 4);
+    for index in [0, 1, 2, 4] {
+        assert!(outer_boundary
+            .iter()
+            .any(|use_| &use_.entity == entities[index].id()));
+    }
+    assert!(outer_boundary
+        .iter()
+        .all(|use_| &use_.entity != entities[3].id()));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::FeatureProfileUnnamedSplitIgnored.kind()));
+}
+
+#[test]
+fn counted_named_ring_without_certificate_ignores_the_unnamed_split() {
+    let (profile, losses, entities) = bind_cut_selection(
+        false,
+        &[(1, false), (2, false), (3, false), (4, false)],
+        true,
+        false,
+    );
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
+        panic!("named rectangle");
+    };
+    assert_eq!(regions.len(), 1);
+    let SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    } = &regions[0]
+    else {
+        panic!("trimmed rectangle");
+    };
+    assert!(hole_boundaries.is_empty());
+    assert_eq!(outer_boundary.len(), 4);
+    for entity in &entities[..4] {
+        assert!(outer_boundary
+            .iter()
+            .any(|use_| &use_.entity == entity.id()));
+    }
+    assert!(outer_boundary
+        .iter()
+        .all(|use_| &use_.entity != entities[4].id()));
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureProfileUnnamedSplitIgnored.kind()));
 }

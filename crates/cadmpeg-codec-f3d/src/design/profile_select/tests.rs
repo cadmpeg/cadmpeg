@@ -1757,21 +1757,3 @@ fn a_cap_lies_at_one_offset_along_the_sketch_normal() {
     assert!(!super::points_share_sketch_offset(&sketch, &side, 1.0e-6));
     assert!(!super::points_share_sketch_offset(&sketch, &[], 1.0e-6));
 }
-
-#[test]
-fn counted_named_fallback_follows_transition_certificates() {
-    let source = include_str!("../profile_select.rs");
-    let ordinary = source
-        .find("if let Some(selected) = region_members::resolve(")
-        .unwrap();
-    let certified = source
-        .find("if let Some(selected) = region_members::resolve_certified(")
-        .unwrap();
-    let cut = source
-        .find("cap_regions::compact::intersect_candidate(")
-        .unwrap();
-    let named = source
-        .find("if let Some(selected) = region_members::resolve_named(")
-        .unwrap();
-    assert!(ordinary < certified && certified < cut && cut < named);
-}
