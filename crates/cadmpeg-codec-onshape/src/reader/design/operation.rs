@@ -182,9 +182,9 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
 
 /// The design operation of `source` and the assumption it states, or the
 /// operation it falls back to.
-pub(super) fn project(
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
+pub(super) fn project<'a>(
+    source: &Source<'a>,
+    context: &Context<'_, 'a>,
 ) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
     let kind = source.kind();
     if let Read::Thin(wall) = &source.read {

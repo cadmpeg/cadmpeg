@@ -7,14 +7,17 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::*;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 
-pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+pub(super) fn project<'a>(
+    source: &Source<'a>,
+    context: &Context<'_, 'a>,
+) -> Reading<FeatureOperation> {
     let positive = |key| {
         source
             .quantity(key, PositiveLength::new)
             .map(|v| bound(None, v))
     };
     let shared = governing(source, context);
-    let rule_id = shared.map(rule_id);
+    let rule_id = shared.map(rule_id).transpose()?;
     let kind = match source.kind() {
         Some("sheetMetalStart") if source.tag("process") == Some("THICKEN") => {
             SheetMetalKind::Wall {
@@ -250,11 +253,12 @@ mod hem_tests {
     }
 }
 
-fn rule_id(source: &Source<'_>) -> cadmpeg_ir::design::ids::SheetMetalRuleId {
-    cadmpeg_ir::design::ids::SheetMetalRuleId::compose(
-        &cadmpeg_ir::identity_namespace!("onshape", "design", "sheet-metal-rule"),
-        cadmpeg_ir::identity_key!(source.id.as_str()),
-    )
+fn rule_id(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ids::SheetMetalRuleId> {
+    cadmpeg_ir::design::ids::SheetMetalRuleId::mint(crate::reader::id(
+        "sheet-metal-rule",
+        &source.id,
+    ))
+    .map_err(|_| "invalid sheet-metal rule id".into())
 }
 
 fn governing<'c, 'a>(
@@ -287,9 +291,9 @@ fn shared_bend(source: &Source<'_>) -> BendSpec {
 pub(in crate::reader::design) fn rule(
     source: &Source<'_>,
     scope: cadmpeg_ir::ids::ProductDefinitionId,
-) -> SheetMetalRule {
-    SheetMetalRule {
-        id: rule_id(source),
+) -> Reading<SheetMetalRule> {
+    Ok(SheetMetalRule {
+        id: rule_id(source)?,
         scope,
         name: None,
         thickness: source
@@ -312,7 +316,7 @@ pub(in crate::reader::design) fn rule(
         ),
         source_settings: Default::default(),
         native_ref: None,
-    }
+    })
 }
 
 fn minimal_gap(
@@ -409,7 +413,7 @@ mod shared_tests {
             &History::default(),
         );
         let scope = cadmpeg_ir::ids::ProductDefinitionId::mint("synthetic-part").unwrap();
-        let defaults = rule(&source, scope.clone());
+        let defaults = rule(&source, scope.clone()).unwrap();
         assert_eq!(defaults.scope, scope);
         assert_eq!(
             defaults.bend.radius,
