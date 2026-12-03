@@ -1015,12 +1015,12 @@ fn a_detail_cabinet_from_10000_ends_in_two_zero_bytes_and_the_next_object() {
 }
 
 #[test]
-fn a_detail_cabinet_from_10000_does_not_read_a_link_word() {
+fn a_detail_cabinet_from_11000_does_not_read_a_link_word() {
     let mut fields = cabinet_scalars();
     fields.extend([0, 0, 0x98, 0]);
-    let mut bytes = detail_cabinet(10000, &fields);
+    let mut bytes = detail_cabinet(11000, &fields);
     bytes.extend(next_object());
-    let (result, _) = read_object(&bytes, Some(10000), detailcabinet);
+    let (result, _) = read_object(&bytes, Some(11000), detailcabinet);
     assert!(matches!(result, Err(Stop::Bad(_))));
 }
 
@@ -1944,3 +1944,56 @@ fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes
 mod profile_instance;
 
 mod bounding_box_bodies;
+
+#[test]
+fn a_detail_cabinet_at_10000_reads_a_bounded_link_tail() {
+    for word in [1_u16, 634, 636, 0x7fff] {
+        let mut fields = cabinet_scalars();
+        fields.extend([0, 0]);
+        fields.extend(word.to_le_bytes());
+        let mut bytes = detail_cabinet(10000, &fields);
+        let expected_end = bytes.len();
+        bytes.extend(next_object());
+        let (result, end) = read_object(&bytes, Some(10000), |reader| {
+            let value = detailcabinet(reader)?;
+            assert_eq!(reader.cabinet_tails.len(), 1);
+            let tail = &reader.cabinet_tails[0];
+            assert_eq!(tail.selector, 0);
+            assert_eq!(tail.option, None);
+            assert_eq!(tail.values, [0.0, 1.0]);
+            assert_eq!(tail.word, word);
+            Ok(value)
+        });
+        assert!(result.is_ok());
+        assert_eq!(end, expected_end);
+    }
+    for tail in [[0, 0, 0, 0], [0, 0, 5, 0x80], [0, 0, 0x7a, 2]] {
+        let mut fields = cabinet_scalars();
+        fields.extend(tail);
+        let bytes = detail_cabinet(10000, &fields);
+        let (result, _) = read_object(&bytes, Some(10000), detailcabinet);
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn a_detail_cabinet_link_tail_keeps_the_selector_option() {
+    let mut fields = vec![1, 0, 7, 0];
+    fields.extend(1.0_f64.to_le_bytes());
+    fields.extend(1.0_f64.to_le_bytes());
+    fields.extend([0, 0, 1, 0]);
+    let mut bytes = detail_cabinet(10000, &fields);
+    let expected_end = bytes.len();
+    bytes.extend(next_object());
+    let (result, end) = read_object(&bytes, Some(10000), |reader| {
+        let value = detailcabinet(reader)?;
+        let tail = reader.cabinet_tails.first().unwrap();
+        assert_eq!(tail.selector, 1);
+        assert_eq!(tail.option, Some(7));
+        assert_eq!(tail.values, [1.0, 1.0]);
+        assert_eq!(tail.word, 1);
+        Ok(value)
+    });
+    assert!(result.is_ok());
+    assert_eq!(end, expected_end);
+}

@@ -1190,13 +1190,12 @@ pub(crate) fn detailcabinet(r: &mut Reader<'_>) -> Res<V> {
 /// `cabinettail`: the detail cabinet's own fields after its block.
 fn cabinettail(r: &mut Reader<'_>, n: V) -> Res<V> {
     let k = r.u16()?;
-    if k == 1 {
-        r.u16()?;
-    } else if k != 0 {
-        return Err(bad("detail cabinet u16"));
-    }
-    r.f64()?;
-    r.f64()?;
+    let option = match k {
+        0 => None,
+        1 => Some(r.u16()?),
+        _ => return Err(bad("detail cabinet u16")),
+    };
+    let values = [r.f64()?, r.f64()?];
     let first = if ver_or(r, 99999) < 12000 { 6 } else { 10 };
     for z in [first, 2] {
         if r.zeros(r.p, z) && (z != 2 || objat(r, r.p + 2)) {
@@ -1204,14 +1203,21 @@ fn cabinettail(r: &mut Reader<'_>, n: V) -> Res<V> {
             return Ok(n);
         }
     }
-    // Below `swVersion` 10000 a link word follows the two zero bytes: a
-    // non-zero u16 that names no class, then the next object.
-    if before_named_string(r)
+    if ver(r).is_some_and(|version| version != 0 && version <= NAMED_STRING_VERSION)
         && r.eq(r.p + cabinet_link::ZEROS, &cabinet_link::ZEROS_VALUE)
         && r.pu16(r.p + cabinet_link::WORD)
             .is_ok_and(|word| word != 0 && word & 0x8000 == 0)
         && objat(r, r.p + cabinet_link::LEN)
     {
+        if ver(r) == Some(NAMED_STRING_VERSION) {
+            r.cabinet_tails.push(super::super::reader::CabinetTail {
+                name: n.get("name").as_str().map(str::to_owned),
+                selector: k,
+                option,
+                values,
+                word: r.pu16(r.p + cabinet_link::WORD)?,
+            });
+        }
         r.skip(cabinet_link::LEN);
         return Ok(n);
     }

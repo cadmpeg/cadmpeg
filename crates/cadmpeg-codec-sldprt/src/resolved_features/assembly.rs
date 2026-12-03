@@ -37,6 +37,7 @@ type ArchiveReadings = (
     Vec<crate::carchive::reader::MarkOwner>,
     Option<ConfigurationMap>,
     Vec<crate::carchive::PatternSeeds>,
+    Vec<crate::carchive::reader::CabinetTail>,
 );
 
 pub(crate) fn is_supplemental_config_lane(lane: &FeatureInputLane) -> bool {
@@ -72,6 +73,7 @@ pub(crate) fn lanes(
     scan: &ContainerScan,
     annotations: &mut Annotations,
     losses: &mut Vec<LossNote>,
+    histories: &mut [crate::records::FeatureHistory],
 ) -> Result<AssembledLanes, cadmpeg_core::CodecError> {
     let has_explicit_lanes = scan.sections().any(|source| {
         source
@@ -97,7 +99,7 @@ pub(crate) fn lanes(
         }
         let mut lane = feature_input_lane(ctx, source, section, "resolved-features", annotations)?;
         if has_explicit_lanes {
-            let (marks, configuration, patterns) = type_scalars_from_archive(
+            let (marks, configuration, patterns, cabinets) = type_scalars_from_archive(
                 ctx,
                 scan,
                 section,
@@ -106,6 +108,44 @@ pub(crate) fn lanes(
                 &mut exact,
                 losses,
             )?;
+            for cabinet in cabinets {
+                let mut features = histories
+                    .iter_mut()
+                    .flat_map(|history| &mut history.features)
+                    .filter(|feature| cabinet.name.as_deref() == Some(feature.name.as_str()));
+                if let Some(feature) = features.next().filter(|_| features.next().is_none()) {
+                    let mut parameters = vec![
+                        (
+                            cadmpeg_core::nonblank_literal!("detail_cabinet.selector"),
+                            cabinet.selector.to_string(),
+                        ),
+                        (
+                            cadmpeg_core::nonblank_literal!("detail_cabinet.first"),
+                            cabinet.values[0].to_string(),
+                        ),
+                        (
+                            cadmpeg_core::nonblank_literal!("detail_cabinet.second"),
+                            cabinet.values[1].to_string(),
+                        ),
+                        (
+                            cadmpeg_core::nonblank_literal!("detail_cabinet.word"),
+                            cabinet.word.to_string(),
+                        ),
+                    ];
+                    if let Some(option) = cabinet.option {
+                        parameters.push((
+                            cadmpeg_core::nonblank_literal!("detail_cabinet.option"),
+                            option.to_string(),
+                        ));
+                    }
+                    for (key, value) in parameters {
+                        feature.parameters.insert(key, value);
+                    }
+                }
+                losses.push(SldprtLossCode::FeatureDetailCabinetTailUnresolved.note(
+                    "the detail cabinet tail values remain native; the u16 word is read as a link before the next object"
+                ));
+            }
             mark_spans.insert(
                 lane.id.clone(),
                 marks
@@ -155,7 +195,7 @@ fn type_scalars_from_archive(
     losses: &mut Vec<LossNote>,
 ) -> Result<ArchiveReadings, cadmpeg_core::CodecError> {
     let Some(config_name) = configuration_name(section) else {
-        return Ok((Vec::new(), None, Vec::new()));
+        return Ok((Vec::new(), None, Vec::new(), Vec::new()));
     };
     let Some(config) = scan.sections().find_map(|other| {
         other
@@ -163,23 +203,23 @@ fn type_scalars_from_archive(
             .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
             .map(|_| other.payload())
     }) else {
-        return Ok((Vec::new(), None, Vec::new()));
+        return Ok((Vec::new(), None, Vec::new(), Vec::new()));
     };
     let Some(count) = crate::archive::resolved_count(resolved) else {
-        return Ok((Vec::new(), None, Vec::new()));
+        return Ok((Vec::new(), None, Vec::new(), Vec::new()));
     };
     let Some(map) = crate::archive::class_index_map(config, count, resolved, ctx)? else {
-        return Ok((Vec::new(), None, Vec::new()));
+        return Ok((Vec::new(), None, Vec::new(), Vec::new()));
     };
     let configuration = Some(ConfigurationMap::reconciled(count, &map));
     let Some(version) =
         crate::carchive::walk_version(crate::container::declared_sw_version(scan), config)
     else {
-        return Ok((Vec::new(), configuration, Vec::new()));
+        return Ok((Vec::new(), configuration, Vec::new(), Vec::new()));
     };
     let Some(mut walk) = crate::carchive::walk_configuration(ctx, &map, resolved, Some(version))?
     else {
-        return Ok((Vec::new(), configuration, Vec::new()));
+        return Ok((Vec::new(), configuration, Vec::new(), Vec::new()));
     };
     if !walk.native_body_lists.is_empty() {
         losses.push(SldprtLossCode::FeatureBoundingBoxBodyListNative.note(format!(
@@ -187,6 +227,7 @@ fn type_scalars_from_archive(
             walk.native_body_lists.len()
         )));
     }
+    let cabinets = std::mem::take(&mut walk.cabinet_tails);
     let marks = std::mem::take(&mut walk.marks);
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     if walk.status == crate::carchive::Status::End {
@@ -201,13 +242,13 @@ fn type_scalars_from_archive(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
              scalars keep no parameter class: it stopped in {section} on {stopped}"
         )));
-        return Ok((marks, configuration, patterns));
+        return Ok((marks, configuration, patterns, cabinets));
     }
     let classes = scalar_archive_classes(&walk);
     for scalar in &mut lane.scalars {
         scalar.archive_class = classes.get(&scalar.offset).copied();
     }
-    Ok((marks, configuration, patterns))
+    Ok((marks, configuration, patterns, cabinets))
 }
 
 /// The `Config-N` name a `Config-N-ResolvedFeatures` section belongs to.

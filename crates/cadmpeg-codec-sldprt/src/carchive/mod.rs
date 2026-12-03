@@ -43,6 +43,7 @@ pub(crate) struct Walk {
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
     pub(crate) native_body_lists: Vec<reader::V>,
+    pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
     /// The seed lists of the feature patterns read, by name.
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
     /// Top-level pointers read.
@@ -204,6 +205,7 @@ pub(crate) fn walk<'b>(
         parameters: r.parameters,
         marks: r.marks,
         native_body_lists: r.native_body_lists,
+        cabinet_tails: r.cabinet_tails,
         #[cfg(test)]
         trace: r.trace,
         #[cfg(test)]

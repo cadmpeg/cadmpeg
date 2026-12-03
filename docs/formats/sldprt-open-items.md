@@ -1692,3 +1692,11 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The decoder stamps one codec digest over each kind of record: the neutral features (`sldprt_neutral_feature_local_sha256`), the neutral parameters (`sldprt_neutral_parameter_local_sha256`), the neutral configurations (`sldprt_neutral_configuration_local_sha256`), the native feature-history records (`sldprt_native_history_sha256`) and the native parameter entries (`sldprt_native_parameter_sha256`). A moved digest isolates the kind of record that the edit changes. The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-105. Detail cabinet scalar and link semantics
+
+**Question.** Which annotation controls do the selector, two f64 values, and link word of `moDetailCabinet_c` represent?
+
+**Known.** The cabinet writes a feature-object block, a u16 selector, an additional u16 when the selector is `1`, and two f64 values. At `swVersion` 10000 a four-byte tail can contain two zero bytes and a nonzero u16 with bit 15 clear. An object declaration follows the word. The decoder retains these values as native parameters and reports `feature.detail-cabinet-tail-unresolved`.
+
+**Need.** Save a part with an annotations folder. Change one annotation display control per save. Compare the cabinet selector, f64 values, link word, and object references.
