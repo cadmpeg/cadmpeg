@@ -37,7 +37,7 @@ use cadmpeg_ir::scalar::NonNegativeReal;
 use cadmpeg_ir::transform::Transform;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::native_fixture::{add_empty_f3d_native, f3d_native, f3d_native_mut};
+use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
 use crate::F3dCodec;
 
 const SKETCH: &str = "test:design:feature#sketch";
@@ -671,7 +671,6 @@ fn a_failure_of_the_design_module_drops_the_design_not_the_body() {
     super::FAIL_NEXT_PLAN.with(|fail| fail.set(1));
     let (report, ir) = write(&scoped_cube());
     assert_eq!(ir.geometry.bodies.len(), 1);
-    assert!(ir.model.parameters.is_empty());
     assert!(loss(&report, "export/evaluation.missing")
         .iter()
         .any(
@@ -849,49 +848,6 @@ fn edited_design_parameters_replace_the_native_records() {
         "{:#?}",
         report.losses
     );
-}
-
-#[test]
-fn planned_parameters_with_no_native_design_record_are_written_and_listed() {
-    let mut ir = scoped_cube();
-    add_empty_f3d_native(&mut ir);
-    ir.model
-        .parameters
-        .push(cadmpeg_ir::features::parameters::DesignParameter {
-            product_definition: None,
-            id: parameter_id("legacy"),
-            owner: None,
-            ordinal: 0,
-            name: "Legacy".into(),
-            expression: "1 mm".into(),
-            display: None,
-            value: None,
-            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        });
-    let (report, decoded_ir) = write(&ir);
-    assert_length(&decoded_ir, "Width", "60 mm", 60.0);
-    let native = f3d_native(&decoded_ir);
-    let listed = native
-        .design_types
-        .iter()
-        .find(|row| row.type_guid.as_str() == super::types::PARAMETER.guid)
-        .expect("parameter type row")
-        .entities
-        .values()
-        .copied()
-        .collect::<BTreeSet<_>>();
-    assert!(!native.design_parameters.is_empty());
-    for parameter in &native.design_parameters {
-        assert!(
-            listed.contains(&u64::from(parameter.record_index)),
-            "{}: {:#?}",
-            parameter.name(),
-            report.losses
-        );
-    }
 }
 
 /// The Design stream of a written archive, and the frame of the one record
@@ -1405,76 +1361,6 @@ fn the_root_scopes_configuration_arrangements_and_occurrence_states_are_charged(
         omitted
             .iter()
             .all(|message| !message.contains(configuration.as_str())),
-        "{:#?}",
-        report.losses
-    );
-}
-
-#[test]
-fn a_dropped_design_charges_every_scope_container_feature_and_parameter() {
-    let mut ir = scoped_cube();
-    let (part, history) = place_part_scope(&mut ir);
-    // A v10 design record: the export wrapper then charges no design arena.
-    ir.model
-        .parameters
-        .push(cadmpeg_ir::features::parameters::DesignParameter {
-            product_definition: None,
-            id: parameter_id("legacy"),
-            owner: None,
-            ordinal: 0,
-            name: "Legacy".into(),
-            expression: "1 mm".into(),
-            display: None,
-            value: None,
-            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        });
-    super::FAIL_NEXT_PLAN.with(|fail| fail.set(1));
-    let (report, _) = write(&ir);
-    let omitted = loss(
-        &report,
-        &F3dLossCode::WriterDesignRecordOmitted.kind().to_string(),
-    );
-    let timeline = ContainerId::mint("test:design:container#timeline").expect("identity grammar");
-    assert!(
-        omitted
-            .iter()
-            .any(|message| message.contains("design scope")
-                && message.contains(root().as_str())
-                && message.contains(part.as_str())),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        omitted
-            .iter()
-            .any(|message| message.contains("design container")
-                && message.contains(timeline.as_str())
-                && message.contains(history.as_str())),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        loss(&report, "export/evaluation.missing")
-            .iter()
-            .any(
-                |message| message.contains("a test failure of the design module")
-                    && message.contains(SKETCH)
-                    && message.contains(HOLE)
-            ),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        loss(
-            &report,
-            &F3dLossCode::WriterParameterOmitted.kind().to_string()
-        )
-        .iter()
-        .any(|message| message.contains(parameter_id("width").as_str())
-            && message.contains(parameter_id("depth").as_str())),
         "{:#?}",
         report.losses
     );

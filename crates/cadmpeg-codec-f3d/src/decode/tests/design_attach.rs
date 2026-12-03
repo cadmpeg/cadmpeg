@@ -5,7 +5,6 @@
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json as json_wire;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::members::DistinctMembers;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::F3dLossCode;
@@ -123,5 +122,4 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
     let attached = &native.design_parameter_scopes[0];
     assert!(attached.output_bodies.is_empty());
     assert!(attached.configured_suppression.is_none());
-    assert!(ir.model.features.is_empty());
 }

@@ -112,22 +112,6 @@ fn fusion_documents_and_archives_leave_legacy_design_arenas_empty() {
     let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("child.f3d", &child)]);
     for (case, source) in [child, archive].into_iter().enumerate() {
         let decoded = decode(source);
-        let model = &decoded.ir().model;
-        assert!(model.features.is_empty());
-        assert!(model.parameters.is_empty());
-        assert!(model.configurations.is_empty());
-        assert!(model.feature_input_topologies.is_empty());
-        assert!(model.feature_result_topologies.is_empty());
-        assert!(model.sketches.is_empty());
-        assert!(model.sketch_entities.is_empty());
-        assert!(model.sketch_constraints.is_empty());
-        assert!(model.spatial_sketches.is_empty());
-        assert!(model.spatial_sketch_entities.is_empty());
-        assert!(model.spatial_sketch_constraints.is_empty());
-        assert!(model
-            .product_definitions
-            .iter()
-            .all(|definition| definition.sketches.is_empty()));
         assert!(
             !decoded.ir().design.features.is_empty(),
             "case {case} has no design features"

@@ -14,10 +14,6 @@
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::serde_erase::json as json_wire;
 use cadmpeg_ir::report::decode::DecodeTransfer;
-use cadmpeg_ir::{
-    design::ids::FeatureId,
-    features::{Feature, FeatureDefinition, FeatureOperation},
-};
 
 use cadmpeg_test_support::wire;
 

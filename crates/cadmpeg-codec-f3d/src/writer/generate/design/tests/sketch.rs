@@ -651,26 +651,6 @@ fn edited_timeline_less_sketch_is_reported_as_omitted() {
 }
 
 #[test]
-fn unwritten_sketches_are_named_when_model_arenas_are_held() {
-    let (source, _) = scoped_sketches();
-    let (_, mut ir) = write(&source);
-    make_unordered(&mut ir);
-    assert!(ir.model.omitted_arenas_held());
-    let (report, decoded) = write(&ir);
-    for sketch in &ir.design.sketches {
-        let written = decoded
-            .design
-            .sketches
-            .iter()
-            .any(|item| item.id == sketch.id);
-        let named = report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
-        });
-        assert_eq!(named, !written, "{}: {:#?}", sketch.id, report.losses);
-    }
-}
-
-#[test]
 fn sketches_on_origin_planes_decode_back() {
     let (ir, frames) = scoped_sketches();
     let (_, decoded) = write(&ir);

@@ -55,7 +55,6 @@ fn assert_invalid_configuration_is_contained(name: &str, payload: &[u8], expecte
         undecoded[0].message
     );
     assert!(f3d_native(contained.ir()).design_configurations.is_empty());
-    assert!(contained.ir().model.configurations.is_empty());
     assert!(!contained.ir().geometry.bodies.is_empty());
 
     let mut strict = DecodeOptions::default();
@@ -225,7 +224,6 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         f3d_native(round_trip.ir()).design_configurations,
         native.design_configurations
     );
-    assert!(round_trip.ir().model.configurations.is_empty());
 
     let rule_name = "FusionAssetName[Active]/DesignConfigurationRule.456.dsgcfgrule";
     let rule_result = F3dCodec
@@ -266,7 +264,6 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
             &DecodeOptions::default(),
         )
         .expect("partial native rule remains decodable");
-    assert!(partial_rule.ir().model.configurations.is_empty());
     let partial_native = f3d_native(partial_rule.ir());
     assert_eq!(
         partial_native.design_configurations[0].payload()["vendorExtension"],
@@ -700,53 +697,6 @@ fn generated_source_less_f3d_drops_subds() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     assert_eq!(written.ir().geometry.bodies.len(), ordinary);
-}
-
-#[test]
-fn generated_source_less_f3d_drops_unbacked_design_parameters() {
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    source_less
-        .model
-        .parameters
-        .push(cadmpeg_ir::features::parameters::DesignParameter {
-            product_definition: None,
-            id: cadmpeg_ir::design::ids::ParameterId::mint("test:f3d:parameter#0")
-                .expect("identity grammar"),
-            owner: None,
-            ordinal: 0,
-            name: "Width".into(),
-            expression: "60 mm".into(),
-            display: None,
-            value: Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-                cadmpeg_ir::scalar::Length::new(60.0).unwrap(),
-            )),
-            dependencies: Default::default(),
-            properties: std::collections::BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        });
-
-    let (report, _) = write_and_decode(&source_less);
-    assert!(
-        report
-            .losses
-            .iter()
-            .all(|loss| !loss.message.contains("test:f3d:parameter#0")),
-        "a parameter of the old arena is not a design record: {:#?}",
-        report.losses
-    );
 }
 
 #[test]

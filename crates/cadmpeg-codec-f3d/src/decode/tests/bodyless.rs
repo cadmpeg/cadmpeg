@@ -564,7 +564,6 @@ fn bodyless_finalization_reports_the_body_history_tails() {
                 DesignState::Projected(Box::new(design)),
             )
             .unwrap();
-        assert!(decoded.ir.model.features.is_empty());
         let loss = decoded
             .body
             .losses

@@ -653,7 +653,6 @@ fn imported_definition_bodies_keep_their_definition_frame() {
             title: None,
             bom_properties: std::collections::BTreeMap::new(),
             generated_from: None,
-            sketches: Vec::new(),
             native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
@@ -870,18 +869,20 @@ fn a_joint_one_placement_of_a_repeated_member_binds_names_the_others() {
             }),
         )
     };
-    let mut model = Model::default();
-    model.product_definitions = vec![
-        ProductDefinition::new(
-            definition.clone(),
-            Storage::File {
-                document: cadmpeg_ir::products::ExternalDocument::path("first.f3d"),
-                source: Some(member_source()),
-            },
-        ),
-        ProductDefinition::new(part.clone(), Storage::Embedded),
-    ];
-    model.occurrences = vec![first.clone(), second.clone(), child.clone(), other.clone()];
+    let mut model = Model {
+        product_definitions: vec![
+            ProductDefinition::new(
+                definition.clone(),
+                Storage::File {
+                    document: cadmpeg_ir::products::ExternalDocument::path("first.f3d"),
+                    source: Some(member_source()),
+                },
+            ),
+            ProductDefinition::new(part.clone(), Storage::Embedded),
+        ],
+        occurrences: vec![first.clone(), second.clone(), child.clone(), other.clone()],
+        ..Model::default()
+    };
     let joints = [
         joint("bound", [&first, &child]),
         joint("inside", [&child, &other]),
@@ -1210,10 +1211,7 @@ fn standalone_joint_model(
             Operand::root("root".to_owned(), Vec::new()),
         ],
     );
-    let mut assemble = feature("f3d:model:feature#standalone", 0);
-    assemble.native_ref = Some("f3d:scope#standalone".to_owned());
     let mut model = Model::default();
-    model.features = vec![assemble];
     let unresolved =
         cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{insertion}/unresolved")).unwrap();
     model.product_definitions = vec![ProductDefinition::new(
