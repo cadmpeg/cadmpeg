@@ -17,7 +17,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::{BodyKind, IncreasingParameterInterval, Sense};
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::{AnnotationBuilder, Exactness};
+use cadmpeg_ir::AnnotationBuilder;
 
 use super::graph::{
     bounded_occurrence_range, edge_pcurve_parameters, loop_chain_closes, pcurve_nurbs_knots,
@@ -1330,16 +1330,6 @@ pub(in crate::families) fn resolved_offset_surface(
         distance: offset.distance,
         parameter_bounds: offset.parameter_bounds,
     }))
-}
-
-fn annotate(
-    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
-    key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
-    stream: &str,
-    tag: &str,
-    exactness: Exactness,
-) -> Result<(), cadmpeg_core::CodecError> {
-    annotations.annotate(key, format_args!("catia:{stream}"), 0, tag, exactness)
 }
 
 fn vector(value: [f64; 3]) -> Vector3 {

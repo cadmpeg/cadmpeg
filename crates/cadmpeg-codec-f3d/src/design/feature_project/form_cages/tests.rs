@@ -7,7 +7,6 @@
 )]
 
 use cadmpeg_core::decode::index_from_u32;
-use cadmpeg_core::serde_erase::json;
 
 use super::{
     form_body_references, form_cage_serializers, form_cage_surface, form_class_325_cage_surface,
@@ -21,15 +20,6 @@ mod resource_associations;
 mod review;
 mod review1368;
 mod tracking;
-
-fn retain_ungrouped(
-    old: &FormConstruction,
-    new: &FormConstruction,
-) -> Result<FormConstruction, cadmpeg_core::CodecError> {
-    crate::design::test_support::with_test_decode_context(|ctx| {
-        super::retain_knowledge(ctx, old, new, &super::ReferenceGroups::default(), None)
-    })
-}
 
 fn form_cage_objects(
     bytes: &[u8],
@@ -63,32 +53,6 @@ fn indexed_frame(class: &[u8; 3], record_index: u32, length: usize) -> Vec<u8> {
     frame[4..7].copy_from_slice(class);
     frame[7..11].copy_from_slice(&record_index.to_le_bytes());
     frame
-}
-
-impl super::FormProjection<'_> {
-    /// Read the Form scope of each of `features` and copy it to the feature.
-    pub(in crate::design::feature_project) fn project(
-        &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        scopes: &[crate::records::feature::scope::DesignParameterScope],
-        features: &mut [cadmpeg_ir::features::Feature],
-        cages: &[cadmpeg_ir::subd::SubdSurface],
-        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        for feature in features {
-            let scope = scopes.iter().find(|scope| {
-                scope.kind() == crate::records::feature::scope::DesignFeatureKind::Form
-                    && match feature.native_ref.as_deref() {
-                        Some(native) => native == scope.id,
-                        None => feature.id == crate::ids::neutral_feature_id(scope),
-                    }
-            });
-            let Some(scope) = scope else { continue };
-            let form = self.read(ctx, scope, scopes, cages, losses)?;
-            self.arena(ctx, scope, form.as_ref(), feature)?;
-        }
-        Ok(())
-    }
 }
 
 #[test]
@@ -1529,77 +1493,6 @@ fn form_body_envelopes_accept_empty_library_labels_and_inline_typed_references()
             )]
         );
     }
-}
-
-#[test]
-fn form_missing_sources_preserve_native_parameters_metadata_and_repeated_binding() {
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
-    use std::io::Cursor;
-    let scope = form_scope(201, vec![205, 207]);
-    let row: Feature = json::from_value(cadmpeg_core::json!({
-        "id":"f3d:model:feature#form", "ordinal":7, "name":"Form", "suppressed":true,
-        "dependencies":["f3d:model:feature#previous"], "source_properties":{"reference:0":"205"},
-        "outputs":["f3d:model:body#result"], "native_ref":scope.id,
-        "definition":{"kind":"operation","value":{"kind":"native","value":{"kind":"Form","parameters":{"width":"width / 2","extra":"sin(angle)"}}}},
-        "source_content": []
-    })).unwrap();
-    let mut rows = vec![row.clone()];
-    let mut losses = Vec::new();
-    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_fixture::write_synthetic_manifests(
-        &mut archive,
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
-    );
-    let archive = archive.finish().unwrap().into_inner();
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        crate::design::test_support::with_test_decode_context(|ctx| {
-            let mut projection = super::FormProjection::new(scan);
-            projection.project(
-                ctx,
-                std::slice::from_ref(&scope),
-                &mut rows,
-                &[],
-                &mut losses,
-            )?;
-            let once = rows.clone();
-            let notes = losses.clone();
-            projection.project(
-                ctx,
-                std::slice::from_ref(&scope),
-                &mut rows,
-                &[],
-                &mut losses,
-            )?;
-            assert_eq!(rows, once);
-            assert_eq!(losses, notes);
-            Ok::<(), cadmpeg_core::CodecError>(())
-        })
-    })
-    .unwrap();
-    let FeatureDefinition::Operation(FeatureOperation::Form(construction)) =
-        rows[0].evaluation.definition()
-    else {
-        panic!("Form");
-    };
-    assert_eq!(construction.inputs().parameters["extra"], "sin(angle)");
-    assert_eq!(
-        construction
-            .inputs()
-            .references
-            .iter()
-            .map(cadmpeg_ir::ids::NativeId::as_str)
-            .collect::<Vec<_>>(),
-        [
-            "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record#205",
-            "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record#207"
-        ]
-    );
-    assert!(!construction.membership_is_complete());
-    assert_eq!(losses.len(), 1);
-    rows[0]
-        .evaluation
-        .set_definition(row.evaluation.definition().clone());
-    assert_eq!(rows[0], row);
 }
 
 #[test]

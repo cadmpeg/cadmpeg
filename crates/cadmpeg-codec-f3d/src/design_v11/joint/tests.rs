@@ -244,8 +244,18 @@ fn restate_keyed(
             OperandKeys::new(carriers, &[], &[]),
         ),
     );
+    let owned = features
+        .iter()
+        .map(|feature| feature.component.is_some())
+        .collect::<Vec<_>>();
     let mut losses = Vec::new();
-    let cleared = project(features, &definition("root"), &inputs, &mut losses);
+    project(features, &definition("root"), &inputs, &mut losses);
+    let cleared = features
+        .iter()
+        .zip(owned)
+        .filter(|(feature, owned)| *owned && feature.component.is_none())
+        .map(|(feature, _)| feature.id.clone())
+        .collect();
     (losses, cleared)
 }
 

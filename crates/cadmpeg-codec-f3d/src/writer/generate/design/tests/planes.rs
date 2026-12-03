@@ -11,11 +11,12 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, DistanceAxis, PlanarCurve, SketchRelation};
 use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId};
+use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 
 use super::roster::{segment, Segment};
@@ -120,22 +121,36 @@ fn rectangle(
 
 /// The decoded datum planes in timeline order, each as its origin and
 /// normal in mm, or its offset distance in mm.
-fn datum_planes(decoded: &CadIr) -> Vec<(&cadmpeg_ir::features::Feature, Plane)> {
-    let mut features = decoded.model.features.iter().collect::<Vec<_>>();
-    features.sort_by_key(|feature| feature.ordinal);
-    features
-        .into_iter()
-        .filter_map(|feature| match feature.evaluation.definition() {
-            FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::DatumPlane {
-                frame,
-            }) => {
-                let (o, n) = (frame.origin().get(), frame.normal().get());
-                Some((feature, Plane::Frame([o.x, o.y, o.z], [n.x, n.y, n.z])))
-            }
-            FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::DatumOffsetPlane { distance, .. },
-            ) => Some((feature, Plane::Offset(distance.get()))),
+fn datum_planes(decoded: &CadIr) -> Vec<(&cadmpeg_ir::design::feature::Feature, Plane)> {
+    let members = decoded
+        .design
+        .containers
+        .iter()
+        .find_map(|container| match container {
+            Container::Ordered { members, .. } => Some(members),
             _ => None,
+        })
+        .expect("timeline");
+    members
+        .iter()
+        .filter_map(|member| {
+            let Member::Feature(id) = member else {
+                return None;
+            };
+            let feature = decoded
+                .design
+                .features
+                .iter()
+                .find(|feature| &feature.id == id)?;
+            let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+                return None;
+            };
+            let DatumElement::Plane(plane) = &datum.element else {
+                return None;
+            };
+            let plane = plane.resolved.as_ref()?;
+            let (o, n) = (plane.origin.get(), Vector3::from(plane.normal));
+            Some((feature, Plane::Frame([o.x, o.y, o.z], [n.x, n.y, n.z])))
         })
         .collect()
 }
@@ -143,7 +158,6 @@ fn datum_planes(decoded: &CadIr) -> Vec<(&cadmpeg_ir::features::Feature, Plane)>
 #[derive(Debug)]
 enum Plane {
     Frame([f64; 3], [f64; 3]),
-    Offset(f64),
 }
 
 impl Plane {
@@ -157,7 +171,6 @@ impl Plane {
                         .abs()
                         <= TOLERANCE
             }
-            Self::Offset(distance) => (distance - offset).abs() <= TOLERANCE,
         }
     }
 }
@@ -195,15 +208,19 @@ fn assert_points(ir: &CadIr, decoded: &CadIr, name: &str, frame: &FrameValue) {
 /// The length in mm and the owner of the decoded parameter `name`.
 fn decoded_parameter(decoded: &CadIr, name: &str) -> (f64, Option<FeatureId>) {
     let parameter = decoded
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.name == name)
-        .unwrap_or_else(|| panic!("{name}: {:#?}", decoded.model.parameters));
-    let Some(ParameterValue::Length(length)) = &parameter.value else {
-        panic!("{name}: {:?}", parameter.value);
+        .find(|parameter| parameter.name.as_ref().is_some_and(|n| n.as_str() == name))
+        .unwrap_or_else(|| panic!("{name}: {:#?}", decoded.design.parameters));
+    let Some(ParameterValue::Number(length)) = &parameter.value else {
+        panic!("{name}: {:?}", parameter.value)
     };
-    (length.get(), parameter.owner.clone())
+    let owner = match &parameter.owner {
+        Some(ParameterOwner::Feature(id)) => Some(id.clone()),
+        _ => None,
+    };
+    (length.get(), owner)
 }
 
 #[test]
@@ -214,7 +231,7 @@ fn a_sketch_parallel_to_an_origin_plane_is_written_on_an_offset_construction_pla
         vec![rectangle("top", unread(), top.clone(), true)],
     );
     let (report, decoded) = write(&ir);
-    assert_eq!(decoded.model.sketches.len(), 1, "{:#?}", report.losses);
+    assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
     assert_points(&ir, &decoded, "top", &top);
     let planes = datum_planes(&decoded);
     let [(plane, geometry)] = planes.as_slice() else {
@@ -228,15 +245,10 @@ fn a_sketch_parallel_to_an_origin_plane_is_written_on_an_offset_construction_pla
     assert!(extra.abs() <= TOLERANCE, "{extra}");
     assert_eq!(owner.as_ref(), Some(&plane.id));
     let sketch = decoded
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sketch { .. })
-            )
-        })
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
         .expect("the decoded sketch");
     let (gap, owner) = decoded_parameter(&decoded, "d3");
     assert!((gap - 10.0).abs() <= TOLERANCE, "{gap}");
@@ -289,7 +301,7 @@ fn sketches_share_a_plane_only_where_the_source_names_the_same_support() {
         ],
     );
     let (report, decoded) = write(&ir);
-    assert_eq!(decoded.model.sketches.len(), 5, "{:#?}", report.losses);
+    assert_eq!(decoded.design.sketches.len(), 5, "{:#?}", report.losses);
     let planes = datum_planes(&decoded);
     assert_eq!(planes.len(), 4, "{planes:#?}");
     let offsets = [10.0, 10.0, 10.0, 25.0];
@@ -306,22 +318,30 @@ fn sketches_share_a_plane_only_where_the_source_names_the_same_support() {
         )) && note.contains(feature_id("plane1").as_str())),
         "{notes:#?}"
     );
-    let mut features = decoded.model.features.iter().collect::<Vec<_>>();
-    features.sort_by_key(|feature| feature.ordinal);
-    let order = features
+    let Container::Ordered { members, .. } = &decoded.design.containers[0] else {
+        panic!("timeline")
+    };
+    let order = members
         .iter()
-        .filter_map(|feature| match feature.evaluation.definition() {
-            FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sketch {
-                ..
-            }) => Some("sketch"),
-            FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::DatumPlane { .. }
-                | cadmpeg_ir::features::FeatureOperation::DatumOffsetPlane { .. },
-            ) => Some("plane"),
-            FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::BaseFeature {
-                ..
-            }) => Some("base"),
-            _ => None,
+        .filter_map(|member| {
+            let Member::Feature(id) = member else {
+                return None;
+            };
+            let feature = decoded
+                .design
+                .features
+                .iter()
+                .find(|feature| &feature.id == id)?;
+            match &feature.definition.operation {
+                FeatureOperation::Sketch(_) => Some("sketch"),
+                FeatureOperation::Datum(datum)
+                    if matches!(datum.element, DatumElement::Plane(_)) =>
+                {
+                    Some("plane")
+                }
+                FeatureOperation::Stored { .. } => Some("base"),
+                _ => None,
+            }
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -345,7 +365,7 @@ fn each_origin_plane_family_offsets_along_its_normal() {
         ],
     );
     let (report, decoded) = write(&ir);
-    assert_eq!(decoded.model.sketches.len(), 2, "{:#?}", report.losses);
+    assert_eq!(decoded.design.sketches.len(), 2, "{:#?}", report.losses);
     assert_points(&ir, &decoded, "front", &front);
     assert_points(&ir, &decoded, "side", &side);
     let planes = datum_planes(&decoded);
@@ -355,10 +375,10 @@ fn each_origin_plane_family_offsets_along_its_normal() {
     assert!(xz.is([0.0, 1.0, 0.0], 7.0), "{xz:?}");
     assert!(yz.is([1.0, 0.0, 0.0], -3.0), "{yz:?}");
     let orientations = decoded
-        .model
+        .design
         .sketch_constraints
         .iter()
-        .map(|constraint| format!("{:?}", constraint.definition.kind()))
+        .map(|constraint| format!("{:?}", constraint.relation))
         .collect::<Vec<_>>();
     assert_eq!(
         orientations
@@ -378,7 +398,7 @@ fn a_sketch_facing_away_from_its_plane_is_written_by_reflection() {
         vec![rectangle("below", unread(), below.clone(), false)],
     );
     let (report, decoded) = write(&ir);
-    assert_eq!(decoded.model.sketches.len(), 1, "{:#?}", report.losses);
+    assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
     assert_points(&ir, &decoded, "below", &below);
     let planes = datum_planes(&decoded);
     let [(_, plane)] = planes.as_slice() else {
@@ -408,7 +428,7 @@ fn a_failure_in_the_plane_records_keeps_the_origin_plane_sketches() {
         ],
     );
     let (report, decoded) = write(&ir);
-    assert_eq!(decoded.model.sketches.len(), 1, "{:#?}", report.losses);
+    assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
     assert!(datum_planes(&decoded).is_empty());
     assert!(
         !report
@@ -579,7 +599,7 @@ fn a_failure_in_one_plane_drops_that_plane_and_its_sketches() {
     let plane = format!("WorkPlane {}", feature_id("top"));
     let _failing = super::fail_records([plane.as_str()]);
     let (report, decoded) = write(&ir);
-    assert_eq!(decoded.model.sketches.len(), 2, "{:#?}", report.losses);
+    assert_eq!(decoded.design.sketches.len(), 2, "{:#?}", report.losses);
     let planes = datum_planes(&decoded);
     let [(_, upper)] = planes.as_slice() else {
         panic!("one construction plane: {planes:#?}");
@@ -617,7 +637,7 @@ fn a_failure_in_the_plane_records_keeps_the_sketch_dimensions() {
         ],
     );
     let (report, decoded) = write(&ir);
-    assert_eq!(decoded.model.sketches.len(), 1, "{:#?}", report.losses);
+    assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
     assert!(datum_planes(&decoded).is_empty());
     let omitted = loss(
         &report,
