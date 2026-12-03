@@ -37,7 +37,7 @@ fn unresolved_loft_retains_ordered_parameters_and_names_the_missing_semantics() 
         .losses
         .iter()
         .any(|loss| loss.code.to_string() == "onshape/loft.not-supported"
-            && loss.detail.contains("bodyType")));
+            && loss.message.contains("bodyType")));
     review::validate(result);
 }
 
