@@ -46,7 +46,7 @@ pub(super) fn resolve(
         }
         rings.push(members);
     }
-    let selected = match crate::design::geometry::arrangement_regions_matching_counted_rings(
+    let selected = crate::design::geometry::arrangement_regions_matching_counted_rings(
         sketch,
         entities,
         &rings,
@@ -54,27 +54,33 @@ pub(super) fn resolve(
         resolution.linear_tolerance,
         resolution.profile_work,
         resolution.ctx,
-    )? {
-        Some(selected) => Some(selected),
-        None => crate::design::geometry::arrangement_regions_matching_counted_named_rings(
+    )?;
+    let selected = if let Some(selected) = selected {
+        selected
+    } else {
+        if let Some(regions) = crate::design::geometry::member_loop_union::resolve_rings(
             sketch,
             entities,
             &rings,
             resolution.linear_tolerance,
             resolution.profile_work,
             resolution.ctx,
-        )?,
-    };
-    let Some(selected) = selected else {
-        return Ok(crate::design::geometry::member_loop_union::resolve_rings(
-            sketch,
-            entities,
-            &rings,
-            resolution.linear_tolerance,
-            resolution.profile_work,
-            resolution.ctx,
-        )?
-        .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()));
+        )? {
+            return Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok());
+        }
+        let Some(selected) =
+            crate::design::geometry::arrangement_regions_matching_counted_named_rings(
+                sketch,
+                entities,
+                &rings,
+                resolution.linear_tolerance,
+                resolution.profile_work,
+                resolution.ctx,
+            )?
+        else {
+            return Ok(None);
+        };
+        selected
     };
     let crossing_runs_assumed = selected.crossing_runs_assumed();
     if !allow_assumptions

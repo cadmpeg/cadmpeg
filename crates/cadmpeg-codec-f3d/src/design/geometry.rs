@@ -1527,12 +1527,8 @@ pub(super) fn arrangement_regions_matching_counted_rings(
     )
 }
 
-/// The regions that counted member rings select in the arrangement of the
-/// curves that the rings name, as [`arrangement_regions_matching_counted_rings`]
-/// states. A ring is a closed directed boundary: a curve that no ring names
-/// can cross the face that a ring bounds without changing it, and the piece
-/// ordinals and counts of the members count the pieces of the named curves
-/// only.
+/// Resolve named boundaries only when unnamed curves split their faces and
+/// the full arrangement has no walk on the same boundary curves.
 pub(super) fn arrangement_regions_matching_counted_named_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -1541,6 +1537,13 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<MemberRingRegions>, CodecError> {
+    if rings
+        .iter()
+        .flatten()
+        .any(|(_, words)| words.iter().any(|word| *word > 2))
+    {
+        return Ok(None);
+    }
     let named = rings
         .iter()
         .flatten()
@@ -1556,6 +1559,77 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
         .cloned()
         .collect::<Vec<_>>();
     if kept.len() == entities.len() {
+        return Ok(None);
+    }
+    let named_faces = geometric!(curve_arrangement_faces_with_mode(
+        sketch,
+        &kept,
+        tolerance,
+        work,
+        ctx,
+        ArrangementMode::CrossingRuns
+    )?);
+    let full_faces = geometric!(curve_arrangement_faces_with_mode(
+        sketch,
+        entities,
+        tolerance,
+        work,
+        ctx,
+        ArrangementMode::CrossingRuns
+    )?);
+    for ring in rings {
+        let ids = ring
+            .iter()
+            .map(|(use_, _)| &use_.entity)
+            .collect::<HashSet<_>>();
+        if full_faces.iter().any(|face| {
+            std::iter::once(&face.ring)
+                .chain(face.holes.iter().flatten())
+                .any(|walk| walk.curves().collect::<HashSet<_>>() == ids)
+        }) {
+            return Ok(None);
+        }
+        let members = ring
+            .iter()
+            .map(|(use_, words)| (use_.entity.clone(), *words))
+            .collect::<Vec<_>>();
+        let mut valid = false;
+        for walk in named_faces
+            .iter()
+            .flat_map(|face| std::iter::once(&face.ring).chain(face.holes.iter().flatten()))
+        {
+            if walk.curves().collect::<HashSet<_>>() == ids
+                && member_loop_union::first_region_pieces_lie_on_boundary(
+                    &kept,
+                    &members,
+                    &walk.boundary,
+                    tolerance,
+                    work,
+                    ctx,
+                )?
+            {
+                valid = true;
+            }
+        }
+        if !valid {
+            return Ok(None);
+        }
+    }
+    let mut split = false;
+    for face in &named_faces {
+        let mut inside = 0;
+        for atomic in &full_faces {
+            let Some(contained) = member_loop_union::interior_side(atomic, face, tolerance, work)
+            else {
+                return Ok(None);
+            };
+            if contained {
+                inside += 1;
+            }
+        }
+        split |= inside > 1;
+    }
+    if !split {
         return Ok(None);
     }
     arrangement_regions_matching_counted_rings(
