@@ -59,6 +59,45 @@ fn a_member_design_without_a_scope_is_held_by_the_nearest_member_that_places_it(
         .contains(&BodyId::mint("f3d:deep.f3d@brep:entity#1").unwrap()));
 }
 
+/// A member whose definition is stored as a file of its own and has no scope
+/// stops the span walk: the root scope spans none of that member's
+/// definitions, and their bodies belong to no scope (§5.1).
+#[test]
+fn a_file_stored_member_without_a_scope_is_spanned_by_no_scope() {
+    let file =
+        ProductDefinition::root(crate::tree::file_root_id(), ExternalDocument::default()).storage;
+    assert!(matches!(file, Storage::File { .. }));
+    let definitions = [
+        definition("f3d:xref:product-definition#member.f3d", file.clone(), &[]),
+        definition(
+            "f3d:member.f3d@model:component#part",
+            Storage::Embedded,
+            &["f3d:member.f3d@brep:entity#1"],
+        ),
+        definition(
+            "f3d:xref:product-definition#loose.f3d",
+            Storage::Embedded,
+            &[],
+        ),
+        definition(
+            "f3d:loose.f3d@model:component#part",
+            Storage::Embedded,
+            &["f3d:loose.f3d@brep:entity#1"],
+        ),
+    ];
+    let placers = crate::design_v11::Placers::new(&definitions);
+    let scopes = BTreeMap::from([(String::new(), (crate::tree::file_root_id(), ()))]);
+    let spans = crate::design_v11::span(&definitions, &placers, &scopes);
+    let root = &spans[""];
+    assert!(!root
+        .bodies
+        .contains(&BodyId::mint("f3d:member.f3d@brep:entity#1").unwrap()));
+    assert!(root
+        .bodies
+        .contains(&BodyId::mint("f3d:loose.f3d@brep:entity#1").unwrap()));
+    assert_eq!(spans.len(), 1);
+}
+
 /// The root component of an archive member folds into the definition that
 /// stands for the member, and its scopes keep the id of the component.
 #[test]

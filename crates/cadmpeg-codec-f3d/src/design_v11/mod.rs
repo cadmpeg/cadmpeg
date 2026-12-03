@@ -940,6 +940,25 @@ impl Placers {
         .find(|at| scopes.contains_key(*at))
         .map(str::to_owned)
     }
+
+    /// The scope that spans the definitions of the document at `prefix`
+    /// (§5.1): that document's scope, else the scope of the nearest member
+    /// that places it, else the root scope. The walk stops at a document in
+    /// `filed` that has no scope, whose definition is stored as a file.
+    fn spanning<T>(
+        &self,
+        prefix: &str,
+        scopes: &BTreeMap<String, T>,
+        filed: &BTreeSet<String>,
+    ) -> Option<String> {
+        std::iter::successors(Some(prefix), |at| {
+            (!at.is_empty()).then(|| self.0.get(*at).map_or("", String::as_str))
+        })
+        .take(self.0.len() + 2)
+        .find(|at| scopes.contains_key(*at) || filed.contains(*at))
+        .filter(|at| scopes.contains_key(*at))
+        .map(str::to_owned)
+    }
 }
 
 /// The scope that holds the timelines of the document at `prefix`, which has
@@ -1007,12 +1026,20 @@ struct Span {
 /// every `Embedded` definition without a scope that its document stores, or
 /// the nearest scope that holds the records of that document (§5.1). A
 /// definition stored as a file of its own, or held outside the document, is
-/// spanned by no scope here.
+/// spanned by no scope here, and the walk to the nearest scope stops at a
+/// member whose definition is stored as a file and has no scope: the
+/// definitions of that member's document are spanned by no scope.
 fn span<T>(
     definitions: &[ProductDefinition],
     placers: &Placers,
     scopes: &BTreeMap<String, (ProductDefinitionId, T)>,
 ) -> BTreeMap<String, Span> {
+    let filed = definitions
+        .iter()
+        .filter(|definition| matches!(definition.storage, Storage::File { .. }))
+        .filter_map(|definition| crate::ids::member_definition_key(definition.id.as_str()))
+        .map(|key| format!("{key}@"))
+        .collect::<BTreeSet<_>>();
     let mut out = BTreeMap::<String, Span>::new();
     for definition in definitions {
         let own = scopes
@@ -1021,9 +1048,11 @@ fn span<T>(
             .map(|(prefix, _)| prefix.clone());
         let prefix = match &definition.storage {
             _ if own.is_some() => own,
-            Storage::Embedded => {
-                placers.nearest(crate::ids::document_prefix(definition.id.as_str()), scopes)
-            }
+            Storage::Embedded => placers.spanning(
+                crate::ids::document_prefix(definition.id.as_str()),
+                scopes,
+                &filed,
+            ),
             Storage::File { .. } | Storage::External(_) => None,
         };
         if let Some(prefix) = prefix {
