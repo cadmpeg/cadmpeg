@@ -4,8 +4,8 @@ use crate::design_read::nodes::{Node, Role};
 use crate::design_read::spatial_sketches::SpatialSketch;
 use crate::records::relation_scalars::RelationScalars;
 use crate::records::{FeatureInputOperand, FeatureInputOperandKind};
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::SpatialSketchId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SpatialSketchId;
 
 fn project_with_policy() {
     let sketch = SpatialSketch {

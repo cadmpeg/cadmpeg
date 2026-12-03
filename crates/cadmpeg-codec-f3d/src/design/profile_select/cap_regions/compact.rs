@@ -1078,7 +1078,7 @@ fn plane_material(
 /// the two faces on either side of the piece share.
 fn fragment(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
-) -> (&cadmpeg_ir::sketches::SketchEntityId, [u64; 2]) {
+) -> (&cadmpeg_ir::design::ids::SketchEntityId, [u64; 2]) {
     let [first, second] = use_.parameter_range.endpoints();
     (
         &use_.entity,
@@ -1096,9 +1096,9 @@ fn fragment(
 fn profile_faces(
     sampled: &[super::Sampled<'_>],
     removed: &HashSet<usize>,
-    named: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
+    named: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 ) -> Vec<usize> {
-    let mut across: HashMap<(&cadmpeg_ir::sketches::SketchEntityId, [u64; 2]), Vec<usize>> =
+    let mut across: HashMap<(&cadmpeg_ir::design::ids::SketchEntityId, [u64; 2]), Vec<usize>> =
         HashMap::new();
     for (index, region) in sampled.iter().enumerate() {
         for use_ in &region.region.boundary {
@@ -1139,7 +1139,7 @@ fn profile_faces(
         }
     }
     let faces: Vec<usize> = (0..sampled.len()).filter(|index| inside[*index]).collect();
-    let mut bounding: HashSet<&cadmpeg_ir::sketches::SketchEntityId> = HashSet::new();
+    let mut bounding: HashSet<&cadmpeg_ir::design::ids::SketchEntityId> = HashSet::new();
     for &index in &faces {
         for use_ in &sampled[index].region.boundary {
             if !across[&fragment(use_)]
@@ -1176,7 +1176,7 @@ pub(in crate::design::profile_select) fn intersect_candidate(
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
     travel: &ExtrudeTravel,
-    named: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
+    named: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     if travel.operation != DesignExtrudeOperation::Intersect || named.is_empty() {
         return Ok(None);

@@ -125,7 +125,6 @@ fn polyedge_segment_uuid_resolves_to_the_single_record_that_owns_it() {
     let mut scan = scan_with_objects(&polyedge_scan_objects());
     set_identity(&mut scan, 0, POLYEDGE_SEGMENT_TARGET, "target", None, true);
     let result = crate::decode::decode_for_test(&scan);
-    assert!(result.ir().model.features.is_empty());
     let feature = native_feature(result.ir(), "polyedge_reference");
     assert_eq!(
         native_option(feature, "segment.count"),

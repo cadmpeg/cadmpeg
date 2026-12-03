@@ -206,8 +206,8 @@ fn added_run(
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
     use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
     use crate::history_records::AsmDeltaState;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     let id = SketchId::mint("synthetic:test:sketch#added-prism").unwrap();
     let sketch = Sketch {
         id: id.clone(),
@@ -463,8 +463,8 @@ fn concentric_circles() -> (
     Vec<crate::design::sketches::SketchEntity>,
 ) {
     use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:sketch#floor").unwrap(),
         name: None,
@@ -701,7 +701,7 @@ fn run_intersect_with_gaps(
     use crate::history_records::{
         AsmDeltaState, AsmHistoricalTransition, AsmHistory, AsmStateSnapshot,
     };
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use std::collections::{BTreeMap, HashSet};
 
     let id = SketchId::mint("synthetic:test:sketch#intersect").unwrap();
