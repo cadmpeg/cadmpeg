@@ -3764,10 +3764,7 @@ fn extrusion_side(
             }
             match extent_target_plane(source, index, 11, 13, 18) {
                 Some(target) => Termination::ToPlane(target),
-                None if extent == EXTENT_TO => {
-                    extent_target_parametric_face(source, index, 11, 13, 18)?
-                }
-                None => return None,
+                None => extent_target_parametric_face(source, index, 11, 13, 18)?,
             }
         }
         _ => return None,
@@ -3917,7 +3914,7 @@ fn extent_target_plane(
     })
 }
 
-/// The extent-7 target that is a model face whose surface record has form 29
+/// The termination target that is a model face whose surface record has form 29
 /// or 73. The record stores no carrier that selects the face, so the
 /// termination names the surface record as a native face selection.
 fn extent_target_parametric_face(
