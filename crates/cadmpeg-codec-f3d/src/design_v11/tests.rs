@@ -307,6 +307,7 @@ fn component_document(
         owners.insert(id, owner);
     }
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
         kind: OrderedKind::Timeline,
         members,
@@ -1752,31 +1753,6 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
         positions,
         BTreeMap::from([("d1", Some(1)), ("d2", Some(0)), ("r1", None), ("r2", None)])
     );
-}
-
-/// The fields a CADIR write of `ir` names for the model parameter `id`:
-/// none where it carries the parameter whole.
-fn parameter_charge(ir: &cadmpeg_ir::document::CadIr, id: &str) -> Vec<String> {
-    use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
-
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, None))
-        .expect("the CADIR writer drops what it cannot write");
-    let Some(loss) = plan.report().losses.iter().find(|loss| {
-        loss.code.local_code() == "arena.omitted"
-            && loss.message.contains("model arena `parameters`")
-    }) else {
-        return Vec::new();
-    };
-    let (omitted, part) = loss
-        .message
-        .split_once(" stated in part: ")
-        .unwrap_or((loss.message.as_str(), ""));
-    assert!(!omitted.contains(id), "{}", loss.message);
-    part.split_once(&format!("{id} ("))
-        .and_then(|(_, fields)| fields.split_once(')'))
-        .map(|(fields, _)| fields.split(", ").map(str::to_owned).collect())
-        .unwrap_or_default()
 }
 
 mod member_component;

@@ -499,7 +499,7 @@ fn design_projection_gaps(
                 })
             })
             .count(),
-        untyped_parameter_units: crate::design::feature_project::untyped_parameter_unit_count(
+        untyped_parameter_units: crate::design::parameters::untyped_parameter_unit_count(
             &native.design_parameters,
         ),
         native_sketch_relations,
@@ -745,7 +745,7 @@ fn refresh_parameter_unit_loss(
     {
         let parameter = parameter?;
         if !typed.contains(parameter.id.as_str())
-            && crate::design::feature_project::untyped_parameter_unit_count(std::slice::from_ref(
+            && crate::design::parameters::untyped_parameter_unit_count(std::slice::from_ref(
                 &parameter,
             )) != 0
         {
@@ -1348,7 +1348,6 @@ fn finish_model_decode<'a>(
 struct GeometryIndex {
     primary_model_brep_name: String,
     annotation_records: Vec<cadmpeg_asm::brep::annotations::AnnotationRecord>,
-    mesh_projection: MeshProjection,
 }
 
 /// State shared by every finalization path for one decoded F3D member.
@@ -1395,16 +1394,23 @@ fn store_bodyless_design(
     sketches: &crate::design::sketches::Sketches,
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<std::collections::HashMap<String, String>, CodecError> {
+) -> Result<
+    (
+        std::collections::HashMap<String, String>,
+        Vec<crate::design::parameters::Parameter>,
+    ),
+    CodecError,
+> {
     let tails = std::mem::take(&mut design.body_history_tails);
+    let parameters = std::mem::take(&mut design.parameters);
     let scope_histories = std::mem::take(&mut design.scope_histories);
     design.store(native);
-    attach_design(ctx, scan, native, sketches, ir, losses)?;
+    attach_design(ctx, scan, native, sketches, &parameters, ir, losses)?;
     losses.extend(crate::history::body_history_tail::losses(
         &tails,
         &ir.model.product_definitions,
     ));
-    Ok(scope_histories)
+    Ok((scope_histories, parameters))
 }
 
 /// Bind the stored design's features and sketches to their product
@@ -1415,12 +1421,14 @@ pub(crate) fn attach_design(
     scan: &ContainerScan<'_>,
     native: &mut F3dNative,
     sketches: &crate::design::sketches::Sketches,
+    parameters: &[crate::design::parameters::Parameter],
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let producers = crate::design::stored_results::body_producers(native);
-    crate::design::owners::attach(ctx, scan, native, sketches, ir, losses)?;
-    crate::design::configurations::attach(native, &mut ir.model, &producers)
+    crate::design::owners::attach(ctx, scan, native, sketches, parameters, ir, losses)?;
+    crate::design::configurations::configure(native, &producers);
+    Ok(())
 }
 
 /// Phase-2 outcome as product projection and finalization see it.
@@ -1498,10 +1506,9 @@ struct F3dDecodeSession<'a> {
     /// Classes of the content the source image holds that no arena carries.
     untyped: std::collections::BTreeSet<cadmpeg_core::decode::ArenaClass>,
     admitted_entities: u64,
-    component_definitions_by_record:
-        std::collections::BTreeMap<(String, u64), cadmpeg_ir::ids::ProductDefinitionId>,
     /// The ASM history of each parameter scope that binds one, by scope id.
     scope_histories: std::collections::HashMap<String, String>,
+    parameters: Vec<crate::design::parameters::Parameter>,
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
@@ -1603,8 +1610,7 @@ impl<'a> F3dDecodeSession<'a> {
                 ),
             );
         }
-        let mesh_projection =
-            project_mesh_bodies(ctx, scan, &mut ir, &mut native, &mut report, &mut given_up)?;
+        project_mesh_bodies(ctx, scan, &mut ir, &mut native, &mut report, &mut given_up)?;
         report.losses.extend(subd_losses);
         native.body_visibilities = body_visibilities;
         native.design_body_bindings = design_body_bindings;
@@ -1626,8 +1632,8 @@ impl<'a> F3dDecodeSession<'a> {
                 unknowns,
                 untyped,
                 admitted_entities,
-                component_definitions_by_record: std::collections::BTreeMap::new(),
                 scope_histories: std::collections::HashMap::new(),
+                parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
                 joints: Vec::new(),
@@ -1636,7 +1642,6 @@ impl<'a> F3dDecodeSession<'a> {
                 index: GeometryIndex {
                     primary_model_brep_name: primary_model_brep.name.clone(),
                     annotation_records,
-                    mesh_projection,
                 },
                 materials: geometry_materials,
             })),
@@ -1693,8 +1698,8 @@ impl<'a> F3dDecodeSession<'a> {
                 unknowns,
                 untyped,
                 admitted_entities,
-                component_definitions_by_record: std::collections::BTreeMap::new(),
                 scope_histories: std::collections::HashMap::new(),
+                parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
                 joints: Vec::new(),
@@ -1978,9 +1983,7 @@ impl<'a> F3dDecodeSession<'a> {
             timelines,
             products: design_intent::DesignProducts {
                 occurrences: &model.occurrences,
-                joints: &self.joints,
                 definitions: &model.product_definitions,
-                component_definitions_by_record: &self.component_definitions_by_record,
             },
             geometry: design_intent::DesignGeometry {
                 primary_brep: match path {
@@ -1988,19 +1991,12 @@ impl<'a> F3dDecodeSession<'a> {
                     FinalizePath::Bodyless(_) => None,
                 },
                 bodies: &geometry.bodies,
-                regions: &geometry.regions,
-                shells: &geometry.shells,
                 faces: &geometry.faces,
                 surfaces: &geometry.surfaces,
                 subds: &geometry.subds,
                 assets: &model.assets,
                 tolerances: &self.ir.tolerances,
-                persistent_design_links: &self.native.persistent_design_links,
                 persistent_subentity_tags: &self.native.persistent_subentity_tags,
-                mesh_projection: match path {
-                    FinalizePath::Geometry(index) => &index.mesh_projection,
-                    FinalizePath::Bodyless(inputs) => &inputs.mesh_projection,
-                },
                 path: match path {
                     FinalizePath::Geometry(_) => design_intent::DesignPath::Geometry,
                     FinalizePath::Bodyless(_) => design_intent::DesignPath::Bodyless,
@@ -2015,7 +2011,7 @@ impl<'a> F3dDecodeSession<'a> {
         Ok(outputs)
     }
 
-    /// Add the phase-2 losses and neutral arenas. Native records wait for
+    /// Add the phase-2 losses and assets. Native records wait for
     /// finalization, after the product prerequisites.
     fn merge_design(
         &mut self,
@@ -2023,15 +2019,14 @@ impl<'a> F3dDecodeSession<'a> {
     ) -> design_intent::DesignNative {
         let design_intent::DesignOutputs {
             native,
-            model,
+            assets,
             sketches,
             losses,
             mut given_up,
         } = design;
         self.report.losses.extend(losses);
         self.given_up.append(&mut given_up);
-        model.store(&mut self.ir.model);
-        crate::design::sketches::arena::fill(&sketches, &mut self.ir.model);
+        self.ir.model.assets.extend(assets);
         self.sketches = sketches;
         native
     }
@@ -2179,7 +2174,6 @@ impl<'a> F3dDecodeSession<'a> {
             &local_sources,
             &prereqs.design_types,
         )?;
-        self.component_definitions_by_record = local.component_definitions_by_record.clone();
         self.history_owners = crate::design::components::history_pair_owners(
             &prereqs.design_body_bindings,
             &local_components,
@@ -2319,6 +2313,7 @@ impl<'a> F3dDecodeSession<'a> {
                 if let DesignState::Projected(mut design) = design {
                     let tails = std::mem::take(&mut design.body_history_tails);
                     self.scope_histories = std::mem::take(&mut design.scope_histories);
+                    self.parameters = std::mem::take(&mut design.parameters);
                     let roots_unbound = design.configuration_roots_unbound;
                     design.store(&mut self.native);
                     attach_design(
@@ -2326,6 +2321,7 @@ impl<'a> F3dDecodeSession<'a> {
                         scan,
                         &mut self.native,
                         &self.sketches,
+                        &self.parameters,
                         &mut self.ir,
                         &mut self.report.losses,
                     )?;
@@ -2361,7 +2357,7 @@ impl<'a> F3dDecodeSession<'a> {
                 let projected = match design {
                     DesignState::Projected(design) => {
                         let roots_unbound = design.configuration_roots_unbound;
-                        self.scope_histories = store_bodyless_design(
+                        (self.scope_histories, self.parameters) = store_bodyless_design(
                             ctx,
                             scan,
                             *design,
@@ -2480,6 +2476,7 @@ impl<'a> F3dDecodeSession<'a> {
                         untyped: self.untyped,
                         source_attributes: self.source_attributes,
                         scope_histories: self.scope_histories,
+                        parameters: self.parameters,
                         history_owners: self.history_owners,
                         sketches: self.sketches,
                         joints: self.joints,
@@ -2551,6 +2548,7 @@ impl<'a> F3dDecodeSession<'a> {
                 untyped: self.untyped,
                 source_attributes: self.source_attributes,
                 scope_histories: self.scope_histories,
+                parameters: self.parameters,
                 history_owners: self.history_owners,
                 sketches: self.sketches,
                 joints: self.joints,
@@ -2642,7 +2640,6 @@ pub(crate) fn decode_scanned(
                 &std::collections::BTreeMap::new(),
             )?;
             decoded.body.losses.extend(owned);
-            crate::design::owners::release_unbound(&mut decoded.ir.model);
             let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
             decoded.body.losses.extend(root_identity);
             crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
@@ -2651,6 +2648,7 @@ pub(crate) fn decode_scanned(
             let sources = crate::design_v11::Sources {
                 records: &decoded.records,
                 sketches: &decoded.sketches,
+                parameters: &decoded.parameters,
                 scan,
                 scope_histories: &decoded.scope_histories,
                 history_owners: &decoded.history_owners,
@@ -2682,6 +2680,7 @@ pub(crate) fn decode_scanned(
                 ctx,
             )?;
             crate::design_v11::exactness::annotate(
+                &decoded.ir,
                 &mut decoded.source_fidelity.annotations,
                 projected.marks,
             )?;
@@ -2782,6 +2781,7 @@ fn decode_scanned_document<'a>(
                 untyped,
                 source_attributes,
                 scope_histories: std::collections::HashMap::new(),
+                parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
                 joints: Vec::new(),
@@ -3028,8 +3028,6 @@ struct MeshProjection {
     count: usize,
     /// Number of decoded mesh geometry containers that no Design mesh body joins.
     unjoined: usize,
-    /// Tessellation identities grouped by their Design stream and feature scope record.
-    tessellations_by_scope: std::collections::HashMap<(String, u32), Vec<String>>,
 }
 
 fn extend_unique_assets(
@@ -3125,32 +3123,6 @@ fn insert_mesh_texture_table(
     Ok(())
 }
 
-fn insert_mesh_scope_tessellations<'a>(
-    index: &mut std::collections::HashMap<(String, u32), Vec<String>>,
-    stream: &str,
-    record_index: u32,
-    ids: impl IntoIterator<Item = &'a str>,
-) -> Result<(), CodecError> {
-    let mut tessellations = Vec::new();
-    for id in ids {
-        let copy = id.to_owned();
-        tessellations.push(copy);
-    }
-    if tessellations.is_empty() {
-        return Ok(());
-    }
-    let stream = stream.to_owned();
-    let key = (stream, record_index);
-    if index.contains_key(&key) {
-        return Err(CodecError::Malformed(
-            "F3D Design mesh feature scope is not unique".into(),
-        ));
-    }
-
-    index.insert(key, tessellations);
-    Ok(())
-}
-
 /// Embed the archive entry of one mesh texture file as a neutral asset.
 fn mesh_texture_asset(
     ctx: &DecodeContext<'_>,
@@ -3228,7 +3200,6 @@ fn project_mesh_bodies(
             return Ok(MeshProjection {
                 count: 0,
                 unjoined: 0,
-                tessellations_by_scope: std::collections::HashMap::new(),
             });
         }
     };
@@ -3340,10 +3311,9 @@ fn project_mesh_bodies(
         given_up.extend(scan.give_up_entry(ctx, &entry_name, cause, error)?);
     }
     let mut unresolved = std::collections::BTreeMap::new();
-    let mut projection = MeshProjection {
+    let projection = MeshProjection {
         count: bodies.len(),
         unjoined,
-        tessellations_by_scope: std::collections::HashMap::new(),
     };
     for mut body in bodies {
         let texture_table = texture_tables.remove(&body.id).ok_or_else(|| {
@@ -3408,25 +3378,6 @@ fn project_mesh_bodies(
         return Err(CodecError::Malformed(
             "F3D mesh texture table has no joined tessellation body".into(),
         ));
-    }
-    for feature in &native.design_mesh_features {
-        let stream = crate::ids::native_stream(&feature.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-        for scope in feature.scopes() {
-            let mut bodies = feature
-                .bodies()
-                .iter()
-                .filter(|body| body.scope_record_index == Some(scope.record().record_index()))
-                .collect::<Vec<_>>();
-            bodies.sort_by_key(|body| body.scope_body_ordinal);
-            insert_mesh_scope_tessellations(
-                &mut projection.tessellations_by_scope,
-                stream,
-                scope.record().record_index(),
-                bodies
-                    .into_iter()
-                    .filter_map(|body| body.tessellation_id.as_deref()),
-            )?;
-        }
     }
     report_unresolved_mesh_attributes(report, &unresolved);
     Ok(projection)
@@ -3984,6 +3935,7 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) source_fidelity: cadmpeg_ir::SourceFidelity,
     /// The ASM history of each parameter scope that binds one, by scope id.
     pub(crate) scope_histories: std::collections::HashMap<String, String>,
+    pub(crate) parameters: Vec<crate::design::parameters::Parameter>,
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     pub(crate) history_owners:
@@ -4016,6 +3968,7 @@ struct RetainedArtifacts {
     source_attributes: std::collections::BTreeMap<String, String>,
     /// The ASM history of each parameter scope that binds one, by scope id.
     scope_histories: std::collections::HashMap<String, String>,
+    parameters: Vec<crate::design::parameters::Parameter>,
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
@@ -4088,6 +4041,7 @@ fn decode_result(
         body: report,
         source_fidelity,
         scope_histories: retained.scope_histories,
+        parameters: retained.parameters,
         history_owners: retained.history_owners,
         sketches: retained.sketches,
         records: retained.records,
@@ -4218,25 +4172,19 @@ fn annotation_stream(entry_name: &str) -> Result<StreamHandle, CodecError> {
     Ok(StreamHandle::new(name))
 }
 
-fn note_native_annotation(
+/// Note `key` as read from the archive member that `source_id` names, with no
+/// offset: a native id does not give its record's byte position.
+fn note_source_annotation(
     annotations: &mut AnnotationBuilder,
-    stream: &StreamHandle,
-    id: &str,
-    tag: &str,
-) -> Result<(), CodecError> {
-    let key = cadmpeg_ir::ids::Identity::new(id).map_err(CodecError::malformed)?;
-    annotations.note(key, stream, trailing_offset(id), Some(tag));
-    Ok(())
-}
-
-fn note_projected_annotation(
-    annotations: &mut AnnotationBuilder,
-    stream: &StreamHandle,
-    id: &impl AsRef<cadmpeg_ir::ids::Identity>,
+    streams: &std::collections::HashMap<String, StreamHandle>,
+    key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
+    source_id: &str,
     tag: &str,
 ) {
-    let id = id.as_ref();
-    annotations.note(id, stream, trailing_offset(id.as_str()), Some(tag));
+    if let Some(stream) = crate::ids::record_stream(source_id).and_then(|scope| streams.get(scope))
+    {
+        annotations.note(key, stream, None, Some(tag));
+    }
 }
 
 fn populate_annotations(
@@ -4250,6 +4198,16 @@ fn populate_annotations(
     use std::collections::HashMap;
 
     let mut annotations = AnnotationBuilder::new();
+    // The archive members a native record id can name as its stream.
+    let streams = scan
+        .entries
+        .iter()
+        .map(|entry| {
+            let name = cadmpeg_ir::stream_name!("f3d:")
+                .with_suffix(crate::ids::identity_key_component(&entry.name));
+            (name.as_str().to_owned(), StreamHandle::new(name))
+        })
+        .collect::<HashMap<_, _>>();
     if let Some((stream_name, records)) = brep {
         let stream = annotation_stream(stream_name)?;
         for record in records {
@@ -4292,15 +4250,20 @@ fn populate_annotations(
         .map(|sketch| sketch.id.as_str())
         .collect::<std::collections::HashSet<_>>();
 
-    let native_stream = StreamHandle::new(cadmpeg_ir::stream_name!("f3d:native"));
     macro_rules! note {
         ($id:expr, $tag:expr $(,)?) => {{
-            note_native_annotation(&mut annotations, &native_stream, $id, $tag)?;
+            note_source_annotation(
+                &mut annotations,
+                &streams,
+                cadmpeg_ir::ids::Identity::new($id).map_err(CodecError::malformed)?,
+                $id,
+                $tag,
+            );
         }};
     }
     macro_rules! note_projected {
-        ($id:expr, $tag:expr $(,)?) => {{
-            note_projected_annotation(&mut annotations, &native_stream, $id, $tag);
+        ($id:expr, $source:expr, $tag:expr $(,)?) => {{
+            note_source_annotation(&mut annotations, &streams, $id, $source, $tag);
         }};
     }
     {
@@ -4325,13 +4288,13 @@ fn populate_annotations(
         for entity in &native.design_dimension_locus_pairs {
             note!(&entity.id, "design_dimension_locus_pair");
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_constraint");
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_dimension_annotation_frames {
             note!(&entity.id, "design_dimension_annotation_frame");
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_constraint");
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_dimension_presentation_frames {
@@ -4347,19 +4310,19 @@ fn populate_annotations(
                         .flatten()
                 });
             if let Some(projected) = projected {
-                note_projected!(*projected, "sketch_constraint");
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_dimension_locus_groups {
             note!(&entity.id, "design_dimension_locus_group");
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_constraint");
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_dimension_null_locus_pairs {
             note!(&entity.id, "design_dimension_null_locus_pair");
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_constraint");
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_parameter_owners {
@@ -4381,11 +4344,11 @@ fn populate_annotations(
             note!(&entity.id, "design_sketch_placement");
             let planar = crate::ids::neutral_sketch_id(entity);
             if planar_sketches.contains(planar.as_str()) {
-                note_projected!(&planar, "sketch");
+                note_projected!(&planar, &entity.id, "sketch");
             }
             let spatial = crate::ids::neutral_spatial_sketch_id(entity);
             if spatial_sketches.contains(spatial.as_str()) {
-                note_projected!(&spatial, "spatial_sketch");
+                note_projected!(&spatial, &entity.id, "spatial_sketch");
             }
         }
         for entity in &native.design_entity_headers {
@@ -4405,19 +4368,19 @@ fn populate_annotations(
             if constraints_by_native.contains_key(entity.id.as_str()) {
                 let constraint =
                     crate::ids::neutral_sketch_constraint_id(&entity.id, entity.record_index);
-                note_projected!(&constraint, "sketch_constraint");
+                note_projected!(&constraint, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.sketch_points {
             note!(&entity.id, "sketch_point");
             if let Some(projected) = entities_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_entity");
+                note_projected!(*projected, &entity.id, "sketch_entity");
             }
         }
         for entity in &native.sketch_curve_identities {
             note!(&entity.id, "sketch_curve");
             if let Some(projected) = entities_by_native.get(entity.id.as_str()) {
-                note_projected!(*projected, "sketch_entity");
+                note_projected!(*projected, &entity.id, "sketch_entity");
                 // Admitted z noise is read as zero, so the projected
                 // endpoints are derived rather than byte-exact.
                 if entity.planar_z_noise.is_some() {
@@ -4485,14 +4448,11 @@ fn populate_annotations(
             annotations.note(
                 &appearance.id,
                 &stream,
-                0,
+                None,
                 Some(appearance.schema.as_deref().unwrap_or("appearance")),
             );
             cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
         }
-    }
-    for binding in &ir.model.appearance_bindings {
-        annotations.note(&binding.id, &native_stream, 0, Some("appearance_binding"));
     }
     if brep.is_none() {
         if let Some(fallback) = container::select_fallback_brep(scan) {
@@ -4503,12 +4463,6 @@ fn populate_annotations(
         }
     }
     Ok(annotations.build())
-}
-
-fn trailing_offset(id: &str) -> u64 {
-    id.rsplit(':')
-        .find_map(|part| part.parse::<u64>().ok())
-        .unwrap_or(0)
 }
 
 fn source_has_design_records(scan: &ContainerScan<'_>) -> Result<bool, CodecError> {
@@ -5431,8 +5385,6 @@ pub(crate) fn apply_body_presentation_names(
 
 pub(crate) mod design_intent;
 pub(crate) mod geometry_admission;
-mod mesh_import;
-mod mesh_operations;
 mod prereqs;
 
 #[cfg(test)]

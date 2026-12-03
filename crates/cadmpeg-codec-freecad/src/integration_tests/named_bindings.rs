@@ -91,7 +91,7 @@ fn named_constraint_recipe_bindings() {
                 let sheet_feature = design
                     .features
                     .iter()
-                    .find(|feature| feature.name.as_deref() == Some(sheet_name))
+                    .find(|feature| crate::test_support::of_object(feature, sheet_name))
                     .unwrap();
                 let cadmpeg_ir::design::feature::FeatureOperation::Spreadsheet(id) =
                     &sheet_feature.definition.operation
@@ -391,7 +391,7 @@ fn named_constraint_recipe_profiles_constraints_and_body_measures() {
             let pad = design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some("Pad"))
+                .find(|feature| crate::test_support::of_object(feature, "Pad"))
                 .unwrap();
             assert_eq!(
                 pad.definition.refine,

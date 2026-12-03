@@ -182,6 +182,7 @@ pub(crate) fn document() -> CadIr {
         unstated: None,
     });
     design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "timeline"),
         kind: OrderedKind::Timeline,
         members: vec![

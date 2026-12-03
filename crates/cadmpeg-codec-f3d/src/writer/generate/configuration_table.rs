@@ -30,7 +30,7 @@ use self::columns::{Bindings, Columns};
 use super::configuration_root::{plan, Plan};
 use super::presentation::deterministic_guid;
 use crate::design::configurations::{table_at, CellValue, Configuration, OwnFeature, TableRows};
-use crate::design::feature_project::DESIGN_LENGTH_TO_MILLIMETRE;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::design_v11::configurations::{agree, restate, ActiveRows, RestatedRows};
 use crate::ids::neutral_configuration_id;
 use crate::native::F3dNative;
