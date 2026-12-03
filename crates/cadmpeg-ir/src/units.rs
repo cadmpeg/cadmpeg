@@ -1299,9 +1299,9 @@ impl FiniteVector<2> {
     }
 }
 
-pub(crate) const EPS_FEATURE_UNIT_FRAME: f64 = 1.0e-9;
+const EPS_FEATURE_UNIT_FRAME: f64 = 1.0e-9;
 
-pub(crate) const EPS_FEATURE_PLANE_ORTHOGONAL: f64 = 1.0e-9;
+const EPS_FEATURE_PLANE_ORTHOGONAL: f64 = 1.0e-9;
 
 macro_rules! checked_feature_geometry {
     ($(#[$meta:meta])* $name:ident, $raw:ident, $value:ident, $valid:expr, $error:literal $(, $getter:ident)*) => {

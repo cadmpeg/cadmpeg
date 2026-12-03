@@ -520,18 +520,6 @@ fn pole_maps_visit_both_passes_refuse_a_late_pole_atomically_and_compose() {
         .expect("B-spline"),
         4
     );
-    let spatial_curve = NurbsCurve::from_lanes(
-        1,
-        vec![0., 0., 1., 1.],
-        vec![Point3::new(1., 2., 3.); 2],
-        Some(vec![2., 1.]),
-        false,
-    )
-    .expect("positive-weight curve");
-    check!(
-        crate::sketches::SpatialSketchNurbsCurve::try_from(spatial_curve).expect("spatial curve"),
-        2
-    );
 }
 
 #[test]

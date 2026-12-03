@@ -57,7 +57,6 @@ pub mod draft;
 pub mod drawings;
 pub mod eval;
 pub mod examples;
-pub mod features;
 pub mod geometry;
 pub(crate) mod give_up;
 pub mod hash;
@@ -78,7 +77,6 @@ pub mod references;
 pub mod report;
 pub mod scalar;
 pub mod schema;
-pub mod sketches;
 pub mod source_fidelity;
 pub mod structural_order;
 pub mod subd;
@@ -102,7 +100,6 @@ pub use document::{
     ArenaHome, ArenaName, CadIr, CensusKey, ScopeViolation, SourceMeta, IR_VERSION,
 };
 pub use draft::ModelDraft;
-pub use features::{Feature, FeatureDefinition, FeatureOperation, LoftGuidance};
 pub use ids::{is_valid_identity, IdentityError};
 pub use native::{
     LossCount, Native, NativeConvertError, NativeField, NativeNamespace, NativeRecord,
@@ -126,12 +123,6 @@ pub use provenance::{
     StaticStreamName, StreamName,
 };
 
-pub use sketches::{
-    NativeOperandField, Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinition,
-    SketchCoordinateAxis, SketchDistanceMeasurement, SketchDistancePair, SketchEntity,
-    SketchEntityUse, SketchGeometry, SketchNativeOperand, SketchPlacement, SpatialSketch,
-    SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
-};
 pub use source_fidelity::{
     decode_sidecar_path, DecodeSidecar, DecodeSidecarParseError, RetainedBytes,
     RetainedSourceRecord, SourceFidelity,

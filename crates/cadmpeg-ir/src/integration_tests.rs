@@ -297,8 +297,6 @@ mod reports;
 
 mod geometry_admission;
 
-mod features_admission;
-
 mod borrowed_serialization;
 
 mod wire_form_census;

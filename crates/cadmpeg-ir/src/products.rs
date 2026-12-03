@@ -583,38 +583,6 @@ pub struct InstanceBodies {
 mod tests {
     mod root;
     mod wire;
-    use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn a_blank_selection_id_has_no_wire_spelling() {
-        assert!(
-            json::from_value::<crate::features::evaluation::SelectionMember>(
-                cadmpeg_core::json!({"kind": "face", "id": "   "})
-            )
-            .is_err()
-        );
-        assert!(
-            json::from_value::<crate::features::evaluation::SelectionMember>(
-                cadmpeg_core::json!({"kind": "face", "id": " a "})
-            )
-            .is_ok()
-        );
-        let topology = |id: &str| {
-            cadmpeg_core::json!({
-                "id": "test:model:feature-result#1",
-                "output_of": "test:test:feature#1",
-                "members": [{"kind": "face", "id": id}],
-            })
-        };
-        assert!(
-            json::from_value::<crate::features::evaluation::FeatureResultTopology>(topology("   "))
-                .is_err()
-        );
-        assert!(
-            json::from_value::<crate::features::evaluation::FeatureResultTopology>(topology(" a "))
-                .is_ok()
-        );
-    }
 }
 
 #[cfg(test)]

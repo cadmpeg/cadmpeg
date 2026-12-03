@@ -23,15 +23,6 @@ impl NurbsCurve {
     }
 }
 
-impl super::BsplineSurface {
-    pub(crate) fn scale_points(
-        &mut self,
-        scale: crate::scalar::PositiveReal,
-    ) -> Result<(), NurbsError> {
-        scale_points(self.control_points.iter_mut().flatten(), scale)
-    }
-}
-
 impl NurbsSurface {
     /// Pair raw pole and weight grids, then build the surface.
     pub fn from_lanes<P: PoleValue<FinitePoint3>, U: super::KnotValue, V: super::KnotValue>(

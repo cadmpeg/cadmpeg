@@ -252,6 +252,9 @@ impl From<FeatureCollectionError> for cadmpeg_core::CodecError {
     }
 }
 
+rewrite_record!(DistinctMembers<T>, [T]; (field0));
+rewrite_record!(NonEmptyMembers<T>, [T]; (field0));
+
 #[cfg(test)]
 mod tests {
     mod distinct_members;

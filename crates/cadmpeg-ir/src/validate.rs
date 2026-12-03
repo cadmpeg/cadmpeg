@@ -366,11 +366,6 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
 
 #[cfg(test)]
 mod tests {
-    use crate::design::ids::FeatureId;
-    use crate::features::direct_edit::SplitBodyTool;
-    use crate::features::selections::FaceSelection;
-    use cadmpeg_core::serde_erase::json;
-
     #[test]
     fn validation_finding_keeps_absent_identity_and_formatted_message() {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -399,22 +394,6 @@ mod tests {
             assert_eq!(finding.message, "unresolved reference 7");
         }
         ctx.finish_session().unwrap();
-    }
-
-    #[test]
-    fn split_body_tool_wire_forms_round_trip() {
-        let plane = FeatureId::mint("test:model:feature#plane").expect("identity grammar");
-        for tool in [
-            SplitBodyTool::Faces(FaceSelection::Unresolved),
-            SplitBodyTool::Plane { plane },
-        ] {
-            let wire = json::to_value(&tool).expect("serialize tool");
-            assert_eq!(json::from_value::<SplitBodyTool>(wire).expect("tool"), tool);
-        }
-        assert!(json::from_value::<SplitBodyTool>(
-            cadmpeg_core::json!({"kind": "planes", "value": []})
-        )
-        .is_err());
     }
 }
 
