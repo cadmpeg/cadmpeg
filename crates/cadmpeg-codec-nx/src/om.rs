@@ -935,7 +935,7 @@ pub(crate) struct OperationBodyReferenceLane {
 }
 
 /// Self-framed NX parameter name in one bounded expression declaration record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ExpressionDeclarationName<'a> {
     /// Byte offset of the `04` marker within the containing byte range.
     pub(crate) offset: usize,
@@ -943,6 +943,8 @@ pub(crate) struct ExpressionDeclarationName<'a> {
     pub(crate) name: ParameterName<&'a str, u32>,
     /// Independently framed numeric literal in the declaration record.
     pub(crate) literal: Option<&'a str>,
+    /// The first value of an admitted declaration scalar lane.
+    pub(crate) cached_value: Option<FiniteReal>,
 }
 
 /// Primary body-object reference carried by one bounded operation record.
@@ -2768,7 +2770,55 @@ pub(crate) fn expression_declaration_name(bytes: &[u8]) -> Option<ExpressionDecl
         offset,
         name,
         literal,
+        cached_value: expression_declaration_cache(bytes),
     })
+}
+
+fn expression_declaration_cache(bytes: &[u8]) -> Option<FiniteReal> {
+    const MARKER: &[u8] = &[0x82, 0xcc, 0x01];
+    let mut found = None;
+    for (offset, _) in bytes
+        .windows(MARKER.len())
+        .enumerate()
+        .filter(|(_, b)| *b == MARKER)
+    {
+        if offset < 2 || bytes[offset - 2] != 0x02 || !matches!(bytes[offset - 1], 0x01 | 0x03) {
+            continue;
+        }
+        let Some(mut at) = offset.checked_add(MARKER.len() + 1) else {
+            continue;
+        };
+        let mut first = None;
+        let mut valid = true;
+        for index in 0..3 {
+            let Some(tail) = bytes.get(at..) else {
+                valid = false;
+                break;
+            };
+            let (value, width) = match tail.first() {
+                Some(0) => (FiniteReal::ZERO, 1),
+                Some(1) => (FiniteReal::ONE, 1),
+                _ => match pattern::PatternAtom::read(tail) {
+                    Some(atom) => (atom.value(), atom.raw().len()),
+                    None => {
+                        valid = false;
+                        break;
+                    }
+                },
+            };
+            if index == 0 {
+                first = Some(value);
+            }
+            at += width;
+        }
+        if valid
+            && matches!(bytes.get(at..at + 2), Some([0xf0, 0x00 | 0x01]))
+            && found.replace(first?).is_some()
+        {
+            return None;
+        }
+    }
+    found
 }
 
 /// Decode the unique direct primary-body field in one operation.

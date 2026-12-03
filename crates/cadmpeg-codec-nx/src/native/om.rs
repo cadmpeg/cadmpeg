@@ -677,16 +677,33 @@ pub(crate) struct StatedExpression {
     pub(crate) text: String,
     /// Expression table that holds the record.
     pub(crate) table: String,
+    pub(crate) cached_value: Option<FiniteReal>,
 }
 
 /// The expression records of `namespace`, in arena order.
 pub(crate) fn stated_expressions(
     namespace: &cadmpeg_ir::native::NativeNamespace,
 ) -> Result<Vec<StatedExpression>, cadmpeg_ir::native::NativeConvertError> {
-    Ok(namespace
-        .arena_as::<ParameterFormula>("expressions")?
+    let declarations = namespace
+        .arena_as::<ExpressionDeclaration>("expression_declarations")?
+        .into_iter()
+        .map(|declaration| (declaration.id, declaration.cached_value))
+        .collect::<BTreeMap<_, _>>();
+    let expressions = namespace.arena_as::<ParameterFormula>("expressions")?;
+    let mut uses = BTreeMap::new();
+    for expression in &expressions {
+        if let Some(declaration) = &expression.declaration {
+            *uses.entry(declaration.clone()).or_insert(0_usize) += 1;
+        }
+    }
+    Ok(expressions
         .into_iter()
         .map(|expression| StatedExpression {
+            cached_value: expression
+                .declaration
+                .as_ref()
+                .filter(|id| uses.get(id.as_str()) == Some(&1))
+                .and_then(|id| declarations.get(id).copied().flatten()),
             id: expression.id,
             owner_record: expression.owner.map(|owner| owner.record),
             name: expression.name.as_str().to_owned(),
@@ -698,7 +715,7 @@ pub(crate) fn stated_expressions(
 }
 
 /// Named parameter declaration in a bounded NX expression object record.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "ExpressionDeclarationWire")]
 pub(super) struct ExpressionDeclaration {
     /// Globally unique declaration identity.
@@ -712,6 +729,8 @@ pub(super) struct ExpressionDeclaration {
     /// Independently framed constant numeric expression in the declaration record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) literal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) cached_value: Option<FiniteReal>,
     /// Directory entry containing the declaration record.
     pub(super) source_entry: String,
     /// Absolute file offset of the declaration-name marker.
@@ -734,6 +753,8 @@ struct ExpressionDeclarationRef<'a> {
     qualifier: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     literal: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cached_value: Option<f64>,
     source_entry: &'a str,
     source_offset: u64,
 }
@@ -748,6 +769,7 @@ impl Serialize for ExpressionDeclaration {
             parameter_index: self.name.index(),
             qualifier: self.name.qualifier(),
             literal: self.literal.as_deref(),
+            cached_value: self.cached_value.map(FiniteReal::get),
             source_entry: &self.source_entry,
             source_offset: self.source_offset,
         }
@@ -781,6 +803,8 @@ struct ExpressionDeclarationWire {
         deserialize_with = "deserialize_literal"
     )]
     literal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cached_value: Option<FiniteReal>,
     /// Directory entry containing the declaration record.
     source_entry: String,
     /// Absolute file offset of the declaration-name marker.
@@ -798,6 +822,7 @@ impl From<ExpressionDeclaration> for ExpressionDeclarationWire {
             object_id: value.object_id,
             record: value.record,
             literal: value.literal,
+            cached_value: value.cached_value,
             source_entry: value.source_entry,
             source_offset: value.source_offset,
         }
@@ -818,6 +843,7 @@ impl TryFrom<ExpressionDeclarationWire> for ExpressionDeclaration {
             object_id: wire.object_id,
             record: wire.record,
             literal: wire.literal,
+            cached_value: wire.cached_value,
             source_entry: wire.source_entry,
             source_offset: wire.source_offset,
         })
@@ -4917,6 +4943,7 @@ pub(super) fn expression_declarations(
                 record: format!("nx:om-record-directory-{section_ordinal}:entry#{record_ordinal}"),
                 name,
                 literal,
+                cached_value: declaration.cached_value,
                 source_entry: entry.name.clone(),
                 source_offset,
             });

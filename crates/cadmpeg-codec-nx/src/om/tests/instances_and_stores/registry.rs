@@ -157,3 +157,39 @@ fn om_numeric_expression_retains_identity_name_unit_and_value() {
     assert!(expression_declaration_name_for_test(b"\x04\x04p1\0\x04\x04p2\0").is_none());
     assert!(expression_declaration_name_for_test(b"\x04\x05p1-\0").is_none());
 }
+
+#[test]
+fn declaration_scalar_lane_reads_the_first_value_and_rejects_ambiguous_frames() {
+    let wide = |value: f64| {
+        let mut raw = (value * 4.0).to_be_bytes();
+        raw[0] -= 0x10;
+        raw
+    };
+    let mut record = b"\x04\x04p1\0\x02\x03\x82\xcc\x01\x02".to_vec();
+    record.extend(wide(12.5));
+    record.extend(wide(20.0));
+    record.extend(wide(-4.0));
+    record.extend([0xf0, 0]);
+    assert_eq!(
+        expression_declaration_name_for_test(&record)
+            .unwrap()
+            .cached_value
+            .map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(12.5)
+    );
+    let lane = record[5..].to_vec();
+    record.extend(lane);
+    assert_eq!(
+        expression_declaration_name_for_test(&record)
+            .unwrap()
+            .cached_value,
+        None
+    );
+    record.truncate(7);
+    assert_eq!(
+        expression_declaration_name_for_test(&record)
+            .unwrap()
+            .cached_value,
+        None
+    );
+}
