@@ -77,7 +77,7 @@ fn transfers_ordered_part_boolean_operands_and_infers_dependencies() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     for (name, op, target, tools) in [
@@ -140,7 +140,7 @@ pub(crate) fn transfers_partdesign_boolean_base_and_group_rules() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     for (name, op, target, tools) in [
@@ -224,7 +224,7 @@ fn distinguishes_absent_and_malformed_partdesign_boolean_type() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Boolean"))
+            .find(|feature| crate::test_support::of_object(feature, "Boolean"))
             .expect("Boolean feature")
             .definition
             .operation;
@@ -337,7 +337,7 @@ pub(crate) fn transfers_uniform_irregular_and_two_axis_patterns() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     assert!(matches!(
@@ -499,7 +499,7 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         let Operation::Pattern(pattern) = &feature.definition.operation else {
             panic!("{name}")
@@ -554,7 +554,7 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(owner))
+            .find(|feature| crate::test_support::of_object(feature, owner))
             .unwrap();
         let parameter = absent
             .ir()
@@ -627,7 +627,7 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
                 .design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some(target))
+                .find(|feature| crate::test_support::of_object(feature, target))
                 .unwrap()
                 .definition
                 .operation;
@@ -862,7 +862,7 @@ fn distinguishes_absent_and_malformed_pattern_occurrence_and_reversal_carriers()
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         assert!(
             matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind: actual, .. } if actual.as_str() == format!("fcstd:{kind}"))
@@ -883,7 +883,7 @@ fn distinguishes_absent_and_malformed_pattern_occurrence_and_reversal_carriers()
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         let cadmpeg_ir::design::feature::FeatureOperation::Pattern(pattern) =
             &feature.definition.operation
@@ -1245,7 +1245,7 @@ fn resolves_datum_references_for_polar_and_mirror_patterns() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         let Operation::Pattern(pattern) = &feature.definition.operation else {
             panic!("{name}")
@@ -1351,7 +1351,7 @@ fn rejects_ambiguous_axis_and_plane_reference_carriers() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
     for name in ["MultipleTargets", "MultipleSelectors"] {
@@ -1430,7 +1430,7 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap();
         let Operation::Pattern(pattern) = &feature.definition.operation else {
             panic!("{name}")
@@ -1537,7 +1537,7 @@ fn polar_pattern_about_origin_axis_lines_uses_local_x_of_the_line() {
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Ring"))
+            .find(|feature| crate::test_support::of_object(feature, "Ring"))
             .expect("pattern");
         let cadmpeg_ir::design::feature::FeatureOperation::Pattern(pattern) =
             &ring.definition.operation

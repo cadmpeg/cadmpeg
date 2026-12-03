@@ -120,9 +120,7 @@ fn derive_axial(brep: &mut Brep) {
     )
     .unwrap();
     let mut annotations = AnnotationBuilder::new();
-    let source_stream =
-        cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test"));
-    derive_cylindrical_pcurves(&ctx, brep, &mut annotations, &source_stream)
+    derive_cylindrical_pcurves(&ctx, brep, &mut annotations)
         .expect("cylindrical pcurve derivation");
 }
 
