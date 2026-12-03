@@ -350,10 +350,12 @@ fn solve_over(
         }
         SpineDomain::Line | SpineDomain::Bounded(_) => false,
     };
-    Ok(build_surface(&accepted, periodic).map(|surface| BlendCache {
-        surface,
-        fit_tolerance: fit_error + deviation,
-    }))
+    Ok(
+        build_surface(&accepted, periodic).map(|surface| BlendCache {
+            surface,
+            fit_tolerance: fit_error + deviation,
+        }),
+    )
 }
 
 /// The parameter domain a spine is projected over.
