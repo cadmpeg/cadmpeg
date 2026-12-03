@@ -541,7 +541,11 @@ fn face_names_state_the_role_and_index_their_class_stores() {
         // A side swept from a sketch entity whose generator does not
         // resolve keeps the entity's local id, so distinct sides stay
         // distinct.
-        (&[74, 7, STAMP, 0, 5][..], Some(GenerationRole::Side), Some(5)),
+        (
+            &[74, 7, STAMP, 0, 5][..],
+            Some(GenerationRole::Side),
+            Some(5),
+        ),
         (
             &[83, 7, STAMP, 0, 5, u32::MAX, 1][..],
             Some(GenerationRole::Side),
