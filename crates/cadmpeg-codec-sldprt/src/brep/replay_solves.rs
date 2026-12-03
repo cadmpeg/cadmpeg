@@ -27,6 +27,8 @@ const KEY_WORDS: usize = 32 * 1024;
 
 #[derive(Default)]
 pub(crate) struct ReplaySolves {
+    curve_parameters: RefCell<Memo<super::graph::InverseResolution<f64>>>,
+    surface_residuals: RefCell<Memo<Option<f64>>>,
     sections: RefCell<Memo<Option<SolvedBlend>>>,
     rolling: RefCell<Memo<Result<BlendFit, FitFailure>>>,
     charts: RefCell<Memo<Option<RefinedChart>>>,
@@ -43,6 +45,43 @@ impl<T> Default for Memo<T> {
 }
 
 impl ReplaySolves {
+    pub(super) fn curve_parameter(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        curve: &NurbsCurve,
+        point: Point3,
+    ) -> Result<super::graph::InverseResolution<f64>, CodecError> {
+        let run = || super::graph::nurbs_parameter_at_point(ctx, curve, point);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.nurbs_curve(curve)?;
+            key.points(&[point])?;
+            Some(key)
+        })();
+        solves.solve(ctx, &solves.curve_parameters, key, run, |_| Some(0))
+    }
+
+    pub(crate) fn surface_residual(
+        &self,
+        ctx: &DecodeContext<'_>,
+        surface: &SolvedSurfaceGeometry,
+        point: Point3,
+        tolerance: f64,
+        run: impl FnOnce() -> Result<Option<f64>, CodecError>,
+    ) -> Result<Option<f64>, CodecError> {
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.surface(surface)?;
+            key.points(&[point])?;
+            key.numbers(&[tolerance])?;
+            Some(key)
+        })();
+        self.solve(ctx, &self.surface_residuals, key, run, |_| Some(0))
+    }
+
     pub(super) fn fit_sections(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
