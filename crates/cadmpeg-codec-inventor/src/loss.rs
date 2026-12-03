@@ -80,6 +80,8 @@ pub(crate) enum InventorLossCode {
     SketchBoxRoleMismatch,
     /// A planar curve member has no resolved curve rule; it stays native.
     SketchMemberCurveNative,
+    /// A planar curve member retains unequal weight and pole lane counts.
+    SketchMemberCurveWeightsNative,
     /// A polygon control relation names two different vertex references; the
     /// repeated-vertex reading does not apply and both references stay native.
     SketchPolygonControlVerticesDiffer,
@@ -387,6 +389,7 @@ impl InventorLossCode {
             Self::SketchBoxMemberNative => "sketch.box-member-native",
             Self::SketchBoxRoleMismatch => "sketch.box-role-mismatch",
             Self::SketchMemberCurveNative => "sketch.member-curve-native",
+            Self::SketchMemberCurveWeightsNative => "sketch.member-curve-weights-native",
             Self::SketchPolygonControlVerticesDiffer => "sketch.polygon-control-vertices-differ",
             Self::SketchCircleParameterNative => "sketch.circle-parameter-native",
             Self::SketchSplinePointNative => "sketch.spline-point-native",
@@ -675,6 +678,7 @@ impl InventorLossCode {
             | Self::SketchTextMemberNative
             | Self::SketchBoxMemberNative
             | Self::SketchBoxRoleMismatch
+            | Self::SketchMemberCurveWeightsNative
             | Self::SketchMemberCurveNative
             | Self::SketchPolygonControlVerticesDiffer
             | Self::SketchCircleParameterNative
@@ -794,6 +798,7 @@ mod tests {
                 "sketch.box-member-native",
                 "sketch.box-role-mismatch",
                 "sketch.member-curve-native",
+                "sketch.member-curve-weights-native",
                 "sketch.polygon-control-vertices-differ",
                 "sketch.circle-parameter-native",
                 "sketch.spline-point-native",

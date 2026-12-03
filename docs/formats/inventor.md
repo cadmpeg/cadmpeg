@@ -502,7 +502,8 @@ Type `46737b31d3117c7a60001cb3d1c1fbb0` stores a planar curve member. After the 
 | Terminal value | f64 |
 | Scalar width `8` | u32 |
 
-The curve body ends the record. `weight_count` is 0 for a polynomial curve and equals `pole_count` for a rational curve. Poles use internal centimetres. The record form does not fix `state`, `form`, the weight, knot, and pole values, the curve values, or the order and count of the knots: the reader keeps each as stored, and DE-03 states their open roles. The reader keeps the point list, the auxiliary lists, and every lane. It does not select a neutral curve from them: the record projects as a native sketch entity with the loss `sketch.member-curve-native`, and the sketch that lists it closes without a profile through it. A record whose body kind is not 4 or 5, whose list gate is not `0, 0` or `1, 0`, whose scalar width is not `8`, or whose weight count is neither 0 nor the pole count is not a planar curve member of this form.
+The curve body ends the record. `weight_count` and `pole_count` bound separate lanes. Each lane must fit inside the record boundary. An empty weight lane permits the polynomial reading. A nonempty weight lane with one weight per pole permits the rational reading. Other weight counts leave the weight association unresolved. Poles use internal centimetres. The record grammar preserves the state, form, lane control values, curve values, interval, terminal value, and the order of every lane. The point list and auxiliary lists precede either body kind. The scalar width of each lane and the final scalar width are `8`.
+
 
 Type `9e146d7cd1115bd5000847b00524dc09` stores a spline-point relation. After the constraint header it stores a spline reference and a point reference, in that order.
 

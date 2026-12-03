@@ -6118,3 +6118,37 @@ offset = 9
 type = "u32"
 source = "spec"
 anchor = "`third:u32`"
+
+
+[[record]]
+name = "pm_dc_member_curve_weight_lane"
+kind = "slot"
+section = "12"
+anchor = "`weight_count` and `pole_count` bound separate lanes"
+parsed_by = "crates/cadmpeg-codec-inventor/src/sketch/member_curve.rs"
+note = "The weight lane follows the variable-length knot lane. Its count is independent of the pole count."
+
+[[record.field]]
+name = "weight_count"
+type = "u32"
+source = "spec"
+anchor = "`weight_count`, weight value, scalar width `8`"
+
+[[record.field]]
+name = "weight_value"
+type = "u32"
+source = "spec"
+anchor = "`weight_count`, weight value, scalar width `8`"
+
+[[record.field]]
+name = "scalar_width"
+type = "u32"
+source = "spec"
+value = 8
+anchor = "`weight_count`, weight value, scalar width `8`"
+
+[[record.field]]
+name = "weights"
+type = "array"
+source = "spec"
+anchor = "`weight_count` f64 values"

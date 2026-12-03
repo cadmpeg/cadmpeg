@@ -2140,3 +2140,19 @@ Parsed by:
 Unstated regions:
 
 - `6..9` (3 B): The specification states three bytes between `second` and `third`.
+
+## `pm_dc_member_curve_weight_lane`
+
+Spec §12 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+The weight lane follows the variable-length knot lane. Its count is independent of the pole count.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/sketch/member_curve.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `weight_count` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` |
+| 1 | `weight_value` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` |
+| 2 | `scalar_width` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` · value `8` |
+| 3 | `weights` | `array` | little | spec | `weight_count` f64 values |
