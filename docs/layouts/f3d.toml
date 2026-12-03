@@ -57252,3 +57252,214 @@ offset = 217
 type = "u8"
 source = "spec"
 anchor = "A compact legacy external placement uses the 88-byte legacy target prefix."
+
+[[record]]
+name = "class_323_two_sided_through_all_extrude_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+size = 140
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/through_all.rs"
+note = "Offsets are relative to the primary indexed header. The complete frame is 474 bytes; its nine-reference table count is at offset 262."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "prefix_constant"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 1
+
+[[record.field]]
+name = "zero_run_3"
+offset = 24
+type = "bytes[3]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0]
+
+[[record.field]]
+name = "operation"
+offset = 27
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 2
+
+[[record.field]]
+name = "direction"
+offset = 31
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 2
+
+[[record.field]]
+name = "face_extend"
+offset = 35
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 0
+
+[[record.field]]
+name = "direction_reversed"
+offset = 39
+type = "u8"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 0
+
+[[record.field]]
+name = "geometry_kind"
+offset = 40
+type = "u8"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 1
+
+[[record.field]]
+name = "start_support"
+offset = 41
+type = "u8"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 0
+
+[[record.field]]
+name = "normal_padding"
+offset = 42
+type = "bytes[3]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0]
+
+[[record.field]]
+name = "profile_normal"
+offset = 45
+type = "f64[3]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "absent_slots"
+offset = 69
+type = "bytes[3]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0]
+
+[[record.field]]
+name = "trailing_reference"
+offset = 72
+type = "bytes[11]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "second_body_group_reference"
+offset = 83
+type = "bytes[11]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "first_taper_reference"
+offset = 94
+type = "bytes[11]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "absent_first_body_group"
+offset = 105
+type = "u8"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "first_side_extent"
+offset = 106
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 4
+
+[[record.field]]
+name = "extent_separator"
+offset = 110
+type = "bytes[9]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "second_side_extent"
+offset = 119
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 4
+
+[[record.field]]
+name = "second_taper_padding"
+offset = 123
+type = "bytes[6]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "second_taper_reference"
+offset = 129
+type = "bytes[11]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+
+[[record]]
+name = "class_323_two_sided_through_all_extrude_frame"
+kind = "byte"
+section = "3.1"
+anchor = "The frame is 474 bytes, with nine ordered references counted at offset 262"
+size = 474
+
+[[record.gap]]
+offset = 0
+size = 262
+note = "Operation prefix and scope envelope."
+
+[[record.field]]
+name = "reference_count"
+offset = 262
+type = "u32"
+value = 9
+source = "spec"
+anchor = "The frame is 474 bytes, with nine ordered references counted at offset 262"
+
+[[record.field]]
+name = "reference_table"
+offset = 266
+type = "bytes[99]"
+source = "spec"
+anchor = "The frame is 474 bytes, with nine ordered references counted at offset 262"
+
+[[record.gap]]
+offset = 365
+size = 109
+note = "History state, feature kind, and scope tail."

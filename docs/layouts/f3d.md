@@ -16360,6 +16360,54 @@ Parsed by:
 | 157 | 60 | `repeated_target` | `bytes[60]` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 | 217 | 1 | `identity_flag` | `u8` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 
+## `class_323_two_sided_through_all_extrude_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 140 B
+
+Offsets are relative to the primary indexed header. The complete frame is 474 bytes; its nine-reference table count is at offset 262.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/through_all.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 4 | `prefix_constant` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `1` |
+| 24 | 3 | `zero_run_3` | `bytes[3]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0]` |
+| 27 | 4 | `operation` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `2` |
+| 31 | 4 | `direction` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `2` |
+| 35 | 4 | `face_extend` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `0` |
+| 39 | 1 | `direction_reversed` | `u8` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `0` |
+| 40 | 1 | `geometry_kind` | `u8` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `1` |
+| 41 | 1 | `start_support` | `u8` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `0` |
+| 42 | 3 | `normal_padding` | `bytes[3]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0]` |
+| 45 | 24 | `profile_normal` | `f64[3]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 69 | 3 | `absent_slots` | `bytes[3]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0]` |
+| 72 | 11 | `trailing_reference` | `bytes[11]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 83 | 11 | `second_body_group_reference` | `bytes[11]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 94 | 11 | `first_taper_reference` | `bytes[11]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 105 | 1 | `absent_first_body_group` | `u8` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 106 | 4 | `first_side_extent` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `4` |
+| 110 | 9 | `extent_separator` | `bytes[9]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 119 | 4 | `second_side_extent` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `4` |
+| 123 | 6 | `second_taper_padding` | `bytes[6]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0, 0, 0, 0]` |
+| 129 | 11 | `second_taper_reference` | `bytes[11]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+
+## `class_323_two_sided_through_all_extrude_frame`
+
+Spec §3.1 · layout: byte offsets · size: 474 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 262 | 4 | `reference_count` | `u32` | little | spec | The frame is 474 bytes, with nine ordered references counted at offset 262 · value `9` |
+| 266 | 99 | `reference_table` | `bytes[99]` | little | spec | The frame is 474 bytes, with nine ordered references counted at offset 262 |
+
+Unstated regions:
+
+- `0..262` (262 B): Operation prefix and scope envelope.
+- `365..474` (109 B): History state, feature kind, and scope tail.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

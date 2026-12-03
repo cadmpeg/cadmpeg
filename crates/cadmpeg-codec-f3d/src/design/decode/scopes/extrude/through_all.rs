@@ -23,6 +23,9 @@ pub(crate) fn matches_frame(
 }
 
 pub(crate) fn matches_scope(scope: &DesignParameterScope) -> bool {
+    if super::compact_through_all::matches_scope(scope) {
+        return true;
+    }
     if !matches!(scope.extrude_prologue(), Some(DesignExtrudePrologue::LegacyShifted {
         operation_prefix_marker_offset: None, operation_offset,
         extent: Some(DesignExtrudeExtent::TwoSidedThroughAll), ..
@@ -138,6 +141,9 @@ pub(super) fn exact(
 }
 
 pub(crate) fn valid_prologue(scope: &DesignParameterScope, value: DesignExtrudePrologue) -> bool {
+    if super::compact_through_all::matches_scope(scope) {
+        return super::compact_through_all::valid_prologue(scope, value);
+    }
     matches_scope(scope)
         && usize::try_from(scope.byte_offset()).ok().and_then(prologue) == Some(value)
 }
@@ -174,11 +180,12 @@ pub(crate) fn taper_parameters_match<'a>(
     scope: &DesignParameterScope,
     parameters: impl IntoIterator<Item = &'a crate::records::parameters::DesignParameter>,
 ) -> bool {
+    let compact = super::compact_through_all::matches_scope(scope);
     let mut seen = [false; 2];
     for parameter in parameters {
         let (side, ordinal) = match parameter.source_kind().as_str() {
-            "TaperAngle" => (0, 6),
-            "Side2TaperAngle" => (1, 9),
+            "TaperAngle" => (0, if compact { 4 } else { 6 }),
+            "Side2TaperAngle" => (1, if compact { 7 } else { 9 }),
             _ => return false,
         };
         let owner = scope.reference_members().values().nth(ordinal).copied();
