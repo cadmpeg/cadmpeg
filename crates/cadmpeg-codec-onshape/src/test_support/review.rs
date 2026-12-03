@@ -48,13 +48,9 @@ pub(crate) fn decode(bytes: &[u8]) -> DecodeResult {
         .unwrap()
 }
 pub(crate) fn wire(result: &DecodeResult) -> Value {
-    let mut wire = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    wire["model"]["features"]
-        .as_array_mut()
-        .unwrap()
-        .sort_by_key(|f| f["ordinal"].as_u64());
-    wire
+    json::to_value(result.ir()).expect("serialize decoded CADIR")
 }
+
 pub(crate) fn validate(result: DecodeResult) {
     let (ir, report, fidelity) = result.into_parts();
     let validation =
@@ -128,9 +124,11 @@ pub(crate) fn design_operation(ir: &cadmpeg_ir::CadIr, native: &str) -> Value {
         .unwrap_or_else(|| panic!("{native} has no design feature"));
     json::to_value(&feature.definition.operation).unwrap()
 }
-/// The wire form of an `Unresolved` operation of `family`.
-pub(crate) fn unresolved(family: &str) -> Value {
-    json!({"kind":"unresolved","value":{"family":family}})
+/// The family of the `Unresolved` operation `operation`.
+pub(crate) fn family(operation: &Value) -> Option<&str> {
+    (operation["kind"] == "unresolved")
+        .then(|| operation["value"]["family"].as_str())
+        .flatten()
 }
 /// The document a CADIR write of `result` writes, read back, and the write's
 /// losses.

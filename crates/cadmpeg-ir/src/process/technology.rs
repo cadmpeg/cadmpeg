@@ -191,7 +191,7 @@ pub struct Technology {
     )]
     pub reduce_feed: Option<ProcessDimension<bool>>,
     /// The direction of parallel passes in the operation frame's XY plane,
-    /// from its X axis.
+    /// counterclockwise about its +Z axis from its X axis.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -491,10 +491,22 @@ pub enum StepRule {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FinishingSteps {
-    /// The number of finishing steps.
-    pub count: ProcessDimension<u32>,
-    /// The distance between finishing steps.
-    pub step: ProcessDimension<Length>,
+    /// The number of finishing steps. Absent only on the operation or preset
+    /// marked `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count"
+    )]
+    pub count: Option<ProcessDimension<u32>>,
+    /// The distance between finishing steps. Absent only on the operation or
+    /// preset marked `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_step"
+    )]
+    pub step: Option<ProcessDimension<Length>>,
 }
 
 /// The side of the drive contour that the finishing pass runs on, seen along
@@ -553,10 +565,22 @@ pub enum PassTransition {
 #[serde(deny_unknown_fields)]
 pub struct Tabs {
     /// The height above the floor of the lowest level to which the tool
-    /// rises over each tab.
-    pub height: ProcessDimension<Length>,
-    /// The tab's width.
-    pub width: ProcessDimension<Length>,
+    /// rises over each tab. Absent only on the operation or preset marked
+    /// `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_height"
+    )]
+    pub height: Option<ProcessDimension<Length>>,
+    /// The tab's width. Absent only on the operation or preset marked
+    /// `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_width"
+    )]
+    pub width: Option<ProcessDimension<Length>>,
     /// The tab's shape.
     pub shape: Choice<TabShape>,
     /// Where the tabs are put.
@@ -585,7 +609,7 @@ pub enum TabShape {
     deny_unknown_fields
 )]
 pub enum TabPlacement {
-    /// A number of tabs on each closed contour, evenly spaced.
+    /// A number of tabs on each closed contour, evenly spaced by arc length.
     PerContour(ProcessDimension<u32>),
     /// One tab per point, centred where the tool centre passes the point.
     AtPoints(Vec<ProcessConstruction<kinds::Point>>),
@@ -603,10 +627,22 @@ pub enum TabPlacement {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ChamferCut {
-    /// The chamfer's width.
-    pub width: ProcessDimension<Length>,
-    /// The further depth of the tool's tip.
-    pub tip_offset: ProcessDimension<Length>,
+    /// The chamfer's width. Absent only on the operation or preset marked
+    /// `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_width"
+    )]
+    pub width: Option<ProcessDimension<Length>>,
+    /// The further depth of the tool's tip. Absent only on the operation or
+    /// preset marked `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_tip_offset"
+    )]
+    pub tip_offset: Option<ProcessDimension<Length>>,
 }
 
 /// How a jet operation cuts.
@@ -801,3 +837,12 @@ cadmpeg_core::named_optional_field!(
     Choice<TurningSide>,
     "turning_side"
 );
+cadmpeg_core::named_optional_field!(deserialize_count, ProcessDimension<u32>, "count");
+cadmpeg_core::named_optional_field!(deserialize_height, ProcessDimension<Length>, "height");
+cadmpeg_core::named_optional_field!(deserialize_step, ProcessDimension<Length>, "step");
+cadmpeg_core::named_optional_field!(
+    deserialize_tip_offset,
+    ProcessDimension<Length>,
+    "tip_offset"
+);
+cadmpeg_core::named_optional_field!(deserialize_width, ProcessDimension<Length>, "width");

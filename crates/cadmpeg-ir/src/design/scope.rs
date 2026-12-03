@@ -15,7 +15,7 @@ use super::configuration::{ArrangementRef, ParameterOverride};
 use super::evaluation::CurrentState;
 use super::ids::{ArrangementId, ContainerId};
 use super::refs::ConfigurationRef;
-use crate::features::{ConfigurationId, ParameterId};
+use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 
 /// The design of one product definition.
@@ -50,6 +50,14 @@ pub struct DesignScope {
     #[serde(with = "cadmpeg_core::distinct_keys::set")]
     #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<BodyId>"))]
     pub unproduced: BTreeSet<BodyId>,
+    /// Marks a scope a record or value of which the document does not state
+    /// (§5.1).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
 }
 
 /// The base design state of one occurrence.
@@ -89,6 +97,7 @@ pub struct OccurrenceDesign {
     pub parameters: BTreeMap<ParameterId, ParameterOverride>,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 cadmpeg_core::named_optional_field!(
     deserialize_active_configuration<T>,
     T,

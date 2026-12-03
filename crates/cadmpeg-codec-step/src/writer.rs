@@ -365,6 +365,8 @@ fn lists_members(tally: &str) -> bool {
         || matches!(
             tally,
             "DRAUGHTING_MODEL"
+                | "PRESENTATION_VIEW"
+                | "DRAWING_SHEET_REVISION"
                 | "GEOMETRIC_SET"
                 | "GEOMETRIC_CURVE_SET"
                 | "PRESENTATION_LAYER_ASSIGNMENT"

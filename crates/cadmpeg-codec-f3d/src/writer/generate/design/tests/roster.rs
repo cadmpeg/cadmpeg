@@ -456,7 +456,7 @@ fn an_unmodeled_or_unset_length_unit_falls_back_to_mm_with_a_loss() {
         (
             Some(UnitSystem {
                 length: UnitSymbol::Km,
-                angle: UnitSymbol::Deg,
+                angle: Some(UnitSymbol::Deg),
                 mass: None,
                 time: None,
             }),
@@ -940,14 +940,46 @@ fn user_parameters_without_an_owned_parameter_store_discriminator_six() {
 fn a_design_with_no_written_parameter_is_written_as_its_roster() {
     let mut ir = scoped_cube();
     ir.design.parameters.clear();
-    let (report, decoded, bytes) = write_bytes(&ir);
+    let (report, _, bytes) = write_bytes(&ir);
     let design = segment(&bytes, "FusionDesignSegmentType1");
     assert_eq!(parameters(&design), 0);
     assert_eq!(design.record(17).len(), 61);
     assert_eq!(design.primary.len(), 214);
-    assert!(decoded.model.parameters.is_empty());
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.message.contains("stores no design for these features")));
+}
+
+#[test]
+fn stated_inch_unit_is_written_and_read_back() {
+    use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+    let mut ir = scoped_cube();
+    let mut definition = ProductDefinition::root(super::root(), ExternalDocument::default());
+    definition.bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    definition.units = Some(UnitSystem {
+        length: UnitSymbol::In,
+        angle: None,
+        mass: None,
+        time: None,
+    });
+    ir.model.product_definitions.push(definition);
+    let (report, decoded, _) = write_bytes(&ir);
+    assert!(!loss(&report, "export/record.residual-unavailable")
+        .iter()
+        .any(|message| message.contains("no declared length unit")));
+    let units = decoded
+        .model
+        .product_definitions
+        .iter()
+        .find_map(|definition| definition.units.as_ref())
+        .expect("written units");
+    assert_eq!(units.length, UnitSymbol::In);
+    assert_eq!(units.angle, None);
 }

@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
-use cadmpeg_ir::features::{Feature, FeatureDefinition};
 use cadmpeg_ir::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface,
     SurfaceGeometry,
@@ -15,11 +15,16 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraint, SketchEntity, SketchEntityId, SketchGeometry,
-};
 use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
+
+use super::feature_record::FeatureRecord;
+use super::operation::Operation;
+use super::parameter::Parameter;
+use super::section::Section;
+use super::sketch_ids::sketch_feature_id;
+use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
+use super::uniqueness::exactly_one;
 
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
@@ -29,7 +34,9 @@ pub(super) struct SourceUnitCarriers {
     topology_bound_planes: BTreeSet<SurfaceId>,
     curves: BTreeMap<CurveId, CurveGeometry>,
     edge_parameter_ranges: BTreeMap<EdgeId, [f64; 2]>,
-    sketch_entities: BTreeMap<SketchEntityId, SketchGeometry>,
+    sections: Vec<Section>,
+    parameters: Vec<Parameter>,
+    features: Vec<FeatureRecord>,
 }
 
 impl SourceUnitCarriers {
@@ -41,7 +48,9 @@ impl SourceUnitCarriers {
             topology_bound_planes: BTreeSet::new(),
             curves: BTreeMap::new(),
             edge_parameter_ranges: BTreeMap::new(),
-            sketch_entities: BTreeMap::new(),
+            sections: Vec::new(),
+            parameters: Vec::new(),
+            features: Vec::new(),
         }
     }
 
@@ -77,51 +86,67 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
-    pub(super) fn admit_feature(
-        &self,
-        ctx: &DecodeContext<'_>,
-        ir: &mut CadIr,
-        mut feature: Feature,
-    ) -> Result<(), CodecError> {
-        if let Some(scale) = self.length_scale_mm {
-            let mut result = Ok(());
-            feature.evaluation.edit(|definition, _| {
-                result =
-                    crate::decode::build::units::scale_feature_definition(ctx, definition, scale);
-            });
-            result.map_err(Self::unrepresentable_length)?;
-        }
-        ir.model.features.push(feature);
+    /// Adds the next feature of the file, whose operation is in the unit of
+    /// the file.
+    pub(super) fn admit_feature(&mut self, mut feature: FeatureRecord) -> Result<(), CodecError> {
+        feature.operation = Operation::read(feature.operation, self.length_scale_mm)
+            .map_err(Self::unrepresentable_length)?;
+        self.features.push(feature);
         Ok(())
     }
 
-    pub(super) fn replace_feature_definition(
-        &self,
-        ctx: &DecodeContext<'_>,
-        feature: &mut Feature,
-        mut definition: FeatureDefinition,
-    ) -> Result<(), CodecError> {
-        if let Some(scale) = self.length_scale_mm {
-            crate::decode::build::units::scale_feature_definition(ctx, &mut definition, scale)
-                .map_err(Self::unrepresentable_length)?;
-        }
-        feature.evaluation.set_definition(definition);
+    /// The features of the file, in their order.
+    pub(super) fn features(&self) -> &[FeatureRecord] {
+        &self.features
+    }
+
+    pub(super) fn features_mut(&mut self) -> &mut [FeatureRecord] {
+        &mut self.features
+    }
+
+    /// The features of the records, and the sketch feature of each section.
+    pub(super) fn feature_ids(&self) -> BTreeSet<FeatureId> {
+        let sketches = self
+            .sections
+            .iter()
+            .filter_map(|section| sketch_feature_id(&section.id));
+        self.features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .chain(sketches)
+            .collect()
+    }
+
+    /// The identities of the records.
+    pub(super) fn record_ids(&self) -> BTreeSet<String> {
+        let sections = self.sections.iter().flat_map(|section| {
+            std::iter::once(section.id.as_str())
+                .chain(section.curves.iter().map(|curve| curve.stored.id.as_str()))
+                .chain(
+                    section
+                        .relations
+                        .iter()
+                        .map(|relation| relation.id.as_str()),
+                )
+        });
+        self.parameters
+            .iter()
+            .map(|parameter| parameter.id.as_str())
+            .chain(sections)
+            .map(str::to_owned)
+            .chain(self.feature_ids().iter().map(|id| id.as_str().to_owned()))
+            .collect()
+    }
+
+    pub(super) fn admit_parameter(&mut self, parameter: Parameter) -> Result<(), CodecError> {
+        let parameter = Parameter::read(parameter, self.length_scale_mm)?;
+        self.parameters.push(parameter);
         Ok(())
     }
 
-    pub(super) fn admit_parameter(
-        &self,
-        ir: &mut CadIr,
-        mut parameter: DesignParameter,
-    ) -> Result<(), CodecError> {
-        if let (Some(scale), Some(ParameterValue::Length(length))) =
-            (self.length_scale_mm, parameter.value.as_mut())
-        {
-            crate::decode::build::units::scale_length(length, scale)
-                .map_err(Self::unrepresentable_length)?;
-        }
-        ir.model.parameters.push(parameter);
-        Ok(())
+    /// The parameters of the file, in the order of their records.
+    pub(super) fn parameters(&self) -> &[Parameter] {
+        &self.parameters
     }
 
     fn unrepresentable_length(error: CodecError) -> CodecError {
@@ -131,73 +156,39 @@ impl SourceUnitCarriers {
         }
     }
 
-    pub(super) fn admit_sketch(
-        &self,
-        ir: &mut CadIr,
-        mut sketch: Sketch,
-    ) -> Result<(), CodecError> {
-        if let (Some(scale), Some((origin, _, _))) =
-            (self.length_scale_mm, sketch.resolved_placement())
-        {
-            let origin = origin.scaled(scale).ok_or_else(|| {
-                CodecError::NotImplemented(
-                    "sketch origin cannot be represented in millimeters".into(),
-                )
-            })?;
-            sketch.placement = sketch.placement.with_origin(origin);
-        }
-        ir.model.sketches.push(sketch);
-        Ok(())
+    /// The file's length unit in millimetres, absent when it is the millimetre.
+    pub(super) fn length_scale_mm(&self) -> Option<PositiveReal> {
+        self.length_scale_mm
     }
 
-    pub(super) fn admit_sketch_entities(
-        &mut self,
-        ir: &mut CadIr,
-        entities: Vec<SketchEntity>,
-    ) -> Result<(), CodecError> {
-        for mut entity in entities {
-            let source_id = SketchEntityId::mint(entity.id().as_str().to_owned())
-                .map_err(CodecError::malformed)?;
-            let source_geometry = entity.geometry.clone();
-            let source_geometry = if let Some(scale) = self.length_scale_mm {
-                let unscaled = std::mem::replace(&mut entity.geometry, source_geometry);
-                let scaled = crate::decode::build::units::scale_sketch_geometry(unscaled, scale)
-                    .map_err(Self::unrepresentable_length)?;
-                std::mem::replace(&mut entity.geometry, scaled)
-            } else {
-                source_geometry
-            };
-            self.sketch_entities.insert(source_id, source_geometry);
-            ir.model.sketch_entities.push(entity);
-        }
-        Ok(())
+    pub(super) fn admit_section(&mut self, section: Section) {
+        self.sections.push(section);
     }
 
-    pub(super) fn sketch_geometry<'a>(&'a self, entity: &'a SketchEntity) -> &'a SketchGeometry {
-        self.sketch_entities
-            .get(entity.id())
-            .unwrap_or(&entity.geometry)
+    /// The sections of the file, in the order of their records.
+    pub(super) fn sections(&self) -> &[Section] {
+        &self.sections
     }
 
-    pub(super) fn admit_sketch_constraints(
-        &self,
-        ir: &mut CadIr,
-        constraints: Vec<SketchConstraint>,
-    ) -> Result<(), CodecError> {
-        for mut constraint in constraints {
-            if let Some(scale) = self.length_scale_mm {
-                constraint.definition.scale_lengths(scale).map_err(|error| match error {
-                    cadmpeg_ir::sketches::scaling::SketchConstraintScaleError::LengthOverflow => {
-                        CodecError::NotImplemented("Creo scaled length must be finite".into())
-                    }
-                    cadmpeg_ir::sketches::scaling::SketchConstraintScaleError::InvalidLocalValue => {
-                        CodecError::malformed("invalid sketch constraint local arity or scalar value")
-                    }
-                })?;
-            }
-            ir.model.sketch_constraints.push(constraint);
+    /// The section with an id, when the file states one.
+    pub(super) fn section(&self, id: &SketchId) -> Option<&Section> {
+        exactly_one(self.sections.iter().filter(|section| section.id == *id))
+    }
+
+    /// Ends the read of the sections' relations: a relation keeps only a
+    /// parameter the file states.
+    pub(super) fn admit_relations(&mut self) {
+        let stated = self
+            .parameters
+            .iter()
+            .map(|parameter| parameter.id.clone())
+            .collect::<BTreeSet<_>>();
+        for section in &mut self.sections {
+            section.relations.retain_mut(|relation| {
+                reconcile_constraint_parameter_reference(&mut relation.kind, &stated)
+                    && relation.kind.is_stated()
+            });
         }
-        Ok(())
     }
 
     pub(super) fn mark_topology_bound_plane(&mut self, id: SurfaceId) {
@@ -578,12 +569,12 @@ impl SourceUnitCarriers {
 #[cfg(test)]
 mod tests {
     use super::SourceUnitCarriers;
+    use crate::decode::feature_record::FeatureRecord;
+    use crate::decode::operation::Operation;
+    use crate::decode::parameter::test_support::dimension;
+    use crate::feature::definitions::DimensionValue;
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::operation_settings::FuzzyTolerance;
-    use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -594,71 +585,12 @@ mod tests {
     use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::products::Occurrence;
-    use cadmpeg_ir::scalar::PositiveReal;
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchConstraint, SketchConstraintDefinition, SketchConstraintDefinitionInput,
-        SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchLocus, SketchPlacement,
-        SketchProfiles,
-    };
+    use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength, PositiveReal};
     use cadmpeg_ir::topology::{
         Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops,
         ParameterInterval, Point, Sense, Vertex,
     };
     use cadmpeg_ir::transform::Transform;
-
-    #[test]
-    fn source_sketch_geometry_copies_nurbs() {
-        let geometry = SketchGeometry::nurbs(
-            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                2,
-                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    cadmpeg_ir::math::Point2::new(1.0, 1.0),
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                ],
-                None,
-                false,
-            )
-            .expect("source NURBS"),
-        );
-        let copy = { geometry.clone() };
-        assert_eq!(copy, geometry);
-    }
-
-    #[test]
-    fn source_sketch_geometry_copies_text_and_native() {
-        let text = SketchGeometry::try_from(SketchGeometryDefinition::Text {
-            text: cadmpeg_core::text::NonBlankString::new("cadmpeg").expect("text"),
-            font_family: cadmpeg_core::text::NonBlankString::new("sans").expect("font"),
-            font_weight: cadmpeg_ir::sketches::SketchFontWeight::Regular,
-            height: cadmpeg_ir::scalar::Length::new(4.0).expect("height"),
-            width_factor: None,
-            placement: None,
-            horizontal_alignment: None,
-            vertical_alignment: None,
-        })
-        .expect("source text");
-        let native = SketchGeometry::native(
-            cadmpeg_core::text::NonBlankString::new("native").expect("native kind"),
-        );
-        for geometry in [&text, &native] {
-            let copy = { geometry.clone() };
-            assert_eq!(&copy, geometry);
-        }
-    }
-
-    #[test]
-    fn source_sketch_geometry_copies_external_reference() {
-        let geometry = SketchGeometry::try_from(SketchGeometryDefinition::ExternalReference {
-            document: Some("doc".to_owned()),
-            object: cadmpeg_core::text::NonBlankString::new("part").expect("object"),
-            subelements: vec!["face".to_owned(), "edge".to_owned()],
-        })
-        .expect("external source geometry");
-        let copy = { geometry.clone() };
-        assert_eq!(copy, geometry);
-    }
 
     #[test]
     fn replacement_curve_records_source_geometry() {
@@ -667,7 +599,6 @@ mod tests {
             id: CurveId::mint("creo:test:replacement-curve#1").expect("identity grammar"),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         };
         let geometry = curve.geometry.clone();
         let mut carriers = SourceUnitCarriers::default();
@@ -693,7 +624,6 @@ mod tests {
             id,
             geometry: geometry.clone(),
             source_object: None,
-            native_ref: None,
         };
         let mut carriers = SourceUnitCarriers::default();
         crate::decode::with_service_context(|ctx| {
@@ -709,7 +639,6 @@ mod tests {
             id: SurfaceId::mint("creo:test:replacement-surface#1").expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         };
         let geometry = surface.geometry.clone();
         let mut carriers = SourceUnitCarriers::default();
@@ -734,7 +663,6 @@ mod tests {
             id,
             geometry: geometry.clone(),
             source_object: None,
-            native_ref: None,
         };
         let mut carriers = SourceUnitCarriers::default();
         crate::decode::with_service_context(|ctx| {
@@ -751,7 +679,6 @@ mod tests {
             id: CurveId::mint("creo:test:source-curve#1").expect("identity grammar"),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         };
         let mut ir = CadIr::empty();
         let mut carriers = SourceUnitCarriers::default();
@@ -781,7 +708,6 @@ mod tests {
             id,
             geometry: geometry.clone(),
             source_object: None,
-            native_ref: None,
         };
         let mut carriers = SourceUnitCarriers::default();
         let mut ir = CadIr::empty();
@@ -798,7 +724,6 @@ mod tests {
             id: SurfaceId::mint("creo:test:source-surface#1").expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         };
         let mut ir = CadIr::empty();
         let mut carriers = SourceUnitCarriers::default();
@@ -827,7 +752,6 @@ mod tests {
             id,
             geometry: geometry.clone(),
             source_object: None,
-            native_ref: None,
         };
         let mut carriers = SourceUnitCarriers::default();
         let mut ir = CadIr::empty();
@@ -852,269 +776,175 @@ mod tests {
                 .expect("source pcurve"),
             ),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(None, None, None),
-            native_ref: None,
         }
     }
 
-    fn source_feature(definition: FeatureDefinition) -> Feature {
-        Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("creo:test:feature#1")
+    fn record(id: &str, operation: Operation) -> FeatureRecord {
+        FeatureRecord::new(
+            cadmpeg_ir::design::ids::FeatureId::mint(format!("creo:test:feature#{id}"))
                 .expect("identity grammar"),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(definition),
-            native_ref: None,
-        }
-    }
-
-    fn source_length_parameter(value: f64) -> DesignParameter {
-        DesignParameter {
-            product_definition: None,
-            id: cadmpeg_ir::features::ParameterId::mint("creo:test:parameter#1")
-                .expect("identity grammar"),
-            owner: None,
-            ordinal: 0,
-            name: "length".into(),
-            expression: "length".into(),
-            display: None,
-            value: Some(ParameterValue::Length(
-                cadmpeg_ir::scalar::Length::new(value).expect("finite source length"),
-            )),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            properties: std::collections::BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        }
-    }
-
-    fn source_sketch(origin: Point3) -> Sketch {
-        Sketch {
-            id: cadmpeg_ir::sketches::SketchId::mint("creo:test:sketch#1")
-                .expect("identity grammar"),
-            name: None,
-            configuration: None,
-            visible: None,
-            placement: SketchPlacement::try_resolved(
-                origin,
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("source placement"),
-            profiles: SketchProfiles::default(),
-            native_ref: None,
-        }
-    }
-
-    fn source_sketch_line(x: f64) -> SketchEntity {
-        SketchEntity::new(
-            cadmpeg_ir::sketches::SketchEntityId::mint("creo:test:sketch_entity#1")
-                .expect("identity grammar"),
-            cadmpeg_ir::sketches::SketchId::mint("creo:test:sketch#1").expect("identity grammar"),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: cadmpeg_ir::math::Point2::new(x, 0.0),
-                end: cadmpeg_ir::math::Point2::new(2.0, 0.0),
-            })
-            .expect("source line"),
+            operation,
         )
     }
 
-    fn source_distance_constraint(value: f64) -> SketchConstraint {
-        let entity = cadmpeg_ir::sketches::SketchEntityId::mint("creo:test:sketch_entity#1")
-            .expect("identity grammar");
-        SketchConstraint {
-            id: cadmpeg_ir::sketches::SketchConstraintId::mint("creo:test:sketch_constraint#1")
-                .expect("identity grammar"),
-            sketch: cadmpeg_ir::sketches::SketchId::mint("creo:test:sketch#1")
-                .expect("identity grammar"),
-            definition: SketchConstraintDefinition::try_from(
-                SketchConstraintDefinitionInput::DistanceLociValue {
-                    first: SketchLocus::Start(entity.clone()),
-                    second: SketchLocus::End(entity),
-                    distance: cadmpeg_ir::scalar::Length::new(value)
-                        .expect("finite source distance"),
-                    parameter: None,
-                },
-            )
-            .expect("valid source distance"),
-            name: None,
-            driving: None,
-            active: None,
-            virtual_space: None,
-            visible: None,
-            orientation: None,
-            label_distance: None,
-            label_position: None,
-            metadata: None,
-            native_ref: None,
-        }
+    fn at(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
     }
 
-    #[test]
-    fn planar_sketch_lengths_are_in_millimeters_at_admission() {
-        let mut ir = CadIr::empty();
-        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        { carriers.admit_sketch(&mut ir, source_sketch(Point3::new(1.0, 0.0, 0.0))) }
-            .expect("sketch admission");
-        carriers
-            .admit_sketch_entities(&mut ir, vec![source_sketch_line(1.0)])
-            .expect("entity admission");
-        { carriers.admit_sketch_constraints(&mut ir, vec![source_distance_constraint(2.0)]) }
-            .expect("constraint admission");
-        assert_eq!(
-            ir.model.sketches[0]
-                .resolved_placement()
-                .expect("resolved placement")
-                .0
-                .get()
-                .x,
-            25.4
-        );
-        let SketchGeometryDefinition::Line { start, .. } =
-            ir.model.sketch_entities[0].geometry.definition()
-        else {
-            panic!("sketch line changed family");
+    fn along_z() -> cadmpeg_ir::units::FeatureDirection3 {
+        cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
+    }
+
+    fn depth(value: f64) -> NonZeroLength {
+        NonZeroLength::new(value).expect("nonzero length")
+    }
+
+    fn length(value: f64) -> PositiveLength {
+        PositiveLength::new(value).expect("positive length")
+    }
+
+    /// One operation of every family that states a length, each a multiple of
+    /// `unit`.
+    fn operations(unit: f64) -> Vec<Operation> {
+        use crate::decode::operation::{
+            Chamfer, CoordinateFrame, Effect, Extrude, ExtrudeExtent, Faces, Helix, HelixAxis,
+            Hole, HoleForm, HolePlacement, PlaneFrame, Profile, RevolutionAxis, Revolve, Round,
+            Thicken, ThickenSide, Travel,
         };
-        assert_eq!(start.u, 25.4);
-        let SketchConstraintDefinitionInput::DistanceLociValue { distance, .. } =
-            ir.model.sketch_constraints[0].definition.kind()
-        else {
-            panic!("distance constraint changed family");
+        let turn = cadmpeg_ir::scalar::PositiveAngle::FULL_TURN;
+        let extrude = |extent| {
+            Operation::Extrude(Extrude {
+                profile: Profile::Unread,
+                travel: Travel::Vector(along_z()),
+                extent: Some(extent),
+                effect: Effect::NewBody,
+                solid: Some(true),
+            })
         };
-        assert_eq!(distance.get(), 50.8);
-        let SketchGeometryDefinition::Line { start, .. } = carriers
-            .sketch_geometry(&ir.model.sketch_entities[0])
-            .definition()
-        else {
-            panic!("source sketch line changed family");
+        let hole = |placement, form| {
+            Operation::Hole(Hole {
+                entry: None,
+                placements: vec![placement],
+                form,
+                diameter: Some(length(unit)),
+                depth: Some(depth(unit)),
+                flat_bottom: true,
+            })
         };
-        assert_eq!(start.u, 1.0);
-    }
-
-    #[test]
-    fn sketch_origin_overflow_refuses_before_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error =
-            { carriers.admit_sketch(&mut ir, source_sketch(Point3::new(f64::MAX, 0.0, 0.0))) }
-                .expect_err("millimeter placement cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(ir.model.sketches.is_empty());
-    }
-
-    #[test]
-    fn sketch_entity_overflow_refuses_before_admission() {
-        let mut ir = CadIr::empty();
-        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = carriers
-            .admit_sketch_entities(&mut ir, vec![source_sketch_line(f64::MAX)])
-            .expect_err("millimeter line cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(ir.model.sketch_entities.is_empty());
-    }
-
-    #[test]
-    fn sketch_constraint_overflow_refuses_before_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = {
-            carriers.admit_sketch_constraints(&mut ir, vec![source_distance_constraint(f64::MAX)])
-        }
-        .expect_err("millimeter constraint cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(ir.model.sketch_constraints.is_empty());
-    }
-
-    #[test]
-    fn datum_offset_distance_is_in_millimeters_at_feature_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        crate::decode::with_service_context(|ctx| {
-            carriers.admit_feature(
-                ctx,
-                &mut ir,
-                source_feature(FeatureDefinition::Operation(
-                    FeatureOperation::DatumOffsetPlane {
-                        reference: None,
-                        distance: cadmpeg_ir::scalar::Length::new(2.0).expect("finite distance"),
-                    },
-                )),
-            )
-        })
-        .expect("feature admission");
-        let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane { distance, .. }) =
-            ir.model.features[0].evaluation.definition()
-        else {
-            panic!("datum offset feature changed family");
+        let helix = |axis| {
+            Operation::Helix(Helix {
+                axis,
+                revolutions: PositiveReal::new(3.0).expect("positive"),
+                start_angle: cadmpeg_ir::scalar::Angle::new(1.0).expect("finite"),
+                clockwise: false,
+            })
         };
-        assert_eq!(distance.get(), 50.8);
-    }
-
-    #[test]
-    fn post_process_fuzzy_tolerance_is_in_millimeters_at_feature_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        crate::decode::with_service_context(|ctx| {
-            carriers.admit_feature(
-                ctx,
-                &mut ir,
-                source_feature(FeatureDefinition::PostProcess {
-                    operation: FeatureOperation::StoredGeometry {},
-                    refine: false,
-                    fuzzy_tolerance: FuzzyTolerance::Explicit(
-                        cadmpeg_ir::scalar::PositiveLength::new(0.5)
-                            .expect("positive source tolerance"),
-                    ),
+        let x = Vector3::new(1.0, 0.0, 0.0);
+        let y = Vector3::new(0.0, 1.0, 0.0);
+        let z = Vector3::new(0.0, 0.0, 1.0);
+        vec![
+            Operation::DatumPlane(PlaneFrame::new(at(unit, 0.0, 0.0).get(), z, x)),
+            Operation::CoordinateSystem(CoordinateFrame::new(at(unit, 0.0, 0.0).get(), x, y, z)),
+            extrude(ExtrudeExtent::OneSided(depth(unit))),
+            extrude(ExtrudeExtent::Symmetric(depth(unit))),
+            extrude(ExtrudeExtent::TwoSided {
+                first: depth(unit),
+                second: depth(unit),
+            }),
+            Operation::Revolve(Revolve {
+                profile: Profile::Unread,
+                axis: Some(RevolutionAxis {
+                    origin: at(unit, 0.0, 0.0),
+                    direction: along_z(),
                 }),
-            )
-        })
-        .expect("feature admission");
-        let FeatureDefinition::PostProcess {
-            fuzzy_tolerance: FuzzyTolerance::Explicit(tolerance),
-            ..
-        } = ir.model.features[0].evaluation.definition()
-        else {
-            panic!("post process feature changed family");
-        };
-        assert_eq!(tolerance.get(), 12.7);
+                angle: Some(turn),
+                effect: Effect::Cut,
+                solid: None,
+            }),
+            hole(
+                HolePlacement::Directed {
+                    position: at(0.0, unit, 0.0),
+                    direction: along_z(),
+                },
+                HoleForm::Counterbore {
+                    diameter: Some(length(2.0 * unit)),
+                    depth: Some(length(unit)),
+                },
+            ),
+            hole(
+                HolePlacement::Axis {
+                    origin: at(0.0, 0.0, unit),
+                    axis: along_z(),
+                },
+                HoleForm::Simple,
+            ),
+            Operation::Round(Round {
+                edges: crate::decode::operation::Edges::Unread,
+                radius: Some(length(unit)),
+            }),
+            Operation::Chamfer(Chamfer {
+                edges: crate::decode::operation::Edges::Unread,
+                distance: Some(length(unit)),
+            }),
+            Operation::Thicken(Thicken {
+                faces: Faces::Unread,
+                offset: Some((length(unit), ThickenSide::Forward)),
+            }),
+            helix(HelixAxis::Placed {
+                origin: at(unit, 0.0, 0.0),
+                direction: along_z(),
+                reference: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
+                    .expect("direction"),
+                radius: length(unit),
+                pitch: depth(unit),
+            }),
+            helix(HelixAxis::Native {
+                radius: length(unit),
+                rise: cadmpeg_ir::scalar::Length::new(unit).expect("finite"),
+            }),
+        ]
+    }
+
+    #[test]
+    fn every_operation_length_is_in_millimeters_at_feature_admission() {
+        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        for (index, operation) in operations(2.0).into_iter().enumerate() {
+            carriers
+                .admit_feature(record(&index.to_string(), operation))
+                .expect("feature admission");
+        }
+        let admitted = carriers
+            .features()
+            .iter()
+            .map(|feature| feature.operation.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(admitted, operations(50.8));
     }
 
     #[test]
     fn feature_length_overflow_refuses_before_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = crate::decode::with_service_context(|ctx| {
-            carriers.admit_feature(
-                ctx,
-                &mut ir,
-                source_feature(FeatureDefinition::Operation(
-                    FeatureOperation::DatumOffsetPlane {
-                        reference: None,
-                        distance: cadmpeg_ir::scalar::Length::new(f64::MAX)
-                            .expect("finite source distance"),
-                    },
-                )),
-            )
-        })
-        .expect_err("millimeter distance cannot be represented");
+        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        let error = carriers
+            .admit_feature(record(
+                "1",
+                Operation::Round(crate::decode::operation::Round {
+                    edges: crate::decode::operation::Edges::Unread,
+                    radius: Some(length(f64::MAX)),
+                }),
+            ))
+            .expect_err("millimeter radius cannot be represented");
         assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(ir.model.features.is_empty());
+        assert!(carriers.features().is_empty());
     }
 
     #[test]
     fn parameter_length_overflow_refuses_before_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = { carriers.admit_parameter(&mut ir, source_length_parameter(f64::MAX)) }
+        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        let error = carriers
+            .admit_parameter(dimension(1, DimensionValue::Resolved(f64::MAX)))
             .expect_err("millimeter parameter cannot be represented");
         assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(ir.model.parameters.is_empty());
+        assert!(carriers.parameters().is_empty());
     }
 
     fn translated_product_transform(x: f64) -> Transform {
@@ -1157,7 +987,6 @@ mod tests {
                     name: None,
                     color: None,
                     visible: None,
-                    native_ref: None,
                     unstated: None,
                 },
             )
@@ -1218,7 +1047,6 @@ mod tests {
             id: SurfaceId::mint("creo:visibgeom:surface#1").expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(geometry)),
             source_object: None,
-            native_ref: None,
         };
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
@@ -1242,7 +1070,6 @@ mod tests {
             id: CurveId::mint("creo:visibgeom:curve#1").expect("identity grammar"),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(geometry)),
             source_object: None,
-            native_ref: None,
         };
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
@@ -1268,7 +1095,6 @@ mod tests {
                 .expect("valid plane fixture"),
             )),
             source_object: None,
-            native_ref: None,
         };
         let mut ir = CadIr::empty();
         let scale = PositiveReal::new(25.4).expect("inch scale");
@@ -1285,7 +1111,7 @@ mod tests {
                     None,
                     Vector3::new(0.0, 0.0, 1.0),
                     None,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .expect("valid extrusion fixture"),
             ),
@@ -1323,7 +1149,7 @@ mod tests {
                         None,
                         Vector3::new(0.0, 0.0, 1.0),
                         None,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .expect("valid extrusion fixture"),
                 ),
@@ -1353,7 +1179,6 @@ mod tests {
             id: owner.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         SourceUnitCarriers::default()
             .admit_procedural_surface(&mut ir, &owner, procedural)
@@ -1376,7 +1201,6 @@ mod tests {
             id: owner.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         SourceUnitCarriers::default()
             .admit_procedural_curve(&mut ir, &owner, procedural)
@@ -1398,7 +1222,6 @@ mod tests {
                     id: curve_id.clone(),
                     geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                     source_object: None,
-                    native_ref: None,
                 },
             )
         })
@@ -1441,7 +1264,7 @@ mod tests {
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let point = Point::new(
             cadmpeg_ir::ids::PointId::mint("creo:visibgeom:point#1").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                 .expect("finite source point"),
             None,
         );
@@ -1474,7 +1297,6 @@ mod tests {
                         .expect("source line"),
                     )),
                     source_object: None,
-                    native_ref: None,
                 },
             )
         })
@@ -1486,7 +1308,6 @@ mod tests {
             carrier: EdgeCarrier::new(Some(curve_id), Some([0.0, 2.0])).expect("bounded line"),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.1),
-            native_ref: None,
         };
         crate::decode::with_service_context(|ctx| source_carriers.admit_edge(ctx, &mut ir, edge))
             .expect("edge admission");
@@ -1527,7 +1348,6 @@ mod tests {
                         .expect("source line"),
                     )),
                     source_object: None,
-                    native_ref: None,
                 },
             )
         })
@@ -1551,7 +1371,6 @@ mod tests {
                         .expect("finite source range"),
                     ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
                     tolerance: None,
-                    native_ref: None,
                 },
             )
         })
@@ -1584,7 +1403,6 @@ mod tests {
                             parameter_range: ParameterInterval::try_from([0.0, f64::MAX])
                                 .expect("finite source interval"),
                         }),
-                        native_ref: None,
                     },
                 )
                 .expect_err("millimeter use range overflows");
@@ -1614,7 +1432,6 @@ mod tests {
                             .expect("source line"),
                         )),
                         source_object: None,
-                        native_ref: None,
                     },
                 )
             })
@@ -1628,7 +1445,6 @@ mod tests {
                         point: cadmpeg_ir::ids::PointId::mint("creo:visibgeom:point#1")
                             .expect("identity grammar"),
                         tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.5),
-                        native_ref: None,
                     },
                 )
                 .expect("vertex admission");
@@ -1647,7 +1463,6 @@ mod tests {
                         name: None,
                         color: None,
                         tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.25),
-                        native_ref: None,
                     },
                 )
                 .expect("face admission");
@@ -1671,7 +1486,6 @@ mod tests {
                             parameter_range: ParameterInterval::try_from([1.0, 2.0])
                                 .expect("bounded source interval"),
                         }),
-                        native_ref: None,
                     },
                 )
                 .expect("coedge admission");
@@ -1711,7 +1525,6 @@ mod tests {
                         point: cadmpeg_ir::ids::PointId::mint("creo:visibgeom:point#1")
                             .expect("identity grammar"),
                         tolerance: cadmpeg_ir::scalar::PositiveLength::new(f64::MAX),
-                        native_ref: None,
                     },
                 )
                 .expect_err("millimeter tolerance cannot be represented");
@@ -1741,7 +1554,6 @@ mod tests {
                             .expect("source plane"),
                         )),
                         source_object: None,
-                        native_ref: None,
                     },
                 )
             })
@@ -1763,7 +1575,6 @@ mod tests {
                         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                             None, None, None,
                         ),
-                        native_ref: None,
                     },
                     &surface_id,
                 )
@@ -1802,7 +1613,6 @@ mod tests {
                         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                             None, None, None,
                         ),
-                        native_ref: None,
                     },
                     &SurfaceId::mint("creo:visibgeom:surface#1").expect("identity grammar"),
                 )
@@ -1833,7 +1643,6 @@ mod tests {
                             .expect("source plane"),
                         )),
                         source_object: None,
-                        native_ref: None,
                     },
                 )
             })
@@ -1855,7 +1664,6 @@ mod tests {
                         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                             None, None, None,
                         ),
-                        native_ref: None,
                     },
                     &surface_id,
                 )
@@ -1863,23 +1671,6 @@ mod tests {
             assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
             assert!(ir.geometry.pcurves.is_empty());
         });
-    }
-
-    #[test]
-    fn source_sketch_nurbs_copy_preserves_plain_and_rational_weights() {
-        for rational in [false, true] {
-            let geometry = SketchGeometry::nurbs(
-                cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![cadmpeg_ir::math::Point2::new(0.0, 0.0); 2],
-                    rational.then(|| vec![1.0, 2.0]),
-                    false,
-                )
-                .expect("curve"),
-            );
-            assert_eq!((geometry.clone()), geometry);
-        }
     }
 
     mod pcurve_work;

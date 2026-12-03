@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::directory::UseFlag;
 use std::collections::BTreeSet;
@@ -57,7 +56,6 @@ fn composite_coplanarity_refuses_recursion_depth() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let segments = CompositeCurveSegments::try_from(vec![CompositeCurveSegment {
         curve: child_id,
@@ -660,7 +658,7 @@ fn decode_preserves_rational_bspline_weights_and_multiplicities() {
             0.5
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(1.0, 1.0 / 3.0, 0.0))
     );
     assert!(result.report().losses.is_empty());
@@ -926,7 +924,7 @@ fn decode_projects_a_bounded_polynomial_bspline_curve() {
             0.5
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -967,7 +965,7 @@ fn decode_projects_a_degree_zero_polynomial_bspline_curve() {
             0.5
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
     );
     assert_eq!(

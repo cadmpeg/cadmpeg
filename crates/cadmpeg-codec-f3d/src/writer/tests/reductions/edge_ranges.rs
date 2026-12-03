@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edges the source states with no parameter range.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::surface_point_solved;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{DegenerateCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
@@ -18,6 +16,7 @@ use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Sense, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::{charges, write};
 use crate::loss::F3dLossCode;
@@ -320,7 +319,6 @@ fn put_plane_pcurves(ir: &mut CadIr, domain: [f64; 2]) {
             id: id.clone(),
             geometry,
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         ir.geometry.coedges[ordinal].pcurves = vec![PcurveUse {
             pcurve: id,
@@ -772,7 +770,6 @@ fn box_with_point_edge(point: Point3) -> CadIr {
         id: vertex.clone(),
         point: vertex_point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.curves.push(Curve {
         parameter_range: None,
@@ -781,14 +778,12 @@ fn box_with_point_edge(point: Point3) -> CadIr {
             FinitePoint3::new(point).unwrap(),
         ))),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.edges.push(Edge {
         id: edge.clone(),
         carrier: EdgeCarrier::new(Some(curve), None).unwrap(),
         ends: Some(EdgeEnds::new(vertex.clone(), vertex)),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.coedges.push(Coedge {
         id: coedge.clone(),
@@ -798,13 +793,11 @@ fn box_with_point_edge(point: Point3) -> CadIr {
         sense: Sense::Forward,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: apex_loop,
         face: top,
         boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.finalize();
     ir

@@ -2,7 +2,7 @@
 
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
@@ -107,21 +107,50 @@ fn unlisted_and_inconsistent_arcs_retain_their_records_with_a_pinned_graph_loss(
             .decode(
                 &mut std::io::Cursor::new(bytes),
                 &DecodeOptions {
-                    depth: DecodeDepth::Full,
+                    depth: DecodeDepth::Design,
                     ..DecodeOptions::default()
                 },
             )
             .expect("synthetic sketch envelope");
         let ir = decoded.ir();
-        assert_eq!(ir.model.sketches.len(), sketches);
-        assert_eq!(ir.model.sketch_entities.len(), entities);
+        assert_eq!(ir.design.sketches.len(), sketches);
+        if sketches != 0 {
+            let sketch = &ir.design.sketches[0];
+            let feature = ir
+                .design
+                .features
+                .iter()
+                .find(|feature| feature.id == sketch.owner)
+                .expect("sketch owner");
+            assert!(
+                matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Sketch(id) if id == &sketch.id)
+            );
+            assert_eq!(feature.native_ref, sketch.native_ref);
+            let group = ir
+                .design
+                .containers
+                .iter()
+                .find(|container| {
+                    container.id().as_str() == "inventor:document:group#unplaced-sketches"
+                })
+                .expect("unplaced sketch group");
+            assert!(
+                matches!(group, cadmpeg_ir::design::container::Container::Unordered { members, .. } if members.contains(&cadmpeg_ir::design::refs::Member::Feature(feature.id.clone())))
+            );
+        }
+        let stated = ir
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|entity| entity.native_ref.is_some())
+            .collect::<Vec<_>>();
+        assert_eq!(stated.len(), entities);
         assert_eq!(
-            ir.model
-                .sketch_entities
+            stated
                 .iter()
                 .filter(|entity| matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Arc { .. }
+                    &entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Arc { .. })
                 ))
                 .count(),
             arcs

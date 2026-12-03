@@ -64,7 +64,8 @@ fn hidden_body_consumption_uses_the_second_run_and_either_browser_flag() {
         for flag in [false, true] {
             for first_run in [false, true] {
                 let (bytes, meta) = source(consumer, true, flag, first_run);
-                let consumed = consumed_body_entities(View::over_retained(&bytes), &meta).unwrap();
+                let consumed =
+                    consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap();
                 assert_eq!(consumed, HashMap::from([(50, BTreeSet::from([40]))]));
             }
         }
@@ -75,8 +76,31 @@ fn hidden_body_consumption_uses_the_second_run_and_either_browser_flag() {
 fn visible_nodes_and_other_scope_types_supply_no_consumption() {
     for (consumer, hidden) in [(COMBINE_TYPE_GUID, false), (SELECTION_BASE, true)] {
         let (bytes, meta) = source(consumer, hidden, true, false);
-        assert!(consumed_body_entities(View::over_retained(&bytes), &meta)
-            .unwrap()
-            .is_empty());
+        assert!(
+            consumed_body_entities(View::over_retained(&bytes), &meta, |_| false)
+                .unwrap()
+                .is_empty()
+        );
     }
+}
+
+#[test]
+fn a_consumed_node_names_its_body_and_creating_scope() {
+    let (bytes, meta) = source(COMBINE_TYPE_GUID, true, true, false);
+    let consumed = consumed_nodes(View::over_retained(&bytes), &meta, |_| false).unwrap();
+    let [consumed] = &consumed[..] else {
+        panic!("one consumed node");
+    };
+    assert_eq!(
+        (consumed.scope, consumed.join, consumed.entity),
+        (40, false, 50)
+    );
+    assert_eq!(
+        consumed.node,
+        Some(DesignCombineBodyNode {
+            record_index: 30,
+            body_entity_suffix: 50,
+            creating_scope_record_index: 60,
+        })
+    );
 }

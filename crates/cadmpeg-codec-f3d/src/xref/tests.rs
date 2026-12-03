@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! XREF and BREP-less document tests.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -162,7 +161,7 @@ fn redirections_property_keys_are_not_collapsed_before_admission() {
         let json = format!(r#"{prefix},"references":[{{"from":"root.f3d","relativePath":"part.f3d","type":"XREF","properties":{properties}}}]}}"#);
         assert_eq!(super::parse(&cadmpeg_core::decode::test_support::service_decode_context(), json.as_bytes()).is_ok(), valid, "{label}");
         let document = f3d_with_redirections_json("assembly-design", json.as_bytes());
-        for depth in [cadmpeg_core::decode::DecodeDepth::Full, cadmpeg_core::decode::DecodeDepth::Container] {
+        for depth in [cadmpeg_core::decode::DecodeDepth::Design, cadmpeg_core::decode::DecodeDepth::Container] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
             let decoded = EditableDecodeResult::from(F3dCodec.decode(
                 &mut Cursor::new(&document),
@@ -1020,7 +1019,9 @@ fn attributed_legacy_external_placements_keep_the_transform_owner_and_source() {
             .model
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.native_ref.as_deref() == Some(reference.id.as_str()))
+            .find(|occurrence| {
+                occurrence.native_ref == cadmpeg_ir::native::native_record_id(&reference.id)
+            })
             .unwrap();
         let expected = if transform.is_some() {
             [
@@ -1879,7 +1880,9 @@ fn a_component_path_carrier_supplies_the_current_root_pose() {
         .model
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.native_ref.as_deref() == Some(reference.id.as_str()))
+        .find(|occurrence| {
+            occurrence.native_ref == cadmpeg_ir::native::native_record_id(&reference.id)
+        })
         .expect("root occurrence");
     assert!((occurrence.transform.unwrap().rows()[0][3] - 120.0).abs() < EPS_PLACEMENT_TRANSLATION);
     assert!(decoded

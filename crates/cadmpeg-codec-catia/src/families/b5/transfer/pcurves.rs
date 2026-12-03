@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -13,6 +12,7 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
@@ -22,9 +22,7 @@ use super::super::graph::{
 };
 use super::super::vecmath::{add, components, coordinates, scale};
 use super::edges::ordered_subrange;
-use super::{
-    annotate, dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE,
-};
+use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE};
 use crate::analytic::signed_reference_frame;
 use crate::math::{distance, unit_vector};
 
@@ -935,13 +933,7 @@ pub(super) fn emit_pcurves(
                 format!("catia:b5:pcurve#{object_id}@{rank}")
             };
             let id = PcurveId::mint(id).map_err(cadmpeg_core::CodecError::malformed)?;
-            annotate(
-                annotations,
-                &id,
-                "object_stream_b5_03",
-                "21_pcurve",
-                Exactness::ByteExact,
-            )?;
+            annotations.exactness(&id, Exactness::ByteExact);
             if *cylinder_reparameterized {
                 annotations.derived(&id, "geometry.control_points")?;
             }
@@ -967,7 +959,6 @@ pub(super) fn emit_pcurves(
                     Some(cadmpeg_ir::units::FiniteVector::from(parameter_range)),
                     None,
                 ),
-                native_ref: None,
             });
         }
     }

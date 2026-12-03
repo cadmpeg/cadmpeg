@@ -10,13 +10,13 @@ fn malformed_gui_metadata_keeps_geometry_and_valid_native_state() {
     let expected = FcstdCodec
         .decode(&mut Cursor::new(GEOMETRY), &DecodeOptions::default())
         .unwrap();
-    for gui in [
-        b"<Document SchemaVersion=\"1\"><ViewProviderData Count=\"0\"/></Document>".as_slice(),
-        b"<Document SchemaVersion=\"1\"><Camera settings=\"\"/><Camera settings=\"\"/></Document>",
-        b"<Document SchemaVersion=\"99\"><ViewProviderData Count=\"2\"/></Document>",
-        b"<Document SchemaVersion=\"1\"><Camera/></Document>",
-        b"<Document",
-        b"\xff",
+    for (gui, given_up) in [
+        (b"<Document SchemaVersion=\"1\"><ViewProviderData Count=\"0\"/></Document>".as_slice(), false),
+        (b"<Document SchemaVersion=\"1\"><Camera settings=\"\"/><Camera settings=\"\"/></Document>".as_slice(), false),
+        (b"<Document SchemaVersion=\"99\"><ViewProviderData Count=\"2\"/></Document>".as_slice(), true),
+        (b"<Document SchemaVersion=\"1\"><Camera/></Document>".as_slice(), false),
+        (b"<Document".as_slice(), true),
+        (b"\xff".as_slice(), true),
     ] {
         let source = rewrite_entry(GEOMETRY, "GuiDocument.xml", |_| gui.to_vec());
         let recovered = FcstdCodec
@@ -50,6 +50,6 @@ fn malformed_gui_metadata_keeps_geometry_and_valid_native_state() {
             .arena_as::<GuiDocumentRecord>("gui_documents")
             .unwrap();
         assert_eq!(documents.len(), 1);
-        assert_gui_metadata_recovery(&recovered);
+        assert_eq!(gui_document_given_up(&recovered).is_some(), given_up, "{gui:?}");
     }
 }

@@ -202,9 +202,9 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
     use crate::families::freeform::owned_patch::{fit, Boundary, Member, Side};
     use crate::test_support::test_a5a8::a5_freeform_curve_stream;
     use crate::wire::records::consolidated_records;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::ProceduralSurface;
     use cadmpeg_ir::ids::ProceduralSurfaceId;
+    use cadmpeg_ir::units::FinitePoint3;
 
     let bytes = a5_freeform_curve_stream();
     let records = consolidated_records(&bytes);
@@ -244,7 +244,6 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
 
     let corners = [[u[0], 0.0], [u[1], 0.0], [u[1], radius], [u[0], radius]];

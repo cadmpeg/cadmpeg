@@ -1,135 +1,10 @@
 use crate::native::attach::feature_projection::hole_axis_placements_for_operations;
 use crate::native::attach::feature_projection::hole_body_projection;
 use crate::native::attach::feature_projection::simple_hole_chamfers;
-use crate::native::attach::feature_projection::simple_hole_native_properties;
 use crate::native::attach::tests::hole_diameters_for_operations;
 use crate::native::attach::tests::simple_hole_diameters;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
-
-#[test]
-fn nx_simple_hole_feature_owns_its_exact_native_constructions() {
-    use crate::native::features::holes::FeatureSimpleHoleConstructionGroup;
-    use crate::native::features::holes::FeatureSimpleHoleRepeatedScalarLane;
-    use crate::native::features::holes::FeatureSimpleHoleTemplate;
-    use crate::native::features::holes::SimpleHoleEndTreatment;
-    use crate::native::features::holes::SimpleHoleExtent;
-    use crate::native::features::holes::SimpleHoleFamily;
-    use crate::native::features::holes::SimpleHoleForm;
-    use crate::native::features::holes::{
-        FeatureSimpleHoleRepeatedScalarLaneBlockReferences, SimpleHoleBlockReference,
-        SimpleHoleReferencePair,
-    };
-    let operation = "nx:feature-history:operation-label#1-4";
-    let template = FeatureSimpleHoleTemplate {
-        id: "template".to_string(),
-        operation_label: operation.to_string(),
-        payload_string: "string".to_string(),
-        family: SimpleHoleFamily::GeneralHole,
-        form: SimpleHoleForm::Simple,
-        extent: SimpleHoleExtent::Through,
-        start_treatment: SimpleHoleEndTreatment::Chamfer,
-        end_treatment: SimpleHoleEndTreatment::Chamfer,
-    };
-    let lane = FeatureSimpleHoleRepeatedScalarLane {
-        id: "lane".to_string(),
-        operation_label: operation.to_string(),
-        values: crate::om::nonempty::NonEmpty::new(
-            [(508.0_f64, [10, 30]), (38.1_f64, [18, 38])].map(|(value, witness_offsets)| {
-                let mut raw = value.to_be_bytes();
-                raw[0] -= 0x10;
-                crate::om::scalar::RepeatedScalar {
-                    scalar: crate::om::scalar::ShiftedBinary64::read(&raw).unwrap(),
-                    witness_offsets,
-                }
-            }),
-        )
-        .unwrap(),
-    };
-    let blocks = FeatureSimpleHoleRepeatedScalarLaneBlockReferences {
-        id: "blocks".to_string(),
-        operation_label: operation.to_string(),
-        first: SimpleHoleReferencePair {
-            references: [
-                SimpleHoleBlockReference {
-                    data_block: "block#231".into(),
-                    source_offset: 20,
-                },
-                SimpleHoleBlockReference {
-                    data_block: "block#232".into(),
-                    source_offset: 22,
-                },
-            ],
-            wrapped: false,
-        },
-        second: SimpleHoleReferencePair {
-            references: [
-                SimpleHoleBlockReference {
-                    data_block: "block#233".into(),
-                    source_offset: 40,
-                },
-                SimpleHoleBlockReference {
-                    data_block: "block#234".into(),
-                    source_offset: 42,
-                },
-            ],
-            wrapped: false,
-        },
-    };
-    let group = FeatureSimpleHoleConstructionGroup {
-        id: "group".into(),
-        first_data_blocks: blocks
-            .first
-            .references
-            .each_ref()
-            .map(|reference| reference.data_block.clone()),
-        second_data_blocks: blocks
-            .second
-            .references
-            .each_ref()
-            .map(|reference| reference.data_block.clone()),
-        members: crate::native::features::holes::SimpleHoleConstructionMembers::new(vec![
-            crate::native::features::holes::FeatureSimpleHoleConstructionMember {
-                operation_label: operation.into(),
-                scalar_lane: "lane".into(),
-                block_reference: "blocks".into(),
-            },
-            crate::native::features::holes::FeatureSimpleHoleConstructionMember {
-                operation_label: "other-operation".into(),
-                scalar_lane: "other-lane".into(),
-                block_reference: "other-blocks".into(),
-            },
-        ])
-        .unwrap(),
-    };
-
-    let mut properties = std::collections::BTreeMap::new();
-    simple_hole_native_properties(
-        &mut properties,
-        operation,
-        &[template],
-        &[lane],
-        &[blocks],
-        &[group],
-    );
-    assert_eq!(properties["simple_hole_template"], "template");
-    assert_eq!(properties["simple_hole_repeated_scalar_lane"], "lane");
-    assert_eq!(
-        properties["simple_hole_repeated_scalar_lane_block_references"],
-        "blocks"
-    );
-    assert_eq!(properties["simple_hole_construction_group"], "group");
-    let mut empty_properties = std::collections::BTreeMap::new();
-    simple_hole_native_properties(
-        &mut empty_properties,
-        "nx:feature-history:operation-label#1-5",
-        &[],
-        &[],
-        &[],
-        &[],
-    );
-    assert!(empty_properties.is_empty());
-}
 
 #[test]
 fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
@@ -139,8 +14,8 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
     use crate::native::features::holes::SimpleHoleExtent;
     use crate::native::features::holes::SimpleHoleFamily;
     use crate::native::features::holes::SimpleHoleForm;
+    use crate::native::operation::{ChamferSize, HolePosition};
     use cadmpeg_ir::document::{CadIr, Topology};
-    use cadmpeg_ir::features::holes::HolePlacement;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface};
     use cadmpeg_ir::ids::{
         BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
@@ -199,7 +74,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     .unwrap(),
                 )),
                 source_object: None::<SourceObjectAssociation>,
-                native_ref: None,
             });
             geometry.faces.push(Face {
                 id: FaceId::mint(format!("test:model:entity#face-{ordinal}"))
@@ -216,7 +90,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
             for boundary in 0..2 {
                 let loop_id = LoopId::mint(format!("test:model:entity#loop-{ordinal}-{boundary}"))
@@ -244,7 +117,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         .unwrap(),
                     )),
                     source_object: None,
-                    native_ref: None,
                 });
                 geometry.edges.push(Edge {
                     id: edge.clone(),
@@ -254,7 +126,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
                     )),
                     tolerance: None,
-                    native_ref: None,
                 });
                 geometry.coedges.push(Coedge {
                     id: coedge.clone(),
@@ -264,7 +135,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     sense: Sense::Forward,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
             }
         }
@@ -276,7 +146,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         geometry.regions.push(Region::new(
@@ -362,12 +231,10 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 ),
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
-                    HolePlacement::Axis {
-                        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                            1.0, 0.0, 0.0
-                        ))
-                        .unwrap(),
-                        axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
+                    HolePosition::Axis {
+                        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                            .unwrap(),
+                        axis: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(
                             0.0, 1.0, 0.0
                         ))
                         .unwrap(),
@@ -400,12 +267,10 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 ),
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
-                    HolePlacement::Axis {
-                        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                            1.0, 0.0, 0.0
-                        ))
-                        .unwrap(),
-                        axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
+                    HolePosition::Axis {
+                        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                            .unwrap(),
+                        axis: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(
                             0.0, 1.0, 0.0
                         ))
                         .unwrap(),
@@ -462,12 +327,10 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 ),
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
-                    HolePlacement::Axis {
-                        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                            1.0, 0.0, 0.0
-                        ))
-                        .unwrap(),
-                        axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
+                    HolePosition::Axis {
+                        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                            .unwrap(),
+                        axis: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(
                             0.0, 1.0, 0.0
                         ))
                         .unwrap(),
@@ -650,7 +513,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
             assert_eq!(
                 simple_hole_diameters(
@@ -670,7 +532,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             });
             distinct.geometry.regions.push(Region::new(
@@ -809,7 +670,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                             .unwrap(),
                         )),
                         source_object: None,
-                        native_ref: None,
                     });
                     chamfered.geometry.faces.push(Face {
                         id: face,
@@ -820,7 +680,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         name: None,
                         color: None,
                         tolerance: None,
-                        native_ref: None,
                     });
                     for (boundary, (loop_id, radius)) in
                         loops.into_iter().zip([2.55, 3.55]).enumerate()
@@ -850,7 +709,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                                 .unwrap(),
                             )),
                             source_object: None,
-                            native_ref: None,
                         });
                         chamfered.geometry.edges.push(Edge {
                             id: edge.clone(),
@@ -862,7 +720,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                                     .expect("identity grammar"),
                             )),
                             tolerance: None,
-                            native_ref: None,
                         });
                         chamfered.geometry.coedges.push(Coedge {
                             id: coedge.clone(),
@@ -872,7 +729,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                             sense: Sense::Forward,
                             pcurves: Vec::new(),
                             use_curve: None,
-                            native_ref: None,
                         });
                     }
                 }
@@ -882,7 +738,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 std::collections::BTreeMap::from([
                     (
                         "hole-a".into(),
-                        cadmpeg_ir::features::holes::HoleKind::Chamfer {
+                        ChamferSize {
                             diameter: cadmpeg_ir::scalar::PositiveLength::new(7.1).unwrap(),
                             angle: cadmpeg_ir::scalar::InteriorAngle::new(
                                 std::f64::consts::FRAC_PI_2
@@ -892,7 +748,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     ),
                     (
                         "hole-b".into(),
-                        cadmpeg_ir::features::holes::HoleKind::Chamfer {
+                        ChamferSize {
                             diameter: cadmpeg_ir::scalar::PositiveLength::new(7.1).unwrap(),
                             angle: cadmpeg_ir::scalar::InteriorAngle::new(
                                 std::f64::consts::FRAC_PI_2
@@ -937,7 +793,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         .unwrap(),
                     )),
                     source_object: None,
-                    native_ref: None,
                 });
                 unrelated.geometry.faces.push(Face {
                     id: FaceId::mint("test:model:entity#unrelated-cone-face")
@@ -954,7 +809,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     name: None,
                     color: None,
                     tolerance: None,
-                    native_ref: None,
                 });
                 assert_eq!(
                     simple_hole_chamfers(default_ctx, &unrelated, &templates, &outputs).unwrap(),

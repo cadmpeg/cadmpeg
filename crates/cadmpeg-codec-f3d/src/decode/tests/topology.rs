@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -162,7 +161,7 @@ fn history_topology_decode_matches_full_brep_graph() {
         full.face_samples.retain(|sample| {
             !matches!(
                 sample.surface,
-                cadmpeg_ir::features::evaluation::HistoricalFaceSurface::Nurbs(_)
+                crate::history_records::HistoricalFaceSurface::Nurbs(_)
             )
         });
         assert_eq!(history, full);

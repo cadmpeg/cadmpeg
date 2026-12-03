@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-validation unit tests for Fusion Design records.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -604,7 +603,7 @@ fn validation_scopes_direct_body_operand_ordinals_by_owning_scope() {
         {
             slot.operation = (!hole_scope).then_some(DesignCombineOperation {
                 form: DesignCombineForm::Standard,
-                operation: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
+                operation: crate::records::feature::combine::BooleanKind::Join,
                 operation_offset: 0,
                 keep_tools: false,
                 keep_tools_offset: 0,

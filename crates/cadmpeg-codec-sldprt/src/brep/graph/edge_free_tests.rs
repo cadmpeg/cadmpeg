@@ -465,6 +465,7 @@ fn a_loopless_nurbs_face_requires_both_periodic_parameters() {
             super::entity::Facts::default(),
             &facts,
             &cadmpeg_ir::stream_name!("periodic-face"),
+            None,
         )
         .unwrap();
         assert_eq!(out.faces.len(), usize::from(periodic == [true, true]));
@@ -685,6 +686,7 @@ fn a_body_whose_every_face_is_lost_keeps_its_identity_and_modifier() {
         entity_facts,
         &facts,
         &cadmpeg_ir::stream_name!("lost-faces"),
+        None,
     )
     .unwrap();
     assert!(out.faces.is_empty());

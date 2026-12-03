@@ -21,6 +21,7 @@ use cadmpeg_core::CodecError;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
 pub mod admit;
+pub use pmi::PmiContexts;
 mod annotations_native;
 mod appearance_attributes;
 pub(crate) mod carriers_parameterization;
@@ -30,8 +31,8 @@ mod drawings;
 pub(crate) mod evaluation_cycles;
 pub mod geometry_consistency;
 mod geometry_payloads;
-mod history_bodies;
 mod identity_order;
+mod native_links;
 mod physics;
 mod pmi;
 mod point_clouds;
@@ -39,9 +40,6 @@ mod presentation;
 pub(crate) mod process;
 mod products;
 mod referential_integrity;
-mod semantic_annotations;
-mod sketches;
-mod spreadsheets;
 mod topology;
 
 use annotations_native::{check_annotations, check_native_links};
@@ -49,26 +47,17 @@ use carriers_parameterization::{check_carrier_reachability, check_parameter_doma
 use evaluation_cycles::check_evaluation_cycles;
 use geometry_consistency::{
     check_edge_endpoint_consistency, check_pcurve_surface_consistency,
-    check_procedural_support_consistency,
+    check_procedural_support_consistency, check_surface_curve_fit_home,
 };
-use geometry_payloads::check_tessellations;
 use identity_order::check_identity_and_order;
 use pmi::check_pmi;
 use presentation::check_presentation;
-use referential_integrity::check_typed_references;
-use sketches::check_sketches;
-use spreadsheets::check_spreadsheets;
 use topology::graphs::{
     check_child_list_reciprocity, check_closed_edges, check_coedge_pairing, check_loopless_faces,
     check_partial_topology, check_shell_connectivity, check_solid_edge_uses, check_wire_topology,
 };
-use topology::nested::NestRules;
 use topology::procedural_owners::check_procedural_owners;
 use topology::{check_subdivision_schemes, check_tolerances, check_topology_tolerances};
-
-/// Every topology rule, with procedural curves compared with their solved
-/// carriers: the rules validation runs on a history body's nest.
-const ALL_NEST_RULES: NestRules = NestRules::All { caches: true };
 
 fn record_finding(
     findings: &mut Vec<Finding>,
@@ -133,16 +122,14 @@ pub(crate) fn state_chain_refusal(
     })
 }
 
-/// Validate `ir`, running `nests` on each history body's nest, and copy
-/// `losses` into the returned report unchanged.
+/// Validate `ir` and copy `losses` into the returned report unchanged.
 fn validate_model(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     losses: Vec<LossNote>,
-    nests: NestRules,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    validate_model_with_index(ctx, ir, losses, &index, nests)
+    validate_model_with_index(ctx, ir, losses, &index)
 }
 
 fn validate_model_with_index<'ir>(
@@ -150,12 +137,12 @@ fn validate_model_with_index<'ir>(
     ir: &'ir CadIr,
     losses: Vec<LossNote>,
     ids: &crate::index::ModelIndex<'ir>,
-    nests: NestRules,
 ) -> Result<ValidationReport, CodecError> {
     let _depth = ctx.enter_nested("IR neutral validation")?;
 
     let mut findings = Vec::new();
     let design_records = std::rc::Rc::new(design::records::DesignRecords::new(ir));
+    let state_records = std::rc::Rc::new(design::states::States::new(ir));
     let doc_records = std::cell::OnceCell::new();
 
     // The identity walk enumerates every entity id in the product document;
@@ -168,19 +155,23 @@ fn validate_model_with_index<'ir>(
     check_pmi(ir, &mut findings);
     check_topology_rules(ctx, ids, ids.native_view(), true, &mut findings)?;
     check_native_links(ids.native_view(), ids, &mut findings);
-    check_tessellations(ids, &mut findings);
-    check_sketches(ctx, ir, &mut findings)?;
-    check_spreadsheets(ir, &mut findings);
+    geometry_payloads::check_tessellations_with(ids, &state_records, &mut findings);
     products::check_products_with(ctx, ir, &design_records, &mut findings)?;
     physics::check_physics(ir, &mut findings);
     point_clouds::check_point_clouds(ir, &mut findings);
     check_presentation(ids, &mut findings);
     appearance_attributes::check_appearance_attributes_with(ir, ids, &doc_records, &mut findings);
-    drawings::check_drawings_with(ir, ids, &doc_records, &mut findings);
-    semantic_annotations::check_semantic_annotations_with(ir, ids, &doc_records, &mut findings);
-    check_typed_references(ctx, ir, ids, &mut findings)?;
-    history_bodies::check_history_bodies(ctx, ir, ids, nests, &mut findings)?;
-    process::check_design_and_process_with(ctx, design_records, ids, &mut findings)?;
+    native_links::check_native_links(ir, ids, &mut findings);
+    drawings::check_drawings(ir, ids, &mut findings);
+    referential_integrity::check_typed_references_with(
+        ctx,
+        ir,
+        ids,
+        &state_records,
+        &mut findings,
+    )?;
+    let matchers = design::matching::Matchers::shared(state_records);
+    process::check_design_and_process_with(ctx, design_records, ids, &matchers, &mut findings)?;
 
     Ok(ValidationReport {
         entity_counts: crate::document::census::count(ids.native_view()),
@@ -220,6 +211,7 @@ fn check_topology_rules(
         check_carrier_reachability(ctx, reach, &ir.geometry, findings)?;
     }
     check_parameter_domains(ctx, ir, findings)?;
+    check_surface_curve_fit_home(ir, findings);
     check_edge_endpoint_consistency(ctx, index, findings)?;
     let evaluations = crate::eval::admission::ModelEvaluationPass::new();
     check_pcurve_surface_consistency(ctx, index, &evaluations, findings)?;
@@ -290,10 +282,9 @@ fn validate_model_with_annotations(
     ir: &CadIr,
     annotations: &crate::annotations::Annotations,
     losses: Vec<LossNote>,
-    nests: NestRules,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, losses, &index, nests)?;
+    let mut report = validate_model_with_index(ctx, ir, losses, &index)?;
     validate_annotations(
         ctx,
         &index,
@@ -312,7 +303,7 @@ pub fn validate_neutral_with_additional_native_identities<'a>(
 ) -> Result<ValidationReport, CodecError> {
     standalone_validation(|ctx| {
         let index = crate::index::ModelIndex::with_additional_native_identities(ir, additional);
-        validate_model_with_index(ctx, ir, losses, &index, ALL_NEST_RULES)
+        validate_model_with_index(ctx, ir, losses, &index)
     })
 }
 
@@ -327,7 +318,7 @@ pub fn validate_neutral_for_decode(
     ir: &CadIr,
     losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
-    validate_model(ctx, ir, losses, ALL_NEST_RULES)
+    validate_model(ctx, ir, losses)
 }
 
 /// Validate an application-owned model together with borrowed annotations.
@@ -336,9 +327,7 @@ pub fn validate_neutral_with_annotations(
     annotations: &crate::annotations::Annotations,
     losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
-    standalone_validation(|ctx| {
-        validate_model_with_annotations(ctx, ir, annotations, losses, ALL_NEST_RULES)
-    })
+    standalone_validation(|ctx| validate_model_with_annotations(ctx, ir, annotations, losses))
 }
 
 /// Validate an application-owned model together with its decode-time source sidecar.
@@ -360,7 +349,7 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
     losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, losses, &index, ALL_NEST_RULES)?;
+    let mut report = validate_model_with_index(ctx, ir, losses, &index)?;
     validate_annotations(
         ctx,
         &index,
@@ -377,19 +366,6 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
 
 #[cfg(test)]
 mod tests {
-    use super::validate_neutral;
-    use crate::features::direct_edit::{SplitBodyTool, SplitFaceTool};
-    use crate::features::parameters::{ConfigurationFeatureState, DesignConfiguration};
-    use crate::features::selections::{BodySelection, FaceSelection};
-    use crate::features::{
-        ConfigurationId, Feature, FeatureDefinition, FeatureId, FeatureOperation, PrincipalPlane,
-    };
-    use crate::math::{Point3, Vector3};
-    use crate::sketches::{Sketch, SketchId};
-    use crate::CadIr;
-    use cadmpeg_core::serde_erase::json;
-    use std::collections::BTreeMap;
-
     #[test]
     fn validation_finding_keeps_absent_identity_and_formatted_message() {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -418,389 +394,6 @@ mod tests {
             assert_eq!(finding.message, "unresolved reference 7");
         }
         ctx.finish_session().unwrap();
-    }
-
-    #[test]
-    fn configuration_feature_sketch_resolves_against_model_sketches() {
-        let mut ir = CadIr::empty();
-        let feature_id = FeatureId::mint("test:model:feature#sketch").expect("identity grammar");
-        let sketch_id = SketchId::mint("test:model:sketch#sketch").unwrap();
-        ir.model.features.push(Feature {
-            product_definition: None,
-            id: feature_id.clone(),
-            ordinal: 0,
-            name: None,
-            suppressed: Some(false),
-            dependencies: crate::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: crate::features::FeatureContent::default(),
-
-            evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: crate::features::SketchFeatureBinding::Unresolved,
-                }),
-            ),
-            native_ref: None,
-        });
-        ir.model.sketches.push(Sketch {
-            id: sketch_id.clone(),
-            name: None,
-            configuration: None,
-            visible: None,
-            placement: crate::sketches::SketchPlacement::try_resolved(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-            profiles: crate::sketches::SketchProfiles::default(),
-            native_ref: None,
-        });
-        ir.model.configurations.push(DesignConfiguration {
-            id: ConfigurationId::mint("test:model:configuration#default")
-                .expect("identity grammar"),
-            ordinal: 0,
-            active: true,
-            source_index: None,
-            name: Some("Default".to_string()),
-            material: None,
-            properties: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
-            bodies: Some(crate::features::selections::DistinctMembers::default()),
-            parameter_values: BTreeMap::new(),
-            feature_states: BTreeMap::from([(
-                feature_id,
-                ConfigurationFeatureState {
-                    evaluation: crate::features::parameters::ConfigurationEvaluation::Active {
-                        outputs: crate::features::selections::DistinctMembers::default(),
-                    },
-                    dependencies: crate::features::selections::DistinctMembers::default(),
-                    definition: FeatureDefinition::Operation(FeatureOperation::Sketch {
-                        sketch: crate::features::SketchFeatureBinding::Planar(Some(sketch_id)),
-                    }),
-                },
-            )]),
-            native_ref: None,
-        });
-
-        let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
-
-        assert!(report.findings.is_empty(), "{:?}", report.findings);
-    }
-
-    #[test]
-    fn split_face_plane_sets_require_two_unique_plane_dependencies() {
-        let feature = |id: FeatureId,
-                       ordinal,
-                       dependencies: Vec<FeatureId>,
-                       definition: FeatureDefinition| Feature {
-            product_definition: None,
-            id,
-            ordinal,
-            name: None,
-            suppressed: Some(false),
-            dependencies: crate::features::selections::DistinctMembers::try_from(dependencies)
-                .unwrap(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: crate::features::FeatureContent::default(),
-
-            evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(definition),
-            native_ref: None,
-        };
-        let first = FeatureId::mint("test:model:feature#plane-a").expect("identity grammar");
-        let second = FeatureId::mint("test:model:feature#plane-b").expect("identity grammar");
-        let split = FeatureId::mint("test:model:feature#split").expect("identity grammar");
-        let mut ir = CadIr::empty();
-        ir.model.features = vec![
-            feature(
-                first.clone(),
-                0,
-                Vec::new(),
-                FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                    plane: PrincipalPlane::Front,
-                }),
-            ),
-            feature(
-                second.clone(),
-                1,
-                Vec::new(),
-                FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                    plane: PrincipalPlane::Right,
-                }),
-            ),
-            feature(
-                split,
-                2,
-                vec![first.clone(), second.clone()],
-                FeatureDefinition::Operation(FeatureOperation::SplitFace {
-                    targets: FaceSelection::Unresolved,
-                    tool: SplitFaceTool::Planes {
-                        planes: vec![first.clone(), second.clone()].try_into().unwrap(),
-                    },
-                    method: crate::features::surfaces::SplitFaceMethod::default(),
-                }),
-            ),
-        ];
-
-        let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
-        assert!(report.findings.is_empty(), "{:?}", report.findings);
-    }
-
-    #[test]
-    fn split_face_direction_input_metadata_matches_the_retained_slots() {
-        let cases: &[(&[u8], bool)] = &[
-            (br#"{"kind":"along_vector","native_inputs":[],"native_inputs_complete":false}"#, true),
-            (br#"{"kind":"along_vector","native_inputs_complete":true,"native_inputs":[]}"#, false),
-            (br#"{"kind":"along_vector","native_inputs":[null],"native_inputs_complete":false}"#, false),
-            (br#"{"kind":"along_vector","native_input_count":0,"native_inputs_complete":true,"native_inputs":[]}"#, true),
-            (br#"{"kind":"along_vector","native_inputs":[null],"native_input_count":1,"native_inputs_complete":true}"#, true),
-            (br#"{"kind":"along_vector","native_inputs":[null],"native_input_count":2,"native_inputs_complete":false}"#, true),
-            (br#"{"kind":"along_vector","native_inputs":[null],"native_input_count":2,"native_inputs_complete":true}"#, false),
-            (br#"{"kind":"along_vector","native_inputs":[null],"native_input_count":0,"native_inputs_complete":false}"#, false),
-        ];
-        for &(bytes, valid) in cases {
-            let method: crate::features::surfaces::SplitFaceMethod =
-                json::from_slice(bytes).unwrap();
-            for configuration_local in [false, true] {
-                let definition = FeatureDefinition::Operation(FeatureOperation::SplitFace {
-                    targets: FaceSelection::Unresolved,
-                    tool: SplitFaceTool::Native("source-tool".into()),
-                    method: method.clone(),
-                });
-                let feature_id = FeatureId::mint("test:model:feature#split").unwrap();
-                let configuration_id =
-                    ConfigurationId::mint("test:model:configuration#alternate").unwrap();
-                let mut ir = CadIr::empty();
-                ir.model.features.push(Feature {
-                    product_definition: None,
-                    id: feature_id.clone(),
-                    ordinal: 0,
-                    name: None,
-                    suppressed: Some(false),
-                    dependencies: crate::features::selections::DistinctMembers::default(),
-                    source_properties: BTreeMap::default(),
-                    source_tag: None,
-                    source_text: None,
-                    source_content: crate::features::FeatureContent::default(),
-                    native_ref: None,
-                    evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-                        if configuration_local {
-                            FeatureDefinition::Operation(FeatureOperation::SplitFace {
-                                targets: FaceSelection::Unresolved,
-                                tool: SplitFaceTool::Native("source-tool".into()),
-                                method: crate::features::surfaces::SplitFaceMethod::default(),
-                            })
-                        } else {
-                            definition.clone()
-                        },
-                    ),
-                });
-                if configuration_local {
-                    ir.model.configurations.push(DesignConfiguration {
-                        id: configuration_id.clone(),
-                        ordinal: 0,
-                        active: true,
-                        source_index: None,
-                        name: None,
-                        material: None,
-                        properties: BTreeMap::default(),
-                        parameter_overrides: BTreeMap::default(),
-                        bodies: Some(crate::features::selections::DistinctMembers::default()),
-                        parameter_values: BTreeMap::default(),
-                        feature_states: BTreeMap::from([(
-                            feature_id.clone(),
-                            ConfigurationFeatureState {
-                                evaluation:
-                                    crate::features::parameters::ConfigurationEvaluation::Active {
-                                        outputs:
-                                            crate::features::selections::DistinctMembers::default(),
-                                    },
-                                dependencies: crate::features::selections::DistinctMembers::default(
-                                ),
-                                definition,
-                            },
-                        )]),
-                        native_ref: None,
-                    });
-                }
-                let report = validate_neutral(&ir, Vec::new()).unwrap();
-                let inconsistent = report
-                    .findings
-                    .iter()
-                    .filter(|finding| {
-                        finding.message == "split-face direction input run is inconsistent"
-                    })
-                    .collect::<Vec<_>>();
-                assert_eq!(
-                    inconsistent.len(),
-                    usize::from(!valid),
-                    "{configuration_local}: {bytes:?}"
-                );
-                if !valid {
-                    let subject = if configuration_local {
-                        configuration_id.as_str()
-                    } else {
-                        feature_id.as_str()
-                    };
-                    assert_eq!(inconsistent[0].entity.as_deref(), Some(subject));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn split_body_plane_tool_requires_an_existing_datum_plane_feature() {
-        let feature = |id: FeatureId,
-                       ordinal,
-                       dependencies: Vec<FeatureId>,
-                       definition: FeatureDefinition| Feature {
-            product_definition: None,
-            id,
-            ordinal,
-            name: None,
-            suppressed: Some(false),
-            dependencies: crate::features::selections::DistinctMembers::try_from(dependencies)
-                .unwrap(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: crate::features::FeatureContent::default(),
-            evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(definition),
-            native_ref: None,
-        };
-        let plane = FeatureId::mint("test:model:feature#a-plane").expect("identity grammar");
-        let other = FeatureId::mint("test:model:feature#b-other").expect("identity grammar");
-        let missing = FeatureId::mint("test:model:feature#z-missing").expect("identity grammar");
-        let split = FeatureId::mint("test:model:feature#c-split").expect("identity grammar");
-        for (tool, admitted) in [
-            (plane.clone(), true),
-            (other.clone(), false),
-            (missing, false),
-        ] {
-            let mut ir = CadIr::empty();
-            ir.model.features = vec![
-                feature(
-                    plane.clone(),
-                    0,
-                    Vec::new(),
-                    FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                        plane: PrincipalPlane::Right,
-                    }),
-                ),
-                feature(
-                    other.clone(),
-                    1,
-                    Vec::new(),
-                    FeatureDefinition::Operation(FeatureOperation::SplitBody {
-                        extend_tool: None,
-                        targets: BodySelection::Unresolved,
-                        tool: SplitBodyTool::Faces(FaceSelection::Unresolved),
-                    }),
-                ),
-                feature(
-                    split.clone(),
-                    2,
-                    vec![plane.clone(), other.clone()],
-                    FeatureDefinition::Operation(FeatureOperation::SplitBody {
-                        extend_tool: None,
-                        targets: BodySelection::Unresolved,
-                        tool: SplitBodyTool::Plane { plane: tool },
-                    }),
-                ),
-            ];
-            let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
-            assert_eq!(
-                report.findings.is_empty(),
-                admitted,
-                "{:?}",
-                report.findings
-            );
-        }
-    }
-
-    #[test]
-    fn plane_trim_requires_an_existing_datum_plane_feature() {
-        let feature = |id: FeatureId,
-                       ordinal,
-                       dependencies: Vec<FeatureId>,
-                       definition: FeatureDefinition| Feature {
-            product_definition: None,
-            id,
-            ordinal,
-            name: None,
-            suppressed: Some(false),
-            dependencies: crate::features::selections::DistinctMembers::try_from(dependencies)
-                .unwrap(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: crate::features::FeatureContent::default(),
-            evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(definition),
-            native_ref: None,
-        };
-        let plane = FeatureId::mint("test:model:feature#a-plane").expect("identity grammar");
-        let other = FeatureId::mint("test:model:feature#b-other").expect("identity grammar");
-        let trim = FeatureId::mint("test:model:feature#c-trim").expect("identity grammar");
-        for (tool, admitted) in [(plane.clone(), true), (other.clone(), false)] {
-            let mut ir = CadIr::empty();
-            ir.model.features = vec![
-                feature(
-                    plane.clone(),
-                    0,
-                    Vec::new(),
-                    FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                        plane: PrincipalPlane::Right,
-                    }),
-                ),
-                feature(
-                    other.clone(),
-                    1,
-                    Vec::new(),
-                    FeatureDefinition::Operation(FeatureOperation::SplitBody {
-                        extend_tool: None,
-                        targets: BodySelection::Unresolved,
-                        tool: SplitBodyTool::Faces(FaceSelection::Unresolved),
-                    }),
-                ),
-                feature(
-                    trim.clone(),
-                    2,
-                    vec![plane.clone(), other.clone()],
-                    FeatureDefinition::Operation(FeatureOperation::TrimBodiesAtPlane {
-                        targets: BodySelection::Unresolved,
-                        plane: tool,
-                        keep: crate::features::operation_settings::BodyTrimSide::Reverse,
-                    }),
-                ),
-            ];
-            let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
-            assert_eq!(
-                report.findings.is_empty(),
-                admitted,
-                "{:?}",
-                report.findings
-            );
-        }
-    }
-
-    #[test]
-    fn split_body_tool_wire_forms_round_trip() {
-        let plane = FeatureId::mint("test:model:feature#plane").expect("identity grammar");
-        for tool in [
-            SplitBodyTool::Faces(FaceSelection::Unresolved),
-            SplitBodyTool::Plane { plane },
-        ] {
-            let wire = json::to_value(&tool).expect("serialize tool");
-            assert_eq!(json::from_value::<SplitBodyTool>(wire).expect("tool"), tool);
-        }
-        assert!(json::from_value::<SplitBodyTool>(
-            cadmpeg_core::json!({"kind": "planes", "value": []})
-        )
-        .is_err());
     }
 }
 

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -8,10 +7,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, HeldState, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_parasolid::deltas::replay::MainLine;
 use cadmpeg_parasolid::records::node_type::{GROUP, POINT};
@@ -80,13 +79,12 @@ fn timeline_features() -> Vec<Feature> {
     ["Boss", "Cut", "Fillet"]
         .into_iter()
         .map(|name| Feature {
+            unstated: None,
             id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
             name: Some(name.to_owned()),
             suppressed: None,
             definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved {
-                    family: OperationFamily::Extrude,
-                },
+                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
@@ -94,7 +92,9 @@ fn timeline_features() -> Vec<Feature> {
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(format!("record-{name}")),
+            native_ref: cadmpeg_ir::native::native_record_id(format!(
+                "sldprt:history:feature#{name}"
+            )),
         })
         .collect()
 }
@@ -113,7 +113,7 @@ fn history(imported: Option<usize>) -> FeatureHistory {
             .zip(100..)
             .enumerate()
             .map(|(index, (name, object))| crate::records::Feature {
-                id: format!("record-{name}"),
+                id: format!("sldprt:history:feature#{name}"),
                 parent: "history".into(),
                 xml_tag: "Extrusion".into(),
                 tree_parent: None,
@@ -210,6 +210,7 @@ fn replayed(
             ctx,
             names: &names,
             definition: &definition,
+            features,
         };
         let at = after(&features[2]);
         let latest = named("fillet");
@@ -273,6 +274,24 @@ fn joined(features: &[Feature], histories: &[FeatureHistory], records: &[MarkRec
     )
 }
 
+#[test]
+fn a_configuration_selects_which_features_hold_states() {
+    let features = timeline_features();
+    let histories = [history(None)];
+    let chain = MarkChain {
+        current: C.identifier,
+        main: vec![C.identifier, B.identifier, A.identifier],
+    };
+    let suppressed = FeatureIndex::new(&features, &histories)
+        .with_stateless(vec![false, true, false])
+        .join_objects(&chain, &records(), NAMES);
+    assert!(suppressed.states.values().all(|id| id != &features[1].id));
+    let active = FeatureIndex::new(&features, &histories)
+        .with_stateless(vec![false, false, false])
+        .join_objects(&chain, &records(), NAMES);
+    assert_eq!(active.states.get(&B.identifier), Some(&features[1].id));
+}
+
 fn state_at(mark: u32, feature: &Feature) -> (u32, FeatureId) {
     (mark, feature.id.clone())
 }
@@ -297,7 +316,6 @@ fn each_earlier_feature_has_its_stored_state_based_on_the_next_later_state() {
     assert_eq!(after_cut.id, cut);
     assert_eq!(after_cut.of, Evaluated::State(after(&features[1])));
     assert_eq!(after_cut.status, EvaluationStatus::Current);
-    assert_eq!(after_cut.native_ref.as_deref(), Some("PMARK 6"));
     let content = after_cut.content.as_ref().unwrap();
     assert_eq!(content.base, StateBase::Current(after(&features[2])));
     let mut names = named("6")
@@ -308,7 +326,6 @@ fn each_earlier_feature_has_its_stored_state_based_on_the_next_later_state() {
     assert_eq!(content.delta.names, names);
     assert_eq!(after_boss.id, evaluation_id(None, &features[0].id));
     assert_eq!(after_boss.of, Evaluated::State(after(&features[0])));
-    assert_eq!(after_boss.native_ref.as_deref(), Some("PMARK 3"));
     assert_eq!(
         after_boss.content.as_ref().unwrap().base,
         StateBase::Evaluation(cut)

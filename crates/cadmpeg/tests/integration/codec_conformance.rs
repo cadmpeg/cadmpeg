@@ -300,7 +300,7 @@ mod budget {
                     .decode(
                         &mut Cursor::new(case.bytes),
                         &DecodeOptions {
-                            depth: cadmpeg_core::decode::DecodeDepth::Full,
+                            depth: cadmpeg_core::decode::DecodeDepth::Design,
                             policy,
                             ..DecodeOptions::default()
                         },
@@ -359,6 +359,9 @@ mod sketch_profiles {
     use cadmpeg_codec_freecad::FcstdCodec;
     use cadmpeg_core::decode::{DecodeDepth, DecodePolicy};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_ir::design::ops::sketch::{
+        DefiningRole, EntityDefinition, Operand, Planar, PlanarCurve, SketchRelation,
+    };
 
     const DENSE_SEGMENTS: usize = 4096;
 
@@ -419,34 +422,87 @@ mod sketch_profiles {
                 .decode(
                     &mut Cursor::new(&bytes),
                     &DecodeOptions {
-                        depth: DecodeDepth::Full,
+                        depth: DecodeDepth::Design,
                         policy,
                         ..DecodeOptions::default()
                     },
                 )
                 .unwrap_or_else(|error| panic!("{profile}: sketch projection refused: {error}"));
-            let sketch = |name: &str| {
-                result
-                    .ir()
-                    .model
+            let design = &result.ir().design;
+            // The lines of the sketch of object `name`, and each coincident
+            // constraint of it as the two (line index, role) pairs it joins.
+            let joins = |name: &str| {
+                let object = format!("fcstd:native:object#{name}");
+                let sketch = design
                     .sketches
                     .iter()
-                    .find(|sketch| sketch.name.as_deref() == Some(name))
-                    .unwrap_or_else(|| panic!("{profile}: sketch {name} was dropped"))
+                    .find(|sketch| {
+                        design.features.iter().any(|feature| {
+                            feature.id == sketch.owner
+                                && feature
+                                    .native_ref
+                                    .as_ref()
+                                    .is_some_and(|native| native.as_str() == object)
+                        })
+                    })
+                    .unwrap_or_else(|| panic!("{profile}: sketch {name} was dropped"));
+                let entities = design
+                    .sketch_entities
+                    .iter()
+                    .filter(|entity| entity.sketch == sketch.id)
+                    .collect::<Vec<_>>();
+                let lines = entities
+                    .iter()
+                    .filter(|entity| {
+                        matches!(
+                            entity.definition,
+                            EntityDefinition::Free(PlanarCurve::Line { .. })
+                        )
+                    })
+                    .map(|entity| &entity.id)
+                    .collect::<Vec<_>>();
+                let endpoint = |operand: &Operand<Planar>| {
+                    let Operand::Entity(id) = operand else {
+                        panic!("{profile}: {operand:?}")
+                    };
+                    let point = entities
+                        .iter()
+                        .find(|entity| &entity.id == id)
+                        .unwrap_or_else(|| panic!("{profile}: no entity {id:?}"));
+                    let [role] = point.roles.as_slice() else {
+                        panic!("{profile}: {point:?}")
+                    };
+                    let line = lines
+                        .iter()
+                        .position(|line| **line == role.of)
+                        .unwrap_or_else(|| panic!("{profile}: {point:?}"));
+                    (line, role.role.clone())
+                };
+                let joins = design
+                    .sketch_constraints
+                    .iter()
+                    .filter(|constraint| constraint.sketch == sketch.id)
+                    .map(|constraint| match &constraint.relation {
+                        SketchRelation::Coincident { a, b } => (endpoint(a), endpoint(b)),
+                        relation => panic!("{profile}: {relation:?}"),
+                    })
+                    .collect::<Vec<_>>();
+                (lines.len(), joins)
             };
-            let dense = &sketch("Dense").profiles;
-            assert_eq!(dense.len(), DENSE_SEGMENTS, "{profile}");
-            assert!(dense.iter().all(|chain| chain.len() == 1), "{profile}");
-            let triangle = &sketch("Triangle").profiles;
-            assert_eq!(triangle.len(), 1, "{profile}");
-            assert_eq!(triangle[0].len(), 3, "{profile}");
-            let bounded = result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.code.local_code() == "sketch.profile-matching-bounded")
-                .collect::<Vec<_>>();
-            assert!(bounded.is_empty(), "{profile}: {bounded:#?}");
+            assert_eq!(joins("Dense"), (DENSE_SEGMENTS, Vec::new()), "{profile}");
+            let (end, start) = (DefiningRole::End, DefiningRole::Start);
+            assert_eq!(
+                joins("Triangle"),
+                (
+                    3,
+                    vec![
+                        ((0, end.clone()), (1, start.clone())),
+                        ((1, end.clone()), (2, start.clone())),
+                        ((2, end), (0, start)),
+                    ]
+                ),
+                "{profile}"
+            );
         }
     }
 }
@@ -454,7 +510,6 @@ mod sketch_profiles {
 /// Cross-codec product-structure regression tests.
 #[cfg(all(feature = "fcstd", feature = "step"))]
 mod product_roundtrip {
-    #![allow(clippy::unwrap_used)]
 
     use std::collections::{BTreeMap, HashMap, HashSet};
     use std::io::Cursor;
@@ -751,7 +806,6 @@ mod product_roundtrip {
 /// vertices, in either sense.
 #[cfg(all(feature = "step", feature = "iges", feature = "f3d"))]
 mod subset_carriers {
-    #![allow(clippy::unwrap_used)]
 
     use std::io::Cursor;
 
@@ -761,7 +815,6 @@ mod subset_carriers {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::curve_point;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::{EllipseCurve, ParabolaCurve};
     use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
@@ -770,6 +823,7 @@ mod subset_carriers {
     use cadmpeg_ir::ids::ProceduralCurveId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::ParameterInterval;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::CadIr;
 
     #[derive(Clone, Copy, Debug)]
@@ -933,7 +987,6 @@ mod subset_carriers {
             geometry: CurveGeometry::Solved(source.1.clone().unwrap()),
             parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new(RANGE),
             source_object: None,
-            native_ref: None,
         });
         let edge_curve = edge.curve().unwrap().clone();
         let mut span = 0.0;
@@ -949,7 +1002,6 @@ mod subset_carriers {
                     geometry: CurveGeometry::Solved(line_placeholder()),
                     parameter_range: None,
                     source_object: None,
-                    native_ref: None,
                 });
                 curve_id
             };

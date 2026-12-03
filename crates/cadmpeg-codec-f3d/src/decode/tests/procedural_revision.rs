@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -85,9 +84,12 @@ fn generated_revision_exact_surface_carries_two_unextended_intervals() {
     let ProceduralSurfaceDefinition::Exact(definition_payload) = procedural.definition() else {
         panic!("expected exact definition");
     };
-    let spline = definition_payload.spline().to_raw();
+    let asm = definition_payload
+        .asm()
+        .expect("stated ASM record")
+        .to_raw();
 
-    let ExactSpline::Revision { intervals, .. } = &spline else {
+    let ExactSpline::Revision { intervals, .. } = &asm else {
         panic!("expected revision exact-spline layout")
     };
     assert_eq!(
@@ -102,11 +104,11 @@ fn generated_revision_exact_surface_carries_two_unextended_intervals() {
 
 #[test]
 fn generated_revision_loft_surface_carries_one_nonempty_wrap_interval() {
-    use cadmpeg_ir::geometry::procedural_surfaces::{
-        ProceduralSurfaceDefinition, SplineSurfaceParameters,
-    };
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::{LoftClosure, LoftLayout};
 
-    // First wrap interval non-empty [0,1]; second reversed [1,0] = empty.
+    // The record stores V, then U: V wraps over [0, 1], and the reversed pair
+    // [1, 0] is the empty interval of the open U direction.
     let smbh = synthetic_revision_surface_smbh("loft_spl_sur", |surface| {
         t_long(surface, 1);
         t_dbl(surface, 0.0);
@@ -148,13 +150,17 @@ fn generated_revision_loft_surface_carries_one_nonempty_wrap_interval() {
     let ProceduralSurfaceDefinition::Loft(definition_payload) = procedural.definition() else {
         panic!("expected loft definition");
     };
-    let parameters = definition_payload.parameters().to_raw();
-
+    let LoftLayout::Revision { closures, .. } = definition_payload.layout().to_raw() else {
+        panic!("expected revision loft layout");
+    };
     assert_eq!(
-        &parameters,
-        &SplineSurfaceParameters::RevisionRanges {
-            intervals: [[Some(0.0), Some(1.0)], [Some(1.0), Some(0.0)]],
-        }
+        closures,
+        [
+            LoftClosure::Open {},
+            LoftClosure::Closed {
+                interval: Some([Some(0.0), Some(1.0)])
+            },
+        ]
     );
     assert_revision_surface_round_trip(smbh, "loft");
 }
@@ -686,10 +692,6 @@ fn generated_revision_compound_loft_rejects_present_parameters_without_a_curve()
 
 #[test]
 fn decode_carries_the_document_modeling_length_unit_into_source_metadata() {
-    // The `Custom` system's `modelingLengthName` is the document's display
-    // length unit. It reaches `SourceMeta`, not `CadIr::units`: no stored
-    // quantity depends on it, and model-space coordinates stay centimetres
-    // under every value.
     let design = crate::design::decode::units::tests::stream([
         "centimeter",
         "millimeter",
@@ -721,6 +723,16 @@ fn decode_carries_the_document_modeling_length_unit_into_source_metadata() {
             .map(String::as_str),
         Some("inch")
     );
+    let root = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.units.is_some())
+        .expect("root units");
+    let units = root.units.as_ref().unwrap();
+    assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
+    assert_eq!(units.angle, None);
 }
 
 #[test]
@@ -969,7 +981,7 @@ fn decode_retains_generated_translational_extrusion_and_fit_contract() {
         Some([0.25, 0.75])
     );
     assert_eq!(
-        native_position.map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        native_position.map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(40.0, 50.0, 60.0))
     );
     let directrix = result
@@ -1014,7 +1026,7 @@ fn decode_retains_versioned_nested_translational_extrusion() {
     );
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 20.0));
     assert_eq!(
-        native_position.map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        native_position.map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(40.0, 50.0, 60.0))
     );
 }
@@ -1064,7 +1076,7 @@ fn generated_f3d_rewrites_translational_extrusion_header() {
         let direction = &mut direction_value;
         let mut native_position_value = definition_payload
             .native_position()
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get);
+            .map(cadmpeg_ir::units::FinitePoint3::get);
         let native_position = &mut native_position_value;
         {
             *parameter_interval = Some([-0.5, 1.25]);
@@ -1110,7 +1122,7 @@ fn generated_f3d_rewrites_translational_extrusion_header() {
     );
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(5.0, -10.0, 30.0));
     assert_eq!(
-        native_position.map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        native_position.map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(-20.0, 70.0, 15.0))
     );
 }
@@ -1175,7 +1187,7 @@ fn generated_f3d_rewrites_nurbs_surface_control_grid() {
                 pole.x = 17.5;
                 pole.z = -3.25;
             }
-            cadmpeg_ir::features::geometry::FinitePoint3::new(pole).ok_or_else(|| {
+            cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )

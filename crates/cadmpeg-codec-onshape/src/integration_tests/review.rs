@@ -7,17 +7,14 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, CodecBackend, DecodeOptions};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::unknown::part::Cause;
-use serde_json::Value;
 use std::io::Cursor;
 
 fn loss(result: &cadmpeg_ir::codec::DecodeResult, code: &str, charge: Charge) -> bool {
     result.report().losses.iter().any(|loss| {
         crate::test_support::states(code, charge, &loss.code.to_string(), &loss.message)
     })
-}
-fn kind(wire: &Value, ordinal: usize) -> &Value {
-    &wire["model"]["features"][ordinal]["definition"]["value"]["kind"]
 }
 
 #[test]
@@ -71,7 +68,7 @@ fn stored_json_part_refusals_are_losses_and_session_entities_remain_errors() {
                 .losses
                 .iter()
                 .any(|note| crate::loss::OnshapeLossCode::HistoryNotSupported.matches(note)));
-            assert!(decoded.ir.model.features.is_empty());
+            assert!(decoded.ir.design.features.is_empty());
             assert!(decoded.ir.model.assets.iter().any(|asset| asset
                 .name
                 .as_ref()
@@ -188,8 +185,18 @@ fn latest_refused_variable_binding_blocks_later_consumers() {
         });
         let result = decode(&bytes);
         let wire = wire(&result);
-        assert_eq!(kind(&wire, 2), "native");
-        assert_eq!(kind(&wire, 3), "native");
+        if replacement == "missing-name" {
+            let parameter = wire["design"]["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|parameter| {
+                    parameter["source_settings"]["onshape:source_expression"]["value"]["value"]
+                        == "#span"
+                })
+                .expect("the consuming parameter");
+            assert_eq!(parameter["definition"]["value"]["kind"], "source");
+        }
         assert!(result
             .report()
             .losses
@@ -197,6 +204,59 @@ fn latest_refused_variable_binding_blocks_later_consumers() {
             .any(|l| l.message.contains("unresolved latest binding")));
         assert!(loss(&result, "onshape/history.not-supported", Charge::Note));
         validate(result);
+    }
+}
+
+#[test]
+fn unreadable_assignment_blocks_binding_until_a_later_assignment() {
+    for missing in ["name", "id"] {
+        for recovered in [false, true] {
+            let bytes = edit(&fixture("plate-fillet"), |path, value| {
+                if !path.ends_with("features.json") {
+                    return;
+                }
+                let features = value["features"].as_array_mut().unwrap();
+                parameter(&mut features[1], "depth")["expression"] = json!("#span");
+                let mut damaged = variable("span", "damaged", "LENGTH", "2 mm");
+                if missing == "name" {
+                    damaged["parameters"]
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|p| p["parameterId"] != "name");
+                } else {
+                    damaged.as_object_mut().unwrap().remove("featureId");
+                }
+                features.insert(1, variable("span", "original", "LENGTH", "1 mm"));
+                features.insert(2, damaged);
+                if recovered {
+                    features.insert(3, variable("span", "recovered", "LENGTH", "3 mm"));
+                }
+            });
+            let result = decode(&bytes);
+            let wire = wire(&result);
+            let parameter = wire["design"]["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|parameter| {
+                    parameter["source_settings"]["onshape:source_expression"]["value"]["value"]
+                        == "#span"
+                })
+                .expect("the consuming parameter");
+            assert_eq!(
+                parameter["definition"]["value"]["kind"],
+                if recovered { "neutral" } else { "source" },
+                "{missing}"
+            );
+            if !recovered {
+                assert!(loss(
+                    &result,
+                    "onshape/parameter.expression-text",
+                    Charge::Note
+                ));
+            }
+            validate(result);
+        }
     }
 }
 
@@ -227,24 +287,17 @@ fn boolean_operands_refuse_invalid_and_repeated_values_and_keep_valid_controls()
                 }
             });
             let result = decode(&bytes);
-            let wire = wire(&result);
             let valid = values.len() == 1 && values[0].is_boolean();
             let gated = matches!(key, "hasDraft" | "hasSecondDirection") && values[0] == true;
-            assert_eq!(
-                kind(&wire, 1),
-                if valid && !gated { "extrude" } else { "native" },
-                "{key} {values:?}"
-            );
-            if valid && !gated && key == "oppositeDirection" {
-                assert_eq!(
-                    wire["model"]["features"][1]["definition"]["value"]["value"]["direction"]
-                        ["kind"],
-                    if values[0] == true {
-                        "reversed_profile_normal"
-                    } else {
-                        "profile_normal"
-                    }
-                );
+            if valid && !gated {
+                let operation = crate::test_support::review::design_operation(result.ir(), "Plate");
+                assert_eq!(operation["kind"], "extrude", "{key} {values:?}");
+                if key == "oppositeDirection" {
+                    assert_eq!(
+                        operation["value"]["direction"]["reversed"]["value"],
+                        values[0]
+                    );
+                }
             }
             if !valid || gated {
                 assert!(loss(&result, "onshape/history.not-supported", Charge::Note));
@@ -261,8 +314,13 @@ fn boolean_operands_refuse_invalid_and_repeated_values_and_keep_valid_controls()
             });
             let result = decode(&bytes);
             let wire = wire(&result);
-            assert_eq!(kind(&wire, 1), "native");
-            assert!(wire["model"]["features"][1].get("suppressed").is_none());
+            let feature = wire["design"]["features"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|feature| feature["id"] == crate::reader::id("feature", "Plate"))
+                .unwrap();
+            assert!(feature.get("suppressed").is_none());
             assert!(loss(&result, "onshape/history.not-supported", Charge::Note));
         }
     }
@@ -294,16 +352,26 @@ fn quantities_require_dimensioned_expressions_or_explicit_units() {
             }
         });
         let result = decode(&bytes);
-        let wire = wire(&result);
         if let Some(expected) = expected {
-            assert_eq!(kind(&wire, 1), "extrude");
-            assert_eq!(
-                wire["model"]["features"][1]["definition"]["value"]["value"]["extent"]["side"]
-                    ["termination"]["length"],
-                expected
-            );
+            let operation = crate::test_support::review::design_operation(result.ir(), "Plate");
+            assert_eq!(operation["kind"], "extrude");
+            let amount = &operation["value"]["span"]["end"]["value"];
+            if amount["kind"] == "literal" {
+                assert_eq!(amount["value"], expected);
+            } else {
+                let wire = wire(&result);
+                let parameter = wire["design"]["parameters"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|parameter| parameter["id"] == amount["value"])
+                    .unwrap();
+                assert_eq!(
+                    parameter["source_settings"]["onshape:source_expression"]["value"]["value"],
+                    source["expression"]
+                );
+            }
         } else {
-            assert_eq!(kind(&wire, 1), "native");
             assert!(loss(&result, "onshape/history.not-supported", Charge::Note));
         }
         validate(result);
@@ -325,16 +393,14 @@ fn quantities_require_dimensioned_expressions_or_explicit_units() {
             }
         });
         let result = decode(&bytes);
-        let wire = wire(&result);
         if let Some(expected) = expected {
-            assert_eq!(kind(&wire, 1), "revolve");
-            let angle = wire["model"]["features"][1]["definition"]["value"]["value"]
-                ["construction"]["value"]["extent"]["termination"]["angle"]
+            let operation = crate::test_support::review::design_operation(result.ir(), "Ring");
+            assert_eq!(operation["kind"], "revolve");
+            let angle = operation["value"]["span"]["end"]["value"]["value"]
                 .as_f64()
                 .unwrap();
             assert!((angle - expected).abs() <= f64::EPSILON);
         } else {
-            assert_eq!(kind(&wire, 1), "native");
             assert!(loss(&result, "onshape/history.not-supported", Charge::Note));
         }
         validate(result);
@@ -369,10 +435,11 @@ fn thin_open_curves_refuse_unresolved_sides_for_both_directions_and_flips() {
                 ]);
             });
             let result = decode(&bytes);
-            assert_eq!(kind(&wire(&result), 1), "native");
             assert_eq!(
-                crate::test_support::review::design_operation(result.ir(), "Plate"),
-                crate::test_support::review::unresolved("extrude")
+                crate::test_support::review::family(
+                    &crate::test_support::review::design_operation(result.ir(), "Plate")
+                ),
+                Some("extrude")
             );
             assert!(loss(
                 &result,
@@ -440,25 +507,23 @@ fn blind_holes_require_drill_point_and_depth_reference_and_read_thread_facts() {
             }
         });
         let result = decode(&bytes);
-        let wire = wire(&result);
         if matches!(case, "left" | "tip") {
-            assert_eq!(
-                kind(&wire, 5),
-                "hole",
-                "{case}: {:?}",
-                result.report().losses
-            );
-            let hole = &wire["model"]["features"][5]["definition"]["value"]["value"];
+            let hole = crate::test_support::review::design_operation(result.ir(), "Tapped");
+            assert_eq!(hole["kind"], "hole", "{case}: {:?}", result.report().losses);
             if case == "left" {
-                let thread = &hole["shape"]["construction"]["value"]["specification"];
-                assert_eq!(thread["hand"], "left");
-                assert_eq!(thread["modeled"], true);
-                assert_eq!(thread["cosmetic"], false);
+                assert_eq!(hole["value"]["thread"]["hand"], "left");
+                assert_eq!(
+                    hole["value"]["thread"]["modeled"],
+                    json!({"kind":"literal","value":true})
+                );
+                assert_eq!(
+                    hole["value"]["native_options"]["onshape:thread_cosmetic"]["value"]["value"],
+                    false
+                );
             } else {
-                assert_eq!(hole["bottom"]["depth_to_tip"], true);
+                assert_eq!(hole["value"]["shape"]["bottom"]["value"]["depth_to"], "tip");
             }
         } else {
-            assert_eq!(kind(&wire, 5), "native", "{case}");
             assert!(loss(&result, "onshape/history.not-supported", Charge::Note));
         }
         validate(result);
@@ -474,11 +539,8 @@ fn inch_thread_pitches_convert_to_millimetres() {
         }
     });
     let result = decode(&bytes);
-    let wire = wire(&result);
-    let pitch = wire["model"]["features"][5]["definition"]["value"]["value"]["shape"]
-        ["construction"]["value"]["specification"]["pitch"]
-        .as_f64()
-        .unwrap();
+    let hole = crate::test_support::review::design_operation(result.ir(), "Tapped");
+    let pitch = hole["value"]["thread"]["pitch"]["value"].as_f64().unwrap();
     assert!((pitch - 6.35).abs() < 1e-9, "{pitch}");
     assert!(!result
         .report()
@@ -498,12 +560,10 @@ fn unresolved_thread_pitches_keep_threads_and_charge_a_loss() {
             }
         });
         let result = decode(&bytes);
-        let wire = wire(&result);
-        assert_eq!(kind(&wire, 5), "hole");
-        let thread = &wire["model"]["features"][5]["definition"]["value"]["value"]["shape"]
-            ["construction"]["value"]["specification"];
-        assert_eq!(thread["kind"], "threaded");
-        assert_eq!(thread["designation"], "M4");
+        let hole = crate::test_support::review::design_operation(result.ir(), "Tapped");
+        assert_eq!(hole["kind"], "hole");
+        let thread = &hole["value"]["thread"];
+        assert_eq!(thread["standard"]["size"]["value"], "M4");
         assert!(thread.get("pitch").is_none());
         assert!(result.report().losses.iter().any(|loss| {
             loss.code.to_string() == "onshape/record.malformed"
@@ -540,26 +600,22 @@ fn negative_variable_angles_keep_their_signed_parameter_value() {
     });
     let result = decode(&bytes);
     let wire = wire(&result);
-    assert_eq!(kind(&wire, 2), "native");
     assert!(result
         .report()
         .losses
         .iter()
         .any(|l| l.code.to_string() == "onshape/history.not-supported"
             && l.message.contains("negative revolve angle")));
-    let parameters = wire["model"]["parameters"].as_array().unwrap();
-    let variable = parameters
+    let variable = wire["design"]["parameters"]
+        .as_array()
+        .unwrap()
         .iter()
-        .find(|p| p["name"] == "sweep" && p["owner"].is_null())
+        .find(|p| p["id"] == crate::reader::id("parameter", "sweep-var"))
         .unwrap();
-    assert!(
-        (variable["value"]["value"].as_f64().unwrap() + std::f64::consts::FRAC_PI_2).abs()
-            < f64::EPSILON
+    assert_eq!(
+        variable["source_settings"]["onshape:source_expression"]["value"]["value"],
+        "-90 deg"
     );
-    assert!(result.ir().model.parameters.iter().all(|p| p
-        .owner
-        .as_ref()
-        .is_none_or(|owner| owner.as_str() != crate::reader::id("feature", "Ring"))));
     validate(result);
 }
 
@@ -633,13 +689,16 @@ fn dependencies_follow_consumed_sketches_and_preserve_timeline_ordinals() {
     });
     let result = decode(&bytes);
     let wire = wire(&result);
-    assert_eq!(wire["model"]["features"][0]["dependencies"], json!([]));
-    assert_eq!(wire["model"]["features"][1]["dependencies"], json!([]));
     assert_eq!(
-        wire["model"]["features"][2]["dependencies"],
-        json!([crate::reader::id("feature", "Base sketch")])
+        wire["design"]["containers"][0]["value"]["members"],
+        json!(["Base sketch", "independent", "Plate"]
+            .map(|name| json!({"kind":"feature", "value":crate::reader::id("feature", name)})))
     );
-    assert_eq!(wire["model"]["features"][2]["ordinal"], 2);
+    let plate = crate::test_support::review::design_operation(result.ir(), "Plate");
+    assert_eq!(
+        plate["value"]["profile"]["picks"]["value"],
+        json!([{"target":{"kind":"sketch", "value":crate::reader::id("sketch", "Base sketch")}}])
+    );
     validate(result);
 }
 
@@ -668,7 +727,6 @@ fn multi_body_decode_names_an_unmatched_creator_and_unsupported_thin_bound() {
         parameter(feature, "endBound")["value"] = json!("UP_TO_NEXT");
     });
     let result = decode(&bytes);
-    assert_eq!(kind(&wire(&result), 1), "native");
     assert!(loss(
         &result,
         "onshape/extrude.thin-not-supported",
@@ -691,15 +749,21 @@ fn native_sketch_entities_keep_supported_lines_and_gate_whole_sketch_consumers()
                 "btType":"BTCurveGeometryCircle-115","radius":0.0}}));
     });
     let result = decode(&bytes);
-    let wire = wire(&result);
-    assert_eq!(kind(&wire, 0), "sketch");
-    assert_eq!(kind(&wire, 1), "native");
     assert_eq!(
-        wire["model"]["sketch_entities"]
-            .as_array()
-            .unwrap()
+        crate::test_support::review::design_operation(result.ir(), "Base sketch")["kind"],
+        "sketch"
+    );
+
+    assert_eq!(
+        result
+            .ir()
+            .design
+            .sketch_entities
             .iter()
-            .filter(|e| e["geometry"]["kind"] == "line")
+            .filter(|entity| matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Line { .. })
+            ))
             .count(),
         4
     );
@@ -751,13 +815,18 @@ fn a_resolved_binding_after_a_refused_initial_assignment_can_drive_a_consumer() 
     });
     let result = decode(&bytes);
     let wire = wire(&result);
-    assert_eq!(kind(&wire, 1), "native");
-    assert_eq!(kind(&wire, 2), "tree_node");
-    assert_eq!(kind(&wire, 3), "extrude");
+    let plate = crate::test_support::review::design_operation(result.ir(), "Plate");
+    assert_eq!(plate["kind"], "extrude");
+    let parameter_id = &plate["value"]["span"]["end"]["value"]["value"];
+    let parameter = wire["design"]["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|parameter| &parameter["id"] == parameter_id)
+        .unwrap();
     assert_eq!(
-        wire["model"]["features"][3]["definition"]["value"]["value"]["extent"]["side"]
-            ["termination"]["length"],
-        2.0
+        parameter["definition"]["value"]["value"]["refs"][0]["target"]["value"],
+        crate::reader::id("parameter", "resolved-binding")
     );
     validate(result);
 }
@@ -800,22 +869,23 @@ fn explicit_unresolved_dependency_relations_retain_native_construction() {
             }
         });
         let result = decode(&bytes);
-        let wire = wire(&result);
         if reference == "Plate" {
-            assert_eq!(kind(&wire, 2), "fillet");
             assert_eq!(
-                wire["model"]["features"][2]["dependencies"],
-                json!([crate::reader::id("feature", "Plate")])
+                crate::test_support::review::design_operation(result.ir(), "Corner round")["kind"],
+                "fillet"
             );
+            assert!(!result
+                .report()
+                .losses
+                .iter()
+                .any(|l| l.code.to_string() == "onshape/history.not-supported"));
         } else {
-            assert_eq!(kind(&wire, 2), "native");
             assert!(result
                 .report()
                 .losses
                 .iter()
                 .any(|l| l.code.to_string() == "onshape/history.not-supported"
                     && l.message.contains("feature dependency")));
-            assert!(result.ir().model.feature_input_topologies.is_empty());
         }
         validate(result);
     }
@@ -835,7 +905,10 @@ fn opaque_additional_json_members_remain_bytes_and_empty_members_keep_their_loss
         );
     });
     let result = decode(&bytes);
-    assert_eq!(kind(&wire(&result), 1), "extrude");
+    assert_eq!(
+        crate::test_support::review::design_operation(result.ir(), "Plate")["kind"],
+        "extrude"
+    );
     assert!(loss(
         &result,
         "onshape/container.empty-member",
@@ -881,7 +954,10 @@ fn unresolved_variables_refuse_sketch_dimension_values_and_leave_inactive_values
         });
         let result = decode(&bytes);
         let wire = wire(&result);
-        assert_eq!(kind(&wire, 3), "extrude");
+        assert_eq!(
+            crate::test_support::review::design_operation(result.ir(), "Plate")["kind"],
+            "extrude"
+        );
         let consumer = crate::reader::id(
             "feature",
             if constraint_consumer {
@@ -897,25 +973,21 @@ fn unresolved_variables_refuse_sketch_dimension_values_and_leave_inactive_values
                 .iter()
                 .find(|parameter| parameter["owner"]["value"] == consumer)
                 .unwrap();
-            assert_eq!(definition["definition"]["value"]["kind"], "source");
+            assert_eq!(definition["definition"]["value"]["kind"], "neutral");
             assert_eq!(
-                definition["definition"]["value"]["value"]["tokens"][0]["value"],
-                "#span"
+                definition["definition"]["value"]["value"]["refs"][0]["target"]["value"],
+                crate::reader::id("parameter", "replacement")
             );
             assert!(definition.get("value").is_none());
         } else {
-            assert!(result
-                .ir()
-                .model
-                .parameters
+            assert!(wire["design"]["parameters"]
+                .as_array()
+                .unwrap()
                 .iter()
-                .all(|parameter| parameter
-                    .owner
-                    .as_ref()
-                    .is_none_or(|owner| owner.as_str() != consumer)));
+                .all(|parameter| parameter["owner"]["value"] != consumer));
             assert_eq!(
-                wire["model"]["features"][3]["definition"]["value"]["value"]["extent"]["side"]
-                    ["termination"]["kind"],
+                crate::test_support::review::design_operation(result.ir(), "Plate")["value"]
+                    ["span"]["end"]["kind"],
                 "through_all"
             );
         }

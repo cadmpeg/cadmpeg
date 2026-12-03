@@ -40,9 +40,7 @@ fn target_selected(target: &AttributeTarget, reachable: &HashSet<String>) -> boo
         AttributeTarget::Tessellation(id) => id.as_str(),
         AttributeTarget::Record { id, .. } => id.as_str(),
         AttributeTarget::Pmi(id) => id.as_str(),
-        AttributeTarget::SemanticAnnotation(id) => id.as_str(),
         AttributeTarget::Drawing(id) => id.as_str(),
-        AttributeTarget::ViewPresentation(id) => id.as_str(),
         AttributeTarget::Configuration(id) => id.as_str(),
     };
     reachable.contains(id)

@@ -580,7 +580,6 @@ mod tests {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
@@ -593,7 +592,6 @@ mod tests {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let index = crate::index::ModelIndex::build(&ir);
         for route in 0..4 {
@@ -655,7 +653,6 @@ mod tests {
             id: id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry
             .add_procedural_curve(
@@ -689,8 +686,7 @@ mod tests {
         admission: EvaluationAdmission<'_, '_>,
         levels: usize,
         work: &WorkBudget,
-    ) -> Result<crate::features::geometry::FinitePoint3, EvaluationFailure<crate::math::Point3>>
-    {
+    ) -> Result<crate::units::FinitePoint3, EvaluationFailure<crate::math::Point3>> {
         let (ir, curve) = doubling_model(levels);
         let index = crate::index::ModelIndex::build(&ir);
         admission.within_model_work(work, |admission| {

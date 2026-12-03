@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use cadmpeg_test_support::EditableDecodeResult;
@@ -457,7 +456,7 @@ fn decode_retains_topology_owned_point_at_origin() {
         graph
             .get(NodeKind::Point, 11)
             .and_then(crate::topology::Node::point_position)
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+            .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
     );
     let mut input = Cursor::new(prt_with_partition(&stream));

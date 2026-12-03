@@ -167,15 +167,42 @@ pub(crate) fn decode_fillet_radius_groups(
             continue;
         }
         scope_groups.sort_by_key(|group| group.scope_reference_ordinal);
-        let mut owned_parameters = owners
+        let scope_owners = owners
             .iter()
             .filter(|owner| native_stream(owner.id()) == Some(stream) && scope.names_owner(owner))
+            .collect::<Vec<_>>();
+        let named_owners = scope_owners
+            .iter()
             .filter_map(|owner| {
                 Some((
-                    owner.local_ordinal(),
+                    *owner,
                     *parameter_index.get(&(stream, owner.parameter_record_index()))?,
                 ))
             })
+            .collect::<Vec<_>>();
+        if named_owners.len() == scope_owners.len() {
+            if let Some(sets) = reference_order_sets(scope, &scope_groups, &named_owners) {
+                for (ordinal, (group, radius, weight)) in sets.into_iter().enumerate() {
+                    let Ok(group_ordinal) = u32::try_from(ordinal) else {
+                        continue;
+                    };
+                    push_fillet_radius_group(
+                        &mut out,
+                        stream,
+                        group_ordinal,
+                        group,
+                        DesignFilletRadiusLaw::Constant {
+                            radius_parameter_record_index: radius.record_index,
+                        },
+                        weight.map(|parameter| parameter.record_index),
+                    );
+                }
+                continue;
+            }
+        }
+        let mut owned_parameters = named_owners
+            .iter()
+            .map(|(owner, parameter)| (owner.local_ordinal(), *parameter))
             .collect::<Vec<_>>();
         owned_parameters.sort_by_key(|(ordinal, _)| *ordinal);
         let radii = owned_parameters
@@ -209,9 +236,8 @@ pub(crate) fn decode_fillet_radius_groups(
             }
             continue;
         }
-        // Several edge sets with face selections: the edge groups pair with
-        // the radii in scope-reference order. A face group states no radius
-        // of its own and receives no assignment.
+        // A reference table that does not order the groups and owners: the
+        // edge groups pair with the radii in scope-reference order.
         let edge_groups = scope_groups
             .iter()
             .copied()
@@ -385,6 +411,76 @@ pub(crate) fn decode_fillet_radius_groups(
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
+}
+
+/// The radius and tangency weight of each construction-operand group of a
+/// Fillet scope with constant-radius sets, in scope-reference order. Each set
+/// lists an edge group, a face group, or an edge group and then a face group,
+/// then its optional `TangencyWeight` owner, then its `Radius` owner.
+fn reference_order_sets<'a>(
+    scope: &DesignParameterScope,
+    scope_groups: &[&'a DesignConstructionOperandGroup],
+    named_owners: &[(&DesignParameterOwner, &'a DesignParameter)],
+) -> Option<
+    Vec<(
+        &'a DesignConstructionOperandGroup,
+        &'a DesignParameter,
+        Option<&'a DesignParameter>,
+    )>,
+> {
+    enum Entry<'a> {
+        Group(&'a DesignConstructionOperandGroup),
+        Parameter(&'a DesignParameter),
+    }
+    let position = |record_index: u32| {
+        scope
+            .reference_members()
+            .values()
+            .position(|value| *value == record_index)
+    };
+    let mut entries = scope_groups
+        .iter()
+        .map(|group| Some((position(group.record_index)?, Entry::Group(group))))
+        .chain(named_owners.iter().map(|(owner, parameter)| {
+            Some((position(owner.record_index())?, Entry::Parameter(parameter)))
+        }))
+        .collect::<Option<Vec<_>>>()?;
+    entries.sort_by_key(|(position, _)| *position);
+    if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return None;
+    }
+    let is_set = |groups: &[&DesignConstructionOperandGroup]| {
+        matches!(
+            groups
+                .iter()
+                .map(|group| group.role())
+                .collect::<Vec<_>>()
+                .as_slice(),
+            [DesignOperandRole::BODIES_B | DesignOperandRole::ROLE_0X10]
+                | [DesignOperandRole::BODIES_B, DesignOperandRole::ROLE_0X10]
+        )
+    };
+    let mut sets = Vec::new();
+    let mut pending = Vec::new();
+    let mut weight = None;
+    for (_, entry) in entries {
+        match entry {
+            Entry::Group(group) if weight.is_none() => pending.push(group),
+            Entry::Parameter(parameter)
+                if parameter.source_kind() == "TangencyWeight"
+                    && !pending.is_empty()
+                    && weight.is_none() =>
+            {
+                weight = Some(parameter);
+            }
+            Entry::Parameter(parameter) if parameter.is_fillet_radius() && is_set(&pending) => {
+                sets.extend(pending.drain(..).map(|group| (group, parameter, weight)));
+                weight = None;
+            }
+            _ => return None,
+        }
+    }
+    (pending.is_empty() && weight.is_none()).then_some(sets)
 }
 
 /// Remove fixed Fillet interpretations of frames that are indexed parameter owners.

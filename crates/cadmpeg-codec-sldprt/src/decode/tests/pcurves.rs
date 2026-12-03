@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Derived pcurve, seam, and analytic-section decode tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -529,13 +528,18 @@ fn sphere_patch_gets_degenerate_meridian_seam() {
         .edges
         .iter()
         .find(|edge| {
-            result
-                .source_fidelity()
-                .annotations
-                .provenance
-                .get(edge.id.as_str())
-                .and_then(|note| note.tag.as_deref())
-                == Some("derived_sphere_seam")
+            edge.id.as_str().contains("sphere-seam-face")
+                && result
+                    .source_fidelity()
+                    .annotations
+                    .exactness()
+                    .get(edge.id.as_str())
+                    .is_some_and(|note| note.entity() == cadmpeg_ir::Exactness::Derived)
+                && !result
+                    .source_fidelity()
+                    .annotations
+                    .provenance
+                    .contains_key(edge.id.as_str())
         })
         .expect("sphere seam");
     assert_eq!(
@@ -596,13 +600,18 @@ fn existing_sphere_seam_endpoint_is_normalized_to_axis_pole() {
         .curves
         .iter()
         .find(|curve| {
-            result
-                .source_fidelity()
-                .annotations
-                .provenance
-                .get(curve.id.as_str())
-                .and_then(|note| note.tag.as_deref())
-                == Some("derived_sphere_seam")
+            curve.id.as_str().contains("sphere-seam")
+                && result
+                    .source_fidelity()
+                    .annotations
+                    .exactness()
+                    .get(curve.id.as_str())
+                    .is_some_and(|note| note.entity() == cadmpeg_ir::Exactness::Derived)
+                && !result
+                    .source_fidelity()
+                    .annotations
+                    .provenance
+                    .contains_key(curve.id.as_str())
         })
         .expect("existing sphere seam curve");
     let seam = result
@@ -649,13 +658,12 @@ fn nurbs_boundary_curve_gets_isoparametric_pcurve() {
             .unwrap(),
     );
     assert!(result.ir().geometry.pcurves.iter().any(|pcurve| {
-        result
-            .source_fidelity()
-            .annotations
-            .provenance
-            .get(pcurve.id.as_str())
-            .and_then(|note| note.tag.as_deref())
-            == Some("derived_nurbs_isoparametric_pcurve")
+        pcurve.id.as_str().contains("#nurbs-isoparametric:")
+            && !result
+                .source_fidelity()
+                .annotations
+                .provenance
+                .contains_key(pcurve.id.as_str())
     }));
 }
 
@@ -685,13 +693,12 @@ fn linear_nurbs_surface_boundary_gets_affine_line_pcurve() {
             .unwrap(),
     );
     assert!(result.ir().geometry.pcurves.iter().any(|pcurve| {
-        result
-            .source_fidelity()
-            .annotations
-            .provenance
-            .get(pcurve.id.as_str())
-            .and_then(|note| note.tag.as_deref())
-            == Some("derived_nurbs_isoparametric_pcurve")
+        pcurve.id.as_str().contains("#nurbs-isoparametric:")
+            && !result
+                .source_fidelity()
+                .annotations
+                .provenance
+                .contains_key(pcurve.id.as_str())
             && matches!(pcurve.geometry, cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line_pcurve)
             if {
                 let direction = line_pcurve.direction().as_raw();
@@ -785,13 +792,12 @@ fn rational_nurbs_surface_row_gets_isoparametric_pcurve() {
             .unwrap(),
     );
     assert!(result.ir().geometry.pcurves.iter().any(|pcurve| {
-        result
-            .source_fidelity()
-            .annotations
-            .provenance
-            .get(pcurve.id.as_str())
-            .and_then(|note| note.tag.as_deref())
-            == Some("derived_nurbs_isoparametric_pcurve")
+        pcurve.id.as_str().contains("#nurbs-isoparametric:")
+            && !result
+                .source_fidelity()
+                .annotations
+                .provenance
+                .contains_key(pcurve.id.as_str())
     }));
 }
 

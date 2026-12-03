@@ -369,7 +369,7 @@ fn brep_and_free_geometry_round_trip_in_one_archive() {
     ]);
     ir.geometry.points.push(Point::new(
         PointId::mint("cadir:model:point#free").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(5.0, 6.0, 7.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(5.0, 6.0, 7.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -386,7 +386,6 @@ fn brep_and_free_geometry_round_trip_in_one_archive() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(Surface {
         id: SurfaceId::mint("cadir:model:surface#free").expect("identity grammar"),
@@ -399,7 +398,6 @@ fn brep_and_free_geometry_round_trip_in_one_archive() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.finalize();
     for version in [
@@ -695,7 +693,6 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
             .expect("a plane frame"),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face.clone(),
@@ -706,7 +703,6 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     let raised = [Point3::new(1.0, 1.0, 1.0), Point3::new(1.0, 0.0, 1.0)];
     for (index, position) in raised.into_iter().enumerate() {
@@ -714,8 +710,7 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
             .expect("identity grammar");
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(position)
-                .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
@@ -723,7 +718,6 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
                 .expect("identity grammar"),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     let position = |vertex: usize| match vertex {
@@ -751,7 +745,6 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
                 .expect("a line"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: EdgeId::mint(format!("cadir:model:edge#adjacent.{}", 7 + index))
@@ -765,7 +758,6 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
                     .expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     let coedges = (8..12)
@@ -784,7 +776,6 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     ir.geometry.coedges[7].radial_next = coedges[0].clone();
@@ -795,7 +786,6 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
         boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
             cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new()).expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.finalize();
     ir

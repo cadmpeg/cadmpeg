@@ -9,11 +9,12 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::construction::{kinds, Construction};
+use super::construction::{kinds, Construction, FrameValue};
 use super::dimension::Dimension;
 use super::names::CodecName;
-use super::selection::{OrderedSelection, SetSelection};
+use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
+use crate::units::{FinitePoint3, FiniteVector3};
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
 pub type NativeOptions = BTreeMap<CodecName, NativeOption>;
@@ -60,6 +61,14 @@ pub enum NativeOption {
     Selection(SetSelection),
     /// A selection that keeps source order.
     OrderedSelection(OrderedSelection),
+    /// A position, a length per coordinate.
+    Point(FinitePoint3),
+    /// Three components with no unit.
+    Vector(FiniteVector3),
+    /// A right-handed orthonormal frame.
+    Frame(FrameValue),
+    /// Values in source order.
+    List(Vec<NativeOption>),
 }
 
 /// A text of white space only, the empty text included.
@@ -232,7 +241,12 @@ pub enum Thickness {
     /// The whole thickness on one side.
     OneSide {
         /// The thickness.
-        value: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_value"
+        )]
+        value: Option<Dimension<PositiveLength>>,
         /// The side.
         #[serde(
             default,
@@ -246,9 +260,19 @@ pub enum Thickness {
     /// A thickness on each side.
     Offsets {
         /// The thickness outside.
-        outside: Dimension<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_outside"
+        )]
+        outside: Option<Dimension<Length>>,
         /// The thickness inside.
-        inside: Dimension<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_inside"
+        )]
+        inside: Option<Dimension<Length>>,
     },
     /// A source thickness whose meaning is not established.
     Native(NonBlankString),
@@ -353,11 +377,6 @@ pub enum BooleanOp {
     /// Joins with no material interaction. It occurs only in `Combine`.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Compound,
-    /// Joins the target and the tool, then removes each piece of one operand
-    /// that lies outside the other operand's material and that the other
-    /// operand encloses in some plane.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    UnionTrim,
     /// A source combination whose meaning is not established.
     Native(NonBlankString),
 }
@@ -372,6 +391,17 @@ pub enum Targets {
     All,
     /// The selected bodies.
     Selected(SetSelection),
+}
+
+impl Targets {
+    /// Bodies of the state `at` that the decoder does not read.
+    pub const fn unread(at: Anchor) -> Self {
+        Self::Selected(Selection {
+            at,
+            picks: Picks::Unread,
+            native: None,
+        })
+    }
 }
 
 /// What an operation that builds sheets makes and how it changes existing
@@ -596,3 +626,6 @@ cadmpeg_core::named_optional_field!(deserialize_solid, Solidify, "solid");
 cadmpeg_core::named_optional_field!(deserialize_support, Support, "support");
 cadmpeg_core::named_optional_field!(deserialize_targets, Targets, "targets");
 cadmpeg_core::named_optional_field!(deserialize_weight, Dimension<PositiveReal>, "weight");
+cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
+cadmpeg_core::named_optional_field!(deserialize_outside<T>, T, "outside");
+cadmpeg_core::named_optional_field!(deserialize_inside<T>, T, "inside");

@@ -36,7 +36,6 @@ use crate::native::features::FeatureDatumPlaneDescriptor;
 use crate::native::features::FeatureExtrudeProfileReference;
 use crate::native::features::FeatureInputBlock;
 use crate::native::features::FeatureOperationLabel;
-use crate::native::features::FeaturePayloadString;
 use crate::test_support::test_bytes::shifted_f64_bytes;
 use crate::test_support::test_om::multi_section_feature_history_payload;
 use crate::test_support::test_om::segment_om_record_area_payload;
@@ -111,39 +110,8 @@ fn unique_offset_data_store_rejects_a_second_matching_section() {
 }
 
 #[test]
-fn nx_feature_source_content_orders_payload_text() {
-    let text = FeaturePayloadString {
-        id: "text".into(),
-        operation_record: "record".into(),
-        ordinal: 0,
-        value: crate::payload_text::PayloadText::new("Through".to_owned()).unwrap(),
-        source_offset: 30,
-    };
-    let later = FeaturePayloadString {
-        id: "later".into(),
-        operation_record: "record".into(),
-        ordinal: 1,
-        value: crate::payload_text::PayloadText::new("Later".to_owned()).unwrap(),
-        source_offset: 40,
-    };
-    let content =
-        crate::native::attach::feature_projection::feature_source_content(&[&later, &text])
-            .unwrap();
-    assert!(matches!(
-        &content[0],
-        cadmpeg_ir::features::FeatureSourceContent::Text(value) if value == "Through"
-    ));
-    assert!(matches!(
-        &content[1],
-        cadmpeg_ir::features::FeatureSourceContent::Text(value) if value == "Later"
-    ));
-}
-
-#[test]
 fn nx_boolean_projection_rejects_target_tool_alias_overlap() {
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use crate::native::operation::{BodyOperand, Definition};
     use std::collections::BTreeMap;
 
     let operation = FeatureBooleanOperation {
@@ -159,42 +127,29 @@ fn nx_boolean_projection_rejects_target_tool_alias_overlap() {
     let roots = BTreeMap::from([(10, 10), (20, 10)]);
 
     assert_eq!(
-        crate::native::attach::boolean_feature_definition(
+        crate::native::attach::boolean_operation_definition(
             &operation,
             &roots,
             &crate::native::segments::BooleanOffsetStoreResolution::None,
             &BTreeMap::new(),
-        )
-        .unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::Combine {
-            operands: cadmpeg_ir::features::CombineOperands::new(
-                BodySelection::Native("nx:om-object-index#10".to_string()),
-                BodySelection::Native("nx:om-object-indices#20".to_string()),
-            )
-            .unwrap(),
-
-            op: BooleanKind::Cut,
-            keep_tools: false,
-
-            destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-        })
+        ),
+        Definition::Combine {
+            kind: crate::native::features::FeatureBooleanKind::Subtract,
+            target: BodyOperand::Native("nx:om-object-index#10".to_string()),
+            tools: BodyOperand::Native("nx:om-object-indices#20".to_string())
+        }
     );
 
     let missing_tool = BTreeMap::from([(10, 10)]);
     assert!(matches!(
-        crate::native::attach::boolean_feature_definition(
+        crate::native::attach::boolean_operation_definition(
             &operation,
             &missing_tool,
             &crate::native::segments::BooleanOffsetStoreResolution::None,
             &BTreeMap::new(),
-        )
-        .unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. })
-            if matches!(
-                (operands.target(), operands.tools()),
-                (BodySelection::Native(target), BodySelection::Native(tools))
-                    if target == "nx:om-object-index#10" && tools == "nx:om-object-indices#20"
-            )
+        ),
+        Definition::Combine { target: BodyOperand::Native(target), tools: BodyOperand::Native(tools), .. }
+            if target == "nx:om-object-index#10" && tools == "nx:om-object-indices#20"
     ));
 }
 
@@ -460,7 +415,7 @@ fn decode_orders_and_deduplicates_linked_feature_history_sections() {
     assert_eq!(
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
             .map(|feature| feature.name.as_deref())
@@ -496,19 +451,29 @@ fn decoded_feature_ids_preserve_source_order_and_ordinals_reverse_history() {
     assert!(labels
         .windows(2)
         .all(|pair| pair[0].id.as_str() < pair[1].id.as_str()));
-    let features = &result.ir().model.features;
-    assert_eq!(
-        features
-            .iter()
-            .map(|feature| feature.ordinal)
-            .collect::<Vec<_>>(),
-        (0..12).rev().collect::<Vec<_>>()
-    );
-    assert_eq!(
-        features[0].dependencies.as_slice(),
-        [features[1].id.clone()]
-    );
-    assert!(features[11].dependencies.is_empty());
+    let timeline = result
+        .ir()
+        .design
+        .containers
+        .iter()
+        .find_map(|container| match container {
+            cadmpeg_ir::design::container::Container::Ordered { members, .. } => Some(members),
+            _ => None,
+        })
+        .expect("history timeline");
+    let members = timeline
+        .iter()
+        .map(|member| match member {
+            cadmpeg_ir::design::refs::Member::Feature(id) => id.as_str(),
+            cadmpeg_ir::design::refs::Member::Container(_) => panic!("feature"),
+        })
+        .collect::<Vec<_>>();
+    let expected = labels
+        .iter()
+        .rev()
+        .map(|label| label.id.replace(":operation-label#", ":feature#"))
+        .collect::<Vec<_>>();
+    assert_eq!(members, expected);
 }
 
 #[test]
@@ -599,29 +564,33 @@ fn decode_retains_role_scoped_om_record_area_header() {
     assert_eq!(body_reference_occurrences[0].operation_label, labels[0].id);
     assert_eq!(body_reference_occurrences[0].ordinal, Some(0));
     assert_eq!(body_reference_occurrences[0].body.value(), 6466);
-    let feature = result.ir().model.features.first().expect("neutral feature");
+    let feature = result.ir().design.features.first().expect("design feature");
     assert_eq!(feature.name.as_deref(), Some("UNITE"));
     assert_eq!(feature.suppressed, None);
-    assert_eq!(feature.native_ref.as_deref(), Some(labels[0].id.as_str()));
     assert_eq!(
-        feature.source_properties.get("body_reference.0"),
-        Some(&"6466".to_string())
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(labels[0].id.as_str())
     );
-    assert!(matches!(
-        feature.evaluation.definition(), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Combine {
-            operands,
-
-            op: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
-            keep_tools: false,
-            ..
-        }) if matches!(
-            (operands.target(), operands.tools(),),
-            (
-                cadmpeg_ir::features::selections::BodySelection::Native(target),
-                cadmpeg_ir::features::selections::BodySelection::Native(tools),
-            )
-                if target == "nx:om-object-index#6466" && tools == "nx:om-object-indices#6476,127"
-    )));
+    let cadmpeg_ir::design::feature::FeatureOperation::Combine(combine) =
+        &feature.definition.operation
+    else {
+        panic!("combine")
+    };
+    assert_eq!(
+        combine.op,
+        Some(cadmpeg_ir::design::options::BooleanOp::Join)
+    );
+    assert_eq!(
+        combine.target.as_ref().unwrap().native.as_deref(),
+        Some(["nx:om-object-index#6466".to_owned()].as_slice())
+    );
+    assert_eq!(
+        combine.tools.native.as_deref(),
+        Some(["nx:om-object-indices#6476,127".to_owned()].as_slice())
+    );
     assert!(
         cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
             .expect("validate the neutral model")
@@ -649,13 +618,13 @@ fn decode_resolves_feature_header_input_to_unique_data_block() {
     assert_eq!(inputs[0].input_slot.number(), 0);
     assert_eq!(inputs[0].object.value(), 1);
     assert!(inputs[0].data_block.ends_with(":block#1"));
+    let feature = &result.ir().design.features[0];
     assert_eq!(
-        result.ir().model.features[0].source_properties["input_block.0"],
-        inputs[0].data_block
-    );
-    assert_eq!(
-        result.ir().model.features[0].source_properties["input_block_record.0"],
-        inputs[0].id
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(inputs[0].operation_label.as_str())
     );
     let references = result
         .ir()

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -313,7 +312,6 @@ fn generated_compound_loft_writes_every_tail_shape_source_less() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
         source_less.geometry.procedural_surfaces[0].edit_definition(|definition| {
             let ProceduralSurfaceDefinition::CompoundLoft(definition_payload) = definition else {

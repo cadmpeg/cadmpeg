@@ -5,7 +5,8 @@ Rewrites the `[workspace.package]` version and every internal
 `[workspace.dependencies]` cadmpeg-* requirement in the root `Cargo.toml` to
 the given version, keeping them in lockstep (the cargo-dist release derives its
 release set by matching the pushed git tag against these package versions, so
-they must equal the tag).
+they must equal the tag). A requirement is exact (`=`): the crates of one
+release are used together.
 
 This edits `Cargo.toml` only. Refresh `Cargo.lock` afterwards with
 `cargo update --workspace`.
@@ -27,7 +28,7 @@ VERSION_RE = re.compile(
 )
 
 # A `[workspace.dependencies]` line for an internal path crate, e.g.
-#   cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "0.1.1" }
+#   cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.1.1" }
 INTERNAL_DEP_RE = re.compile(
     r'^(?P<head>cadmpeg[\w-]*\s*=\s*\{[^}]*path\s*=\s*"crates/[^"]+"[^}]*version\s*=\s*")'
     r'(?P<ver>[^"]+)'
@@ -70,9 +71,10 @@ def bump(cargo_toml: Path, version: str) -> list[str]:
             m = INTERNAL_DEP_RE.match(line)
             if m:
                 crate = line.split("=", 1)[0].strip()
-                if m.group("ver") != version:
-                    changes.append(f"{crate} {m.group('ver')} -> {version}")
-                lines[i] = f"{m.group('head')}{version}{m.group('tail')}{newline}"
+                pin = f"={version}"
+                if m.group("ver") != pin:
+                    changes.append(f"{crate} {m.group('ver')} -> {pin}")
+                lines[i] = f"{m.group('head')}{pin}{m.group('tail')}{newline}"
 
     if not package_version_set:
         raise SystemExit(

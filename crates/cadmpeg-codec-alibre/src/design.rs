@@ -18,6 +18,8 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, MulOp, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, SheetMetalRuleId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
@@ -44,13 +46,11 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveLength};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use crate::history::{
@@ -205,7 +205,7 @@ impl Projection<'_> {
         Ok(Sketch {
             id: id.clone(),
             owner: owner.clone(),
-            name: Some(sketch.name.clone()),
+            name: None,
             plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
                 inputs: vec![Self::input(Relation::Coincident, reference, None)],
                 resolved: Some(frame_value(&sketch.frame)?),
@@ -498,7 +498,9 @@ impl Projection<'_> {
                     extent: Some(self.limit(*end)),
                     standard: None,
                     thread: None,
-                    targets: None,
+                    targets: Some(cadmpeg_ir::design::options::Targets::unread(
+                        cadmpeg_ir::design::selection::Anchor::Input,
+                    )),
                     series: Vec::new(),
                     native_options: BTreeMap::new(),
                     source_settings: BTreeMap::new(),
@@ -617,16 +619,17 @@ impl Projection<'_> {
         }
     }
 
-    /// A positive length that binds the parameter with this name. A parameter
-    /// that is no positive length is named in `unread`.
-    fn positive_length(
+    /// A length that binds the parameter with this name. A parameter that is
+    /// no length, or whose value `admits` refuses, is named in `unread`.
+    fn length<T>(
         &self,
         name: &str,
+        admits: impl Fn(f64) -> Option<T>,
         unread: &mut Vec<String>,
-    ) -> Option<Dimension<PositiveLength>> {
+    ) -> Option<Dimension<T>> {
         let at = self.parameter_named(name)?;
         let parameter = &self.history.parameters[at];
-        if parameter.kind == ParameterKind::Length && parameter.value > 0.0 {
+        if parameter.kind == ParameterKind::Length && admits(parameter.value).is_some() {
             Some(Dimension::Parameter(self.parameters[at].clone()))
         } else {
             unread.push(name.to_owned());
@@ -645,15 +648,15 @@ impl Projection<'_> {
             return Ok(None);
         };
         let mut unread = Vec::new();
-        let Some(thickness) = self.positive_length("AD_Thickness", &mut unread) else {
+        let Some(thickness) = self.length("AD_Thickness", PositiveLength::new, &mut unread) else {
             losses.push(AlibreLossCode::HistorySheetMetalSettingsUnmapped.note(
                 "the AD_Thickness parameter is no positive length, so the part states no sheet-metal rule",
             ));
             return Ok(None);
         };
-        let radius = self.positive_length("AD_GlobalBendRadius", &mut unread);
-        let width = self.positive_length("AD_BendReliefWidth", &mut unread);
-        let depth = self.positive_length("AD_BendReliefDepth", &mut unread);
+        let radius = self.length("AD_GlobalBendRadius", NonNegativeLength::new, &mut unread);
+        let width = self.length("AD_BendReliefWidth", PositiveLength::new, &mut unread);
+        let depth = self.length("AD_BendReliefDepth", PositiveLength::new, &mut unread);
         let bound = |at: usize| self.parameters[at].clone();
         let allowance = self
             .typed(
@@ -701,7 +704,7 @@ impl Projection<'_> {
         if !unread.is_empty() {
             losses.push(
                 AlibreLossCode::HistorySheetMetalSettingsUnmapped.note(format!(
-                    "the sheet-metal parameters {} are not of their expected kind (a positive length, a unitless real for AD_KFactor, an integer for AD_BendReliefType) and are not projected",
+                    "the sheet-metal parameters {} are not of their expected kind (a positive length, a length of at least 0 for AD_GlobalBendRadius, a unitless real for AD_KFactor, an integer for AD_BendReliefType) and are not projected",
                     unread.join(", ")
                 )),
             );
@@ -765,6 +768,7 @@ impl Projection<'_> {
                     tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
                         parameter.value.to_string(),
                     )],
+                    unplaced: Vec::new(),
                 },
             },
         };
@@ -790,7 +794,7 @@ impl Projection<'_> {
             owner,
             position: None,
             name: NonBlankString::new(parameter.name.clone()),
-            kind,
+            kind: Some(kind),
             unit,
             definition: ParameterDefinition::Expression(definition),
             value: Some(match parameter.kind {
@@ -933,6 +937,7 @@ pub(crate) fn project(
             sketch_constraints.extend(constraints);
         }
         features.push(Feature {
+            unstated: None,
             id: projection.features[at].clone(),
             name: Some(feature.name.clone()),
             suppressed: None,
@@ -986,6 +991,7 @@ pub(crate) fn project(
     ir.design.sheet_metal_rules.extend(rule);
     ir.design.features.extend(features);
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: timeline.clone(),
         kind: OrderedKind::Timeline,
         members,
@@ -1007,6 +1013,7 @@ pub(crate) fn project(
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));

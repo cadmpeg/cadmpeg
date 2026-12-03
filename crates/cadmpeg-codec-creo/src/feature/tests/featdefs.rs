@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::wire;
 
@@ -7,7 +6,8 @@ use crate::test_support::build_prt;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchEntityId};
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ops::sketch::{Operand, SketchPlane, SketchRelation};
 
 use crate::container::{self};
 use crate::CreoCodec;
@@ -465,88 +465,45 @@ fn scan_decodes_featdefs_segtab_line_and_arc_rows() {
     );
     let sketch = result
         .ir()
-        .model
+        .design
         .sketches
         .iter()
         .find(|sketch| sketch.id.as_str() == "creo:model:sketch#40")
         .expect("neutral unplaced sketch");
-    assert_eq!(
-        sketch.placement,
-        cadmpeg_ir::sketches::SketchPlacement::Unresolved {}
+    assert!(
+        matches!(&sketch.plane, SketchPlane::Placed(placement) if placement.resolved.is_none())
     );
-    assert_eq!(
-        result
+    let fields = native_sketch.fields().unwrap();
+    assert_eq!(fields["segments"][1]["radius_dimension_id"], 11);
+    assert_eq!(fields["segments"][1]["secondary_radius_dimension_id"], 12);
+    for (constraint, kind, entity) in [
+        ("segtab-radius:43", "radius", 43),
+        ("segtab-radius2:43", "radius2", 43),
+        ("verhor:4", "verhor", 4),
+    ] {
+        let id = format!("creo:featdefs:sketch_constraint#40:{constraint}");
+        let constraint = result
             .ir()
-            .model
-            .sketch_entities
+            .design
+            .sketch_constraints
             .iter()
-            .filter(|entity| entity.sketch == sketch.id)
-            .count(),
-        5
-    );
-    let constraints = result
-        .ir()
-        .model
-        .sketch_constraints
-        .iter()
-        .filter(|constraint| constraint.sketch == sketch.id)
-        .collect::<Vec<_>>();
-    assert_eq!(constraints.len(), 7);
-    for (field, ordinal) in [("radius", 11), ("radius2", 12)] {
-        let constraint = constraints
-            .iter()
-            .find(|constraint| {
-                constraint.id.as_str()
-                    == format!("creo:featdefs:sketch_constraint#40:segtab-{field}:43")
-            })
-            .expect("segment radius binding");
-        let SketchConstraintDefinitionInput::Native {
-            native_kind,
-            native_properties,
-            entities,
+            .find(|constraint| constraint.sketch == sketch.id && constraint.id.as_str() == id)
+            .expect("native segment relation");
+        let SketchRelation::Native {
+            kind: stored,
             operands,
             ..
-        } = constraint.definition.kind()
+        } = &constraint.relation
         else {
-            panic!("untyped segment radius binding must remain native");
+            panic!("the relation must remain native: {constraint:#?}");
         };
-        assert_eq!(native_kind.as_str(), format!("creo:segtab:{field}"));
-        assert_eq!(native_properties["dimension_ordinal"], ordinal.to_string());
+        assert_eq!(stored.as_str(), format!("creo:segtab:{kind}"));
+        let entity = format!("creo:featdefs:sketch_entity#40:{entity}");
         assert_eq!(
-            entities,
-            &[SketchEntityId::mint("creo:featdefs:sketch_entity#40:43").unwrap()]
+            operands,
+            &[Operand::Entity(SketchEntityId::mint(entity).unwrap())]
         );
-        assert_eq!(
-            operands[1].field.as_ref().map(|field| field.name.as_str()),
-            Some(field)
-        );
-        assert_eq!(operands[1].object_index, Some(ordinal));
     }
-    let point_verhor = constraints
-        .iter()
-        .find(|constraint| constraint.id.as_str() == "creo:featdefs:sketch_constraint#40:verhor:4")
-        .expect("point verhor constraint");
-    let SketchConstraintDefinitionInput::Native {
-        native_kind,
-        native_properties,
-        entities,
-        operands,
-        ..
-    } = point_verhor.definition.kind()
-    else {
-        panic!("point verhor must remain native");
-    };
-    assert_eq!(native_kind, "creo:segtab:verhor");
-    assert_eq!(native_properties["verhor"], "2");
-    assert_eq!(
-        entities,
-        &[SketchEntityId::mint("creo:featdefs:sketch_entity#40:4").unwrap()]
-    );
-    assert_eq!(
-        operands[0].field.as_ref().map(|field| field.name.as_str()),
-        Some("ext_id")
-    );
-    assert_eq!(operands[0].object_index, Some(4));
 }
 
 #[test]

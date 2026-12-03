@@ -141,7 +141,7 @@ fn point_evaluation_borrows_only_indexed_nurbs_and_polyline_rows() {
         curve
             .pole_rows()
             .point_at(1)
-            .map(crate::features::geometry::FinitePoint3::get),
+            .map(crate::units::FinitePoint3::get),
         Some(Point3::new(2.0, 0.0, 0.0))
     );
     assert_eq!(curve.pole_rows().weight_at(1), Some(2.0));
@@ -152,7 +152,7 @@ fn point_evaluation_borrows_only_indexed_nurbs_and_polyline_rows() {
             &curve,
             0.5
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(4.0 / 3.0, 0.0, 0.0))
     );
 
@@ -166,9 +166,7 @@ fn point_evaluation_borrows_only_indexed_nurbs_and_polyline_rows() {
     )
     .unwrap();
     assert_eq!(
-        polyline
-            .point_at(1)
-            .map(crate::features::geometry::FinitePoint3::get),
+        polyline.point_at(1).map(crate::units::FinitePoint3::get),
         Some(Point3::new(2.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -183,7 +181,7 @@ fn point_evaluation_borrows_only_indexed_nurbs_and_polyline_rows() {
             &geometry,
             0.5
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(1.0, 0.0, 0.0))
     );
 }
@@ -252,7 +250,7 @@ fn analytic_parabola_and_hyperbola_use_step_parameterization() {
             &parabola,
             1.5
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(4.5, 6.0, 0.0))
     );
 
@@ -304,7 +302,7 @@ fn transformed_carriers_preserve_basis_parameters() {
             &curve,
             3.0
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(-4.0, 5.0, 6.0))
     );
 
@@ -329,7 +327,7 @@ fn transformed_carriers_preserve_basis_parameters() {
             2.0,
             3.0
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(0.0, 11.0, 6.0))
     );
 }
@@ -357,7 +355,7 @@ fn polyline_carriers_evaluate_in_both_parameter_directions() {
             &increasing,
             2.0
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(1.0, 0.0, 0.0))
     );
 
@@ -382,7 +380,7 @@ fn polyline_carriers_evaluate_in_both_parameter_directions() {
             &decreasing,
             2.5
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(0.5, 0.0, 0.0))
     );
 }
@@ -425,7 +423,7 @@ fn analytic_surface_points_that_overflow_report_the_non_finite_point() {
             -f64::MAX,
             0.0
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -436,7 +434,7 @@ fn analytic_surface_points_that_overflow_report_the_non_finite_point() {
                 -f64::MAX,
                 0.0
             ))
-            .map(crate::features::geometry::FinitePoint3::get),
+            .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 0.0))
     );
 }
@@ -498,7 +496,7 @@ fn a_placed_surface_reports_the_point_its_placement_reaches_where_its_basis_poin
             -f64::MAX,
             0.0
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 1.0))
     );
 }
@@ -515,7 +513,6 @@ fn an_arena_surface_point_that_overflows_reports_the_non_finite_point() {
         id: surface_id.clone(),
         geometry: SurfaceGeometry::Solved(overflowing_plane()),
         source_object: None,
-        native_ref: None,
     });
     let index = crate::index::ModelIndex::build(&ir);
     let budget = cadmpeg_core::decode::WorkBudget::new(64);
@@ -754,7 +751,7 @@ fn conic_arms_refuse_points_and_derivatives_that_overflow() {
 
 #[test]
 fn curve_evaluators_hand_back_admitted_values_and_refuse_overflow() {
-    use crate::features::geometry::{FinitePoint3, FiniteVector3};
+    use crate::units::{FinitePoint3, FiniteVector3};
 
     let line = |origin: Point3| {
         SolvedCurveGeometry::Line(
@@ -928,13 +925,11 @@ fn a_subset_whose_support_parameter_overflows_reports_the_support_evaluation() {
             id: base_id.clone(),
             geometry: SurfaceGeometry::Solved(plane.clone()),
             source_object: None,
-            native_ref: None,
         },
         crate::geometry::Surface {
             id: subset_id.clone(),
             geometry: SurfaceGeometry::Solved(plane),
             source_object: None,
-            native_ref: None,
         },
     ];
     // The u range runs down from 1e308 while its sense runs up, so the
@@ -977,7 +972,7 @@ fn a_subset_whose_support_parameter_overflows_reports_the_support_evaluation() {
             0.0,
             0.5
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(1.0e308, 0.5, 0.0))
     );
 }

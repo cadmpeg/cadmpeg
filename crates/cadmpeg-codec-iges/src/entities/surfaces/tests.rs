@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(clippy::unwrap_used)]
-
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 use std::io::Cursor;
@@ -12,7 +10,6 @@ use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::geometry::CurveGeometry;
@@ -22,6 +19,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
@@ -255,14 +253,12 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.curves.push(Curve {
         parameter_range: None,
         id: generatrix_id.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(generatrix)),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.points.extend([
         Point::new(
@@ -281,13 +277,11 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
             id: start_vertex.clone(),
             point: start_point,
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: end_vertex.clone(),
             point: end_point,
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.edges.push(Edge {
@@ -299,7 +293,6 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
             end_vertex,
         )),
         tolerance: None,
-        native_ref: None,
     });
 
     let arena = DecodeArena::new();
@@ -387,7 +380,7 @@ fn decode_solves_a_parameter_matched_ruled_surface() {
             0.25,
             0.75
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0))
     );
     assert!(result

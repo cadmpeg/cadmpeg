@@ -22,7 +22,7 @@
 //! Each stays in its object's native record, whose shape payload holds the
 //! parsed B-rep.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -31,10 +31,11 @@ use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::EvaluationId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use serde_json::{Map, Value};
 
@@ -127,7 +128,12 @@ impl Design {
             .design
             .features
             .iter()
-            .filter_map(|feature| Some((feature.native_ref.clone()?, feature.id.clone())))
+            .filter_map(|feature| {
+                Some((
+                    feature.native_ref.clone()?.into_string(),
+                    feature.id.clone(),
+                ))
+            })
             .collect();
         Some(Self {
             scope: scope.definition.clone(),
@@ -296,7 +302,7 @@ pub(crate) fn state(
                             ..StateDelta::default()
                         },
                     }),
-                    native_ref: Some(payload.payload.id.clone()),
+                    native_ref: native_record_id(payload.payload.id.clone()),
                 });
                 base = Some(Base {
                     reference: StateBase::Evaluation(id),
@@ -331,7 +337,7 @@ pub(crate) fn state(
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: Some(payload.payload.id.clone()),
+                native_ref: native_record_id(payload.payload.id.clone()),
             });
         }
     }
@@ -397,10 +403,26 @@ fn home(
                     .is_some_and(|kind| crate::design::stores_tool_body(kind))
                 && !ir.design.features.iter().any(|candidate| {
                     &candidate.id == feature
-                        && matches!(
-                            candidate.definition.operation,
-                            FeatureOperation::Stored { .. }
-                        )
+                        && match &candidate.definition.operation {
+                            FeatureOperation::Stored { .. } => true,
+                            FeatureOperation::Extrude(value) => matches!(
+                                value.output.boolean,
+                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
+                            ),
+                            FeatureOperation::Revolve(value) => matches!(
+                                value.output.boolean,
+                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
+                            ),
+                            FeatureOperation::Primitive(value) => matches!(
+                                value.output.boolean,
+                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
+                            ),
+                            FeatureOperation::Loft(value) => matches!(
+                                value.output.boolean,
+                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
+                            ),
+                            _ => false,
+                        }
                 }) =>
         {
             Home::Tool(feature.clone())
@@ -1048,8 +1070,7 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
 
 /// Restate the model-class and design records that name a record the pass
 /// moved out of the geometry: an appearance binding or a tessellation of it
-/// stays in its source record, with a loss; a legacy feature lists only the
-/// bodies of the current model it produces; and a stored-geometry feature
+/// stays in its source record, with a loss; and a stored-geometry feature
 /// names the bodies of the state after it (§5.10).
 fn restate_references(
     ir: &mut CadIr,
@@ -1098,35 +1119,6 @@ fn restate_references(
         losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
             "{bindings} appearance binding(s) and {tessellations} tessellation(s) of shapes held outside the current geometry remain in the GUI document and the shape payload records"
         )));
-    }
-
-    let bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str().to_owned())
-        .collect::<BTreeSet<_>>();
-    for feature in &mut ir.model.features {
-        if feature
-            .evaluation
-            .outputs()
-            .iter()
-            .all(|body| bodies.contains(body.as_str()))
-        {
-            continue;
-        }
-        let outputs = feature
-            .evaluation
-            .outputs()
-            .iter()
-            .filter(|body| bodies.contains(body.as_str()))
-            .cloned()
-            .collect::<Vec<_>>();
-        feature.evaluation.set_outputs(
-            outputs
-                .try_into()
-                .map_err(|_| CodecError::malformed("feature outputs repeat a body"))?,
-        );
     }
 
     // A stored-geometry feature names the bodies of the state after it: an

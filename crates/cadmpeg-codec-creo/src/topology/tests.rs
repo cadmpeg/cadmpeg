@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 use crate::test_support::build_prt;
 use crate::test_support::push_generated_plane_row;
 use crate::test_support::push_generated_topology_row;
@@ -510,7 +509,7 @@ fn decode_transfers_closed_plane_intersection_brep() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let model = &result.ir().model;
+
     let geometry = &result.ir().geometry;
     let namespace = result.ir().native.namespace("creo").unwrap();
     assert_eq!(namespace.arenas()["half_edges"].len(), 12);
@@ -646,38 +645,13 @@ fn decode_transfers_closed_plane_intersection_brep() {
         geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::Solid
     );
-    let feature = model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("feature 4");
-    assert_eq!(
-        *feature.evaluation.outputs(),
-        vec![geometry.bodies[0].id.clone()]
-    );
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Fillet { groups },
-    ) = feature.evaluation.definition()
-    else {
-        panic!("round definition: {:#?}", feature.evaluation.definition());
+    let feature = crate::test_support::test_design::feature(result.ir(), 4);
+    let (picks, native, _) = crate::test_support::test_design::round(feature);
+    let cadmpeg_ir::design::selection::Picks::Named(picks) = picks else {
+        panic!("named edges: {picks:#?}");
     };
-    let [cadmpeg_ir::features::edge_treatments::FilletGroup { edges, .. }] = groups.as_slice()
-    else {
-        panic!("round groups: {groups:#?}");
-    };
-    let cadmpeg_ir::features::selections::EdgeSelection::Resolved { edges, native } = edges else {
-        panic!("round edges: {edges:#?}");
-    };
-    assert_eq!(
-        edges,
-        &[
-            cadmpeg_ir::ids::EdgeId::mint("creo:visibgeom:edge#10".to_string())
-                .expect("identity grammar"),
-            cadmpeg_ir::ids::EdgeId::mint("creo:visibgeom:edge#11".to_string())
-                .expect("identity grammar"),
-        ]
-    );
-    assert_eq!(native, "creo:allfeatur:edgs_affected#4:10,11");
+    assert_eq!(picks.as_slice().len(), 2);
+    assert_eq!(native, ["creo:allfeatur:edgs_affected#4:10,11"]);
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");

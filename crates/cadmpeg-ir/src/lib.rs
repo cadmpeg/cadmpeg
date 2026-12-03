@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Format-neutral CAD documents and the codec interfaces that produce them.
 //!
 //! [`CadIr`] stores units, tolerances, and flat entity arenas connected by
@@ -31,9 +30,9 @@
 //! distinguish derived, inferred, and unknown values. Native namespaces and
 //! unknown records retain source-specific data outside the neutral model.
 //!
-//! Product components, occurrence instancing, and assembly joints have neutral arenas.
-//! Product prototypes and occurrence trees retain assembly identity and
-//! placement. Joint and mate constraints are reserved.
+//! Product definitions and occurrences have neutral arenas.
+//! Product definitions and occurrence trees retain assembly identity and
+//! placement. A joint is a design feature.
 
 extern crate self as cadmpeg_ir;
 
@@ -58,15 +57,14 @@ pub mod draft;
 pub mod drawings;
 pub mod eval;
 pub mod examples;
-pub mod features;
 pub mod geometry;
 pub(crate) mod give_up;
 pub mod hash;
-pub mod history_body;
 
 pub mod ids;
 pub mod index;
 pub mod math;
+pub mod members;
 pub mod native;
 pub mod physics;
 pub mod pmi;
@@ -79,10 +77,7 @@ pub mod references;
 pub mod report;
 pub mod scalar;
 pub mod schema;
-pub mod semantic_annotations;
-pub mod sketches;
 pub mod source_fidelity;
-pub mod spreadsheets;
 pub mod structural_order;
 pub mod subd;
 pub mod tessellation;
@@ -105,28 +100,21 @@ pub use document::{
     ArenaHome, ArenaName, CadIr, CensusKey, ScopeViolation, SourceMeta, IR_VERSION,
 };
 pub use draft::ModelDraft;
-pub use features::{
-    ConfigurationId, Feature, FeatureDefinition, FeatureId, FeatureOperation, LoftGuidance,
-    ParameterId,
-};
 pub use ids::{is_valid_identity, IdentityError};
 pub use native::{
     LossCount, Native, NativeConvertError, NativeField, NativeNamespace, NativeRecord,
 };
 pub use pmi::{
-    DatumReference, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
-    GeometricToleranceKind, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension,
-    PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
-};
-pub use presentation::{
-    CameraState, PresentationDocument, PresentationId, PresentationState, PresentationStateKind,
-    ViewPresentation,
+    AngleSelection, DatumReference, DatumTargetForm, DimensionDisplay, DimensionModifier,
+    FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
+    Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
+    PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 pub use presentation::{PresentationItem, PresentationLayer};
 pub use products::{
-    AssemblyJoint, ExternalDocument, InstanceBodies, JointConnector, JointId, JointLimits,
-    JointOperand, JointOperands, Occurrence, OperandContainer, PairedJointKind, PlaneSense,
-    ProductDefinition, ProductDefinitionKind, Storage, TangentContact,
+    ExternalDocument, GeneratedFrom, InstanceBodies, JointId, ListedContent, MemberAction,
+    MemberRule, Occurrence, ProductDefinition, ProductDefinitionKind, Representation,
+    RepresentationContent, RepresentationDetail, RepresentationMember, RepresentationRef, Storage,
 };
 /// Source location attached to a [`report::loss::LossNote`].
 pub use provenance::{
@@ -134,22 +122,10 @@ pub use provenance::{
     SourceGeometryRole, SourceLocation, SourceObjectAssociation, SourceProvenance,
     StaticStreamName, StreamName,
 };
-pub use references::{ReferenceSelection, ReferenceTarget};
 
-pub use sketches::{
-    NativeOperandField, Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinition,
-    SketchConstraintId, SketchCoordinateAxis, SketchDistanceMeasurement, SketchDistancePair,
-    SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry, SketchId, SketchNativeOperand,
-    SketchPlacement, SpatialSketch, SpatialSketchEntity, SpatialSketchEntityId,
-    SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchId, SpatialSketchProfile,
-};
 pub use source_fidelity::{
     decode_sidecar_path, DecodeSidecar, DecodeSidecarParseError, RetainedBytes,
     RetainedSourceRecord, SourceFidelity,
-};
-pub use spreadsheets::{
-    CellAddress, Spreadsheet, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId,
-    SpreadsheetRange,
 };
 pub use subd::{
     SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdFaceSide, SubdGripDirection, SubdGripWedge,
@@ -157,9 +133,10 @@ pub use subd::{
     SubdSurface, SubdSymmetry, SubdSymmetryKind, SubdVertex, SubdVertexGripLayout, SubdVertexTag,
 };
 pub use unknown::{NativeUnknownRecord, UnknownRecord};
+#[doc(hidden)]
 pub use validate::admit::{
-    admit, admit_with_additional_native_identities, admit_with_annotations, Admission,
-    CATIA_ADMISSION, DRAFT_CORE, HISTORY_BODY_ADMISSION, RHINO_DRAFT, RHINO_INSTANCE,
+    admit, admit_closed_topology, admit_with_additional_native_identities, admit_with_annotations,
+    Admission, CATIA_ADMISSION, DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE,
 };
 pub use validate::{validate_neutral, validate_neutral_with_source_fidelity};
 

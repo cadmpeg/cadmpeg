@@ -465,7 +465,7 @@ pub(crate) fn prepare(
         Err(error) if !policy.strictness.reject_errors && is_resource_limit(&error) => {
             Validation::Incomplete(error.to_string())
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.with_load(&loaded)),
     };
     Ok(PreparedConversion {
         document: loaded,
@@ -514,9 +514,10 @@ impl PreparedConversion {
             Err(error) => {
                 return Err(plan_refusal(
                     error,
-                    self.document.decode_report().cloned(),
+                    self.document.reported_decode().cloned(),
                     self.validation.report().cloned(),
-                ));
+                )
+                .with_load(&self.document));
             }
         };
         let carried = self.validation.report().map_or(0, |report| {
@@ -635,8 +636,8 @@ pub(crate) enum EmittedArtifact {
     StdoutWithoutSidecar,
 }
 
-/// Restates an unsupported target and a strictness refusal as typed
-/// refusals.
+/// Restates an unsupported target, a strictness refusal, and a writer's
+/// failure as typed refusals.
 ///
 /// Resource failures retain their typed evidence; other plan failures stay
 /// operational.
@@ -656,6 +657,12 @@ fn plan_refusal(
             decode_report,
             validation,
             rejection: Box::new(rejection),
+        }
+        .into(),
+        EncodeError::Failed(failure) => ConversionRefusal::EncodeFailed {
+            failure,
+            decode_report,
+            validation,
         }
         .into(),
         error => ApplicationError::from(error).at_stage(RefusalStage::Plan),

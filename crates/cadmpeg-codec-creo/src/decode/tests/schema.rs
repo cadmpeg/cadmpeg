@@ -4,16 +4,25 @@
 //! No external CAD file is used; every fixture is a hand-built PSB byte image
 //! exercising the `#UGC:2` framing, the `#\n#<name>\n` section-boundary rule, the
 //! persistence-layout signals, and the `srf_array`/`crv_array` count headers.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::wire;
 
 use crate::test_support::build_prt;
 use crate::test_support::push_generated_plane_row;
+use crate::test_support::test_design as design;
 use crate::test_support::visibgeom_payload;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ops::dressup::HoleShape;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::options::{BodyForm, Boolean};
+use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::CreoCodec;
 
@@ -36,25 +45,20 @@ fn decode_types_class_911_as_unresolved_hole() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("hole feature");
-    assert!(matches!(
-        feature.evaluation.definition(), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Hole {
-            face: None,
-            placements: None,
-            shape,
-
-            extent: None,
-            ..
-        }) if matches!((shape.construction(), &shape.diameter(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: cadmpeg_ir::features::holes::HoleKind::Unresolved(None),
-                ..
-            }, None,))));
+    let feature = design::feature(result.ir(), 4);
+    {
+        let FeatureOperation::Hole(hole) = &feature.definition.operation else {
+            panic!("a hole: {:#?}", feature.definition.operation);
+        };
+        assert_eq!(hole.start, None);
+        assert_eq!(hole.direction, None);
+        assert_eq!(hole.extent, None);
+        let HoleShape::Bore(bore) = &hole.shape else {
+            panic!("a bore: {:#?}", hole.shape);
+        };
+        assert_eq!(bore.diameter, None);
+        assert_eq!(bore.head, None);
+    }
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -155,23 +159,15 @@ fn decode_types_class_914_as_unresolved_chamfer() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("chamfer feature");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Chamfer {
-            ref groups,
-            ..
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-            edges: cadmpeg_ir::features::selections::EdgeSelection::Unresolved,
-            spec: cadmpeg_ir::features::edge_treatments::ChamferSpec::Unresolved { form: None },
-        }])
-    ));
+    let feature = design::feature(result.ir(), 4);
+    let FeatureOperation::Chamfer(chamfer) = &feature.definition.operation else {
+        panic!("a chamfer: {:#?}", feature.definition.operation);
+    };
+    let [set] = chamfer.sets.as_slice() else {
+        panic!("one chamfer set: {:#?}", chamfer.sets);
+    };
+    assert!(matches!(set.edges.picks, Picks::Unread));
+    assert_eq!(set.size, None);
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -225,21 +221,11 @@ fn decode_uses_stored_family_when_row_schema_is_not_registered() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("round feature");
+    let feature = design::feature(result.ir(), 4);
 
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Fillet { .. }
-        )
-    ));
-    assert_eq!(feature.source_properties["featdefs_schema_class"], "1104");
+    design::assert_unread_round(feature);
+    let rows = &result.ir().native.namespace("creo").unwrap().arenas()["feature_rows"];
+    assert_eq!(rows[0].fields().unwrap()["root_schema_class"], 1104);
 }
 
 #[test]
@@ -263,30 +249,15 @@ fn decode_uses_reference_name_family_when_operation_name_is_generic() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("surface feature");
+    let feature = design::feature(result.ir(), 4);
 
     assert_eq!(feature.name.as_deref(), Some("Surface id 4"));
-    assert!(
-        matches!(
-            feature.evaluation.definition(),
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Extrude {
-                    op: cadmpeg_ir::features::operation_settings::BooleanOp::NewBody,
-                    solid: Some(false),
-                    ..
-                }
-            )
-        ),
-        "{:#?}\n{:#?}",
-        feature.evaluation.definition(),
-        feature.source_properties
-    );
+    {
+        let extrude = design::extrude(feature);
+        design::assert_unread_extrude(extrude);
+        assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
+        assert_eq!(extrude.output.body, Some(BodyForm::Sheet));
+    }
 }
 
 #[test]
@@ -303,23 +274,10 @@ fn decode_types_default_part_coordinate_system() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#7")
-        .expect("coordinate-system feature");
+    let feature = design::feature(result.ir(), 7);
 
     assert_eq!(feature.name.as_deref(), Some("PRT_CSYS_DEF"));
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Unresolved {
-                family: cadmpeg_ir::features::UnresolvedFamily::DatumCoordinateSystem
-            }
-        )
-    ));
+    assert_eq!(design::datum_frame(feature), None);
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -367,25 +325,9 @@ fn decode_types_class_946_as_unresolved_surface_merge() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("surface merge feature");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::KnitSurface {
-                faces: cadmpeg_ir::features::selections::FaceSelection::Unresolved,
-                merge_entities: Some(true),
-                create_solid: Some(false),
-                gap_tolerance: None,
-            }
-        )
-    ));
-    assert_eq!(feature.name.as_deref(), Some("Surface Merge id 4"));
+    let feature = design::feature(result.ir(), 4);
+    assert_eq!(design::native_kind(feature), "creo:merge");
+    assert_eq!(feature.name, None);
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -445,29 +387,9 @@ fn decode_types_row_only_class_927_as_unresolved_draft() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("draft feature");
-    assert_eq!(feature.name.as_deref(), Some("Draft id 4"));
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Draft {
-                faces: cadmpeg_ir::features::selections::FaceSelection::Unresolved,
-                anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                    plane: cadmpeg_ir::features::selections::FaceSelection::Unresolved,
-                    pull: None,
-                },
-                angle: None,
-                outward: None,
-                second_side: None,
-            }
-        )
-    ));
+    let feature = design::feature(result.ir(), 4);
+    assert_eq!(feature.name, None);
+    design::assert_unread_draft(feature);
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -522,29 +444,9 @@ fn decode_types_named_draft_with_unresolved_operands() {
         let result = CreoCodec
             .decode(&mut Cursor::new(data), &DecodeOptions::default())
             .expect("decode");
-        let feature = result
-            .ir()
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.id.as_str() == "creo:model:feature#40")
-            .expect("draft feature");
+        let feature = design::feature(result.ir(), 40);
 
-        assert!(matches!(
-            feature.evaluation.definition(),
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Draft {
-                    faces: cadmpeg_ir::features::selections::FaceSelection::Unresolved,
-                    anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                        plane: cadmpeg_ir::features::selections::FaceSelection::Unresolved,
-                        pull: None,
-                    },
-                    angle: None,
-                    outward: None,
-                    second_side: None,
-                }
-            )
-        ));
+        design::assert_unread_draft(feature);
     }
 }
 
@@ -560,23 +462,15 @@ fn decode_types_named_mirror_with_unresolved_operands() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("mirror feature");
+    let feature = design::feature(result.ir(), 4);
 
-    assert_eq!(
-        *feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Pattern {
-                seeds: Vec::new(),
-                pattern: cadmpeg_ir::features::patterns::PatternKind::UNRESOLVED_MIRROR,
-            }
-        )
-    );
+    assert!(matches!(
+        feature.definition.operation,
+        FeatureOperation::Unresolved {
+            family: OperationFamily::Pattern,
+            ..
+        }
+    ));
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -620,30 +514,9 @@ fn decode_types_timestamped_round_with_unresolved_operands() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("round feature");
+    let feature = design::feature(result.ir(), 4);
 
-    assert_eq!(
-        *feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Fillet {
-                groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-                    cadmpeg_ir::features::edge_treatments::FilletGroup {
-                        edges: cadmpeg_ir::features::selections::EdgeSelection::Unresolved,
-                        radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Unresolved {
-                            form: None
-                        },
-                        tangency_weight: None,
-                    }
-                ),
-            }
-        )
-    );
+    design::assert_unread_round(feature);
     assert_eq!(feature.name.as_deref(), Some("Round id 4"));
 }
 
@@ -660,29 +533,12 @@ fn decode_recovers_schema_feature_that_owns_materialized_surfaces() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
 
-    assert_eq!(result.ir().model.features.len(), 1);
-    let feature = &result.ir().model.features[0];
+    assert_eq!(result.ir().design.features.len(), 1);
+    let feature = &result.ir().design.features[0];
     assert_eq!(feature.id.as_str(), "creo:model:feature#4");
-    assert_eq!(feature.name.as_deref(), Some("Protrusion id 4"));
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native { .. }
-        )
-    ));
-    assert_eq!(
-        feature
-            .source_properties
-            .get("featdefs_schema_class")
-            .map(String::as_str),
-        Some("917")
-    );
-    assert!(result
-        .ir()
-        .model
-        .features
-        .iter()
-        .all(|feature| feature.id.as_str() != "creo:model:feature#9"));
+    assert_eq!(feature.name, None);
+    assert_eq!(design::native_kind(feature), "creo:917");
+    assert!(design::find_feature(result.ir(), 9).is_none());
 }
 
 #[test]
@@ -697,21 +553,10 @@ fn decode_keeps_row_only_class_916_native_without_a_recipe() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("cut feature");
+    let feature = design::feature(result.ir(), 4);
 
-    assert_eq!(feature.name.as_deref(), Some("Cut id 4"));
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native { .. }
-        )
-    ));
+    assert_eq!(feature.name, None);
+    assert_eq!(design::native_kind(feature), "creo:916");
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -727,20 +572,9 @@ fn decode_types_named_base_protrusion_as_new_body() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("protrusion feature");
+    let feature = design::feature(result.ir(), 4);
 
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native { .. }
-        )
-    ));
+    assert_eq!(design::native_kind(feature), "creo:Protrusion");
 }
 
 #[test]
@@ -755,50 +589,21 @@ fn decode_types_named_sweeps_without_recipe_or_operands() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = |id| {
-        result
-            .ir()
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.id.as_str() == id)
-            .expect("named sweep feature")
-    };
 
-    assert!(matches!(
-        feature("creo:model:feature#4").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Extrude {
-                profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                    cadmpeg_ir::features::profiles::PlanarProfileRef::Unresolved(_)
-                ),
-                direction: cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-                extent: cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-                    side: cadmpeg_ir::features::extents::ExtrudeSide {
-                        termination: cadmpeg_ir::features::extents::LinearTermination::Unresolved {},
-                        ..
-                    }
-                },
-                op: cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved,
-                ..
-            }
-        )
-    ));
-    assert!(matches!(
-        feature("creo:model:feature#5").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Revolve {
-            ref construction,
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved,
-        }) if construction.profile().is_none()
-            && construction.axis().is_none()
-            && construction.extent().is_none()
-    ));
-    assert!(matches!(
-        feature("creo:model:feature#6").evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native { .. }
-        )
-    ));
+    {
+        let extrude = design::extrude(design::feature(result.ir(), 4));
+        design::assert_unread_extrude(extrude);
+        assert_eq!(extrude.output.boolean, None);
+    }
+    {
+        let revolve = design::revolve(design::feature(result.ir(), 5));
+        design::assert_unread_revolve(revolve);
+        assert_eq!(revolve.output.boolean, None);
+    }
+    assert_eq!(
+        design::native_kind(design::feature(result.ir(), 6)),
+        "creo:Cut"
+    );
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -870,14 +675,16 @@ fn decode_types_schema_datum_from_its_unique_plane_carrier() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
 
-    assert_eq!(result.ir().model.features.len(), 1);
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::DatumPlane { frame })
-            if frame.origin() == cadmpeg_ir::math::Point3::new(0.0, 0.0, 1.0)
-                && frame.normal() == cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
-                && frame.u_axis() == cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
-    ));
+    assert_eq!(result.ir().design.features.len(), 1);
+    let plane = design::datum_plane(&result.ir().design.features[0]).expect("plane");
+    assert_eq!(
+        plane.origin,
+        FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 1.0)).unwrap()
+    );
+    assert_eq!(
+        cadmpeg_ir::math::Vector3::from(plane.normal),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+    );
 }
 
 #[test]
@@ -899,14 +706,7 @@ fn decode_types_class_913_without_an_edge_array() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
 
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [group]
-            if matches!(group.edges, cadmpeg_ir::features::selections::EdgeSelection::Unresolved)
-                && group.radius.is_unresolved())
-    ));
+    design::assert_unread_round(&result.ir().design.features[0]);
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -980,17 +780,10 @@ fn decode_types_named_german_round_without_a_schema_row() {
         .expect("decode");
 
     assert_eq!(
-        result.ir().model.features[0].name.as_deref(),
+        result.ir().design.features[0].name.as_deref(),
         Some("Rundung id 4")
     );
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [group]
-            if matches!(group.edges, cadmpeg_ir::features::selections::EdgeSelection::Unresolved)
-                && group.radius.is_unresolved())
-    ));
+    design::assert_unread_round(&result.ir().design.features[0]);
     assert_eq!(
         wire::coverage_count(result.report(), crate::coverage::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_WITHOUT_GENERATED_SURFACE_FEATURE_COUNT.as_str()),
         1
@@ -1008,15 +801,10 @@ fn decode_types_named_annotation_feature_as_a_tree_node() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
 
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::TreeNode {
-                role: cadmpeg_ir::features::tree::FeatureTreeNodeRole::Annotations,
-                ..
-            }
-        )
-    ));
+    assert_eq!(
+        design::native_kind(&result.ir().design.features[0]),
+        "creo:annotations"
+    );
 }
 
 #[test]
@@ -1032,16 +820,10 @@ fn decode_types_localized_cross_section_nodes() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
 
-    assert_eq!(result.ir().model.features.len(), 2);
-    assert!(result.ir().model.features.iter().all(|feature| matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::TreeNode {
-                role: cadmpeg_ir::features::tree::FeatureTreeNodeRole::CrossSections,
-                ..
-            }
-        )
-    )));
+    assert_eq!(result.ir().design.features.len(), 2);
+    for feature in &result.ir().design.features {
+        assert_eq!(design::native_kind(feature), "creo:cross_sections");
+    }
 }
 
 #[test]
@@ -1057,34 +839,19 @@ fn decode_types_body_and_surface_tree_nodes() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
 
-    assert_eq!(result.ir().model.features.len(), 3);
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::TreeNode {
-                role: cadmpeg_ir::features::tree::FeatureTreeNodeRole::SolidBodies,
-                ..
-            }
-        )
-    ));
-    assert!(matches!(
-        result.ir().model.features[1].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::TreeNode {
-                role: cadmpeg_ir::features::tree::FeatureTreeNodeRole::SolidBodies,
-                ..
-            }
-        )
-    ));
-    assert!(matches!(
-        result.ir().model.features[2].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::TreeNode {
-                role: cadmpeg_ir::features::tree::FeatureTreeNodeRole::SurfaceBodies,
-                ..
-            }
-        )
-    ));
+    assert_eq!(result.ir().design.features.len(), 3);
+    assert_eq!(
+        design::native_kind(&result.ir().design.features[0]),
+        "creo:solid_bodies"
+    );
+    assert_eq!(
+        design::native_kind(&result.ir().design.features[1]),
+        "creo:solid_bodies"
+    );
+    assert_eq!(
+        design::native_kind(&result.ir().design.features[2]),
+        "creo:surface_bodies"
+    );
 }
 
 #[test]
@@ -1105,39 +872,11 @@ fn decode_types_round_with_labeled_edge_selection() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("round feature");
+    let feature = design::feature(result.ir(), 4);
 
-    assert_eq!(
-        *feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Fillet {
-                groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-                    cadmpeg_ir::features::edge_treatments::FilletGroup {
-                        edges: cadmpeg_ir::features::selections::EdgeSelection::Native(
-                            "creo:allfeatur:edgs_affected#4:44,45".to_string()
-                        ),
-                        radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Unresolved {
-                            form: None
-                        },
-                        tangency_weight: None,
-                    }
-                ),
-            }
-        )
-    );
-    assert_eq!(
-        feature
-            .source_properties
-            .get("native_parameter.affected_edge_ids")
-            .map(String::as_str),
-        Some("44,45")
-    );
+    let (_, native, size) = design::round(feature);
+    assert_eq!(native, ["creo:allfeatur:edgs_affected#4:44,45"]);
+    assert_eq!(size, None);
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
@@ -1180,22 +919,10 @@ fn revolution_decode(choices: &[u8], angle: Option<&[u8]>) -> cadmpeg_ir::codec:
         .expect("decode")
 }
 
-fn revolve_extent(
-    result: &cadmpeg_ir::codec::DecodeResult,
-) -> Option<cadmpeg_ir::features::revolve::RevolveExtent> {
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#40")
-        .expect("revolve feature");
-    match feature.evaluation.definition() {
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Revolve { construction, .. },
-        ) => construction.extent().cloned(),
-        other => panic!("expected a revolve, got {other:?}"),
-    }
+fn revolve_extent(result: &cadmpeg_ir::codec::DecodeResult) -> Option<&Span<Angle>> {
+    design::revolve(design::feature(result.ir(), 40))
+        .span
+        .as_ref()
 }
 
 const TO_ANGLE_CHOICES: &[u8] = b"\x00\x00\xea\x44\x00\x00\xf6\xf6\xf6\x00\x00\x00\x00";
@@ -1204,12 +931,15 @@ const FULL_TURN_DEGREES: &[u8] = b"\x2f\x76\x80";
 #[test]
 fn to_angle_revolution_with_a_360_degree_dimension_decodes_a_full_turn() {
     let result = revolution_decode(TO_ANGLE_CHOICES, Some(FULL_TURN_DEGREES));
-    assert!(matches!(
+    assert_eq!(
         revolve_extent(&result),
-        Some(cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-            termination: cadmpeg_ir::features::extents::AngularTermination::Angle { angle }
-        }) if angle == cadmpeg_ir::scalar::PositiveAngle::FULL_TURN
-    ));
+        Some(&Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::Amount(Dimension::Literal(
+                Angle::new(std::f64::consts::TAU).unwrap()
+            ))),
+        })
+    );
     let records =
         &result.ir().native.namespace("creo").unwrap().arenas()["feature_revolution_extents"];
     assert_eq!(records.len(), 1);
@@ -1257,22 +987,11 @@ fn decode_types_schema_less_datum_plane_names() {
         let result = CreoCodec
             .decode(&mut Cursor::new(data), &DecodeOptions::default())
             .expect("decode");
-        let feature = result
-            .ir()
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-            .expect("named datum feature");
+        let feature = design::feature(result.ir(), 4);
         assert_eq!(
             feature.name.as_deref(),
             Some(format!("{name} id 4").as_str())
         );
-        assert!(matches!(
-            feature.evaluation.definition(),
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::DatumPlane { .. }
-            )
-        ));
+        assert!(design::datum_plane(feature).is_some());
     }
 }

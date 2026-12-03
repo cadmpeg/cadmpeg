@@ -16,12 +16,12 @@ use std::fmt::Debug;
 use super::cycle::Cycle;
 use super::technology::{Coolant, SpindleDirection};
 use crate::design::evaluation::EvaluationStatus;
+use crate::design::ids::ConfigurationId;
 use crate::design::ids::{MachiningFeatureId, OperationId, ToolpathId};
 use crate::design::units::{AngularSpeed, Duration, Feed};
-use crate::features::geometry::FinitePoint3;
-use crate::features::ConfigurationId;
-use crate::scalar::{FiniteReal, Fraction};
+use crate::scalar::{FiniteReal, Fraction, NonNegativeReal};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 /// The evaluation of an operation, or of an operation and one of its
@@ -78,14 +78,17 @@ pub enum ToolpathContent {
     },
     /// The native record of a toolpath whose encoding the decoder does not
     /// decode.
-    Native(String),
+    Native(NonBlankString),
 }
 
 /// One motion or event of a toolpath. `C` is what a `Cycle` motion holds:
 /// a cycle, or [`NoCycle`] in a cycle's expansion, which holds none.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(bound = "C: JsonSchema"))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(rename = "Motion_{C}", bound = "C: JsonSchema")
+)]
 #[serde(
     tag = "kind",
     content = "value",
@@ -137,7 +140,8 @@ pub enum Motion<C: Debug + Clone + PartialEq + Serialize + DeserializeOwned = Bo
         feed: Option<Feed>,
     },
     /// An arc move. An arc whose `to` leaves the plane through its start
-    /// normal to `normal` is helical.
+    /// normal to `normal` is helical. One whose `to` and start have the same
+    /// projection on that plane is one full turn.
     Arc {
         /// The target point.
         to: FinitePoint3,
@@ -196,13 +200,13 @@ pub enum Motion<C: Debug + Clone + PartialEq + Serialize + DeserializeOwned = Bo
         /// The value.
         value: MotionValue,
     },
-    /// Sets a heater to `celsius` degrees Celsius, and with `wait` holds the
+    /// Sets a heater to `kelvin` kelvin, and with `wait` holds the
     /// motion until it is reached.
     Temperature {
         /// The heater.
         heater: Heater,
-        /// The temperature in degrees Celsius.
-        celsius: FiniteReal,
+        /// The temperature in kelvin.
+        kelvin: NonNegativeReal,
         /// Whether the motion holds until the temperature is reached.
         wait: bool,
     },
@@ -254,7 +258,8 @@ pub enum Heater {
         index: Option<u32>,
     },
     /// The bed.
-    Bed {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Bed,
 }
 
 /// The movement class of the motions after it until the next.

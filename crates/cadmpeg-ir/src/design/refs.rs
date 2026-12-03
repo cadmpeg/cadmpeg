@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::ids::ContainerId;
-use crate::features::{ConfigurationId, FeatureId};
+use crate::design::ids::{ConfigurationId, FeatureId};
 use crate::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SubdId, SurfaceId, VertexId,
@@ -54,6 +54,12 @@ impl EntityRef {
             Self::Curve(id) => id.as_str(),
             Self::Subd(id) => id.as_str(),
         }
+    }
+}
+
+impl AsRef<str> for EntityRef {
+    fn as_ref(&self) -> &str {
+        self.id()
     }
 }
 
@@ -137,7 +143,9 @@ pub enum Member {
 }
 
 /// A position in a design container.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, cadmpeg_derive::DeserializeTagged,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "kind",
@@ -154,7 +162,9 @@ pub enum Position {
 
 /// What an evaluation evaluates: the state at a position, or a tool body of
 /// a feature.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, cadmpeg_derive::DeserializeTagged,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "kind",
@@ -170,7 +180,7 @@ pub enum Evaluated {
 }
 
 /// A state, by the evaluation that holds it, in a configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StateRef {

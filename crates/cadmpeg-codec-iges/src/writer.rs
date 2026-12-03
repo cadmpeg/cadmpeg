@@ -20,7 +20,6 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -41,6 +40,7 @@ use cadmpeg_ir::topology::{
     BodyKind, Coedge, Color, Edge, FaceBoundary, IncreasingParameterInterval, Loop,
     LoopBoundaryRole, PcurveUse, Region, Sense,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -198,7 +198,7 @@ fn body(
 /// `appearances` and `appearance_bindings` are `Reported` because
 /// `WriterAppearanceNotRepresented` names each record the file does not state.
 const SYNTHESIS_COVERAGE: ArenaDispositions = {
-    use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     ArenaDispositions {
         bodies: Written,
         regions: Written,
@@ -216,28 +216,11 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         procedural_surfaces: Reported,
         procedural_curves: Dropped,
         assets: Omitted,
-        features: Omitted,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: Omitted,
-        parameters: Omitted,
-        sketches: Omitted,
-        sketch_entities: Omitted,
-        sketch_constraints: Omitted,
-        spatial_sketches: Omitted,
-        spatial_sketch_entities: Omitted,
-        spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
         product_definitions: Omitted,
         occurrences: Omitted,
-        assembly_joints: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
-        presentation_documents: Omitted,
-        view_presentations: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,
@@ -5654,13 +5637,6 @@ fn minimum_resolution_for_output(
 /// source states.
 fn minimum_resolution_loss(ir: &CadIr, emitted: f64) -> Option<LossNote> {
     ir.source.as_ref()?;
-    if ir.tolerances.linear == cadmpeg_ir::units::Tolerances::default().linear {
-        if let Some(stated) = source_global::unresolved_minimum_resolution(ir) {
-            return Some(IgesLossCode::WriterMinimumResolutionAdjusted.note(format!(
-                "IGES Global minimum resolution changed from {stated} to {emitted:.17e} mm"
-            )));
-        }
-    }
     let declared = ir.tolerances.linear.get();
     if emitted <= declared {
         return None;
@@ -6001,13 +5977,7 @@ fn surface_entities_for_ir(
                     .find(|row| row.id == *id)
             });
             let ranges = construction.and_then(|row| match row.definition() {
-                ProceduralSurfaceDefinition::Exact(payload) => match payload.spline() {
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                        ranges,
-                        ..
-                    } => Some(*ranges),
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision { .. } => None,
-                },
+                ProceduralSurfaceDefinition::Exact(payload) => payload.parameter_ranges(),
                 _ => None,
             });
             return Ok(vec![encode_nurbs_surface(ctx, nurbs, ranges)?]);
@@ -8363,8 +8333,8 @@ fn placement(origin: Point3, x_axis: Vector3, y_axis: Vector3) -> Result<Placeme
     let y_axis = divided(y_axis - x_axis.scale(x_axis.dot(y_axis)));
     let z_axis = divided(x_axis.cross(y_axis));
     let column = |axis: Vector3, field: &str| {
-        cadmpeg_ir::features::geometry::FiniteVector3::new(axis)
-            .map(cadmpeg_ir::features::geometry::FiniteVector3::components)
+        cadmpeg_ir::units::FiniteVector3::new(axis)
+            .map(cadmpeg_ir::units::FiniteVector3::components)
             .ok_or_else(|| {
                 CodecError::NotImplemented(format!(
                     "IGES writer computed the non-finite placement {field} {axis:?}, which \

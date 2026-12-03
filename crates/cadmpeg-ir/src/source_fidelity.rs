@@ -35,32 +35,110 @@ pub fn sidecar_stale_kind() -> crate::report::loss::LossKind {
 }
 
 /// A decode report and source fidelity bound to exact CADIR bytes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = true)))]
 pub struct DecodeSidecar {
     /// Exact IR wire version shared with the CADIR document.
     ir_version: IrVersion,
     /// SHA-256 of the exact CADIR bytes this sidecar describes.
     pub ir_sha256: Sha256Digest,
     /// Native decode transfer report.
-    pub report: DecodeReport,
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "BTreeMap<String, serde_json::Value>")
+    )]
+    pub report: SidecarReport,
     /// Decode-time annotations and retained source records.
-    pub fidelity: SourceFidelity,
+    #[cfg_attr(feature = "schema", schemars(with = "SourceFidelity"))]
+    pub fidelity: Option<SourceFidelity>,
+}
+
+impl Serialize for DecodeSidecar {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let fidelity = self
+            .fidelity
+            .as_ref()
+            .ok_or_else(|| serde::ser::Error::custom("unread fidelity cannot be written"))?;
+        let mut sidecar = serializer.serialize_struct("DecodeSidecar", 4)?;
+        sidecar.serialize_field("ir_version", &self.ir_version)?;
+        sidecar.serialize_field("ir_sha256", &self.ir_sha256)?;
+        sidecar.serialize_field("report", &self.report)?;
+        sidecar.serialize_field("fidelity", fidelity)?;
+        sidecar.end()
+    }
+}
+
+/// A decode report understood by this reader, or its original JSON object.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SidecarReport {
+    /// A report understood by this reader.
+    Read(Box<DecodeReport>),
+    /// A report retained for a later reader.
+    Unread(serde_json::Map<String, serde_json::Value>),
+}
+
+impl Serialize for SidecarReport {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Read(report) => report.serialize(serializer),
+            Self::Unread(report) => report.serialize(serializer),
+        }
+    }
+}
+
+impl From<DecodeReport> for SidecarReport {
+    fn from(report: DecodeReport) -> Self {
+        Self::Read(Box::new(report))
+    }
+}
+
+impl SidecarReport {
+    /// Returns the report when this reader understands it.
+    #[must_use]
+    pub fn typed(&self) -> Option<&DecodeReport> {
+        match self {
+            Self::Read(report) => Some(report),
+            Self::Unread(_) => None,
+        }
+    }
+}
+
+/// The diagnostic for a report retained without interpreting it.
+#[must_use]
+pub fn sidecar_report_unread_kind() -> crate::report::loss::LossKind {
+    crate::report::loss::NamespacedLossKind::new(
+        crate::loss_namespace!("decode"),
+        "sidecar.report-unread",
+        crate::report::loss::LossTaxonomy::DecodeDiagnostic,
+    )
+    .into()
+}
+
+/// The diagnostic for fidelity this reader cannot interpret.
+#[must_use]
+pub fn sidecar_fidelity_unread_kind() -> crate::report::loss::LossKind {
+    crate::report::loss::NamespacedLossKind::new(
+        crate::loss_namespace!("decode"),
+        "sidecar.fidelity-unread",
+        crate::report::loss::LossTaxonomy::DecodeDiagnostic,
+    )
+    .into()
 }
 
 impl DecodeSidecar {
     /// Binds decode metadata to a previously computed CADIR SHA-256 digest.
     pub fn bind_sha256(
         ir_sha256: Sha256Digest,
-        report: DecodeReport,
+        report: impl Into<SidecarReport>,
         fidelity: SourceFidelity,
     ) -> Self {
         Self {
             ir_version: IrVersion,
             ir_sha256,
-            report,
-            fidelity,
+            report: report.into(),
+            fidelity: Some(fidelity),
         }
     }
 
@@ -82,8 +160,78 @@ impl DecodeSidecar {
     }
 
     /// Parses a decode sidecar.
-    pub fn from_json(text: &str) -> Result<Self, DecodeSidecarParseError> {
-        crate::bounds::read_json::<Self>(text).map_err(DecodeSidecarParseError::Json)
+    pub fn read(
+        text: &str,
+    ) -> Result<(Self, Vec<crate::report::loss::LossNote>), DecodeSidecarParseError> {
+        use crate::report::{loss::LossNote, Severity};
+        use serde::de::Error as _;
+        let parse = || -> Result<_, serde_json::Error> {
+            let mut deserializer = crate::bounds::deserializer(text)?;
+            let mut fields =
+                cadmpeg_core::distinct_keys::btree_map::<_, String, &serde_json::value::RawValue>(
+                    &mut deserializer,
+                )?;
+            deserializer.end()?;
+            let mut take = |name: &'static str| {
+                fields
+                    .remove(name)
+                    .ok_or_else(|| serde_json::Error::custom(format!("missing field `{name}`")))
+            };
+            let ir_version = crate::bounds::read_json::<IrVersion>(take("ir_version")?.get())
+                .map_err(|error| serde_json::Error::custom(format!("ir_version: {error}")))?;
+            let ir_sha256 = crate::bounds::read_json(take("ir_sha256")?.get())?;
+            let raw_fidelity = take("fidelity")?.get();
+            let mut notes = Vec::new();
+            let fidelity = match crate::bounds::read_json(raw_fidelity) {
+                Ok(fidelity) => Some(fidelity),
+                Err(error) => {
+                    let mut fidelity_parser = crate::bounds::deserializer(raw_fidelity)?;
+                    cadmpeg_core::distinct_keys::json_object(&mut fidelity_parser)?;
+                    fidelity_parser.end()?;
+                    notes.push(
+                        LossNote::new(
+                            sidecar_fidelity_unread_kind(),
+                            format!("decode sidecar fidelity is unread: {error}"),
+                        )
+                        .with_severity(Severity::Warning),
+                    );
+                    None
+                }
+            };
+            let raw_report = take("report")?.get();
+            let report = match crate::bounds::read_json::<DecodeReport>(raw_report) {
+                Ok(report) => SidecarReport::Read(Box::new(report)),
+                Err(error) => {
+                    let mut deserializer = crate::bounds::deserializer(raw_report)?;
+                    let object = cadmpeg_core::distinct_keys::json_object(&mut deserializer)?;
+                    deserializer.end()?;
+                    notes.push(
+                        LossNote::new(
+                            sidecar_report_unread_kind(),
+                            format!("decode sidecar report is unread: {error}"),
+                        )
+                        .with_severity(Severity::Warning),
+                    );
+                    SidecarReport::Unread(object)
+                }
+            };
+            for name in fields.keys() {
+                notes.push(
+                    crate::document::read::loss::ReadLossCode::MemberIgnored
+                        .note(format!("decode sidecar member `{name}` is ignored")),
+                );
+            }
+            Ok((
+                Self {
+                    ir_version,
+                    ir_sha256,
+                    report,
+                    fidelity,
+                },
+                notes,
+            ))
+        };
+        parse().map_err(DecodeSidecarParseError)
     }
 }
 
@@ -108,11 +256,8 @@ pub fn decode_sidecar_path(path: &Path) -> Option<PathBuf> {
 
 /// Failure parsing a decode sidecar.
 #[derive(Debug, thiserror::Error)]
-pub enum DecodeSidecarParseError {
-    /// Invalid JSON.
-    #[error("invalid decode-sidecar JSON: {0}")]
-    Json(serde_json::Error),
-}
+#[error("invalid decode-sidecar JSON: {0}")]
+pub struct DecodeSidecarParseError(serde_json::Error);
 
 /// The retained image of a source record: its bytes, or the length and digest
 /// of bytes that are not retained.
@@ -184,7 +329,7 @@ pub struct RetainedSourceRecord {
     /// Content classes the bytes can hold where the decoder keeps the record
     /// without decoding it.
     #[serde(serialize_with = "cadmpeg_core::distinct_keys::set::serialize")]
-    #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<String>"))]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<ArenaClass>"))]
     untyped: BTreeSet<ArenaClass>,
 }
 
@@ -202,7 +347,7 @@ struct RetainedSourceRecordWire {
     /// Content classes the bytes can hold where the decoder keeps the record
     /// without decoding it.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::set::deserialize")]
-    #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<String>"))]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<ArenaClass>"))]
     untyped: BTreeSet<ArenaClass>,
 }
 
@@ -390,6 +535,9 @@ pub struct SourceFidelity {
     pub annotations: Annotations,
     /// Native records retained for recovery or replay, keyed by record id.
     retained_records: BTreeMap<UnknownId, RetainedSourceRecord>,
+    pub(crate) cadir_stubs: BTreeSet<String>,
+    pub(crate) cadir_dropped: BTreeSet<String>,
+    pub(crate) cadir_parts: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -411,7 +559,7 @@ struct SourceFidelityWire {
     codec_digests: CodecDigests,
     /// Union of the retained records' untyped classes.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::set::deserialize")]
-    #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<String>"))]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<ArenaClass>"))]
     unrepresented: BTreeSet<ArenaClass>,
     /// Sparse source locations and conversion exactness.
     annotations: Annotations,
@@ -433,6 +581,9 @@ impl TryFrom<SourceFidelityWire> for SourceFidelity {
             codec_digests: wire.codec_digests,
             annotations: wire.annotations,
             retained_records: wire.retained_records,
+            cadir_stubs: BTreeSet::new(),
+            cadir_dropped: BTreeSet::new(),
+            cadir_parts: BTreeSet::new(),
         };
         let derived = fidelity.unrepresented();
         if wire.unrepresented != derived {
@@ -535,7 +686,25 @@ impl SourceFidelity {
             codec_digests: CodecDigests::new(),
             annotations,
             retained_records: BTreeMap::new(),
+            cadir_stubs: BTreeSet::new(),
+            cadir_dropped: BTreeSet::new(),
+            cadir_parts: BTreeSet::new(),
         }
+    }
+
+    /// Whether this CADIR read gave up or released a record.
+    #[must_use]
+    pub fn has_cadir_read_losses(&self) -> bool {
+        !self.cadir_parts.is_empty() || !self.cadir_dropped.is_empty()
+    }
+
+    /// Removes the records retained only for this CADIR read before saving its sidecar.
+    pub fn discard_cadir_read_records(&mut self) {
+        self.retained_records
+            .retain(|id, _| !self.cadir_stubs.contains(id.as_str()));
+        self.cadir_stubs.clear();
+        self.cadir_dropped.clear();
+        self.cadir_parts.clear();
     }
 
     /// Consume the source metadata without copying its retained bytes.
@@ -570,9 +739,7 @@ impl SourceFidelity {
     /// Whether `ir` is edited: whether `content_digest` is absent or differs
     /// from the SHA-256 of its canonical JSON (§3.1, Rule B). A document that
     /// has no canonical JSON, because it holds a non-finite number or nests
-    /// past the depth a default session admits, is edited. So is a document whose
-    /// arenas the CADIR wire omits differ from the baseline the decode wrapper
-    /// recorded in memory ([`crate::hash::omitted_arenas_edited`]).
+    /// past the depth a default session admits, is edited.
     ///
     /// # Errors
     ///
@@ -581,7 +748,7 @@ impl SourceFidelity {
         let same = self.content_digest.as_ref().is_some_and(|stored| {
             crate::hash::content_digest(ctx, ir).is_ok_and(|digest| digest == *stored)
         });
-        Ok(!same || crate::hash::omitted_arenas_edited(ctx, ir).unwrap_or(true))
+        Ok(!same)
     }
 
     /// Append source metadata after checking every table for collisions.
@@ -628,6 +795,9 @@ impl SourceFidelity {
         self.file_digests.append(&mut other.file_digests);
         self.codec_digests.append(&mut other.codec_digests);
         self.retained_records.append(&mut other.retained_records);
+        self.cadir_stubs.append(&mut other.cadir_stubs);
+        self.cadir_dropped.append(&mut other.cadir_dropped);
+        self.cadir_parts.append(&mut other.cadir_parts);
         Ok(())
     }
 
@@ -792,16 +962,14 @@ fn duplicate_record(id: &UnknownId) -> NativeConvertError {
 mod tests {
     mod admission;
     mod digests;
+    mod sidecar_reads;
     mod unknown_keys;
     mod unrepresented;
 
     use cadmpeg_core::serde_erase::json;
     use std::path::{Path, PathBuf};
 
-    use super::{
-        decode_sidecar_path, DecodeSidecar, DecodeSidecarParseError, RetainedSourceRecord,
-        SourceFidelity,
-    };
+    use super::{decode_sidecar_path, DecodeSidecar, RetainedSourceRecord, SourceFidelity};
     use crate::document::CadIr;
     use crate::hash::digest::Sha256Digest;
     use crate::ids::UnknownId;
@@ -838,7 +1006,10 @@ mod tests {
     fn report() -> DecodeReport {
         DecodeReport::unclassified(
             crate::codec_id!("test"),
-            crate::report::decode::DecodeTransfer::full(true),
+            crate::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            ),
             std::collections::BTreeMap::default(),
             Vec::new(),
             Vec::new(),
@@ -995,12 +1166,6 @@ mod tests {
     }
 
     /// The sidecar is an IR document and takes the one finite write route.
-    ///
-    /// No type reachable from a `DecodeSidecar` carries an `f64` today, so the
-    /// sidecar itself cannot be built holding a non-finite float. What the test
-    /// can state is both halves that make the claim: the sidecar's text is what
-    /// an independent writer produces for the same value, and the route the
-    /// method delegates to refuses a non-finite float in a struct field.
     #[derive(serde::Serialize)]
     struct FloatBearing {
         value: f64,
@@ -1043,12 +1208,17 @@ mod tests {
         let digest_sidecar = DecodeSidecar::bind_sha256(
             Sha256Digest::digest(b"cad-ir"),
             sidecar.report.clone(),
-            sidecar.fidelity.clone(),
+            sidecar.fidelity.clone().unwrap(),
         );
         assert_eq!(digest_sidecar, sidecar);
 
         let json = sidecar.to_canonical_json().expect("serialize sidecar");
-        assert_eq!(DecodeSidecar::from_json(&json).unwrap(), sidecar);
+        assert_eq!(
+            DecodeSidecar::read(&json)
+                .map(|(sidecar, _)| sidecar)
+                .unwrap(),
+            sidecar
+        );
     }
 
     #[test]
@@ -1067,10 +1237,12 @@ mod tests {
         );
 
         let sidecar_json = sidecar.to_canonical_json().expect("serialize sidecar");
-        let parsed = DecodeSidecar::from_json(&sidecar_json).expect("parse sidecar");
+        let parsed = DecodeSidecar::read(&sidecar_json)
+            .map(|(sidecar, _)| sidecar)
+            .expect("parse sidecar");
         assert_eq!(parsed, sidecar);
         assert_eq!(
-            parsed.fidelity.annotations.provenance["synthetic:point#0"].stream(),
+            parsed.fidelity.as_ref().unwrap().annotations.provenance["synthetic:point#0"].stream(),
             " \t"
         );
     }
@@ -1100,9 +1272,11 @@ mod tests {
             json.contains(r#""synthetic:design:evaluation#1 synthetic:brep:face#2""#),
             "{json}"
         );
-        let parsed = DecodeSidecar::from_json(&json).expect("parse sidecar");
+        let parsed = DecodeSidecar::read(&json)
+            .map(|(sidecar, _)| sidecar)
+            .expect("parse sidecar");
         assert_eq!(parsed, sidecar);
-        let annotations = &parsed.fidelity.annotations;
+        let annotations = &parsed.fidelity.as_ref().unwrap().annotations;
         let (read, _) = annotations.provenance.first_key_value().unwrap();
         assert_eq!(
             read.target(),
@@ -1130,13 +1304,10 @@ mod tests {
             "{json}"
         );
 
-        let parsed = DecodeSidecar::from_json(&json).expect("the sidecar round-trips");
-        assert!(parsed.report.dialects().is_none());
-        assert_eq!(
-            serde_json::from_str::<DecodeSidecar>(&json)
-                .expect("direct sidecar deserialization uses the same policy"),
-            parsed
-        );
+        let parsed = DecodeSidecar::read(&json)
+            .map(|(sidecar, _)| sidecar)
+            .expect("the sidecar round-trips");
+        assert!(parsed.report.typed().unwrap().dialects().is_none());
     }
 
     #[test]
@@ -1149,10 +1320,11 @@ mod tests {
         let mut value = json::to_value(sidecar).unwrap();
         value.as_object_mut().unwrap().remove("report");
 
-        let error = DecodeSidecar::from_json(&value.to_string())
+        let error = DecodeSidecar::read(&value.to_string())
+            .map(|(sidecar, _)| sidecar)
             .expect_err("a sidecar requires its report object");
         assert!(
-            matches!(error, DecodeSidecarParseError::Json(ref error) if error.to_string().contains("missing field `report`")),
+            error.to_string().contains("missing field `report`"),
             "{error}"
         );
     }
@@ -1173,9 +1345,9 @@ mod tests {
             ["byte_len"] = 1.into();
         let json = value.to_string();
 
-        let error = serde_json::from_str::<DecodeSidecar>(&json)
-            .expect_err("an inline record has no length field");
-        assert!(error.to_string().contains("byte_len"), "{error}");
+        let (read, notes) = DecodeSidecar::read(&json).unwrap();
+        assert!(read.fidelity.is_none());
+        assert!(notes[0].message.contains("byte_len"));
     }
 
     #[test]

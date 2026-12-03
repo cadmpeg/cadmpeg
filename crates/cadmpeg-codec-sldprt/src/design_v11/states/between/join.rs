@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use super::{stateless, Unread};
 use crate::records::{FeatureHistory, FeatureInputLane, ObjectId};
@@ -63,6 +63,7 @@ pub(super) struct FeatureIndex<'a> {
     features: &'a [Feature],
     by_object: HashMap<u32, Object>,
     imported: Vec<bool>,
+    stateless: Vec<bool>,
 }
 
 impl<'a> FeatureIndex<'a> {
@@ -70,7 +71,7 @@ impl<'a> FeatureIndex<'a> {
         let index = features
             .iter()
             .enumerate()
-            .filter_map(|(index, feature)| Some((feature.native_ref.as_deref()?, index)))
+            .filter_map(|(index, feature)| Some((feature.native_ref.as_ref()?.as_str(), index)))
             .collect::<HashMap<_, _>>();
         let mut by_object = HashMap::new();
         let mut imported = vec![false; features.len()];
@@ -91,7 +92,13 @@ impl<'a> FeatureIndex<'a> {
             features,
             by_object,
             imported,
+            stateless: features.iter().map(stateless).collect(),
         }
+    }
+
+    pub(super) fn with_stateless(mut self, stateless: Vec<bool>) -> Self {
+        self.stateless = stateless;
+        self
     }
 
     pub(super) fn join(
@@ -170,8 +177,8 @@ impl<'a> FeatureIndex<'a> {
                 }
                 continue;
             }
-            for index in std::iter::once(holder)
-                .chain(nested.filter(|&index| !stateless(&self.features[index])))
+            for index in
+                std::iter::once(holder).chain(nested.filter(|&index| !self.stateless[index]))
             {
                 match &mut assigned[index] {
                     Some(previous) => set_rank(previous, Rank::Unique(rank)),
@@ -248,11 +255,12 @@ impl<'a> FeatureIndex<'a> {
 
     fn holds_state(&self, index: usize) -> bool {
         let feature = &self.features[index];
-        !stateless(feature)
+        !self.stateless[index]
             && !matches!(
                 feature.definition.operation,
                 FeatureOperation::Unresolved {
-                    family: OperationFamily::Thread
+                    family: OperationFamily::Thread,
+                    ..
                 }
             )
     }

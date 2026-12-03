@@ -17,15 +17,19 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
     let validation =
         cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    let ir = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    let joints = ir["model"]["assembly_joints"]
-        .as_array()
-        .expect("assembly joints");
-    assert_eq!(joints.len(), 1, "{joints:#?}");
-    let connectors = joints[0]["operands"]["value"]["connectors"]
-        .as_array()
-        .expect("joint connectors");
-    assert_eq!(connectors.len(), 2, "{connectors:#?}");
+    let joints = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
+            )
+        })
+        .count();
+    assert_eq!(joints, 1);
 
     // The associated references name the scope and its second connector's
     // construction.
@@ -62,4 +66,25 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
         "{:#?}",
         result.report().losses
     );
+}
+
+#[test]
+fn geometry_depth_charges_omitted_joints() {
+    let bytes = include_bytes!("../../../../corpus/f3d/joint_revolute_limits.f3d");
+    let result = F3dCodec
+        .decode(
+            &mut Cursor::new(&bytes[..]),
+            &DecodeOptions {
+                depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(result.ir().design.features.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "decode/depth.not-delivered"
+            && loss.message.contains("design")));
 }

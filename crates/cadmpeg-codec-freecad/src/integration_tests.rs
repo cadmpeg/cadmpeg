@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 //! Integration contracts over synthesized `FCStd` archives and application graphs.
 
 mod authored_assembly;
@@ -26,6 +25,7 @@ mod sketch_bspline;
 mod unknown_key_sweep;
 mod unreadable_shapes;
 mod visibility;
+mod visibility_paths;
 
 use super::FcstdCodec;
 use crate::test_support::test_archive::{
@@ -303,7 +303,7 @@ fn compatibility_and_refusal_pipeline_keeps_states_atomic() {
         )
         .expect("container-only FCStd decode");
     assert!(result.report().container_only());
-    assert!(result.ir().model.features.is_empty());
+    assert!(result.ir().design.features.is_empty());
     assert!(result
         .ir()
         .native

@@ -5,9 +5,9 @@ use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
 use cadmpeg_ir::design::evaluation::StateBase;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use super::{snapshot, Base, Resolved};

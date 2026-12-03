@@ -56,12 +56,6 @@ fuzz = "required"
 [[crate]]
 id = "nx"
 names = ["NxCodec"]
-hidden = [
-    "saved_body_census_evidence",
-    "BodyCensusEvaluation",
-    "FeatureBoundary",
-    "UnsupportedBodyCensusReason",
-]
 fuzz = "required"
 
 [[crate]]
@@ -92,7 +86,8 @@ fuzz_reason = "focused targets call SatCodec"
 
 [[crate]]
 id = "sldprt"
-names = ["SldprtCodec", "exact_ledger", "transmit"]
+names = ["SldprtCodec"]
+hidden = ["transmit"]
 fuzz = "required"
 
 [[crate]]

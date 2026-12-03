@@ -23,6 +23,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 
 /// The root definition of a decoded file where no one root component record
 /// stands for it: the root component whose record is not read, or the
@@ -367,10 +368,10 @@ struct OwnLosses {
 pub(crate) fn own_once(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
+    joints: &mut Vec<ScopeJoint>,
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> Result<Vec<LossNote>, CodecError> {
     use crate::records::feature::assembly_features::DesignComponentOccurrence;
-    use cadmpeg_ir::products::OperandContainer;
 
     let model = &ir.model;
     let roots = model
@@ -557,7 +558,6 @@ pub(crate) fn own_once(
             .collect::<Vec<_>>();
         occurrence.visible = common(values.iter().map(|value| value.visible));
         occurrence.suppressed = common(values.iter().map(|value| value.suppressed));
-        occurrence.representation = common(values.iter().map(|value| value.representation.clone()));
         occurrence.overrides.clear();
         stated_at.insert(canonical, stated.len());
         stated.push(occurrence);
@@ -581,15 +581,7 @@ pub(crate) fn own_once(
         let suppressed = value
             .suppressed
             .filter(|_| value.suppressed != base.suppressed);
-        let representation = value
-            .representation
-            .clone()
-            .filter(|_| value.representation != base.representation);
-        if transform.is_none()
-            && visible.is_none()
-            && suppressed.is_none()
-            && representation.is_none()
-        {
+        if transform.is_none() && visible.is_none() && suppressed.is_none() {
             continue;
         }
         let mut chain = Vec::new();
@@ -634,7 +626,6 @@ pub(crate) fn own_once(
         entry.transform = entry.transform.or(transform);
         entry.visible = entry.visible.or(visible);
         entry.suppressed = entry.suppressed.or(suppressed);
-        entry.representation = entry.representation.take().or(representation);
     }
     for (top, entries) in overrides {
         if let Some(&at) = stated_at.get(&top) {
@@ -718,11 +709,6 @@ pub(crate) fn own_once(
                     definition.bodies.push(body.clone());
                 }
             }
-            for sketch in &placing.sketches {
-                if !definition.sketches.contains(sketch) {
-                    definition.sketches.push(sketch.clone());
-                }
-            }
             definition.occurrences = listed(from);
         } else if reached_owners.contains(&index) {
             definition.occurrences = listed(index);
@@ -754,7 +740,7 @@ pub(crate) fn own_once(
         stated.push(occurrence);
     }
 
-    if !ir.model.assembly_joints.is_empty() {
+    if !joints.is_empty() {
         let mut native_keys = BTreeMap::new();
         if let Some(namespace) = ir.native.namespace("f3d") {
             for carrier in namespace.arena_iter_as_for_decode::<DesignComponentOccurrence>(
@@ -798,7 +784,7 @@ pub(crate) fn own_once(
             source
                 .native_ref
                 .as_ref()
-                .and_then(|id| native_keys.get(id))
+                .and_then(|id| native_keys.get(id.as_str()))
                 .cloned()
                 .or_else(|| {
                     let parent = nodes[at].parent.map(|p| &occurrences[nodes[p].occurrence]);
@@ -853,12 +839,7 @@ pub(crate) fn own_once(
                 );
             }
         }
-        for connector in ir
-            .model
-            .assembly_joints
-            .iter_mut()
-            .flat_map(cadmpeg_ir::products::AssemblyJoint::connectors_mut)
-        {
+        for connector in joints.iter_mut().flat_map(|joint| &mut joint.connectors) {
             if let OperandContainer::Occurrence {
                 occurrence,
                 occurrence_path,
@@ -884,6 +865,10 @@ pub(crate) fn own_once(
     old.product_definitions.clear();
     old.occurrences.clear();
     ir.model.extend_rewritten(old, &mut rewrite)?;
+    *joints = std::mem::take(joints)
+        .into_iter()
+        .map(|joint| rewrite.rewrite(joint))
+        .collect::<Result<_, _>>()?;
     losses.shared_references = rewrite.count;
     crate::scene::rename_bound(ctx, ir, &identity_map)?;
     ir.model.product_definitions = product_definitions;
@@ -1202,7 +1187,6 @@ pub(crate) fn expand(
             copy.transform = entry.transform.or(copy.transform);
             copy.visible = entry.visible.or(copy.visible);
             copy.suppressed = entry.suppressed.or(copy.suppressed);
-            copy.representation = entry.representation.clone().or(copy.representation.take());
         }
         if pending.parent.is_some() {
             if let Some(&owner) = cadmpeg_ir::products::owner(definitions, &occurrence.id)
@@ -1251,7 +1235,7 @@ pub(crate) fn stated(
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    own_once(&ctx, &mut ir, &BTreeMap::new()).expect("own once");
+    own_once(&ctx, &mut ir, &mut Vec::new(), &BTreeMap::new()).expect("own once");
     ir.model
 }
 

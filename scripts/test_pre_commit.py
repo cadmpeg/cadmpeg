@@ -124,7 +124,7 @@ class RustGate(unittest.TestCase):
     def test_fuzz_source_does_not_select_workspace_cargo(self):
         self.assertEqual(
             self.cargo("crates/cadmpeg-fuzz/fuzz_targets/creo_datum.rs"),
-            [],
+            ["cargo clippy -q --locked --manifest-path crates/cadmpeg-fuzz/Cargo.toml --all-targets"],
         )
 
     def test_only_staged_fuzz_rust_is_formatted(self):
@@ -138,7 +138,7 @@ class RustGate(unittest.TestCase):
     def test_fuzz_manifest_does_not_select_main_workspace(self):
         self.assertEqual(
             self.cargo("crates/cadmpeg-fuzz/Cargo.toml"),
-            [],
+            ["cargo clippy -q --locked --manifest-path crates/cadmpeg-fuzz/Cargo.toml --all-targets"],
         )
 
     def test_fuzz_and_workspace_sources_keep_workspace_gate_scoped(self):
@@ -146,7 +146,8 @@ class RustGate(unittest.TestCase):
             self.cargo("crates/cadmpeg-fuzz/fuzz_targets/creo_datum.rs\n"
                        "crates/cadmpeg-codec-step/src/reader.rs", "cadmpeg-codec-step"),
             ["cargo fmt -p cadmpeg-codec-step --check",
-             "cargo clippy -p cadmpeg-codec-step --all-targets"],
+             "cargo clippy -p cadmpeg-codec-step --all-targets",
+             "cargo clippy -q --locked --manifest-path crates/cadmpeg-fuzz/Cargo.toml --all-targets"],
         )
 
     def test_unowned_rust_file_selects_workspace(self):

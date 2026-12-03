@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 use super::{decode, make_block, sldprt_with_body_and_envelope, triangle_body};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::AttributeId;
@@ -248,7 +247,6 @@ fn source_less_writer_writes_the_part_and_names_its_saved_properties() {
         target: AttributeTarget::Document.into(),
         name: "Saved".into(),
         values: vec![Some(AttributeValue::Integer(7))],
-        native_ref: None,
     });
     let plan = crate::test_support::plan_fixture_with_native_envelope(
         cadmpeg_ir::codec::write::EncodeInput::new(&ir, None),
@@ -496,10 +494,7 @@ fn saved_properties_from_the_retained_image_fit_the_images_input_ceiling() {
         ..cadmpeg_core::decode::ResourceLimits::desktop()
     };
     let plan = crate::SldprtCodec
-        .plan(EncodeInput {
-            limits,
-            ..EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
-        })
+        .plan(EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())).with_limits(limits))
         .unwrap();
     assert!(matches!(
         plan.report().write_path(),
@@ -561,13 +556,14 @@ fn a_separately_supplied_property_carrier_consumes_more_input() {
         .unwrap();
     row.values = vec![Some(AttributeValue::String("edited".into()))];
     drop(ir);
-    let plan = crate::SldprtCodec.plan(EncodeInput {
-        limits: ResourceLimits {
-            max_input_bytes: u64_from_index(image_len),
-            ..ResourceLimits::desktop()
-        },
-        ..EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
-    });
+    let plan = crate::SldprtCodec.plan(
+        EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())).with_limits(
+            ResourceLimits {
+                max_input_bytes: u64_from_index(image_len),
+                ..ResourceLimits::desktop()
+            },
+        ),
+    );
     let Err(EncodeError::ResourceLimit(limit)) = plan else {
         panic!("the independently supplied carrier exceeds the remaining input budget");
     };

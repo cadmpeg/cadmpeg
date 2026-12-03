@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::disallowed_methods)]
 
 use cadmpeg_core::serde_erase::json;
@@ -1093,7 +1092,6 @@ fn native_field_copy_and_typed_rewrite_refuse_at_the_depth_limit() {
         name: Some("test:model:body#one".into()),
         color: None,
         visible: None,
-        native_ref: None,
     })
     .unwrap();
     for rewrite in [false, true] {

@@ -22,11 +22,11 @@ use crate::design::dimension::{ParamRef, ParameterRef, RefTarget};
 use crate::design::edit::{check_types, kind_type, ExpressionSite, Type};
 use crate::design::expr::{Expression, ExpressionToken, Measure, MeasureKind, MeasureTarget, Node};
 use crate::design::feature::Feature;
-use crate::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
+use crate::design::ids::ParameterId;
+use crate::design::parameter::{ParameterDefinition, ParameterOwner};
 use crate::design::program::{ProgramBody, Statement};
 use crate::design::selection::{Anchor, Picks, StepRef};
 use crate::design::units::ValueKind;
-use crate::features::ParameterId;
 use crate::process::groups::ProcessDefinition;
 use crate::products::Storage;
 use crate::report::check::Finding;
@@ -63,12 +63,13 @@ pub(super) fn check_expressions(
         if let ParameterDefinition::Expression(expression) = &parameter.definition {
             let site = Site {
                 entity: parameter.id.as_str(),
-                kind: Some(&parameter.kind),
+                kind: parameter.kind.as_ref(),
                 feature_owned: matches!(parameter.owner, Some(ParameterOwner::Feature(_))),
                 variables: ExpressionSite::Parameter,
                 scope: Some(parameter.scope.as_str()),
                 parameter_value: true,
             };
+            check_kindless(site, expression, findings);
             check_expression(index, site, expression, findings);
         }
     }
@@ -162,13 +163,29 @@ fn check_overrides(
         };
         let site = Site {
             entity,
-            kind: Some(&record.kind),
+            kind: record.kind.as_ref(),
             feature_owned: matches!(record.owner, Some(ParameterOwner::Feature(_))),
             variables: ExpressionSite::Parameter,
             scope: Some(record.scope.as_str()),
             parameter_value: true,
         };
+        check_kindless(site, expression, findings);
         check_expression(index, site, expression, findings);
+    }
+}
+
+/// The expression of a design parameter's value that states no kind is
+/// `Source` (§5.12).
+fn check_kindless(site: Site<'_>, expression: &Expression, findings: &mut Vec<Finding>) {
+    if site.kind.is_none() && matches!(expression, Expression::Neutral(_)) {
+        super::error(
+            findings,
+            site.entity,
+            crate::rule!(
+                "design.parameter-no-kind-expression-source",
+                "parameter has no kind, so its expression is `source`"
+            ),
+        );
     }
 }
 
@@ -188,7 +205,14 @@ pub(super) fn check_expression(
     }
     match expression {
         Expression::Neutral(neutral) => check_tree(index, site, &neutral.0, findings),
-        Expression::Source { tokens, .. } => check_tokens(site.entity, tokens, findings),
+        Expression::Source {
+            dialect: _,
+            tokens,
+            unplaced,
+        } => {
+            check_tokens(site.entity, tokens, findings);
+            check_unplaced(site.entity, tokens, unplaced, findings);
+        }
     }
 }
 
@@ -228,18 +252,48 @@ fn check_tokens<R>(entity: &str, tokens: &[ExpressionToken<R>], findings: &mut V
     }
 }
 
+/// A reference whose place in the text is not read is stated once, and not
+/// beside a token that places it.
+fn check_unplaced<R: PartialEq>(
+    entity: &str,
+    tokens: &[ExpressionToken<R>],
+    unplaced: &[R],
+    findings: &mut Vec<Finding>,
+) {
+    let repeated = unplaced.iter().enumerate().any(|(index, reference)| {
+        unplaced[..index].contains(reference)
+            || tokens
+                .iter()
+                .filter_map(ExpressionToken::reference)
+                .any(|placed| placed == reference)
+    });
+    if repeated {
+        super::error(
+            findings,
+            entity,
+            crate::rule!(
+                "design.source-expression-repeats-unplaced-reference",
+                "source expression states an unplaced reference twice, or beside its token"
+            ),
+        );
+    }
+}
+
 /// The type of a design parameter reference: its parameter's kind, unknown
 /// where the parameter is not in the document.
 fn design_type(index: &DesignRecords<'_>, reference: &ParameterRef) -> Result<Type, String> {
     match &reference.target {
         RefTarget::Parameter(target) => match index.parameters.get(target.as_str()) {
-            Some(record) => Type::of_kind(&record.kind).ok_or_else(|| {
-                format!(
-                    "{} has the kind {:?}, with no neutral value",
-                    target.as_str(),
-                    record.kind
-                )
-            }),
+            Some(record) => {
+                let kind = record.kind.as_ref();
+                let kind = kind.ok_or_else(|| format!("{} states no kind", target.as_str()))?;
+                Type::of_kind(kind).ok_or_else(|| {
+                    format!(
+                        "{} has the kind {kind:?}, with no neutral value",
+                        target.as_str()
+                    )
+                })
+            }
             None => Ok(Type::Unknown),
         },
         RefTarget::External { .. } => Ok(Type::Unknown),
@@ -435,7 +489,7 @@ fn check_statements(
                     RefTarget::Parameter(parameter) => index
                         .parameters
                         .get(parameter.as_str())
-                        .map(|record| &record.kind),
+                        .and_then(|record| record.kind.as_ref()),
                     RefTarget::External { .. } => None,
                 };
                 let site = Site { kind, ..site };
@@ -571,7 +625,7 @@ fn check_feature_expressions(
             ExpressionPlace::Seed(parameter) => {
                 let record = index.parameters.get(parameter);
                 Site {
-                    kind: record.map(|record| &record.kind),
+                    kind: record.and_then(|record| record.kind.as_ref()),
                     feature_owned: record.is_some_and(|record| {
                         matches!(record.owner, Some(ParameterOwner::Feature(_)))
                     }),
@@ -621,24 +675,7 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
     for parameter in &process.parameters {
         let entity = parameter.id.as_str();
         if let Some(value) = &parameter.value {
-            let follows = match (&parameter.kind, value) {
-                (None | Some(ValueKind::Quantity(_)), ParameterValue::Number(_))
-                | (Some(ValueKind::Integer), ParameterValue::Integer(_))
-                | (Some(ValueKind::Boolean), ParameterValue::Boolean(_))
-                | (Some(ValueKind::Text), ParameterValue::Text(_))
-                | (Some(ValueKind::Native(_)), _) => true,
-                (
-                    None
-                    | Some(
-                        ValueKind::Quantity(_)
-                        | ValueKind::Integer
-                        | ValueKind::Boolean
-                        | ValueKind::Text,
-                    ),
-                    _,
-                ) => false,
-            };
-            if !follows {
+            if !super::parameter_records::follows_kind(parameter.kind.as_ref(), value) {
                 super::error(
                     findings,
                     entity,
@@ -685,7 +722,7 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
                             super::error(
                                 findings,
                                 entity,
-                                crate::rule!("design.neutral-expression-references-process-parameter-no", 
+                                crate::rule!("design.neutral-expression-references-process-parameter-no",
                                     "neutral expression references {}, a process parameter with no kind",
                                     target.as_str()
                                 ),
@@ -745,7 +782,7 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
 
 /// The parameters of one scope whose expressions are the `External`
 /// reference to one definition, by one name, through one path, have one
-/// kind (§5.13). A `Native` kind states none to compare.
+/// kind (§5.13). A `Native` kind and an absent one state none to compare.
 fn check_external_kinds(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let mut first = BTreeMap::new();
     for parameter in &index.ir.design.parameters {
@@ -760,7 +797,7 @@ fn check_external_kinds(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
         else {
             continue;
         };
-        if matches!(parameter.kind, ValueKind::Native(_)) {
+        if matches!(parameter.kind, Some(ValueKind::Native(_)) | None) {
             continue;
         }
         let key = (

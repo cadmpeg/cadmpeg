@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `UP_TO_NEXT` extent proof over the covering face.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing)]
 
-use super::bundle::{changed, kinds, read, timeline};
+use super::bundle::{changed, design_kinds, read};
 use crate::test_support::*;
 use cadmpeg_core::json;
 use serde_json::Value;
@@ -97,14 +97,9 @@ fn up_to_next_ends_on_the_first_face_every_profile_ray_meets() {
         ),
     ] {
         let (model, report) = read(&bytes).unwrap();
-        assert_eq!(
-            kinds(&model),
-            [
-                "sketch",
-                "extrude",
-                if typed { "extrude" } else { "native" }
-            ]
-        );
+        assert_eq!(design_kinds(&model), ["sketch", "extrude", "extrude"]);
+        let operation = crate::test_support::review::design_operation(&model.ir, "toNext");
+        assert_eq!(operation["value"]["span"]["end"]["kind"], "next");
         let unproved = report.losses().iter().any(|loss| {
             loss.code.as_deref() == Some("onshape/history.not-supported")
                 && loss
@@ -113,16 +108,6 @@ fn up_to_next_ends_on_the_first_face_every_profile_ray_meets() {
         });
         if typed {
             assert!(!unproved, "{:?}", report.losses());
-            let wire = timeline(&model);
-            let termination = &wire["model"]["features"][2]["definition"]["value"]["value"]
-                ["extent"]["side"]["termination"];
-            assert_eq!(termination["kind"], "to_face");
-            assert_eq!(termination["face"]["value"]["faces"], json!(["high2"]));
-            // The target's producer is the feature that made the body.
-            assert!(wire["model"]["features"][2]["dependencies"]
-                .as_array()
-                .unwrap()
-                .contains(&wire["model"]["features"][1]["id"]));
         } else {
             assert!(unproved, "{:?}", report.losses());
         }
@@ -165,20 +150,21 @@ fn up_to_next_takes_a_slanted_planar_end_over_the_complete_profile() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
+        design_kinds(&model),
         ["sketch", "extrude", "extrude"],
         "{:?}",
         report.losses()
     );
-    let wire = timeline(&model);
-    let extrude = &wire["model"]["features"][2];
-    let termination = &extrude["definition"]["value"]["value"]["extent"]["side"]["termination"];
-    assert_eq!(termination["kind"], "to_face");
-    assert_eq!(termination["face"]["value"]["faces"], json!(["high2"]));
-    assert!(extrude["dependencies"]
-        .as_array()
-        .unwrap()
-        .contains(&wire["model"]["features"][1]["id"]));
+    let operation = crate::test_support::review::design_operation(&model.ir, "toNext");
+    assert_eq!(operation["value"]["span"]["end"]["kind"], "next");
+    assert!(
+        !report
+            .losses()
+            .iter()
+            .any(|loss| loss.code.as_deref() == Some("onshape/history.not-supported")),
+        "{:?}",
+        report.losses()
+    );
 }
 
 /// The `UP_TO_NEXT` bundle with a second body in the rollback state.
@@ -197,7 +183,7 @@ fn up_to_next_with_body(kind: &str, consumed: bool, low: [f64; 3], high: [f64; 3
 
 fn stopped_with(bytes: &[u8], reason: &str) {
     let (model, report) = read(bytes).unwrap();
-    assert_eq!(kinds(&model), ["sketch", "extrude", "native"]);
+    let _operation = crate::test_support::review::design_operation(&model.ir, "toNext");
     assert!(
         report.losses().iter().any(|loss| {
             loss.code.as_deref() == Some("onshape/history.not-supported")
@@ -222,8 +208,16 @@ fn up_to_next_ends_only_on_live_bodies() {
     for kind in ["SHEET", "SOLID"] {
         let (model, report) = read(&up_to_next_with_body(kind, true, low, high)).unwrap();
         assert_eq!(
-            kinds(&model),
+            design_kinds(&model),
             ["sketch", "extrude", "extrude"],
+            "{kind}: {:?}",
+            report.losses()
+        );
+        assert!(
+            !report
+                .losses()
+                .iter()
+                .any(|loss| loss.code.as_deref() == Some("onshape/history.not-supported")),
             "{kind}: {:?}",
             report.losses()
         );
@@ -313,11 +307,9 @@ fn up_to_next_refuses_a_narrow_recess_and_an_uncovered_profile_interior() {
                 .extend(faces.into_iter().filter(|f| f["id"] != "recesslow2"));
         });
         let result = crate::test_support::review::decode(&bytes);
-        let wire = crate::test_support::review::wire(&result);
-        assert_eq!(
-            wire["model"]["features"][2]["definition"]["value"]["kind"],
-            "native"
-        );
+        let operation = crate::test_support::review::design_operation(result.ir(), "toNext");
+        assert_eq!(operation["kind"], "extrude");
+        assert_eq!(operation["value"]["span"]["end"]["kind"], "next");
         assert!(result
             .report()
             .losses

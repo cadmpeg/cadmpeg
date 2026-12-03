@@ -20,11 +20,12 @@ use super::stock::Wcs;
 use super::technology::Technology;
 use super::{Choice, ProcessConstruction, ProcessDimension, WorkpieceSelection};
 use crate::design::construction::{kinds, Construction};
+use crate::design::ids::ConfigurationId;
 use crate::design::ids::{MachiningFeatureId, OperationId, PresetId, ProcessGroupId, ToolId};
 use crate::design::names::NativeName;
 use crate::design::ops::sketch::BoundedCurve;
 use crate::design::selection::OrderedSelection;
-use crate::features::ConfigurationId;
+use crate::ids::Identity;
 
 /// One machining step with one tool, or a modifier of other operations'
 /// toolpaths.
@@ -142,13 +143,21 @@ pub struct Operation {
         deserialize_with = "deserialize_optional"
     )]
     pub optional: Option<ProcessDimension<bool>>,
+    /// The source states operands of this operation that this record does not
+    /// state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The source's own reference to its record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// A machining operation or a modifier.
@@ -474,12 +483,25 @@ pub enum GeometrySource {
     Axis(ProcessConstruction<kinds::Axis>),
     /// Planar geometry the operation owns, as solved curves with no
     /// constraints.
-    Profile {
-        /// The profile's plane.
-        plane: Construction<kinds::Frame>,
-        /// The profile's curves.
-        curves: Vec<ProfileCurve>,
-    },
+    Profile(ProfileGeometry),
+}
+
+/// Planar profile geometry on one workpiece.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ProfileGeometry {
+    /// An index into the setup's workpieces. `None` uses the definition's frame.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_workpiece"
+    )]
+    pub workpiece: Option<u32>,
+    /// The profile's plane.
+    pub plane: Construction<kinds::Frame>,
+    /// The profile's curves.
+    pub curves: Vec<ProfileCurve>,
 }
 
 /// A solved curve of an operation's profile.
@@ -511,7 +533,7 @@ cadmpeg_core::named_optional_field!(deserialize_geometry, BoundedCurve, "geometr
 cadmpeg_core::named_optional_field!(deserialize_leads, Leads, "leads");
 cadmpeg_core::named_optional_field!(deserialize_linking, Linking, "linking");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_optional, ProcessDimension<bool>, "optional");
 cadmpeg_core::named_optional_field!(deserialize_phase, Phase, "phase");
 cadmpeg_core::named_optional_field!(deserialize_plunge, PlungeStrategy, "plunge");
@@ -521,3 +543,5 @@ cadmpeg_core::named_optional_field!(deserialize_suppressed, ProcessDimension<boo
 cadmpeg_core::named_optional_field!(deserialize_tool_axis, ToolAxisControl, "tool_axis");
 cadmpeg_core::named_optional_field!(deserialize_tool_frame, Wcs, "tool_frame");
 cadmpeg_core::named_optional_field!(deserialize_tooling, Tooling, "tooling");
+cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");
+cadmpeg_core::named_optional_field!(deserialize_workpiece, u32, "workpiece");

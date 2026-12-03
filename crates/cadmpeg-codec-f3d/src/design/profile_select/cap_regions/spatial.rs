@@ -10,13 +10,10 @@
 //! union of the profiles and the outline of the union of the far faces cover
 //! each other, carrier by carrier over their whole intervals.
 
+use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometryDefinition};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::{
     face_outlines_cover_caps, far_caps, polygon_area, unique_state, Cap, Piece, PlaneFrame,
@@ -40,8 +37,7 @@ pub(in crate::design::profile_select) fn profiles_agree(
     else {
         return false;
     };
-    let Some(frame) = PlaneFrame::of_plane(first.origin().get(), Vector3::from(first.normal()))
-    else {
+    let Some(frame) = PlaneFrame::of_plane(first.origin.get(), Vector3::from(first.normal)) else {
         return false;
     };
     let mut caps = Vec::new();
@@ -52,8 +48,8 @@ pub(in crate::design::profile_select) fn profiles_agree(
         else {
             return false;
         };
-        if (Vector3::from(profile.normal()).dot(frame.normal()).abs() - 1.0).abs() > PARALLEL_CAP
-            || frame.height(profile.origin().get()).abs() > tolerance
+        if (Vector3::from(profile.normal).dot(frame.normal()).abs() - 1.0).abs() > PARALLEL_CAP
+            || frame.height(profile.origin.get()).abs() > tolerance
         {
             return false;
         }
@@ -90,12 +86,12 @@ pub(in crate::design::profile_select) fn profiles_agree(
 fn profile_cap(
     frame: &PlaneFrame,
     sketch: &SpatialSketch,
-    profile: &cadmpeg_ir::sketches::SpatialSketchProfile,
+    profile: &crate::design::sketches::SpatialSketchProfile,
     entities: &[SpatialSketchEntity],
     tolerance: f64,
 ) -> Option<Cap> {
     let mut pieces = Vec::new();
-    for use_ in profile.boundary() {
+    for use_ in &profile.boundary {
         let mut matches = entities
             .iter()
             .filter(|entity| entity.sketch == sketch.id && entity.id() == &use_.entity);
@@ -105,7 +101,7 @@ fn profile_cap(
         }
         pieces.push(boundary_piece(
             frame,
-            entity.geometry.definition(),
+            &entity.geometry,
             use_.reversed,
             tolerance,
         )?);
@@ -134,13 +130,13 @@ fn profile_cap(
 /// One boundary curve as a frame piece traversed in its boundary direction.
 fn boundary_piece(
     frame: &PlaneFrame,
-    geometry: &SpatialSketchGeometryDefinition<FinitePoint3, UnitVector3, PositiveLength>,
+    geometry: &SpatialSketchGeometry,
     reversed: bool,
     tolerance: f64,
 ) -> Option<Piece> {
     let on_plane = |height: f64| height.abs() <= tolerance;
     match geometry {
-        SpatialSketchGeometryDefinition::Line { start, end } => {
+        SpatialSketchGeometry::Line { start, end } => {
             let (start, end) = (start.get(), end.get());
             if !on_plane(frame.height(start)) || !on_plane(frame.height(end)) {
                 return None;
@@ -152,7 +148,7 @@ fn boundary_piece(
                 Piece::Line(start, end)
             })
         }
-        SpatialSketchGeometryDefinition::Circle {
+        SpatialSketchGeometry::Circle {
             center,
             normal,
             reference_direction,
@@ -170,7 +166,7 @@ fn boundary_piece(
             reversed,
             tolerance,
         ),
-        SpatialSketchGeometryDefinition::Arc {
+        SpatialSketchGeometry::Arc {
             center,
             normal,
             reference_direction,

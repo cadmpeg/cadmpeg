@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(clippy::unwrap_used)]
-
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::Codec;
@@ -211,7 +209,7 @@ fn concatenation_preserves_degree_zero_spans() {
                     parameter
                 )
                 .ok()
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+                .map(cadmpeg_ir::units::FinitePoint3::get),
                 Some(point)
             );
         }
@@ -418,7 +416,6 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
                     None,
                 ))),
                 source_object: None,
-                native_ref: None,
             },
             Curve {
                 parameter_range: None,
@@ -430,7 +427,6 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
                     None,
                 ))),
                 source_object: None,
-                native_ref: None,
             },
             Curve {
                 parameter_range: None,
@@ -452,7 +448,6 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
                     self_intersect: None,
                 }),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         for (index, curve) in [first_id, second_id].into_iter().enumerate() {
@@ -468,7 +463,6 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
                         .expect("identity grammar"),
                 )),
                 tolerance: None,
-                native_ref: None,
             });
         }
         assert!(
@@ -508,7 +502,7 @@ fn reversing_a_subrange_reflects_the_active_nurbs_domain() {
             range[0]
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(Point3::new(5.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -518,7 +512,7 @@ fn reversing_a_subrange_reflects_the_active_nurbs_domain() {
             range[1]
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(Point3::new(2.0, 0.0, 0.0))
     );
 }
@@ -569,7 +563,7 @@ fn decode_concatenates_ordered_composite_curve_children() {
             1.5
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(1.0, 0.5, 0.0))
     );
     assert!(result.report().losses.is_empty());

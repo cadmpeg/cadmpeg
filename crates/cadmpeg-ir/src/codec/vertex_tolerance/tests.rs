@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 
@@ -11,7 +10,6 @@ use crate::codec::loss::DecodeLossCode;
 use crate::codec::{DecodeBody, DecodeResult, Decoded, FormatId};
 use crate::document::Topology;
 use crate::examples::unit_cube;
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
@@ -19,6 +17,7 @@ use crate::math::{Point3, Vector3};
 use crate::provenance::Exactness;
 use crate::source_fidelity::SourceFidelity;
 use crate::topology::PcurveUse;
+use crate::units::FinitePoint3;
 use crate::validate::validate_neutral;
 use crate::CadIr;
 
@@ -56,7 +55,10 @@ fn a_vertex_off_the_ends_of_its_edges_states_its_largest_distance_marked_derived
     let ir = cube_with_corner_at(0, Point3::new(-0.02, -0.02, -0.02));
     let decoded = Decoded {
         ir,
-        body: DecodeBody::new(crate::report::decode::DecodeTransfer::full(true)),
+        body: DecodeBody::new(crate::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        )),
         source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(
             b"test source",
         )),
@@ -272,7 +274,6 @@ fn cube_with_face_pcurves(position: Point3, axis: Vector3) -> (CadIr, Annotation
                 .unwrap(),
             },
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         coedge.pcurves.push(PcurveUse {
             pcurve,
@@ -355,18 +356,6 @@ fn gaps_on(ir: &CadIr, holder: &str) -> usize {
                     || finding.related.first().map(String::as_str) == Some(holder))
         })
         .count()
-}
-
-/// Leaves `ir` to the pass and asserts that it widens and charges nothing.
-fn assert_unwidened(mut ir: CadIr) {
-    let before = ir.clone();
-    let mut annotations = Annotations::default();
-    assert_eq!(
-        widen(&mut ir, &mut annotations, &DecodePolicy::default()),
-        []
-    );
-    assert_eq!(ir, before);
-    assert_eq!(annotations, Annotations::default());
 }
 
 /// Leaves `ir` to the pass, asserts that it charges one widening naming
@@ -471,35 +460,6 @@ fn an_evaluation_vertex_off_an_edge_its_delta_does_not_restate_is_widened_in_its
     assert_close(delta_vertex_tolerance(delta, 0), moved_corner_gap());
     assert_eq!(delta.records.vertices.len(), 1);
     assert_eq!(vertex_tolerance(&ir.geometry, 0), None);
-    assert_eq!(gaps_on(&ir, &holder), 0);
-}
-
-#[test]
-fn a_process_state_vertex_off_its_edges_ends_is_widened_in_its_delta() {
-    // The stock's delta moves the corner's point; the state after the mill,
-    // based on the stock with a delta of no topology record, inherits the
-    // widened vertex and restates nothing.
-    let mut ir = crate::validate::process::fixture::document();
-    let corner = moved_origin_corner(&ir);
-    let state = ir
-        .process
-        .states
-        .iter_mut()
-        .find(|state| state.id.as_str().ends_with("state#stock"))
-        .unwrap();
-    let holder = state.id.as_str().to_owned();
-    state.content.as_mut().unwrap().delta.records.points = vec![corner];
-    assert!(gaps_on(&ir, &holder) > 0);
-    let key = format!("{holder} {}", vertex_id(&ir, 0));
-    let ir = assert_widened_in_deltas(ir, &[key]);
-    for state in &ir.process.states {
-        let delta = &state.content.as_ref().unwrap().delta;
-        if state.id.as_str() == holder {
-            assert_close(delta_vertex_tolerance(delta, 0), moved_corner_gap());
-        } else {
-            assert!(delta.records.vertices.is_empty());
-        }
-    }
     assert_eq!(gaps_on(&ir, &holder), 0);
 }
 
@@ -884,38 +844,4 @@ fn settling_stops_unsettled_after_one_measure_more_than_the_geometry_holds_verti
     assert_eq!(again, 2);
     assert!(!settled.settled);
     assert_eq!(settled.widened, BTreeMap::from([("a".into(), 3.0)]));
-}
-
-#[test]
-fn a_history_body_vertex_off_its_edges_ends_is_reported_not_widened() {
-    // The nest is the cube with corner 0 off each of its three edges' start.
-    let geometry = cube_with_corner_at(0, Point3::new(-0.02, -0.02, -0.02)).geometry;
-    let mut nest = crate::history_body::BodyTopology::new(geometry.bodies[0].clone());
-    nest.regions = geometry.regions;
-    nest.shells = geometry.shells;
-    nest.faces = geometry.faces;
-    nest.loops = geometry.loops;
-    nest.coedges = geometry.coedges;
-    nest.edges = geometry.edges;
-    nest.vertices = geometry.vertices;
-    nest.surfaces = geometry.surfaces;
-    nest.curves = geometry.curves;
-    nest.pcurves = geometry.pcurves;
-    nest.points = geometry.points;
-    let body = crate::history_body::HistoryBody {
-        id: crate::ids::HistoryBodyId::mint("test:history-body:nest#0").unwrap(),
-        produced_by: None,
-        consumed_by: None,
-        state_of: None,
-        state: crate::history_body::HistoryStateRef {
-            ordinal: 0,
-            identifier: 0,
-        },
-        topology: Box::new(nest),
-    };
-    let holder = body.id.as_str().to_owned();
-    let mut ir = unit_cube().unwrap();
-    ir.model.history_bodies.push(body);
-    assert!(gaps_on(&ir, &holder) > 0);
-    assert_unwidened(ir);
 }

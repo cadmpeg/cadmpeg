@@ -17,6 +17,7 @@ use std::rc::Rc;
 use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::ids::ConfigurationId;
 use crate::design::ops::dressup::{BlendControls, ChamferSize, EdgeSetback, Setbacks};
 use crate::design::ops::sheet_metal::{
     BendSet, Convert, ConvertBend, ConvertFrom, FlangeWidth, SheetMetalKind, StampForm,
@@ -24,7 +25,6 @@ use crate::design::ops::sheet_metal::{
 };
 use crate::design::refs::EntityRef;
 use crate::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
-use crate::features::ConfigurationId;
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::ids::VertexId;
 use crate::math::Point3;
@@ -302,7 +302,7 @@ impl<'a> Probe<'_, 'a> {
             .filter_map(|state| {
                 let configuration = state.configuration(records);
                 let applies = std::ptr::eq(
-                    records.definition_in(self.feature, configuration, None),
+                    records.definition_in(self.feature, configuration, None)?,
                     self.definition,
                 );
                 applies.then_some(())?;
@@ -410,14 +410,22 @@ impl<'a> Probe<'_, 'a> {
             SheetMetalKind::BreakCorner { corners, .. } => self.break_corner(corners),
             SheetMetalKind::Flange(flange) => {
                 if let Some(FlangeWidth::FromEnds { first, second }) = &flange.width {
-                    self.setbacks_fit(&flange.edges, literal(first), literal(second));
+                    self.setbacks_fit(
+                        &flange.edges,
+                        first.as_ref().and_then(literal),
+                        second.as_ref().and_then(literal),
+                    );
                 }
             }
             SheetMetalKind::ContourFlange {
                 edges: Some(edges),
                 width: Some(FlangeWidth::FromEnds { first, second }),
                 ..
-            } => self.setbacks_fit(edges, literal(first), literal(second)),
+            } => self.setbacks_fit(
+                edges,
+                first.as_ref().and_then(literal),
+                second.as_ref().and_then(literal),
+            ),
             _ => {}
         }
     }

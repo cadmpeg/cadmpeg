@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP geometry, pcurve, NURBS, unit, replica, and trim tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use std::io::Cursor;
@@ -73,7 +72,7 @@ fn rectangular_trimmed_surface_preserves_basis_ranges_and_senses() {
             0.0,
             0.0
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(Point3::new(3.0, 4.0, 0.0))
     );
     assert_eq!(
@@ -84,7 +83,7 @@ fn rectangular_trimmed_surface_preserves_basis_ranges_and_senses() {
             2.0,
             2.0
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(Point3::new(1.0, 2.0, 0.0))
     );
     let partials = model_surface_partials_by_id(

@@ -6,6 +6,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::design_facts::{feature, operation, scalar, wire};
 use crate::F3dCodec;
 
 fn decoded() -> serde_json::Value {
@@ -16,48 +17,28 @@ fn decoded() -> serde_json::Value {
     let validation =
         cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    cadmpeg_test_support::wire::in_memory_json(result.ir())
+    wire(result.ir())
 }
 
-/// The definition of the feature named `name`.
-fn definition<'a>(ir: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
-    let mut named = ir["model"]["features"]
-        .as_array()
-        .expect("feature list")
-        .iter()
-        .filter(|feature| feature["name"] == name);
-    let feature = named.next().unwrap_or_else(|| panic!("feature {name}"));
-    assert!(named.next().is_none(), "one feature named {name}");
-    &feature["definition"]
-}
-
-/// The extent of the solid along the profile normal (the sketch lies on XY,
-/// so this is the body's z range): the interval between the start plane and
-/// each side's end.
-fn span(extrude: &serde_json::Value) -> (f64, f64) {
-    let sense = match extrude["direction"]["kind"].as_str() {
-        Some("profile_normal") => 1.0,
-        Some("reversed_profile_normal") => -1.0,
-        other => panic!("direction {other:?}"),
+/// The interval of the solid along the profile normal. The sketch lies on XY,
+/// so this is the z range of the body.
+fn span(ir: &serde_json::Value, extrude: &serde_json::Value) -> (f64, f64) {
+    let direction = &extrude["direction"];
+    assert_eq!(direction["kind"], "profile_normal", "{extrude}");
+    let sense = match direction["reversed"]["value"].as_bool() {
+        Some(true) => -1.0,
+        Some(false) => 1.0,
+        None => panic!("direction {direction}"),
     };
-    let start = match extrude["start"]["kind"].as_str() {
-        Some("profile_plane") => 0.0,
-        Some("offset_profile_plane") => extrude["start"]["offset"].as_f64().expect("offset"),
-        other => panic!("start {other:?}"),
+    assert_eq!(extrude["origin"]["kind"], "profile_plane", "{extrude}");
+    let span = &extrude["span"];
+    assert_eq!(span["kind"], "between", "{extrude}");
+    let amount = |key: &str| {
+        assert_eq!(span[key]["kind"], "amount", "{extrude}");
+        sense * scalar(ir, &span[key]["value"])
     };
-    let length = |side: &serde_json::Value| {
-        assert_eq!(side["termination"]["kind"], "blind", "{side}");
-        side["termination"]["length"].as_f64().expect("length")
-    };
-    let extent = &extrude["extent"];
-    let (a, b) = match extent["kind"].as_str() {
-        Some("one_sided") => (start, start + sense * length(&extent["side"])),
-        Some("two_sided") => (
-            start + sense * length(&extent["first"]),
-            start - sense * length(&extent["second"]),
-        ),
-        other => panic!("extent {other:?}"),
-    };
+    // The start is measured against the direction.
+    let (a, b) = (-amount("start"), amount("end"));
     (a.min(b), a.max(b))
 }
 
@@ -71,10 +52,8 @@ fn two_sided_distances_of_every_sign_pair_span_the_final_bodies() {
         ("Extrude3", (-20.0, 5.0)),  // -20 / -5
         ("Extrude4", (-5.0, 20.0)),  // +20 / +5
     ] {
-        let definition = definition(&ir, name);
-        assert_eq!(definition["kind"], "operation", "{name}: {definition}");
-        let extrude = &definition["value"]["value"];
-        let (low, high) = span(extrude);
+        let extrude = operation(feature(&ir, name), "extrude");
+        let (low, high) = span(&ir, extrude);
         assert!(
             (low - expected.0).abs() < 1e-9 && (high - expected.1).abs() < 1e-9,
             "{name}: {low}..{high}, expected {expected:?}: {extrude}"
@@ -82,14 +61,23 @@ fn two_sided_distances_of_every_sign_pair_span_the_final_bodies() {
     }
 }
 
+/// Draft and wall thickness are native options of a typed Extrude that does
+/// not state all its members.
 #[test]
-fn drafted_and_wall_thickness_extrudes_of_opposite_sign_stay_native() {
+fn drafted_and_wall_thickness_extrudes_keep_their_native_options() {
     let ir = decoded();
-    for name in ["Extrude6", "Extrude7"] {
-        let definition = definition(&ir, name);
-        assert_ne!(
-            definition["value"]["kind"], "extrude",
-            "{name} is read as a neutral Extrude: {definition}"
-        );
+    for (name, options) in [
+        (
+            "Extrude6",
+            &["f3d:Side1WallThickness", "f3d:Side2WallThickness"][..],
+        ),
+        ("Extrude7", &["f3d:TaperAngle"][..]),
+    ] {
+        let feature = feature(&ir, name);
+        let extrude = operation(feature, "extrude");
+        for option in options {
+            assert!(!extrude["native_options"][*option].is_null(), "{extrude}");
+        }
+        assert_eq!(feature["unstated"], "members", "{feature}");
     }
 }

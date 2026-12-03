@@ -43,44 +43,12 @@ pub enum EntityKind {
     ProceduralCurve,
     /// Embedded or externally referenced document resource.
     Asset,
-    /// Feature.
-    Feature,
-    /// Feature input topology.
-    FeatureInputTopology,
-    /// Feature result topology.
-    FeatureResultTopology,
-    /// Design configuration of the `model` home.
-    Configuration,
-    /// Design parameter of the `model` home.
-    Parameter,
-    /// Planar sketch.
-    Sketch,
-    /// Planar sketch entity.
-    SketchEntity,
-    /// Planar sketch constraint.
-    SketchConstraint,
-    /// Spatial sketch.
-    SpatialSketch,
-    /// Spatial sketch entity.
-    SpatialSketchEntity,
-    /// Spatial sketch constraint.
-    SpatialSketchConstraint,
-    /// Spreadsheet.
-    Spreadsheet,
     /// Product definition.
     ProductDefinition,
     /// Product occurrence.
     Occurrence,
-    /// Assembly joint.
-    AssemblyJoint,
     /// Drawing.
     Drawing,
-    /// Semantic annotation.
-    SemanticAnnotation,
-    /// Presentation document.
-    PresentationDocument,
-    /// View presentation.
-    ViewPresentation,
     /// Tessellation.
     Tessellation,
     /// Appearance asset.
@@ -111,8 +79,6 @@ pub enum EntityKind {
     DeclaredMeasure,
     /// Point cloud.
     PointCloud,
-    /// History body.
-    HistoryBody,
     /// Design scope.
     DesignScope,
     /// Design container.
@@ -191,74 +157,57 @@ impl EntityKind {
             Self::ProceduralSurface => 13,
             Self::ProceduralCurve => 14,
             Self::Asset => 15,
-            Self::Feature => 16,
-            Self::FeatureInputTopology => 17,
-            Self::FeatureResultTopology => 18,
-            Self::Configuration => 19,
-            Self::Parameter => 20,
-            Self::Sketch => 21,
-            Self::SketchEntity => 22,
-            Self::SketchConstraint => 23,
-            Self::SpatialSketch => 24,
-            Self::SpatialSketchEntity => 25,
-            Self::SpatialSketchConstraint => 26,
-            Self::Spreadsheet => 27,
-            Self::ProductDefinition => 28,
-            Self::Occurrence => 29,
-            Self::AssemblyJoint => 30,
-            Self::Drawing => 31,
-            Self::SemanticAnnotation => 32,
-            Self::PresentationDocument => 33,
-            Self::ViewPresentation => 34,
-            Self::Tessellation => 35,
-            Self::Appearance => 36,
-            Self::AppearanceBinding => 37,
-            Self::SourceAttribute => 38,
-            Self::PmiAnnotation => 39,
-            Self::PresentationLayer => 40,
-            Self::PhysicalMaterial => 41,
-            Self::MassProperties => 42,
-            Self::RigidBody => 43,
-            Self::Collider => 44,
-            Self::Articulation => 45,
-            Self::PhysicsScene => 46,
-            Self::SolverSettings => 47,
-            Self::DeclaredMeasure => 48,
-            Self::PointCloud => 49,
-            Self::HistoryBody => 50,
-            Self::DesignScope => 51,
-            Self::DesignContainer => 52,
-            Self::DesignFeature => 53,
-            Self::DesignSketch => 54,
-            Self::DesignSketchEntity => 55,
-            Self::DesignSketchConstraint => 56,
-            Self::DesignSpatialSketch => 57,
-            Self::DesignSpatialSketchEntity => 58,
-            Self::DesignSpatialSketchConstraint => 59,
-            Self::DesignParameter => 60,
-            Self::DesignSpreadsheet => 61,
-            Self::DesignSheetMetalRule => 62,
-            Self::DesignProgram => 63,
-            Self::DesignConfiguration => 64,
-            Self::DesignArrangement => 65,
-            Self::DesignPublication => 66,
-            Self::DesignEvaluation => 67,
-            Self::ProcessSetup => 68,
-            Self::ProcessOperation => 69,
-            Self::ProcessFeature => 70,
-            Self::ProcessGroup => 71,
-            Self::ProcessTool => 72,
-            Self::ProcessPreset => 73,
-            Self::ProcessMachine => 74,
-            Self::ProcessProgram => 75,
-            Self::ProcessParameter => 76,
-            Self::ProcessToolpath => 77,
-            Self::ProcessState => 78,
+            Self::ProductDefinition => 16,
+            Self::Occurrence => 17,
+            Self::Drawing => 18,
+            Self::Tessellation => 19,
+            Self::Appearance => 20,
+            Self::AppearanceBinding => 21,
+            Self::SourceAttribute => 22,
+            Self::PmiAnnotation => 23,
+            Self::PresentationLayer => 24,
+            Self::PhysicalMaterial => 25,
+            Self::MassProperties => 26,
+            Self::RigidBody => 27,
+            Self::Collider => 28,
+            Self::Articulation => 29,
+            Self::PhysicsScene => 30,
+            Self::SolverSettings => 31,
+            Self::DeclaredMeasure => 32,
+            Self::PointCloud => 33,
+            Self::DesignScope => 34,
+            Self::DesignContainer => 35,
+            Self::DesignFeature => 36,
+            Self::DesignSketch => 37,
+            Self::DesignSketchEntity => 38,
+            Self::DesignSketchConstraint => 39,
+            Self::DesignSpatialSketch => 40,
+            Self::DesignSpatialSketchEntity => 41,
+            Self::DesignSpatialSketchConstraint => 42,
+            Self::DesignParameter => 43,
+            Self::DesignSpreadsheet => 44,
+            Self::DesignSheetMetalRule => 45,
+            Self::DesignProgram => 46,
+            Self::DesignConfiguration => 47,
+            Self::DesignArrangement => 48,
+            Self::DesignPublication => 49,
+            Self::DesignEvaluation => 50,
+            Self::ProcessSetup => 51,
+            Self::ProcessOperation => 52,
+            Self::ProcessFeature => 53,
+            Self::ProcessGroup => 54,
+            Self::ProcessTool => 55,
+            Self::ProcessPreset => 56,
+            Self::ProcessMachine => 57,
+            Self::ProcessProgram => 58,
+            Self::ProcessParameter => 59,
+            Self::ProcessToolpath => 60,
+            Self::ProcessState => 61,
         }
     }
 
     /// Every registered entity kind in canonical arena order.
-    pub const ALL: [Self; 79] = [
+    pub const ALL: [Self; 62] = [
         Self::Body,
         Self::Region,
         Self::Shell,
@@ -275,25 +224,9 @@ impl EntityKind {
         Self::ProceduralSurface,
         Self::ProceduralCurve,
         Self::Asset,
-        Self::Feature,
-        Self::FeatureInputTopology,
-        Self::FeatureResultTopology,
-        Self::Configuration,
-        Self::Parameter,
-        Self::Sketch,
-        Self::SketchEntity,
-        Self::SketchConstraint,
-        Self::SpatialSketch,
-        Self::SpatialSketchEntity,
-        Self::SpatialSketchConstraint,
-        Self::Spreadsheet,
         Self::ProductDefinition,
         Self::Occurrence,
-        Self::AssemblyJoint,
         Self::Drawing,
-        Self::SemanticAnnotation,
-        Self::PresentationDocument,
-        Self::ViewPresentation,
         Self::Tessellation,
         Self::Appearance,
         Self::AppearanceBinding,
@@ -309,7 +242,6 @@ impl EntityKind {
         Self::SolverSettings,
         Self::DeclaredMeasure,
         Self::PointCloud,
-        Self::HistoryBody,
         Self::DesignScope,
         Self::DesignContainer,
         Self::DesignFeature,
@@ -493,23 +425,23 @@ macro_rules! impl_entity_schema {
     };
 }
 
-impl_entity_schema!(crate::topology::Body, Body, id; id, kind, transform, name, color, visible, unstated, native_ref);
-impl_entity_schema!(crate::topology::Shell, Shell, id; id, region, members, unstated, native_ref);
-impl_entity_schema!(crate::topology::Face, Face, id; id, shell, surface, sense, loops, name, color, tolerance, native_ref);
-impl_entity_schema!(crate::topology::Loop, Loop, id; id, face, boundary, native_ref);
-impl_entity_schema!(crate::topology::Coedge, Coedge, id; id, owner_loop, edge, radial_next, sense, pcurves, use_curve, native_ref);
-impl_entity_schema!(crate::topology::Edge, Edge, id; id, carrier, ends, tolerance, native_ref);
-impl_entity_schema!(crate::topology::Vertex, Vertex, id; id, point, tolerance, native_ref);
+impl_entity_schema!(crate::topology::Body, Body, id; id, kind, transform, name, color, visible, unstated);
+impl_entity_schema!(crate::topology::Shell, Shell, id; id, region, members, unstated);
+impl_entity_schema!(crate::topology::Face, Face, id; id, shell, surface, sense, loops, name, color, tolerance);
+impl_entity_schema!(crate::topology::Loop, Loop, id; id, face, boundary);
+impl_entity_schema!(crate::topology::Coedge, Coedge, id; id, owner_loop, edge, radial_next, sense, pcurves, use_curve);
+impl_entity_schema!(crate::topology::Edge, Edge, id; id, carrier, ends, tolerance);
+impl_entity_schema!(crate::topology::Vertex, Vertex, id; id, point, tolerance);
 impl EntitySchema for crate::topology::Point {
     const KIND: EntityKind = EntityKind::Point;
     fn identity(&self) -> &str {
         self.id.as_str()
     }
 }
-impl_entity_schema!(crate::geometry::Surface, Surface, id; id, geometry, source_object, native_ref);
-impl_entity_schema!(crate::geometry::Curve, Curve, id; id, geometry, parameter_range, source_object, native_ref);
-impl_entity_schema!(crate::subd::SubdSurface, SubdSurface, id; id, scheme, cage, source_object, native_ref);
-impl_entity_schema!(crate::geometry::pcurve::Pcurve, Pcurve, id; id, geometry, metadata, native_ref);
+impl_entity_schema!(crate::geometry::Surface, Surface, id; id, geometry, source_object);
+impl_entity_schema!(crate::geometry::Curve, Curve, id; id, geometry, parameter_range, source_object);
+impl_entity_schema!(crate::subd::SubdSurface, SubdSurface, id; id, scheme, cage, source_object);
+impl_entity_schema!(crate::geometry::pcurve::Pcurve, Pcurve, id; id, geometry, metadata);
 impl EntitySchema for crate::geometry::ProceduralSurface {
     const KIND: EntityKind = EntityKind::ProceduralSurface;
 
@@ -526,90 +458,9 @@ impl EntitySchema for crate::geometry::ProceduralCurve {
     }
 }
 impl_entity_schema!(crate::assets::Asset, Asset, id; id, name, media_type, content, native_ref);
-impl_entity_schema!(crate::features::Feature, Feature, id; id, product_definition, ordinal, name, suppressed, dependencies, source_properties, source_tag, source_text, source_content, evaluation, native_ref);
-impl_entity_schema!(
-    crate::features::evaluation::FeatureInputTopology,
-    FeatureInputTopology,
-    id;
-    id, input_of, bodies, faces, edges, vertices, edge_geometry, face_owners, face_geometry, body_writers, native_ref
-);
-impl EntitySchema for crate::features::evaluation::FeatureResultTopology {
-    const KIND: EntityKind = EntityKind::FeatureResultTopology;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
-impl_entity_schema!(
-    crate::features::parameters::DesignConfiguration,
-    Configuration,
-    id;
-    id, ordinal, active, source_index, name, material, properties, parameter_overrides,
-    bodies, parameter_values, feature_states, native_ref
-);
-impl_entity_schema!(crate::features::parameters::DesignParameter, Parameter, id; id, product_definition, owner, ordinal, name, expression, display, value, dependencies, properties, pmi, native_ref);
-impl_entity_schema!(crate::sketches::Sketch, Sketch, id; id, name, configuration, visible, placement, profiles, native_ref);
-impl EntitySchema for crate::sketches::SketchEntity {
-    const KIND: EntityKind = EntityKind::SketchEntity;
-
-    fn identity(&self) -> &str {
-        self.id().as_str()
-    }
-}
-impl_entity_schema!(crate::sketches::SketchConstraint, SketchConstraint, id; id, sketch, definition, name, driving, active, virtual_space, visible, orientation, label_distance, label_position, metadata, native_ref);
-impl_entity_schema!(crate::sketches::SpatialSketch, SpatialSketch, id; id, name, configuration, visible, profiles, native_ref);
-impl EntitySchema for crate::sketches::SpatialSketchEntity {
-    const KIND: EntityKind = EntityKind::SpatialSketchEntity;
-
-    fn identity(&self) -> &str {
-        self.id().as_str()
-    }
-}
-impl_entity_schema!(
-    crate::sketches::SpatialSketchConstraint,
-    SpatialSketchConstraint,
-    id;
-    id, sketch, definition, native_ref
-);
-impl EntitySchema for crate::spreadsheets::Spreadsheet {
-    const KIND: EntityKind = EntityKind::Spreadsheet;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
-impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, sketches, units, general_tolerance, active, native_ref);
+impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, units, general_tolerance, unstated, active, native_ref);
 impl_entity_schema!(crate::products::Occurrence, Occurrence, id; id, prototype, transform, suppressed, visible, representation, overrides, name, native_ref);
-impl EntitySchema for crate::products::AssemblyJoint {
-    const KIND: EntityKind = EntityKind::AssemblyJoint;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
-impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, object, kind, runtime_type, order, visible, relationships, template, views, base_view, position, scale, direction, rotation, sheet, curves, template_geometry, x_direction, scale_from, projection, perspective, edge_classes, hidden_line, parameters, assets, native_ref);
-impl_entity_schema!(
-    crate::semantic_annotations::SemanticAnnotation,
-    SemanticAnnotation,
-    id;
-    id, object, kind, runtime_type, order, text, references, value, format, number_format, position,
-    reference_anchors, text_style, dimension_kind, text_override, upper_tolerance, lower_tolerance,
-    measured_on, basic, reflex, negated, line_directions, parameters, assets, native_ref
-);
-impl EntitySchema for crate::presentation::PresentationDocument {
-    const KIND: EntityKind = EntityKind::PresentationDocument;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
-impl_entity_schema!(
-    crate::presentation::ViewPresentation,
-    ViewPresentation,
-    id;
-    id, object, order, expanded, visible, display_mode, selection_style, line_width,
-    point_size, properties, native_ref
-);
+impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, name, visible, definition, assets, native_ref, unstated, native_options, source_settings);
 impl EntitySchema for crate::tessellation::Tessellation {
     const KIND: EntityKind = EntityKind::Tessellation;
 
@@ -617,26 +468,25 @@ impl EntitySchema for crate::tessellation::Tessellation {
         self.id.as_str()
     }
 }
-impl_entity_schema!(crate::appearance::Appearance, Appearance, id; id, name, asset_guid, library_id, visual_guid, physical_token, schema, category, base_color, properties, textures, native_ref);
-impl_entity_schema!(crate::appearance::AppearanceBinding, AppearanceBinding, id; id, target, appearance, precedence, source_entity_id, object_type, visible, channels, native_ref);
-impl_entity_schema!(crate::attributes::SourceAttribute, SourceAttribute, id; id, target, name, values, native_ref);
-impl_entity_schema!(crate::pmi::PmiAnnotation, PmiAnnotation, id; id, name, visible, targets, definition, native_ref, native_options, source_settings);
+impl_entity_schema!(crate::appearance::Appearance, Appearance, id; id, name, asset_guid, library_id, visual_guid, physical_token, schema, category, base_color, properties, textures);
+impl_entity_schema!(crate::appearance::AppearanceBinding, AppearanceBinding, id; id, target, appearance, precedence, source_entity_id, visible, channels, native_ref);
+impl_entity_schema!(crate::attributes::SourceAttribute, SourceAttribute, id; id, target, name, values);
+impl_entity_schema!(crate::pmi::PmiAnnotation, PmiAnnotation, id; id, name, visible, targets, unstated, definition, native_ref, native_options, source_settings);
 impl_entity_schema!(
     crate::presentation::PresentationLayer,
     PresentationLayer,
     id;
     id, name, parent, description, visible, items, native_ref
 );
-impl_entity_schema!(crate::physics::PhysicalMaterial, PhysicalMaterial, id; id, name, density, static_friction, dynamic_friction, restitution, native_ref);
-impl_entity_schema!(crate::physics::MassProperties, MassProperties, id; id, target, mass, density, center_of_mass, inertia, material, native_ref);
-impl_entity_schema!(crate::physics::RigidBody, RigidBody, id; id, target, kinematic, enabled, linear_velocity, angular_velocity, starts_asleep, native_ref);
-impl_entity_schema!(crate::physics::Articulation, Articulation, id; id, root, native_ref);
-impl_entity_schema!(crate::physics::PhysicsScene, PhysicsScene, id; id, name, gravity_direction, gravity_magnitude, native_ref);
-impl_entity_schema!(crate::physics::solver::SolverSettings, SolverSettings, id; id, solver, schema, target, values, native_ref);
+impl_entity_schema!(crate::physics::PhysicalMaterial, PhysicalMaterial, id; id, name, density, static_friction, dynamic_friction, restitution);
+impl_entity_schema!(crate::physics::MassProperties, MassProperties, id; id, target, mass, density, center_of_mass, inertia, material);
+impl_entity_schema!(crate::physics::RigidBody, RigidBody, id; id, target, kinematic, enabled, linear_velocity, angular_velocity, starts_asleep);
+impl_entity_schema!(crate::physics::Articulation, Articulation, id; id, root);
+impl_entity_schema!(crate::physics::PhysicsScene, PhysicsScene, id; id, name, gravity_direction, gravity_magnitude);
+impl_entity_schema!(crate::physics::solver::SolverSettings, SolverSettings, id; id, solver, schema, target, values);
 impl_entity_schema!(crate::declared_measures::DeclaredMeasure, DeclaredMeasure, id; id, target, quantity, label, basis, precision, native_ref);
-impl_entity_schema!(crate::point_cloud::PointCloud, PointCloud, id; id, definition, name, color, visible, positions, normals, colors, channels, native_ref);
-impl_entity_schema!(crate::history_body::HistoryBody, HistoryBody, id; id, produced_by, consumed_by, state_of, state, topology);
-impl_entity_schema!(crate::physics::Collider, Collider, id; id, target, shape, enabled, material, native_ref);
+impl_entity_schema!(crate::point_cloud::PointCloud, PointCloud, id; id, definition, name, color, visible, positions, normals, colors, channels);
+impl_entity_schema!(crate::physics::Collider, Collider, id; id, target, shape, enabled, material);
 
 #[cfg(test)]
 mod tests;
