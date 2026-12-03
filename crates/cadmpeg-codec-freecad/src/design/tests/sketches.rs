@@ -7,6 +7,8 @@ use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
+const EPS_ANGLE: f64 = 1.0e-12;
+
 const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
 
 #[test]
@@ -830,7 +832,7 @@ pub(crate) fn transfers_point_and_elliptical_sketch_geometry_without_fabricated_
     );
     assert!(
         matches!(&entities[1].definition, EntityDefinition::Free(PlanarCurve::Ellipse { major, range: None, .. })
-        if (major.get()[1].atan2(major.get()[0]) - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12)
+        if (major.get()[1].atan2(major.get()[0]) - std::f64::consts::FRAC_PI_2).abs() < EPS_ANGLE)
     );
     assert!(
         matches!(&entities[2].definition, EntityDefinition::Free(PlanarCurve::Ellipse { range: Some([start, end]), .. })
@@ -888,7 +890,7 @@ pub(crate) fn transfers_full_and_bounded_sketch_conics() {
     );
     assert!(
         matches!(&entities[4].definition, EntityDefinition::Free(PlanarCurve::Arc { start, end, .. })
-        if (start.get() - 0.8).abs() < 1.0e-12 && (end.get() - 1.8).abs() < 1.0e-12)
+        if (start.get() - 0.8).abs() < EPS_PARAMETER_VALUE && (end.get() - 1.8).abs() < EPS_PARAMETER_VALUE)
     );
     assert!(matches!(
         &entities[5].definition,

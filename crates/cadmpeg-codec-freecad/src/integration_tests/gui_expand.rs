@@ -9,6 +9,8 @@ use crate::native::{GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord}
 use crate::test_support::test_archive::archive_entries;
 use crate::FcstdCodec;
 
+const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
+
 #[test]
 fn invalid_width_does_not_discard_other_provider_appearance() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="Part::Feature" name="A"/><Object type="Part::Feature" name="B"/></Objects><ObjectData Count="2"><Object name="A"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="A.brp"/></Property></Properties></Object><Object name="B"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="B.brp"/></Property></Properties></Object></ObjectData></Document>"#;
@@ -37,7 +39,7 @@ fn invalid_width_does_not_discard_other_provider_appearance() {
         (color.g(), 26.0 / 255.0),
         (color.b(), 51.0 / 255.0),
     ] {
-        assert!((actual - expected).abs() < 1.0e-6);
+        assert!((actual - expected).abs() < EPS_COLOR_COMPONENT);
     }
 }
 

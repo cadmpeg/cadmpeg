@@ -8,6 +8,8 @@ use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
+const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
+
 #[test]
 fn indexed_edges_resolve_only_one_topology_identity() {
     use crate::topology_transfer::TopologyOccurrence;
@@ -280,7 +282,7 @@ fn transfers_revolution_fillet_and_chamfer_semantics() {
         ("Chamfer", "Angle", std::f64::consts::FRAC_PI_6),
         ("LegacyChamfer", "Size", 0.75),
     ] {
-        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{owner}.{name}");
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE)), "{owner}.{name}");
     }
 }
 
@@ -1016,7 +1018,7 @@ fn transfers_non_default_revolution_branches() {
         ("Angle", 120_f64.to_radians()),
         ("Angle2", 30_f64.to_radians()),
     ] {
-        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature("TwoAngles").id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{name}");
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature("TwoAngles").id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE)), "{name}");
     }
     let properties = result
         .ir()
@@ -1129,7 +1131,7 @@ pub(crate) fn transfers_part_and_partdesign_analytic_primitives() {
         ("CutCone", "Height", 6.0),
         ("CutCone", "Angle", std::f64::consts::TAU),
     ] {
-        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|value| value.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{owner}.{name}");
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|value| value.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE)), "{owner}.{name}");
     }
     assert_eq!(result.report().losses.len(), 3);
     assert!(result

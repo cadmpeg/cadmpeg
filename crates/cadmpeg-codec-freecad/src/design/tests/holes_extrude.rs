@@ -6,6 +6,10 @@ use crate::{test_support::non_placement_losses, FcstdCodec};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
+const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
+const EPS_ANGLE: f64 = 1.0e-12;
+const EPS_AXIS_COMPONENT: f64 = 1.0e-12;
+
 #[test]
 pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -141,7 +145,7 @@ pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
             })
             .unwrap();
         assert!(
-            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12),
+            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE),
             "{name}"
         );
     }
@@ -1005,7 +1009,7 @@ pub(crate) fn transfers_non_default_extrusion_termination_branches() {
             })
             .unwrap();
         assert!(
-            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12),
+            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE),
             "{owner}.{name}"
         );
     }
@@ -1146,7 +1150,7 @@ fn transfers_part_extrusion_symmetric_direction_magnitude() {
     );
     assert_eq!(extrude.output.body, Some(BodyForm::Sheet));
     assert!(extrude.draft.as_ref().unwrap().end.is_some());
-    assert!(result.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "TaperAngle") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 3_f64.to_radians()).abs() < 1e-12)));
+    assert!(result.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "TaperAngle") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 3_f64.to_radians()).abs() < EPS_ANGLE)));
     assert!(result.report().losses.is_empty());
 }
 
@@ -1428,7 +1432,7 @@ fn transfers_partdesign_mixed_extrusion_side_controls() {
         ("LegacyTwoLengths", "Length", 6.0),
         ("LegacyTwoLengths", "Length2", 2.0),
     ] {
-        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|value| value.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{owner}.{name}");
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|value| value.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE)), "{owner}.{name}");
     }
     let properties = result
         .ir()
@@ -1830,7 +1834,7 @@ fn transfers_sketch_pad_and_pocket_design_history() {
     };
     let frame = plane.resolved.as_ref().unwrap();
     assert_eq!(frame.origin.get().x, 1.0);
-    assert!((frame.z_axis.as_raw().y + 1.0).abs() < 1e-12);
+    assert!((frame.z_axis.as_raw().y + 1.0).abs() < EPS_AXIS_COMPONENT);
     assert_eq!(design.sketch_constraints.len(), 2);
     assert!(design
         .sketch_constraints

@@ -2,6 +2,8 @@
 
 use super::*;
 
+const EPS_COORDINATE: f64 = 1.0e-12;
+
 fn parse_svg(body: &str) -> (TemplateGeometry, Vec<LossNote>) {
     let source = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:freecad="http://www.freecadweb.org/wiki/index.php?title=Svg_Namespace" width="210mm" height="297mm" viewBox="0 0 210 297">{body}</svg>"#
@@ -51,7 +53,7 @@ fn text_without_font_size_keeps_content_and_position() {
     };
     assert_eq!(text.text, "cadmpeg CC0");
     for (actual, expected) in text.position.get().into_iter().zip([10.0, 9.0]) {
-        assert!((actual - expected).abs() < 1.0e-12);
+        assert!((actual - expected).abs() < EPS_COORDINATE);
     }
     assert!(text.height.is_none());
     for size in ["0", "-1", "invalid"] {
