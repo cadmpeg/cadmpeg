@@ -1482,6 +1482,9 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
     assert!(losses
         .iter()
         .any(|loss| { loss.code.local_code() == "feature.operand-not-transferred" }));
+    let stage_loss = crate::loss::FreecadLossCode::ParameterStageNotTransferred
+        .note("")
+        .code;
     for parameter in [
         "Linear:Length",
         "Linear:Occurrences",
@@ -1489,10 +1492,9 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
         "Scaled:Occurrences",
     ] {
         assert!(
-            losses.iter().any(|loss| {
-                loss.code.local_code() == "parameter.stage-not-transferred"
-                    && loss.message.contains(parameter)
-            }),
+            losses
+                .iter()
+                .any(|loss| { loss.code == stage_loss && loss.message.contains(parameter) }),
             "missing loss for {parameter}: {losses:?}"
         );
     }
