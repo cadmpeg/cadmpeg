@@ -148,7 +148,11 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut body = false;
     for feature in features {
         let before = body;
-        body |= makes_body(feature);
+        body |= makes_body(feature)
+            && context
+                .read
+                .record(feature)
+                .is_none_or(|record| record.input_class.as_deref() != Some("moSketchBitmap_c"));
         if matches!(
             &feature.definition.operation,
             FeatureOperation::Native { .. }

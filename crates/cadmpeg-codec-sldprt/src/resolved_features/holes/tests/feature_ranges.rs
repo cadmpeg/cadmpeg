@@ -576,3 +576,28 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
         stored.cells()
     );
 }
+
+#[test]
+fn picture_object_does_not_end_the_support_interval() {
+    let mut history = native_history();
+    let mut picture = history.features[0].clone();
+    picture.id = "picture".into();
+    picture.name = "picture".into();
+    picture.source_id = crate::records::FeatureSource::from_value(31);
+    picture.input_class = Some("moSketchBitmap_c".into());
+    history.features.push(picture);
+    let mut lane = lane_with_position_reference(7);
+    let mut name = lane.names[0].clone();
+    name.id = "picture-name".into();
+    name.value = "picture".into();
+    name.object_id = crate::records::ObjectId::from_value(31);
+    name.offset = 1;
+    lane.names.push(name);
+    let histories = [history];
+    let ranges = feature_object_byte_ranges(&histories, &lane);
+    assert_eq!(
+        ranges.get("native-hole"),
+        Some(&(0, 0, lane.native_payload.len()))
+    );
+    assert!(!ranges.contains_key("picture"));
+}
