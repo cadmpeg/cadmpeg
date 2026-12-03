@@ -5,8 +5,8 @@ use crate::records::{
 };
 use crate::test_support::sketch_records::framed_line_sketch;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::SketchEntityId;
 
 /// Whether a horizontal relation marker at `offset`, linked to a horizontal
 /// marker over two point markers, projects a constraint from a lane whose
@@ -83,7 +83,7 @@ fn relation_at_projects(offset: impl FnOnce(&[u64]) -> u64) -> bool {
         &ctx,
         &mut constraints,
         &[sketch],
-        &crate::test_support::design_read::nodes(&[feature]),
+        &[feature],
         &entities,
         &[],
         &[lane],

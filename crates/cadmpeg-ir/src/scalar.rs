@@ -1111,7 +1111,7 @@ impl crate::geometry::RecordBounds {
     }
 }
 
-impl crate::features::geometry::FinitePoint3 {
+impl crate::units::FinitePoint3 {
     /// Return the coordinates as finite reals. The point admits only finite
     /// coordinates, so nothing is checked. The route lives beside
     /// [`FiniteReal`] because only this module constructs one.
@@ -1126,7 +1126,7 @@ impl crate::features::geometry::FinitePoint3 {
     }
 }
 
-impl crate::features::geometry::FiniteVector3 {
+impl crate::units::FiniteVector3 {
     /// Return the components as finite reals. The vector admits only finite
     /// components, so nothing is checked. The route lives beside
     /// [`FiniteReal`] because only this module constructs one.

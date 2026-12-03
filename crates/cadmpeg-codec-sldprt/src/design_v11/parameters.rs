@@ -61,13 +61,14 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
@@ -745,6 +746,8 @@ pub(super) struct Entries<'a> {
     /// The kind of each parameter before an operand binds it, and its value
     /// where it is a number.
     held: HashMap<ParameterId, (ValueKind, Option<f64>)>,
+    /// Dimensions seen only in another configuration have no active value.
+    configuration_only: HashSet<ParameterId>,
 }
 
 /// A decoder's parameter of a feature outside the timeline that is no
@@ -781,7 +784,58 @@ impl<'a> Entries<'a> {
             by_owner,
             ids,
             held: HashMap::new(),
+            configuration_only: HashSet::new(),
         })
+    }
+
+    pub(super) fn mark_configuration_only(
+        &mut self,
+        active: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
+        samples: &crate::history::configuration::ConfigurationSamples,
+        decoded: &Decoded<'_>,
+        lanes: &[FeatureInputLane],
+    ) {
+        let Some(active) = active else { return };
+        let other = samples
+            .iter()
+            .filter(|(configuration, _)| *configuration != active)
+            .flat_map(|(_, observed)| observed.iter())
+            .collect::<HashSet<_>>();
+        let global = lanes
+            .iter()
+            .filter(|lane| lane.configuration.is_none())
+            .flat_map(|lane| {
+                let names = lane
+                    .names
+                    .iter()
+                    .map(|name| (name.id.as_str(), name.value.as_str()))
+                    .collect::<HashMap<_, _>>();
+                lane.scalars.iter().filter_map(move |scalar| {
+                    Some((
+                        scalar.feature_ref.as_deref(),
+                        *names.get(scalar.name.as_str())?,
+                    ))
+                })
+            })
+            .collect::<HashSet<_>>();
+        for entry in &self.list {
+            if !entry.added
+                || samples
+                    .get(active)
+                    .is_some_and(|observed| observed.contains(&entry.id))
+                || !other.contains(&entry.id)
+                || decoded
+                    .parameter(&entry.id, entry.name.as_str())
+                    .is_some_and(|parameter| parameter.pmi.is_some())
+            {
+                continue;
+            }
+            if !global.contains(&(Some(entry.feature.id.as_str()), entry.name.as_str()))
+                && !global.contains(&(None, entry.name.as_str()))
+            {
+                self.configuration_only.insert(entry.id.clone());
+            }
+        }
     }
 
     /// Read each parameter from `readings`, which hold what no operand states.
@@ -789,11 +843,14 @@ impl<'a> Entries<'a> {
         let aliases = Aliases::new(&self.list);
         let held = self.list.iter().map(|entry| {
             let reading = read(entry, &aliases, readings, None);
-            let value = reading.value.and_then(|value| match value {
-                ParameterValue::Number(number) => Some(number.get()),
-                ParameterValue::Integer(integer) => exact_integer_f64(integer),
-                _ => None,
-            });
+            let value = (!self.configuration_only.contains(&entry.id))
+                .then_some(reading.value)
+                .flatten()
+                .and_then(|value| match value {
+                    ParameterValue::Number(number) => Some(number.get()),
+                    ParameterValue::Integer(integer) => exact_integer_f64(integer),
+                    _ => None,
+                });
             (entry.id.clone(), (reading.kind, value))
         });
         self.held = held.collect();
@@ -860,11 +917,62 @@ impl<'a> Entries<'a> {
         self.ids.contains(id)
     }
 
-    /// The parameters, their expressions read, the note naming those whose
-    /// literal is a rounded display, the note naming the dimensions whose
-    /// text is a bare number and that have no value, and the parameters whose
-    /// text is one reference to a parameter whose kind differs or is not read,
-    /// kept as text for `equations::bare_references`.
+    /// Names equation values the source did not cache after configuration samples are applied.
+    pub(super) fn uncached_equations(
+        &self,
+        parameters: &[DesignParameter],
+        readings: &Readings<'_>,
+        values: &crate::design_read::ConfigurationValues,
+    ) -> Vec<LossNote> {
+        let aliases = Aliases::new(&self.list);
+        let mut uncached = NamedCount::default();
+        let mut refused = NamedCount::default();
+        let unvalued = parameters
+            .iter()
+            .filter(|parameter| parameter.value.is_none())
+            .map(|parameter| &parameter.id)
+            .collect::<HashSet<_>>();
+        for entry in &self.list {
+            if !unvalued.contains(&entry.id)
+                || !source_tokens(entry.text, entry.owner.as_ref(), &aliases)
+                    .iter()
+                    .any(|token| matches!(token, ExpressionToken::Reference(_)))
+            {
+                continue;
+            }
+            let cached = readings.manager.contains_key(&entry.id)
+                || readings
+                    .decoded
+                    .named
+                    .get(&(entry.feature.id.as_str(), entry.name.as_str()))
+                    .is_some_and(|scalars| !scalars.is_empty())
+                || readings
+                    .decoded
+                    .parameters
+                    .get(entry.id.as_str())
+                    .is_some_and(|parameter| parameter.value.is_some() && stored(parameter, None))
+                || values.values().any(|state| state.contains_key(&entry.id));
+            if cached {
+                refused.push(entry.id.as_str());
+            } else {
+                uncached.push(entry.id.as_str());
+            }
+        }
+        let mut losses = Vec::new();
+        if !uncached.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters have no value: the value follows from an equation the source does not cache: {uncached}", uncached.count()
+            )));
+        }
+        if !refused.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} equation parameters have a source value whose kind or cache could not be read: {refused}", refused.count()
+            )));
+        }
+        losses
+    }
+
+    /// The parameters and their expressions, with notes on unread values.
     pub(super) fn parameters(
         &self,
         scope: &ProductDefinitionId,
@@ -890,6 +998,7 @@ impl<'a> Entries<'a> {
         let mut rounded = NamedCount::default();
         let mut assumed = NamedCount::default();
         let mut decided = NamedCount::default();
+        let mut configuration_only = NamedCount::default();
         let mut unvalued = Unvalued::ALL.map(|reason| (reason, NamedCount::default()));
         let parameters = self
             .list
@@ -911,10 +1020,27 @@ impl<'a> Entries<'a> {
                 {
                     named.push(entry.id.as_str());
                 }
-                parameter(entry, reading, scope, readings)
+                let mut parameter = parameter(entry, reading, scope, readings);
+                if self.configuration_only.contains(&entry.id) {
+                    configuration_only.push(entry.id.as_str());
+                    parameter.definition = ParameterDefinition::Expression(Expression::Source {
+                        dialect: ExpressionDialect::SolidWorks,
+                        tokens: Vec::new(),
+                        unplaced: Vec::new(),
+                    });
+                    parameter.value = None;
+                    parameter.native_ref = None;
+                }
+                parameter
             })
             .collect();
         let mut losses = Vec::new();
+        if !configuration_only.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters are stated only by other configuration lanes; their active values and definitions are unread: {configuration_only}",
+                configuration_only.count()
+            )));
+        }
         if !rounded.is_empty() {
             losses.push(SldprtLossCode::DesignParameterDisplayRounded.note(format!(
                 "{} parameters hold their dimension's displayed number, rounded to the display \
@@ -1091,7 +1217,8 @@ fn parameter(
         native_ref: readings
             .decoded
             .parameter(&entry.id, entry.name.as_str())
-            .and_then(|parameter| parameter.native_ref.clone()),
+            .and_then(|parameter| parameter.native_ref.clone())
+            .and_then(native_record_id),
     }
 }
 
@@ -1949,6 +2076,32 @@ impl Aliases {
         };
         for entry in entries {
             let name = entry.name.as_str().to_owned();
+            if let Some(alias) = entry
+                .feature
+                .dimension_properties
+                .get(&name)
+                .and_then(|properties| properties.get("EquationId"))
+            {
+                if alias.contains('@') {
+                    insert(&mut aliases.qualified, alias.clone(), &entry.id);
+                } else {
+                    if !entry.feature.name.is_empty() {
+                        insert(
+                            &mut aliases.qualified,
+                            format!("{alias}@{}", entry.feature.name),
+                            &entry.id,
+                        );
+                    }
+                    match &entry.owner {
+                        Some(owner) => insert(
+                            &mut aliases.local,
+                            (owner.clone(), alias.clone()),
+                            &entry.id,
+                        ),
+                        None => insert(&mut aliases.global, alias.clone(), &entry.id),
+                    }
+                }
+            }
             match &entry.owner {
                 Some(owner) => {
                     if !entry.feature.name.is_empty() {

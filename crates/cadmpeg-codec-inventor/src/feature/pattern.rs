@@ -19,10 +19,9 @@ use crate::pmdc::{content_header, state_content_header, Cursor};
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::patterns::{LinearPatternDirection, PatternKind, PatternTransform};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::FeatureDirection3;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -697,7 +696,7 @@ fn axis(
     axis: usize,
     index: &ProjectionIndex<'_>,
     operands: &Operands,
-) -> Option<LinearPatternDirection> {
+) -> Option<super::operation::LinearAxis> {
     let base = if source.save_version_major >= 21 {
         18
     } else {
@@ -717,7 +716,7 @@ fn axis(
     {
         return None;
     }
-    Some(LinearPatternDirection {
+    Some(super::operation::LinearAxis {
         direction,
         spacing,
         count,
@@ -838,13 +837,16 @@ fn construction<'a>(
 }
 
 struct LinearConstruction<'a> {
-    first: LinearPatternDirection,
-    second: Option<LinearPatternDirection>,
+    first: super::operation::LinearAxis,
+    second: Option<super::operation::LinearAxis>,
     suppressed: &'a [[u32; 2]],
 }
 
 impl LinearConstruction<'_> {
-    fn pattern(self, ctx: &DecodeContext<'_>) -> Result<Option<PatternKind>, CodecError> {
+    fn pattern(
+        self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Option<super::operation::PatternLaw>, CodecError> {
         let mut omitted_instances = ctx.alloc_filled(
             self.suppressed.len(),
             [0; 2],
@@ -857,15 +859,14 @@ impl LinearConstruction<'_> {
             };
             *position = [first, second];
         }
-        Ok(PatternKind::new(PatternTransform::Linear {
+        Ok(Some(super::operation::PatternLaw::Linear {
             direction: Some(self.first.direction),
             spacing: self.first.spacing,
             count: self.first.count,
             second: self.second,
-            omitted_instances,
+            omitted: omitted_instances,
             symmetric: false,
-        })
-        .ok())
+        }))
     }
 }
 
@@ -935,8 +936,6 @@ fn body_seed(
         }
         wrappers.push(wrapper.id());
     }
-    cadmpeg_ir::features::selections::BodySelection::local(wrappers.clone(), collection.id())
-        .ok()?;
     Some(super::maps::BodyOperand::local(collection.id(), wrappers))
 }
 
@@ -989,17 +988,18 @@ pub(super) fn project(
         Ok(result) => result,
         Err(error) => return Some(Err(error)),
     };
-    let pattern = match construction.pattern(ctx) {
-        Ok(Some(pattern)) => pattern,
+    let law = match construction.pattern(ctx) {
+        Ok(Some(law)) => law,
         Ok(None) => return None,
         Err(error) => return Some(Err(error)),
     };
     if let Err(error) = charge_history_feature(ctx) {
         return Some(Err(error));
     }
-    let operation = super::operation::Operation::pattern(seeds, &pattern)?;
-    operation.arena()?;
-    index.note_operation(&source.id(), operation);
+    index.note_operation(
+        &source.id(),
+        super::operation::Operation::Pattern { seeds, law },
+    );
     Some(Ok(result))
 }
 

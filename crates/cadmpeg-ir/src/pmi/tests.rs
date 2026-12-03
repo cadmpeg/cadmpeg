@@ -12,10 +12,10 @@ use super::{
     PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 use crate::design::dimension::Dimension;
+use crate::design::ids::ParameterId;
 use crate::design::names::NativeName;
 use crate::design::parameter::{Deviations, FitDeviations, LimitSide, Tolerance};
 use crate::document::CadIr;
-use crate::features::ParameterId;
 use crate::ids::PmiId;
 use crate::report::check::Check;
 use crate::scalar::{FiniteReal, Length, PositiveLength};
@@ -425,7 +425,7 @@ fn an_annotation_states_its_native_record_and_native_maps() {
             identification: cadmpeg_core::text::NonBlankString::new("A"),
         },
     );
-    value.native_ref = Some("native:pmi#1".into());
+    value.native_ref = crate::native::native_record_id("test:native:pmi#1");
     value.source_settings.insert(
         crate::codec_name!("sldprt:val_precision"),
         crate::design::options::NativeOption::Integer(
@@ -433,7 +433,7 @@ fn an_annotation_states_its_native_record_and_native_maps() {
         ),
     );
     let wire = json::to_value(&value).expect("serialize");
-    assert_eq!(wire["native_ref"], "native:pmi#1");
+    assert_eq!(wire["native_ref"], "test:native:pmi#1");
     assert_eq!(wire["native_options"], json!({}));
     assert_eq!(
         wire["source_settings"]["sldprt:val_precision"],
@@ -810,7 +810,7 @@ fn placement_and_view_elements_round_trip() {
     let point = plane_point(3.0, 4.0);
     let rotation = crate::scalar::Angle::new(0.25).expect("finite angle");
     for placement in [
-        Placement::Point(crate::features::geometry::FinitePoint3::ZERO),
+        Placement::Point(crate::units::FinitePoint3::ZERO),
         Placement::plane(crate::transform::Transform::identity()),
         Placement::Plane {
             plane: crate::transform::Transform::identity(),

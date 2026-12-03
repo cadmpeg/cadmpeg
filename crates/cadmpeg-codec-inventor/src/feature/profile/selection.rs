@@ -2,7 +2,6 @@
 //! Whole circular sections and complete selected path wires.
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef};
 use cadmpeg_ir::math::Point3;
 
 use crate::sketch::read::ReadSketch;
@@ -11,10 +10,11 @@ use super::{
     LoopCurve, Piece, ProfileEdge, ProfileIndex, ProfileWire, SketchFrame,
     EPS_PROFILE_WIRE_POINT_MM,
 };
+use crate::feature::operation::PathRead;
 use crate::feature::PmDcKernelEntityLink;
 
 pub(crate) struct SelectedPath {
-    pub(crate) reference: PathRef,
+    pub(crate) reference: PathRead,
     pub(crate) names: Vec<i64>,
     /// The sketch curve each edge of `names` runs along in full, in model
     /// space. Empty when the path stays a native reference.
@@ -60,18 +60,11 @@ impl ProfileIndex<'_> {
             return None;
         }
         super::chain(&curves)?;
-        PlanarProfileRef::sketch_regions(
-            sketch.id.clone(),
-            vec![cadmpeg_ir::features::profiles::SketchProfileRegion::loops(0, Vec::new()).ok()?],
-        )
-        .ok()?;
         Some(crate::feature::maps::ProfileRead::Regions {
             sketch: sketch.id.clone(),
             regions: vec![crate::feature::maps::RegionRead::Loops {
                 outer: curves.iter().map(|curve| curve.id.clone()).collect(),
                 holes: Vec::new(),
-                table_outer: 0,
-                table_holes: Vec::new(),
             }],
         })
     }
@@ -177,7 +170,7 @@ impl ProfileIndex<'_> {
         ordinal: u32,
         sketch_ordinal: u32,
         sketch: &ReadSketch,
-    ) -> Option<Vec<cadmpeg_ir::sketches::SketchEntityId>> {
+    ) -> Option<Vec<cadmpeg_ir::design::ids::SketchEntityId>> {
         if self
             .incomplete_sketches
             .contains_key(&(token, sketch_ordinal))
@@ -235,7 +228,7 @@ impl ProfileIndex<'_> {
             })
             .collect::<Option<Vec<_>>>()?;
         let endpoints = path_endpoints(&wire.edges)?;
-        let mut reference = PathRef::Native(native);
+        let mut reference = PathRead::Native(native);
         let mut resolved = false;
         let mut spans = Vec::new();
         for (sketch_ordinal, sketch) in sketches {
@@ -267,10 +260,7 @@ impl ProfileIndex<'_> {
                     return None;
                 }
                 let (ids, geometry): (Vec<_>, Vec<_>) = found.into_iter().unzip();
-                reference = PathRef::SketchCurves {
-                    sketch: sketch.id.clone(),
-                    curves: ids.try_into().ok()?,
-                };
+                reference = PathRead::Curves { curves: ids };
                 spans = geometry;
                 resolved = true;
             }

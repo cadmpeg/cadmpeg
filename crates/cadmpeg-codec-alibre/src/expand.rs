@@ -16,7 +16,7 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -778,7 +778,10 @@ fn place(
     occurrence.native_ref = inclusion
         .guid
         .as_ref()
-        .map(|guid| format!("alibre:model:inclusion#{guid}"));
+        .map(|guid| {
+            Identity::new(format!("alibre:model:inclusion#{guid}")).map_err(CodecError::malformed)
+        })
+        .transpose()?;
     // An inclusion without a member of its own states no hidden flag.
     occurrence.visible = evidence.then_some(!hidden);
     occurrence.suppressed =

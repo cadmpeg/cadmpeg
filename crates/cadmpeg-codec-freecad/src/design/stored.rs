@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A parameter or a spreadsheet as the document's property records state it,
-//! before the parameter arena is ordered for the writers that still read it.
-//!
-//! The design builder reads these records. It does not read the parameter
-//! arena, which is filled from the same records.
+//! A parameter or a spreadsheet as the document's property records state it.
 
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 /// Parameters and sheets read from the document.

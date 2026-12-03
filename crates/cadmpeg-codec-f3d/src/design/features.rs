@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The features of the timelines of a design, read from its parameter scopes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 
 use crate::design::feature_project::paste_copy;
 use crate::design::feature_project::scope_order::authored_scope_ordinals_for_stream;
@@ -90,6 +90,22 @@ pub(crate) fn read<'a>(
         .collect()
 }
 
+/// The ids of the scopes that are features of a timeline.
+pub(crate) fn scope_ids(
+    scopes: &[DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+) -> HashSet<String> {
+    let ordinals = ordinals(scopes, timelines);
+    scopes
+        .iter()
+        .filter(|scope| {
+            native_stream(&scope.id)
+                .is_some_and(|stream| ordinals.contains_key(&(stream, scope.record_index)))
+        })
+        .map(|scope| scope.id.clone())
+        .collect()
+}
+
 fn name(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> String {
     let stored = scope
         .display_name
@@ -113,7 +129,8 @@ fn name(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> String {
     name
 }
 
-fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
+/// Whether the feature of `scope` is suppressed.
+pub(crate) fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
     if let Some(flags) = scope.tail_flags {
         losses.extend(flags.assumption_notes(&format!("scope {}", scope.id)));
     }

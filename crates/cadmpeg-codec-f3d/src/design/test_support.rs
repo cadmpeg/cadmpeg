@@ -269,6 +269,48 @@ pub(super) fn assembly_operand_frame_fixture(scope_record_index: u32) -> Vec<u8>
     bytes
 }
 
+/// The placement of the sketch `suffix` by the Sketch scope `scope`, and the
+/// planar sketch that it places.
+pub(crate) fn placed_sketch(
+    record_index: u32,
+    scope: u32,
+    suffix: u64,
+) -> (
+    crate::records::sketch_placement::DesignSketchPlacement,
+    crate::design::sketches::Sketch,
+) {
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement, SketchPlacementMatrix,
+    };
+    let matrix = SketchPlacementMatrix::try_from([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+    .unwrap();
+    let placement = DesignSketchPlacement {
+        frame: DesignSketchFrame::new(600, DesignSketchFrameForm::ScopeExplicit(matrix)).unwrap(),
+        id: format!("f3d:Design/BulkStream.dat:placement#{record_index}"),
+        scope_record_index: Some(scope),
+        entity_id: format!("0_{suffix}").try_into().unwrap(),
+        visibility: None,
+        display_name: None,
+        class_tag: "300".to_owned().try_into().unwrap(),
+        record_index,
+        paired_class_tag: "260".to_owned().try_into().unwrap(),
+    };
+    let sketch = crate::design::sketches::Sketch {
+        id: crate::ids::neutral_sketch_id(&placement),
+        name: None,
+        visible: None,
+        frame: sketch_frame(),
+        profiles: Vec::new(),
+        native_ref: None,
+    };
+    (placement, sketch)
+}
+
 /// Build exact timeline frames for fixture scopes in their supplied order.
 pub(crate) fn synthetic_feature_timelines(
     scopes: &[crate::records::feature::scope::DesignParameterScope],

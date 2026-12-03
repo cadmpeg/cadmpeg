@@ -25,19 +25,20 @@ use crate::design::construction::{kinds, Construction, ScalarDimension};
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::feature::LinkState;
+use crate::design::ids::FeatureId;
 use crate::design::ids::SpatialSketchConstraintId;
+use crate::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 use crate::design::names::{InstanceIndex, NativeName};
 use crate::design::options::{NativeOptions, ProjectionDirection};
 use crate::design::selection::{OrderedSelection, PrincipalEntity, SetSelection};
-use crate::features::geometry::FinitePoint3;
-use crate::features::FeatureId;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
+use crate::ids::Identity;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
-use crate::sketches::{
-    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-};
 use crate::topology::IncreasingParameterInterval;
+use crate::units::FinitePoint3;
 use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
 
 /// A planar sketch: entities in sketch coordinates on a placed plane.
@@ -72,7 +73,7 @@ pub struct Sketch {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// The placement of a planar sketch.
@@ -120,7 +121,7 @@ pub struct SpatialSketch {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// How far a sketch's constraints determine its geometry, and the status of
@@ -276,7 +277,7 @@ pub struct SketchEntity<S: SketchSpace> {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// An entity's curve: free geometry that the constraints position, or a
@@ -529,6 +530,40 @@ pub enum PlanarCurve {
     /// A non-planar result inside a planar sketch; only a derived entity has
     /// one.
     Spatial(SpatialCurve),
+}
+
+/// The axes of an ellipse. Its point at the parameter `t` is the center plus
+/// `radii[0]` times `cos t` along the direction at `angle`, plus `radii[1]`
+/// times `sin t` along that direction turned a quarter counterclockwise.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EllipseAxes {
+    /// The angle of the first axis.
+    pub angle: f64,
+    /// The radii along the first and the second axis.
+    pub radii: [f64; 2],
+    /// The parameters of the ends. `None` is the full ellipse.
+    pub range: Option<[f64; 2]>,
+}
+
+impl EllipseAxes {
+    /// Whether the second radius is the larger one.
+    pub fn is_minor_first(self) -> bool {
+        self.radii[0] < self.radii[1]
+    }
+
+    /// The same curve, traced the same way, with the larger radius first.
+    #[must_use]
+    pub fn major_first(self) -> Self {
+        if !self.is_minor_first() {
+            return self;
+        }
+        let quarter = std::f64::consts::FRAC_PI_2;
+        Self {
+            angle: self.angle + quarter,
+            radii: [self.radii[1], self.radii[0]],
+            range: self.range.map(|range| range.map(|end| end - quarter)),
+        }
+    }
 }
 
 /// A carrier in the coordinates of a spatial sketch's definition.
@@ -964,7 +999,7 @@ pub struct SketchConstraint<S: SketchSpace> {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// An operand of a sketch relation.

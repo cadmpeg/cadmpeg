@@ -38,17 +38,17 @@ use crate::design::construction::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::expr::{Expression, MeasureTarget, Neutral, Node};
+use crate::design::ids::SpreadsheetId;
 use crate::design::ids::{ArrangementId, ContainerId, ParameterProgramId, SheetMetalRuleId};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::ids::{SketchId, SpatialSketchId};
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickDomain, Picked, Picks, Propagation, RuleTerm, Selection,
     SelectionRule,
 };
 use crate::design::units::Quantity;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{AppearanceId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
 use crate::scalar::Angle;
-use crate::sketches::{SketchId, SpatialSketchId};
-use crate::spreadsheets::SpreadsheetId;
 use crate::tessellation::TessellationId;
 
 use super::dimensions::{value_type, Bound, ValueType};
@@ -117,13 +117,10 @@ pub(super) struct Collect<'a, 'c> {
     pub(super) expressions: Vec<(ExpressionPlace<'a>, &'a Expression)>,
     /// The dimensions that bind a parameter.
     pub(super) dimensions: Vec<BoundDimension<'a>>,
-    /// The operands an operation needs and the record does not state, each
-    /// with the feature whose configured definition holds the operation.
-    pub(super) unread: Vec<(Option<&'a str>, &'static str)>,
+    /// The operands an operation needs and the record does not state.
+    pub(super) unread: Vec<&'static str>,
     /// The records the walked value names.
     pub(super) references: Vec<Reference<'a>>,
-    /// The feature whose configured definition the walk is inside.
-    configured: Option<&'a str>,
     /// Whether the walk is inside an assembly context's participants.
     in_participants: bool,
     /// Whether the walk is inside the angle of a rotation step.
@@ -141,7 +138,6 @@ impl<'a, 'c> Collect<'a, 'c> {
             dimensions: Vec::new(),
             unread: Vec::new(),
             references: Vec::new(),
-            configured: None,
             in_participants: false,
             in_rotation: false,
         }
@@ -165,7 +161,7 @@ impl<'a, 'c> Collect<'a, 'c> {
         if let Some(value) = value {
             return value.walk(self);
         }
-        self.unread.push((self.configured, operand));
+        self.unread.push(operand);
         Ok(())
     }
 

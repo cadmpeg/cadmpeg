@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use super::ids::ContainerId;
 use super::refs::EntityRef;
-use crate::features::FeatureId;
-use crate::sketches::{SketchEntityId, SpatialSketchEntityId};
+use crate::design::ids::FeatureId;
+use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
 
 /// A text `codec:name` (§2.7): a codec id, `:`, and a name that holds a
 /// character that is not white space. Build a compile-time name with

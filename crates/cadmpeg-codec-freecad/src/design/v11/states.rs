@@ -31,10 +31,11 @@ use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::EvaluationId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use serde_json::{Map, Value};
 
@@ -127,7 +128,12 @@ impl Design {
             .design
             .features
             .iter()
-            .filter_map(|feature| Some((feature.native_ref.clone()?, feature.id.clone())))
+            .filter_map(|feature| {
+                Some((
+                    feature.native_ref.clone()?.into_string(),
+                    feature.id.clone(),
+                ))
+            })
             .collect();
         Some(Self {
             scope: scope.definition.clone(),
@@ -296,7 +302,7 @@ pub(crate) fn state(
                             ..StateDelta::default()
                         },
                     }),
-                    native_ref: Some(payload.payload.id.clone()),
+                    native_ref: native_record_id(payload.payload.id.clone()),
                 });
                 base = Some(Base {
                     reference: StateBase::Evaluation(id),
@@ -331,7 +337,7 @@ pub(crate) fn state(
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: Some(payload.payload.id.clone()),
+                native_ref: native_record_id(payload.payload.id.clone()),
             });
         }
     }
@@ -1064,8 +1070,7 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
 
 /// Restate the model-class and design records that name a record the pass
 /// moved out of the geometry: an appearance binding or a tessellation of it
-/// stays in its source record, with a loss; a legacy feature lists only the
-/// bodies of the current model it produces; and a stored-geometry feature
+/// stays in its source record, with a loss; and a stored-geometry feature
 /// names the bodies of the state after it (§5.10).
 fn restate_references(
     ir: &mut CadIr,
@@ -1115,8 +1120,6 @@ fn restate_references(
             "{bindings} appearance binding(s) and {tessellations} tessellation(s) of shapes held outside the current geometry remain in the GUI document and the shape payload records"
         )));
     }
-
-    crate::design::arenas::drop_outputs(ir)?;
 
     // A stored-geometry feature names the bodies of the state after it: an
     // evaluation's, or the current state's where it is the `Tip`.

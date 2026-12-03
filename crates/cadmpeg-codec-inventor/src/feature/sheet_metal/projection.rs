@@ -7,7 +7,7 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext},
     CodecError,
 };
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use super::{
     flange::Flange,
@@ -15,7 +15,6 @@ use super::{
     refusal::{require, PlateError, PlateRefusal, Refuse},
     style::Style,
 };
-use crate::arenas::Extras;
 use crate::feature::maps::ProfileRead;
 use crate::feature::node::Node;
 use crate::feature::operation::{
@@ -252,7 +251,6 @@ fn attachment(
         .refuse(PlateRefusal::EdgeName)?;
     require(!edges.is_empty(), PlateRefusal::EdgeName)?;
     Ok(EdgeRead::Historical {
-        state: historical::state_id(source)?,
         edges,
         native: selection.id(),
     })
@@ -308,7 +306,6 @@ pub(in crate::feature) fn project_plate(
     let profile = index
         .profiles
         .whole_sketch(token, sketch_ordinal, sketch)
-        .filter(|read| read.arena_planar().is_some())
         .refuse(PlateRefusal::Profile)?;
     let values = plate_values(source, &sketch.axes, index, inventory)?;
     let result = plate_result(ctx, source, index)
@@ -321,7 +318,6 @@ pub(in crate::feature) fn project_plate(
         side: values.side,
         attachment,
     };
-    operation.definition()?;
     index.note_operation(&source.id(), operation);
     Ok(result)
 }
@@ -612,7 +608,6 @@ pub(in crate::feature) fn project_bends(
     operations: &mut Operations,
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
-    extras: &mut Extras,
 ) -> Result<usize, CodecError> {
     let sketches: HashSet<_> = index.sketches.keys().copied().collect();
     let pairs = unique_index(inventory.sheet_metal_flanges.iter().filter_map(|flange| {
@@ -690,11 +685,8 @@ pub(in crate::feature) fn project_bends(
                 "Inventor bend history identity differs from its result",
             ));
         }
-        let plate_id = projected[plate_position].node.id.clone();
         let item = &mut projected[bend_position];
-        operation.definition()?;
         operations.insert(bend_source.id(), operation);
-        extras.of(&item.node.record).dependencies.insert(plate_id);
         item.result = Some(result);
         item.neutral = true;
         added += 1;

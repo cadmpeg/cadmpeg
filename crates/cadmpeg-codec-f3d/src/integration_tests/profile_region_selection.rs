@@ -89,7 +89,7 @@ fn fixture_with_flags(
     Vec<SketchCurveIdentity>,
     DesignParameterScope,
 ) {
-    let sketch_id = cadmpeg_ir::sketches::SketchId::mint("synthetic:test:sketch#42").unwrap();
+    let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#42").unwrap();
     let mut entities = Vec::new();
     let mut curves = Vec::new();
     for (index, geometry) in geometry.into_iter().enumerate() {
@@ -213,7 +213,6 @@ fn bound_fixture_with_losses(
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    scopes: &scopes,
                     groups: &[],
                     operands: &[],
                     profile_curves: &[],
@@ -670,4 +669,48 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
     assert!(!failed_losses
         .iter()
         .any(|note| note.code == F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.kind()));
+}
+
+#[test]
+fn model_profile_names_both_atomic_regions_of_a_split_exterior() {
+    let geometry = vec![
+        line((0.0, 0.0), (4.0, 0.0)),
+        line((4.0, 0.0), (4.0, 3.0)),
+        line((4.0, 3.0), (0.0, 3.0)),
+        line((0.0, 3.0), (0.0, 0.0)),
+        line((2.0, 0.0), (2.0, 3.0)),
+    ];
+    let (sketch, entities, curves, scope) = fixture_with(geometry, &[], &[1, 2, 3, 4]);
+    let mut operand = scope.extrude_profile().unwrap().clone();
+    for region in &mut operand.region_selection.as_mut().unwrap().regions {
+        for member in &mut region.members {
+            member.incidence_values = [1u32.try_into().unwrap(), 1u32.try_into().unwrap()];
+        }
+    }
+    let scope = DesignParameterScope::empty(
+        &scope.id,
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_profile: Some(operand),
+            ..DesignExtrudeScope::default()
+        })),
+        10,
+    );
+    let divider = entities[4].id().clone();
+    let profile = bound_fixture((sketch, entities, curves, scope));
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
+        panic!("selected atomic regions");
+    };
+    assert_eq!(regions.len(), 2);
+    for region in &regions {
+        let SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        } = region
+        else {
+            panic!("trimmed boundary");
+        };
+        assert!(hole_boundaries.is_empty());
+        assert_eq!(outer_boundary.len(), 4);
+        assert!(outer_boundary.iter().any(|use_| use_.entity == divider));
+    }
 }

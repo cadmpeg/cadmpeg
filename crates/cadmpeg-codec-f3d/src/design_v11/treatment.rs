@@ -18,6 +18,7 @@ use cadmpeg_ir::scalar::{
 
 use super::body::{chained, ruled, Source, MM_PER_CM};
 use crate::design::treatment_sets::{self, Bevel, BevelSet, Law, Round, Scalar};
+use crate::loss::F3dLossCode;
 use crate::records::feature::chamfer_set::{DesignChamferCornerType, DesignChamferScope};
 use crate::records::feature::fillet_set::{DesignFilletScope, DesignFilletSetListForm};
 use crate::records::recipes::ConstructionRecipeKind;
@@ -31,19 +32,26 @@ impl Scalar<'_> {
     fn dimension<T>(
         self,
         quantity: Quantity,
-        source: &Source<'_>,
+        source: &mut Source<'_>,
         literal: impl Fn(f64) -> Option<T>,
     ) -> Option<Dimension<T>> {
         match self {
             Self::Owner(record) => source.scalar(record, quantity, literal),
             Self::Lane { record, value } => {
-                Some(source.owned(literal(value)?, value, quantity, record))
+                let value = source.owned(literal(value)?, value, quantity, record);
+                if matches!(value, Dimension::Literal(_))
+                    && source.scope.kind()
+                        != crate::records::feature::scope::DesignFeatureKind::Fillet
+                {
+                    source.cached(record);
+                }
+                Some(value)
             }
             Self::Parameter(parameter) => Some(Dimension::Parameter(parameter.id.clone())),
         }
     }
 
-    fn length(self, source: &Source<'_>) -> Option<Dimension<PositiveLength>> {
+    fn length(self, source: &mut Source<'_>) -> Option<Dimension<PositiveLength>> {
         self.dimension(Quantity::LENGTH, source, |value| {
             PositiveLength::new(value * MM_PER_CM)
         })
@@ -141,6 +149,7 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
         Some(set) => vec![set],
         None => {
             let rounds = treatment_sets::rounds(stored, source);
+            assume_weights(&rounds, source);
             let count = rounds.len();
             let mut sets = Vec::new();
             for (index, round) in rounds.into_iter().enumerate() {
@@ -171,6 +180,23 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
         native_options,
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// The weights of the scope that no set names go to its short sets by order.
+fn assume_weights(rounds: &[Round<'_>], source: &mut Source<'_>) {
+    let by_order = rounds
+        .iter()
+        .any(|round| round.stored.is_some() && matches!(round.weight, Some(Scalar::Parameter(_))));
+    if by_order {
+        source.assume(
+            F3dLossCode::FeatureFilletSetInputUnresolved,
+            "the tangency weights go to the short sets in the order of their owners and groups",
+        );
+    }
+    let stated = rounds.iter().filter(|round| round.weight.is_some()).count();
+    if source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated {
+        source.unstated("a tangency weight");
+    }
 }
 
 /// The set of a scope with no scalar whose one group selects a bounded face
@@ -271,14 +297,15 @@ fn edge_set(
 fn stations(
     [start, end]: [Scalar<'_>; 2],
     middle: &[[Scalar<'_>; 2]],
-    source: &Source<'_>,
+    source: &mut Source<'_>,
 ) -> Option<FilletSize> {
     let mut middle = middle
         .iter()
         .map(|[radius, position]| Some((position.value(source)?, *radius, *position)))
         .collect::<Option<Vec<_>>>()?;
+    let sorted = middle.is_sorted_by(|left, right| left.0.total_cmp(&right.0).is_le());
     middle.sort_by(|left, right| left.0.total_cmp(&right.0));
-    let station = |fraction, radius: Scalar<'_>| {
+    let station = |fraction, radius: Scalar<'_>, source: &mut Source<'_>| {
         Some(ValueStation {
             at: StationAt::Parameter {
                 along: Along::Chain {},
@@ -290,12 +317,18 @@ fn stations(
         })
     };
     let end_at = |value| Some(Dimension::Literal(Fraction::new(value)?));
-    let mut points = vec![station(end_at(0.0)?, start)?];
+    let mut points = vec![station(end_at(0.0)?, start, source)?];
     for (_, radius, position) in middle {
         let fraction = position.dimension(Quantity::REAL, source, Fraction::new)?;
-        points.push(station(fraction, radius)?);
+        points.push(station(fraction, radius, source)?);
     }
-    points.push(station(end_at(1.0)?, end)?);
+    points.push(station(end_at(1.0)?, end, source)?);
+    if !sorted {
+        source.assume(
+            F3dLossCode::FeatureFilletMidpointOrderAssumed,
+            "the pairs of a middle radius and its position are stated by increasing position",
+        );
+    }
     Some(FilletSize::Variable(Stations {
         points,
         law: None,
@@ -304,10 +337,9 @@ fn stations(
 }
 
 pub(super) fn chamfer(stored: &DesignChamferScope, source: &mut Source<'_>) -> FeatureOperation {
-    let sets = treatment_sets::bevels(stored, source)
-        .into_iter()
-        .map(|set| bevel_set(set, source))
-        .collect();
+    let sets = treatment_sets::bevels(stored, source);
+    assume_bevels(stored, &sets, source);
+    let sets = sets.into_iter().map(|set| bevel_set(set, source)).collect();
     let corner_style = stored.sets.as_ref().map(|list| {
         CornerStyle::Native(match list.corner_type {
             DesignChamferCornerType::Chamfer => cadmpeg_core::nonblank_literal!("f3d:chamfer"),
@@ -323,12 +355,54 @@ pub(super) fn chamfer(stored: &DesignChamferScope, source: &mut Source<'_>) -> F
     }))
 }
 
+/// What the sets of a chamfer state and its records do not settle.
+fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mut Source<'_>) {
+    let mut shared = sets.iter().filter(|set| set.shared).peekable();
+    if shared.peek().is_some() && stored.sets.is_none() && stored.fixed.is_some() {
+        source.assume(
+            F3dLossCode::ChamferFixedFaceGroupAssumed,
+            "the fixed size applies to each face group beside the edge group (DR-891)",
+        );
+    }
+    if shared.filter_map(|set| set.group).any(|group| {
+        !matches!(
+            group.role(),
+            DesignOperandRole::ROLE_0X10 | DesignOperandRole::BODIES_B
+        )
+    }) {
+        source.assume(
+            F3dLossCode::ChamferEdgeRoleAssumed,
+            "one size is the size of face groups and of a group whose role is not the edge role, which is read as the edge group",
+        );
+    }
+    for set in stored.sets.iter().flat_map(|list| &list.sets) {
+        let chained = sets.iter().any(|bevel| {
+            bevel.chain.is_some()
+                && bevel
+                    .group
+                    .is_some_and(|group| group.record_index == set.group_record_index)
+        });
+        match (set.tangent_chain, chained) {
+            (true, true) => source.assume(
+                F3dLossCode::ChamferTangentChainAssumed,
+                format_args!(
+                    "the group of set {} is read as the start of the edges that its tangent-chain flag adds (DR-460)",
+                    set.record_index
+                ),
+            ),
+            (true, false) => source.unstated("the tangent-chain flag of a set"),
+            (false, _) => {}
+        }
+    }
+}
+
 fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
     let BevelSet {
         group,
         bevel,
         chain,
         reversed,
+        shared: _,
     } = set;
     let edges = edges(group, chain, source);
     let size = match bevel {
@@ -354,6 +428,18 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         source.unstated("the size of a set");
     }
     let sided = matches!(bevel, Bevel::Distances(_) | Bevel::DistanceAngle(_));
+    if sided {
+        source.assume(
+            F3dLossCode::ChamferReferenceFaceAssumed,
+            "the first size of a set is read as the size on its reference face (DR-341)",
+        );
+    }
+    if matches!(size, Some(ChamferSize::DistanceAngle { .. })) {
+        source.assume(
+            F3dLossCode::ChamferAngleReferenceAssumed,
+            "the stored angle is read as the angle from the face of the distance (DR-343)",
+        );
+    }
     if sided && reversed.is_none() {
         source.unstated("the side of a set");
     }
