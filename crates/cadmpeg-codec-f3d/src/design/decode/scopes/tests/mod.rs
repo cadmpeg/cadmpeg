@@ -29,7 +29,6 @@ mod legacy_frames;
 mod legacy_work_planes;
 mod move_reference_forms;
 mod move_transform;
-mod named_delete_face;
 mod named_empty_label;
 mod named_variable_tail;
 mod offset_faces;
@@ -45,7 +44,6 @@ mod thread;
 mod to_object_revolve;
 mod typed_references;
 mod typed_result_bodies;
-mod unstitch;
 
 fn read_work_axis(
     bytes: &[u8],

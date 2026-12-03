@@ -2,7 +2,7 @@
 
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::Operation;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::link::{
     link_feature_sketch_history, ordered_family_surface_bindings_for_feature, profile_segment_ids,
@@ -63,48 +63,40 @@ fn feature(id: &str) -> FeatureRecord {
     )
 }
 
+fn feature_ids<const N: usize>(ids: [&str; N]) -> BTreeSet<cadmpeg_ir::features::FeatureId> {
+    ids.into_iter()
+        .map(|id| cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar"))
+        .collect()
+}
+
 #[test]
 fn history_link_rejects_duplicate_owner_feature_ids() {
     let scan = section_scan();
     let mut features = [
         feature("creo:model:feature#2"),
         feature("creo:model:feature#2"),
-        feature("creo:model:sketch_feature#7"),
     ];
+    let ids = feature_ids(["creo:model:feature#2", "creo:model:sketch_feature#7"]);
 
-    link_feature_sketch_history(&scan, &mut features).expect("history link");
+    link_feature_sketch_history(&scan, &ids, &mut features).expect("history link");
 
-    assert!(features[..2]
+    assert!(features
         .iter()
         .all(|feature| feature.dependencies.is_empty()));
 }
 
 #[test]
-fn history_link_rejects_duplicate_sketch_feature_ids() {
-    let scan = section_scan();
-    let mut features = [
-        feature("creo:model:feature#2"),
-        feature("creo:model:sketch_feature#7"),
-        feature("creo:model:sketch_feature#7"),
-    ];
-
-    link_feature_sketch_history(&scan, &mut features).expect("history link");
-
-    assert!(features[0].dependencies.is_empty());
-}
-
-#[test]
 fn history_link_records_sketch_dependency() {
     let scan = section_scan();
-    let mut features = [
-        feature("creo:model:feature#2"),
-        feature("creo:model:sketch_feature#7"),
-    ];
-    let sketch_feature = features[1].id.clone();
+    let mut features = [feature("creo:model:feature#2")];
+    let ids = feature_ids(["creo:model:sketch_feature#7"]);
 
-    link_feature_sketch_history(&scan, &mut features).expect("history link");
+    link_feature_sketch_history(&scan, &ids, &mut features).expect("history link");
 
-    assert_eq!(features[0].dependencies, [sketch_feature]);
+    assert_eq!(
+        features[0].dependencies,
+        ids.into_iter().collect::<Vec<_>>()
+    );
 }
 
 #[test]

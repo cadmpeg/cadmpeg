@@ -39,7 +39,7 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
-use crate::design::feature_project::DESIGN_LENGTH_TO_MILLIMETRE;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::design::parameters::{Display, Owner, Parameter, Value};
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;

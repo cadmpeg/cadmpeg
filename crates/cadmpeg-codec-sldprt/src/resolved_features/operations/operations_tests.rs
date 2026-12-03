@@ -2,9 +2,9 @@
 
 use super::{
     enrich_history_split_lines, extrusion_operation, feature_inline_operation,
-    feature_inline_operation_fields, feature_operation_code, inherit_configuration_operations,
-    revolution_operation, revolution_operation_of, SPLIT_LINE_MODE_PROPERTY,
-    SPLIT_LINE_PROJECTION_MODE, SPLIT_LINE_TOOL_PROPERTY,
+    feature_inline_operation_fields, feature_operation_code, revolution_operation,
+    revolution_operation_of, SPLIT_LINE_MODE_PROPERTY, SPLIT_LINE_PROJECTION_MODE,
+    SPLIT_LINE_TOOL_PROPERTY,
 };
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -12,7 +12,6 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
 use cadmpeg_ir::design::options::BooleanOp as Stated;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 use std::collections::BTreeMap;
 
 #[test]
@@ -491,247 +490,7 @@ fn the_class_of_a_revolved_cut_states_its_operation() {
 }
 
 #[test]
-fn configuration_operation_fallback_fills_only_unresolved_matching_operations() {
-    use cadmpeg_ir::features::extents::{
-        AngularTermination, ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart,
-        LinearTermination,
-    };
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveConstruction, RevolveExtent};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::sketches::SketchId;
-
-    let extrude = |op| {
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Sketch(
-                SketchId::mint("synthetic:test:id#sketch").unwrap(),
-            )),
-            direction: ExtrudeDirection::ProfileNormal {},
-            start: ExtrudeStart::ProfilePlane {},
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(1.0).unwrap(),
-                    },
-                    draft: None,
-                },
-            },
-            op,
-            solid: Some(true),
-            face_maker: None,
-            inner_wire_taper: None,
-            length_along_profile_normal: None,
-            allow_multi_profile_faces: None,
-        })
-    };
-    let revolve = |op| {
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction: RevolveConstruction::Resolved {
-                profile: PlanarProfileRef::Sketch(
-                    SketchId::mint("synthetic:test:id#sketch").unwrap(),
-                ),
-                axis: RevolutionAxis {
-                    origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        0.0, 0.0, 0.0,
-                    ))
-                    .unwrap(),
-                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                        Vector3::new(0.0, 0.0, 1.0),
-                    )
-                    .unwrap(),
-                    reference: None,
-                },
-                extent: RevolveExtent::OneSided {
-                    termination: AngularTermination::ThroughAll {},
-                },
-                solid: Some(true),
-                face_maker: None,
-                fuse_order: None,
-                allow_multi_profile_faces: None,
-            },
-            op,
-        })
-    };
-    let feature = |id: &str, native_ref: &str, definition| cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition,
-        ),
-        native_ref: Some(native_ref.into()),
-    };
-    let native_feature = |id: &str, class: &str| Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: FeatureSource::from_value(1),
-        ordinal: 0,
-        name: id.to_string(),
-        kind: "operation".into(),
-        input_class: Some(class.into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
-    };
-    let histories = [FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![
-            native_feature("native-extrude", "moExtrusion_c"),
-            native_feature("native-revolve", "moRevolution_c"),
-        ],
-    }];
-    let base = vec![
-        feature(
-            "synthetic:test:id#extrude",
-            "native-extrude",
-            extrude(BooleanOp::Cut),
-        ),
-        feature(
-            "synthetic:test:id#revolve",
-            "native-revolve",
-            revolve(BooleanOp::Join),
-        ),
-    ];
-    let mut configured = vec![
-        feature(
-            "synthetic:test:id#extrude",
-            "native-extrude",
-            extrude(BooleanOp::Unresolved),
-        ),
-        feature(
-            "synthetic:test:id#revolve",
-            "native-revolve",
-            revolve(BooleanOp::Unresolved),
-        ),
-    ];
-
-    inherit_configuration_operations(&mut configured, &base, &histories, &[], None);
-
-    assert!(matches!(
-        configured[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            op: BooleanOp::Cut,
-            ..
-        })
-    ));
-    assert!(matches!(
-        configured[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            op: BooleanOp::Join,
-            ..
-        })
-    ));
-
-    configured[0]
-        .evaluation
-        .set_definition(extrude(BooleanOp::NewBody));
-    inherit_configuration_operations(&mut configured, &base, &histories, &[], None);
-    assert!(matches!(
-        configured[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            op: BooleanOp::NewBody,
-            ..
-        })
-    ));
-
-    let mut operation_lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: Some("0".into()),
-        native_payload: vec![0; 128].into(),
-        classes: vec![FeatureInputClass {
-            id: "class".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 33,
-            name: "moExtrusion_c".into(),
-        }],
-        names: vec![FeatureInputName {
-            id: "name".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 52,
-            value: "native-extrude".into(),
-            object_id: ObjectId::from_value(1),
-        }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
-    operation_lane.native_payload[25..29].copy_from_slice(&11_u32.to_le_bytes());
-    let mut inherited = vec![feature(
-        "synthetic:test:id#extrude",
-        "native-extrude",
-        extrude(BooleanOp::Unresolved),
-    )];
-    inherit_configuration_operations(
-        &mut inherited,
-        &base,
-        &histories,
-        &[operation_lane.clone()],
-        Some(4),
-    );
-    assert!(matches!(
-        inherited[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            op: BooleanOp::Cut,
-            ..
-        })
-    ));
-
-    operation_lane.native_payload[25..29].copy_from_slice(&999_u32.to_le_bytes());
-    let mut unresolved = vec![feature(
-        "synthetic:test:id#extrude",
-        "native-extrude",
-        extrude(BooleanOp::Unresolved),
-    )];
-    inherit_configuration_operations(
-        &mut unresolved,
-        &base,
-        &histories,
-        &[operation_lane],
-        Some(4),
-    );
-    assert!(matches!(
-        unresolved[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            op: BooleanOp::Unresolved,
-            ..
-        })
-    ));
-}
-
-#[test]
 fn ambiguous_thin_join_carrier_does_not_resolve_an_operation() {
-    use cadmpeg_ir::features::extents::{
-        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-    };
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::sketches::SketchId;
-
     let mut payload = vec![0; 40];
     payload[22..24].copy_from_slice(&0x0140u16.to_le_bytes());
     payload[25] = 0xc0;
@@ -777,54 +536,9 @@ fn ambiguous_thin_join_carrier_does_not_resolve_an_operation() {
         text: None,
         content: Vec::new(),
     };
-    let project = |class: &str, initial, lanes: &[FeatureInputLane]| {
-        let definition = FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Sketch(
-                SketchId::mint("synthetic:test:id#sketch").unwrap(),
-            )),
-            direction: ExtrudeDirection::ProfileNormal {},
-            start: ExtrudeStart::ProfilePlane {},
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(1.0).unwrap(),
-                    },
-                    draft: None,
-                },
-            },
-            op: initial,
-            solid: Some(true),
-            face_maker: None,
-            inner_wire_taper: None,
-            length_along_profile_normal: None,
-            allow_multi_profile_faces: None,
-        });
-        let mut features = [cadmpeg_ir::features::Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#extrude").unwrap(),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            native_ref: Some("native".into()),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                definition,
-            ),
-        }];
-        let histories = [FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![native(class)],
-        }];
-        super::bind_extrusion_operations(&mut features, &histories, lanes, None);
-        let lane_names = lanes
+    let read = |class: &str, lanes: &[FeatureInputLane]| {
+        let record = native(class);
+        let names = lanes
             .iter()
             .map(|lane| {
                 (
@@ -833,79 +547,28 @@ fn ambiguous_thin_join_carrier_does_not_resolve_an_operation() {
                 )
             })
             .collect::<Vec<_>>();
-        if super::ambiguous_thin_join_operation(&histories[0].features[0], &lane_names) {
-            let mut base = features.clone();
-            base[0].evaluation.edit(|definition, _| {
-                let FeatureDefinition::Operation(FeatureOperation::Extrude { op, .. }) = definition
-                else {
-                    panic!("Extrude feature")
-                };
-                *op = BooleanOp::Join;
-            });
-            inherit_configuration_operations(&mut features, &base, &histories, lanes, None);
-        }
-        let FeatureDefinition::Operation(FeatureOperation::Extrude { op, .. }) =
-            features[0].evaluation.definition()
-        else {
-            panic!("Extrude feature")
-        };
-        *op
+        super::extrusion_operation_of(&record, std::slice::from_ref(&record), &names, None)
     };
     assert_eq!(
-        project(
-            "moExtrusion_c",
-            BooleanOp::Unresolved,
-            std::slice::from_ref(&lane)
-        ),
-        BooleanOp::Join
+        read("moExtrusion_c", std::slice::from_ref(&lane)),
+        Some(Stated::Join)
     );
-    assert_eq!(
-        project(
-            "moCutThin_c",
-            BooleanOp::Unresolved,
-            std::slice::from_ref(&lane)
-        ),
-        BooleanOp::Unresolved
-    );
-    assert_eq!(
-        project("moCutThin_c", BooleanOp::Cut, std::slice::from_ref(&lane)),
-        BooleanOp::Cut
-    );
+    assert_eq!(read("moCutThin_c", std::slice::from_ref(&lane)), None);
     let mut cut = lane.clone();
     cut.native_payload[22..24].copy_from_slice(&0x01cau16.to_le_bytes());
     assert_eq!(
-        project(
-            "moCutThin_c",
-            BooleanOp::Unresolved,
-            std::slice::from_ref(&cut)
-        ),
-        BooleanOp::Cut
+        read("moCutThin_c", std::slice::from_ref(&cut)),
+        Some(Stated::Cut)
     );
-    assert_eq!(
-        project(
-            "moCutThin_c",
-            BooleanOp::Unresolved,
-            &[cut.clone(), lane.clone()]
-        ),
-        BooleanOp::Unresolved
-    );
-    assert_eq!(
-        project("moCutThin_c", BooleanOp::Unresolved, &[lane.clone(), cut]),
-        BooleanOp::Unresolved
-    );
+    assert_eq!(read("moCutThin_c", &[cut.clone(), lane.clone()]), None);
+    assert_eq!(read("moCutThin_c", &[lane.clone(), cut]), None);
     let mut mismatched = lane.clone();
     mismatched.native_payload[26..30].copy_from_slice(&8u32.to_le_bytes());
-    assert_eq!(
-        project("moCutThin_c", BooleanOp::Unresolved, &[mismatched]),
-        BooleanOp::Unresolved
-    );
+    assert_eq!(read("moCutThin_c", &[mismatched]), None);
     for end in 18..37 {
         let mut truncated = lane.clone();
         truncated.native_payload.truncate(end);
-        assert_eq!(
-            project("moCutThin_c", BooleanOp::Unresolved, &[truncated]),
-            BooleanOp::Unresolved
-        );
+        assert_eq!(read("moCutThin_c", &[truncated]), None);
     }
 }
 
@@ -1046,14 +709,7 @@ fn boundary_trailers_end_at_the_next_object() {
 }
 
 #[test]
-fn inline_trailer_replaces_the_classless_extrusion_default_join() {
-    use cadmpeg_ir::features::extents::{
-        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-    };
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::sketches::SketchId;
-
+fn inline_trailer_states_a_classless_extrusion_operation() {
     let sparse = |family: u16, operation: u8| {
         let mut trailer = vec![0; 40];
         trailer[4..6].copy_from_slice(&family.to_le_bytes());
@@ -1082,80 +738,26 @@ fn inline_trailer_replaces_the_classless_extrusion_default_join() {
         text: None,
         content: vec![crate::records::FeatureContent::Dimension("D1".into())],
     };
-    let bind = |native: Feature, lane: &FeatureInputLane| {
-        let mut features = [cadmpeg_ir::features::Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#extrude").unwrap(),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            native_ref: Some("native".into()),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    profile: ProfileRef::Planar(PlanarProfileRef::Sketch(
-                        SketchId::mint("synthetic:test:id#sketch").unwrap(),
-                    )),
-                    direction: ExtrudeDirection::ProfileNormal {},
-                    start: ExtrudeStart::ProfilePlane {},
-                    extent: ExtrudeExtent::OneSided {
-                        side: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: cadmpeg_ir::scalar::NonZeroLength::new(2.0).unwrap(),
-                            },
-                            draft: None,
-                        },
-                    },
-                    op: BooleanOp::Join,
-                    solid: Some(true),
-                    face_maker: None,
-                    inner_wire_taper: None,
-                    length_along_profile_normal: None,
-                    allow_multi_profile_faces: None,
-                }),
-            ),
-        }];
-        let histories = [FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![native],
-        }];
-        super::bind_extrusion_operations(
-            &mut features,
-            &histories,
-            std::slice::from_ref(lane),
+    let read = |native: Feature, lane: &FeatureInputLane| {
+        let names = crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names);
+        super::extrusion_operation_of(
+            &native,
+            std::slice::from_ref(&native),
+            &[(lane, names)],
             None,
-        );
-        let FeatureDefinition::Operation(FeatureOperation::Extrude { op, .. }) =
-            features[0].evaluation.definition()
-        else {
-            panic!("Extrude feature")
-        };
-        *op
+        )
     };
     let (cut_lane, _) = trailer_lane(7, &sparse(0x01ca, 2));
     let (join_lane, _) = trailer_lane(7, &sparse(0x0140, 0));
     let (bare_lane, _) = trailer_lane(7, &[0; 40]);
 
-    assert_eq!(bind(classless("Extrusion"), &cut_lane), BooleanOp::Cut);
-    assert_eq!(bind(classless("Extrusion"), &join_lane), BooleanOp::Join);
-    assert_eq!(bind(classless("Extrusion"), &bare_lane), BooleanOp::Join);
-    assert_eq!(bind(classless("BossExtrude"), &cut_lane), BooleanOp::Join);
-    let mut explicit = classless("Extrusion");
-    explicit
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Operation"), "Join".into());
-    assert_eq!(bind(explicit, &cut_lane), BooleanOp::Join);
-    let mut classed = classless("Extrusion");
-    classed.input_class = Some("moExtrusion_c".into());
-    assert_eq!(bind(classed, &cut_lane), BooleanOp::Join);
+    assert_eq!(read(classless("Extrusion"), &cut_lane), Some(Stated::Cut));
+    assert_eq!(read(classless("Extrusion"), &join_lane), Some(Stated::Join));
+    assert_eq!(read(classless("Extrusion"), &bare_lane), None);
+    assert_eq!(
+        read(classless("BossExtrude"), &cut_lane),
+        Some(Stated::Join)
+    );
 }
 
 mod sweep_consensus;

@@ -52,7 +52,7 @@ fn feature<'a>(ir: &'a CadIr, name: &str) -> &'a Feature {
     ir.design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
+        .find(|feature| crate::test_support::of_object(feature, name))
         .unwrap()
 }
 
@@ -1224,11 +1224,6 @@ fn a_feature_in_a_cycle_is_typed() {
     for name in ["First", "Second"] {
         assert_eq!(operation(&ir, name)["kind"], json!("pattern"), "{name}");
     }
-    assert!(ir
-        .model
-        .features
-        .iter()
-        .all(|feature| feature.dependencies.is_empty()));
 }
 
 #[test]
@@ -1288,42 +1283,25 @@ fn a_draft_names_its_faces() {
 
 #[test]
 fn a_pick_in_the_current_state_has_the_entity_it_resolves_to() {
-    use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let ir = decode(CORE_OPERATIONS, DecodeDepth::Design);
-    let held = |name: &str| {
-        let feature = ir
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap();
-        let (FeatureDefinition::Operation(operation)
-        | FeatureDefinition::PostProcess { operation, .. }) = feature.evaluation.definition();
-        match operation {
-            FeatureOperation::Fillet { groups } => match &groups.as_slice()[0].edges {
-                EdgeSelection::Resolved { edges, .. } => edges[0].to_string(),
-                _ => panic!("{name}"),
-            },
-            FeatureOperation::Shell {
-                removed_faces: FaceSelection::Resolved { faces, .. },
-                ..
-            } => faces[0].to_string(),
-            FeatureOperation::Sweep { .. } => String::new(),
-            _ => panic!("{name}"),
-        }
-    };
     let fillet = operation(&ir, "PartFillet");
-    let edges = &fillet["value"]["sets"][0]["edges"];
+    let edge = fillet["value"]["sets"][0]["edges"]["picks"]["value"][0]["resolved"][0]["value"]
+        .as_str()
+        .unwrap();
+    assert!(ir
+        .geometry
+        .edges
+        .iter()
+        .any(|item| item.id.as_str() == edge));
     let thickness = operation(&ir, "Thickness");
-    for (selection, name) in [
-        (edges, "PartFillet"),
-        (&thickness["value"]["removed"], "Thickness"),
-    ] {
-        let pick = &selection["picks"]["value"][0];
-        assert_eq!(pick["resolved"][0]["value"], json!(held(name)), "{name}");
-    }
+    let face = thickness["value"]["removed"]["picks"]["value"][0]["resolved"][0]["value"]
+        .as_str()
+        .unwrap();
+    assert!(ir
+        .geometry
+        .faces
+        .iter()
+        .any(|item| item.id.as_str() == face));
     let sweep = operation(&ir, "Sweep");
     let path = sweep["value"]["path"]["picks"]["value"].as_array().unwrap();
     assert!(path.iter().all(|pick| pick["resolved"].is_array()));
@@ -1341,8 +1319,6 @@ fn a_pick_of_a_sketch_has_no_entity_of_the_current_state() {
         text.replace(spine, &sketch).into_bytes()
     });
     let ir = decode(&bytes, DecodeDepth::Design);
-    let model = serde_erase::json::to_value(&ir.model.features).unwrap();
-    assert!(model.to_string().contains("fcstd:model:edge#SweepSpine"));
     let sweep = operation(&ir, "Sweep");
     let path = sweep["value"]["path"]["picks"]["value"].as_array().unwrap();
     assert_eq!(path.len(), 2);
@@ -1554,13 +1530,6 @@ fn a_primitive_is_typed_in_each_attachment_mode() {
         primitive["value"]["placement"]["resolved"]["origin"]["z"],
         json!(3.0)
     );
-    let arena = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Box"));
-    let arena = serde_erase::json::to_value(arena.unwrap()).unwrap();
-    assert_eq!(arena["definition"]["value"]["kind"], json!("native"));
 }
 
 /// A document whose only current state is that of an empty Body, so that no
@@ -1902,13 +1871,6 @@ fn a_cycle_of_parameters_leaves_the_resolved_faces() {
         format!("{before}<Object name=\"Thickness\">{object}").into_bytes()
     });
     let ir = decode(&bytes, DecodeDepth::Design);
-    let arena = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Thickness"))
-        .unwrap();
-    assert!(arena.dependencies.is_empty());
     let removed = &operation(&ir, "Thickness")["value"]["removed"];
     assert!(removed["picks"]["value"][0]["resolved"].is_array());
 }
