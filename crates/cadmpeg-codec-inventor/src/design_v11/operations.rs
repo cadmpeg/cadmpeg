@@ -102,6 +102,34 @@ pub(super) fn project(
                     .cloned()
             };
             if let FeatureOperation::Extrude(extrude) = &mut definition.operation {
+                if matches!(
+                    extrude.profile.picks,
+                    cadmpeg_ir::design::selection::Picks::Unread
+                ) && extrude.profile.native.is_none()
+                {
+                    let patch = record
+                        .properties
+                        .references()
+                        .get(1)
+                        .and_then(|reference| reference.record_ordinal())
+                        .and_then(|ordinal| {
+                            properties.get(&(record.identity.segment_token.as_str(), ordinal))
+                        })
+                        .and_then(Option::as_ref)
+                        .filter(|property| {
+                            matches!(
+                                property.kind,
+                                crate::feature::PmDcFeaturePropertyKind::References {
+                                    family:
+                                        crate::feature::PmDcFeatureReferenceFamily::BoundaryPatch,
+                                    ..
+                                }
+                            )
+                        });
+                    if let Some(patch) = patch {
+                        extrude.profile.native = vec![patch.id()].try_into().ok();
+                    }
+                }
                 if let Some(span) = &mut extrude.span {
                     let bind = |limit: &mut Limit<_>, slot| {
                         if let (Limit::Amount(amount), Some(id)) = (limit, binding(slot)) {
