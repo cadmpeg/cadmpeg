@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::decode::Coverage;
 use cadmpeg_ir::scalar::{NonZeroLength, PositiveAngle, PositiveLength};
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 
 use super::*;
 use crate::decode::operation::{

@@ -7,6 +7,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape, StandardSize,
 };
@@ -15,11 +16,10 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::body::{construction, input, Source, MM_PER_CM};
 use super::pattern::has_role;

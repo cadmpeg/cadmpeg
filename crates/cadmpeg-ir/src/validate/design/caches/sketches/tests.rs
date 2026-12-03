@@ -264,10 +264,10 @@ fn inactive_constraints_do_not_check_solved_geometry() {
 #[test]
 fn spatial_constraints_check_current_active_geometry() {
     use crate::design::ops::sketch::{BoundedCurve, Spatial, SpatialCurve, SpatialSketch};
-    use crate::features::geometry::FinitePoint3;
     use crate::geometry::{analytic::LineCurve, InlineCurve};
     use crate::math::{Point3, Vector3};
     use crate::topology::IncreasingParameterInterval;
+    use crate::units::FinitePoint3;
 
     let mut ir = document();
     ir.design.spatial_sketches.push(SpatialSketch {

@@ -7,9 +7,9 @@ use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryD
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchId};
 use std::collections::{BTreeMap, HashMap};
 
 const EPS_SKETCH_EDGES_PROJECT_EDGE_E9: f64 = 1.0e-9;
@@ -69,7 +69,7 @@ pub(super) fn project_endpoint_constraints(
         face_ordinal,
     } = source;
     let mut loci_by_endpoint =
-        BTreeMap::<&str, Vec<(bool, &cadmpeg_ir::sketches::SketchEntityId)>>::new();
+        BTreeMap::<&str, Vec<(bool, &cadmpeg_ir::design::ids::SketchEntityId)>>::new();
     for entity in entities {
         if entity.endpoint_refs.len() != 2 {
             continue;

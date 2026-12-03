@@ -3,10 +3,10 @@
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use crate::records::sketch_geometry::SketchText;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::text_glyph_selection;
 use crate::design::geometry::ProfileGeometryWork;

@@ -10,7 +10,6 @@ use crate::codec::loss::DecodeLossCode;
 use crate::codec::{DecodeBody, DecodeResult, Decoded, FormatId};
 use crate::document::Topology;
 use crate::examples::unit_cube;
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
@@ -18,6 +17,7 @@ use crate::math::{Point3, Vector3};
 use crate::provenance::Exactness;
 use crate::source_fidelity::SourceFidelity;
 use crate::topology::PcurveUse;
+use crate::units::FinitePoint3;
 use crate::validate::validate_neutral;
 use crate::CadIr;
 

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use super::{stateless, Unread};
 use crate::records::{FeatureHistory, FeatureInputLane, ObjectId};
