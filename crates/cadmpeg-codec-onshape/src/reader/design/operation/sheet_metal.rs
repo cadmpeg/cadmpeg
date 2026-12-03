@@ -4,7 +4,10 @@
 use super::{bound, picks, source_profile, Context, Source};
 use crate::reader::refusal::Reading;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::sheet_metal::*;
+use cadmpeg_ir::design::ops::sheet_metal::{
+    BendAllowance, BendPosition, BendSpec, Convert, ConvertFrom, Flange, FlangeHeight, Hem,
+    HemForm, NormalSide, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
+};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 
 pub(super) fn project<'a>(
@@ -119,7 +122,7 @@ pub(super) fn project<'a>(
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
         native_options: source.unread(),
-        source_settings: Default::default(),
+        source_settings: std::collections::BTreeMap::default(),
     })))
 }
 
@@ -314,7 +317,7 @@ pub(in crate::reader::design) fn rule(
                 .flatten()
                 .filter(|row| row["parameterId"] == "minimalClearance"),
         ),
-        source_settings: Default::default(),
+        source_settings: std::collections::BTreeMap::default(),
         native_ref: None,
     })
 }
@@ -477,9 +480,9 @@ mod shared_tests {
                 end: Box::new(Limit::Amount(bound(None, Length::new(10.0).unwrap()))),
             }
         );
-        let converted = conversion(&source, Some(rule_id(&source))).unwrap();
+        let converted = conversion(&source, Some(rule_id(&source).unwrap())).unwrap();
         assert_eq!(converted.from, ConvertFrom::ThinSolid);
-        assert_eq!(converted.rule, Some(rule_id(&source)));
+        assert_eq!(converted.rule, Some(rule_id(&source).unwrap()));
         assert_eq!(
             converted.thickness,
             Some(bound(None, PositiveLength::new(1.0).unwrap()))
