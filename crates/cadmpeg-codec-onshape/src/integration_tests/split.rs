@@ -322,7 +322,9 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
                     assert_eq!(run["run"]["spacing"]["value"]["pitch"]["kind"], "parameter");
                     assert_eq!(run["run"]["spacing"]["value"]["count"]["kind"], "parameter");
                     assert_eq!(run["run"]["sides"]["kind"], "one");
-                    let parameters = json::to_value(&result.ir().design.parameters).unwrap();
+                    let parameters =
+                        cadmpeg_core::serde_erase::json::to_value(&result.ir().design.parameters)
+                            .unwrap();
                     let parameters = parameters.as_array().unwrap();
                     for (field, text) in [
                         ("pitch", if name == "first" { "8[mm]" } else { "16[mm]" }),
