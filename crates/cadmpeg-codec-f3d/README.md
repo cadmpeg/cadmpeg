@@ -214,3 +214,11 @@ vendor. See the [clean-room and legal policy][legal].
 The native `f3d.display_poses` arena retains root-design scene override rows. Each record has `stream`, `byte_offset` relative to that stream, an alternating component-definition/carrier `path`, a row-major 4×4 `transform` in millimetres, and `binding`. A bound row has `binding = {"state":"bound","occurrence":"…"}`. Ambiguous and unbound rows have their respective state and carry no occurrence id. Neutral occurrence transforms retain their stored-pose projection. Consumers can select either pose source.
 
 Binding runs after archive composition. Synthetic member roots can share the placing occurrence's path; their rows retain an ambiguous state. Member scene states remain separate from the root design's displayed state. The reader reports counted grammar refusals once per stream and counted ambiguous or unbound rows after binding.
+
+The decode report coverage keys `f3d/source.mesh-bodies` and
+`f3d/source.brep-bodies` count current source bodies. A missing key means the
+count is unknown; zero means a decoded collection or selected body-map set is
+empty. Mesh counts use collection members and exclude retained operation inputs.
+B-rep counts use selected body-map pairs. The counts do not require geometry
+payloads or projected feature history. CADIR v11 has no document content-count
+type; these counts use the existing report coverage map.

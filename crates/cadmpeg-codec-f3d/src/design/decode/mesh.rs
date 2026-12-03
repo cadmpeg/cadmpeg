@@ -229,6 +229,7 @@ pub(crate) enum MeshContainerOutcome {
 
 /// Complete mesh decode: per-container outcomes plus typed Design features.
 pub(crate) struct MeshDecode {
+    pub(crate) body_count: Option<usize>,
     pub(crate) outcomes: Vec<MeshContainerOutcome>,
     pub(crate) features: Vec<DesignMeshFeature>,
 }
@@ -2366,14 +2367,18 @@ where
 fn decode_mesh_design_records(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
-) -> Result<Vec<Vec<DesignMeshFeature>>, CodecError> {
+) -> Result<(Vec<Vec<DesignMeshFeature>>, bool), CodecError> {
     let mut out = Vec::new();
+    let mut complete = true;
+    let mut saw_stream = false;
     for entry in scan
         .entries
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
+        saw_stream = true;
         let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
+            complete = false;
             continue;
         };
         let mut asset_for_filename = |filename: &str| mesh_image_asset(scan, filename);
@@ -2392,7 +2397,7 @@ fn decode_mesh_design_records(
             out.push(records);
         }
     }
-    Ok(out)
+    Ok((out, complete && saw_stream))
 }
 
 fn mesh_image_asset(
@@ -2613,13 +2618,16 @@ fn resolve_mesh_bodies(
     Some(joined)
 }
 
-/// Decode every mesh body: one per `.paramesh` container joined to the
-/// mesh-body record that names its GUID record.
+fn mesh_body_count(features: &[DesignMeshFeature]) -> usize {
+    features.iter().map(|feature| feature.bodies().len()).sum()
+}
+
+/// Decode mesh containers and join each to its Design body records.
 pub(crate) fn decode_mesh_bodies(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
 ) -> Result<MeshDecode, CodecError> {
-    let mut design_records = decode_mesh_design_records(ctx, scan)?;
+    let (mut design_records, inventory_complete) = decode_mesh_design_records(ctx, scan)?;
     let mut outcomes = Vec::new();
     for entry in crate::container::paramesh_entries(scan) {
         let container = match scan
@@ -2717,7 +2725,12 @@ pub(crate) fn decode_mesh_bodies(
         });
     }
     let features = flatten_mesh_features(design_records);
-    Ok(MeshDecode { outcomes, features })
+    let body_count = inventory_complete.then(|| mesh_body_count(&features));
+    Ok(MeshDecode {
+        outcomes,
+        features,
+        body_count,
+    })
 }
 
 #[cfg(test)]

@@ -440,3 +440,22 @@ fn collection_prefix_count_below_the_list_is_rejected() {
     let graph = with_received_count(synthetic_mesh_graph_with_body_count(false, 2), 1);
     assert!(parse(&graph).is_err());
 }
+
+#[test]
+fn mesh_inventory_counts_collection_members_without_container_geometry() {
+    for count in [1, 2] {
+        let graph = synthetic_mesh_graph_with_collection(false, count, CollectionForm::Flagged(9));
+        let features = parse_mesh_design_records(
+            &graph.bytes,
+            &graph.meta,
+            "Synthetic/BulkStream.dat",
+            &mut no_texture_asset,
+        )
+        .unwrap();
+        assert_eq!(super::super::mesh_body_count(&features), count);
+        assert!(features
+            .iter()
+            .flat_map(|feature| feature.bodies())
+            .all(|body| body.tessellation_id.is_none()));
+    }
+}
