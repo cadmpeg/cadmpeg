@@ -749,6 +749,12 @@ fn extrusion_termination_admits_retained_dimension_with_an_existing_depth() {
     through_next.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
     through_next.resize(anchor + 200, 0);
     assert_eq!(
+        resolve(through_next.clone().into()),
+        (Some(String::from("ThroughNext")), Some(String::from("5mm")))
+    );
+
+    through_next[anchor..anchor + 2].copy_from_slice(&[3, 0]);
+    assert_eq!(
         resolve(through_next.into()),
         (Some(String::from("ThroughNext")), Some(String::from("5mm")))
     );
@@ -1987,3 +1993,25 @@ mod surface_sweep_projection;
 mod sweep_operands;
 
 mod component_text;
+
+#[test]
+fn legacy_through_next_requires_the_complete_traversal_record() {
+    let mut payload = vec![0; 104];
+    payload[..2].copy_from_slice(&[3, 0]);
+    payload[4] = 1;
+    payload[18] = 2;
+    payload[30..34].copy_from_slice(&[1, 0, 0, 1]);
+    payload[92] = 1;
+    assert!(compact_extrusion_through_next_at(&payload, 0));
+    assert!(!compact_extrusion_through_next_at(&payload[..103], 0));
+    for index in [2, 4, 8, 12, 16, 18, 26, 30, 34, 90, 94, 103] {
+        let original = payload[index];
+        payload[index] = 2;
+        assert!(!compact_extrusion_through_next_at(&payload, 0));
+        payload[index] = original;
+    }
+    payload[18] = 0;
+    assert!(!compact_extrusion_blind_at(&payload, 0));
+    payload[18] = 1;
+    assert!(!compact_extrusion_through_all_at(&payload, 0));
+}
