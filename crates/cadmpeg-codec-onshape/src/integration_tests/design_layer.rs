@@ -614,7 +614,14 @@ fn linear_and_circular_pattern_seed_kinds() {
         ("circularPattern", "FEATURE", "features"),
         ("circularPattern", "FACE", "faces"),
     ] {
-        let bytes = edit(&fixture("revolve"), |path, value| {
+        let bundle = crate::test_support::review::members(&fixture("revolve"), |members| {
+            let state = members["partstudios/studio/bodydetails/1.json"].clone();
+            members.insert("partstudios/studio/bodydetails/2.json".into(), state);
+        });
+        let bytes = edit(&bundle, |path, value| {
+            if path.ends_with("bodydetails/index.json") {
+                value.as_array_mut().unwrap().push(json!(2));
+            }
             if !path.ends_with("features.json") {
                 return;
             }

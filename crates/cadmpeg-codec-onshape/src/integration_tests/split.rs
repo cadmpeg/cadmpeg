@@ -3,7 +3,7 @@ use crate::test_support::{fixture, review};
 use cadmpeg_core::json;
 use serde_json::Value;
 
-fn bundle(kind: &str, parameters: Value) -> Vec<u8> {
+fn bundle(kind: &str, parameters: &Value) -> Vec<u8> {
     review::edit(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("/features.json") {
             value["features"][2]["featureType"] = json!(kind);
@@ -21,7 +21,7 @@ fn delete_face_maps_gap_closure_and_validates() {
     for (mode, heal) in [("HEAL", "extend"), ("LEAVE_OPEN", "open"), ("CAP", "fill")] {
         let result = review::decode(&bundle(
             "deleteFace",
-            json!([
+            &json!([
                 query("entities", "opening"), {"parameterId":"deleteFaceType","value":mode}
             ]),
         ));
@@ -37,7 +37,7 @@ fn split_maps_retained_intersection_tool_and_validates() {
     for kind in ["split", "splitPart"] {
         let result = review::decode(&bundle(
             kind,
-            json!([
+            &json!([
                 query("targets", "target"), query("tool", "cutter"),
                 {"parameterId":"splitType","value":"PART"},
                 {"parameterId":"keepTools","value":true}
@@ -55,7 +55,7 @@ fn split_maps_retained_intersection_tool_and_validates() {
 fn circular_pattern_maps_pitch_and_validates() {
     let result = review::decode(&bundle(
         "circularPattern",
-        json!([
+        &json!([
             query("entities", "opening"), query("axis", "upright"),
             {"parameterId":"patternType","value":"FACE"},
             {"parameterId":"angle","expression":"30 deg"},
@@ -96,7 +96,7 @@ fn circular_pattern_defaults_to_equal_spacing_and_validates() {
                 "parameterId":"equalSpace", "value":value
             }));
         }
-        let result = review::decode(&bundle("circularPattern", parameters));
+        let result = review::decode(&bundle("circularPattern", &parameters));
         let operation = review::design_operation(result.ir(), "Corner round");
         assert_eq!(operation["kind"], "pattern");
         let spacing = &operation["value"]["layout"]["value"]["angular"]["spacing"];
@@ -117,7 +117,7 @@ fn unsupported_controls_keep_the_complete_native_form() {
     for kind in ["circularPattern", "split", "splitPart", "deleteFace"] {
         let result = review::decode(&bundle(
             kind,
-            json!([
+            &json!([
                 {"parameterId":"unmappedControl","value":true}
             ]),
         ));
