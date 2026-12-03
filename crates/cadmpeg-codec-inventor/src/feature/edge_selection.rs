@@ -328,7 +328,7 @@ pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u3
         }
         (owner, source, key, qualifier)
     } else {
-        if !custom(record) {
+        if schema != 44 || !custom(record) {
             return None;
         }
         let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(1), Token::Long(source), Token::Long(-1), Token::Long(key), Token::Long(qualifier)] =

@@ -766,3 +766,22 @@ fn schema_41_dispatches_generated_names_by_record_family() {
     assert_eq!(matched(&legacy_records(38)[1], 41), None);
     assert!(historical::supported_schema(41));
 }
+
+#[test]
+fn custom_matching_requires_schema_44_for_edges_and_faces() {
+    for qualifier in [0, 1] {
+        let record = attribute(
+            133,
+            140,
+            "INV_NMX_MATCHED_ATTRIB",
+            &[1, 150, -1, 7, qualifier],
+        );
+        assert_eq!(
+            matched_qualified(&record, 44),
+            Some((150, 7, 140, qualifier))
+        );
+        for schema in [0, 37, 38, 39, 40, 41, 42, 43, 45] {
+            assert_eq!(matched_qualified(&record, schema), None);
+        }
+    }
+}
