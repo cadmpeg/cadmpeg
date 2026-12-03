@@ -13,16 +13,19 @@ pub(crate) fn assign(
     losses: &mut Vec<LossNote>,
 ) {
     let lane = lanes.iter().find(|lane| {
-        lane.id.starts_with("sldprt:feature-input:resolved-features#")
+        lane.id
+            .starts_with("sldprt:feature-input:resolved-features#")
             && lane.configuration.as_deref() == Some("0")
     });
     let names = lane.map(|lane| FeatureObjectNames::new(&lane.names));
     for history in histories {
         let Some(names) = names.as_ref() else {
-            losses.push(SldprtLossCode::HistoryConstructionOrderAssumed.note(format!(
+            losses.push(
+                SldprtLossCode::HistoryConstructionOrderAssumed.note(format!(
                 "{} uses Keywords construction order because Config-0 ResolvedFeatures is absent",
                 history.id
-            )));
+            )),
+            );
             continue;
         };
         let mut positions = history
