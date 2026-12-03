@@ -6,6 +6,7 @@ cadmpeg_ir::loss_codes! {
 #[derive(Clone, Copy)]
 pub(super) enum OnshapeLossCode {
     HistoryNotSupported,
+    PatternNotSupported,
     PlaneNotSupported,
     SketchPlaneAssumed,
     VariableEvaluated,
@@ -46,6 +47,7 @@ impl OnshapeLossCode {
         match self {
             Self::SketchPlaneAssumed => "sketch.plane-assumed",
             Self::PlaneNotSupported => "plane.not-supported",
+            Self::PatternNotSupported => "pattern.not-supported",
             Self::HistoryNotSupported => "history.not-supported",
             Self::VariableEvaluated => "history.variable-evaluated",
             Self::PartNotMatched => "history.part-not-matched",

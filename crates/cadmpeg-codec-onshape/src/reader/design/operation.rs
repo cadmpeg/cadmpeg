@@ -40,6 +40,7 @@ use crate::reader::thin::Thin;
 use crate::reader::topology::InputState;
 
 mod dressup;
+mod patterns;
 pub(in crate::reader::design) mod picks;
 
 use picks::{pick, selection};
@@ -195,6 +196,10 @@ pub(super) fn project(
                 .map_err(|reason| unresolved(source, Refusal::new(Cause::Parameters, reason)))?;
         }
         let typed = match kind {
+            Some("linearPattern") => Some(patterns::project(source, context)),
+            Some("circularPattern") if source.peek_tag("patternType") != Some("FACE") => {
+                Some(patterns::project(source, context))
+            }
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => Some(dressup::fillet(source, context)),
@@ -293,7 +298,9 @@ fn unresolved(source: &Source<'_>, refusal: Refusal) -> Fallback {
 
 fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusal) -> Fallback {
     let operation = family_operation(source, family);
-    let code = if matches!(operation, FeatureOperation::Unresolved { .. }) {
+    let code = if matches!(source.kind(), Some("linearPattern" | "circularPattern")) {
+        OnshapeLossCode::PatternNotSupported
+    } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
         OnshapeLossCode::DesignOperationUnresolved
     } else {
         OnshapeLossCode::DesignOperationNative

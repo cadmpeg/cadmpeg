@@ -164,6 +164,8 @@ impl<'a> Source<'a> {
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "linearPattern"
+                        | "circularPattern"
                 )
             )
     }
@@ -308,6 +310,16 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("cSinkAngle", "CountersinkAngle", Angle),
             ("holeDepth", "Depth", Length),
             ("tipAngle", "TipAngle", Angle),
+        ],
+        Some("linearPattern") => &[
+            ("distance", "Distance", Length),
+            ("distanceTwo", "SecondDistance", Length),
+            ("instanceCount", "Count", Scalar),
+            ("instanceCountTwo", "SecondCount", Scalar),
+        ],
+        Some("circularPattern") => &[
+            ("angle", "Angle", Angle),
+            ("instanceCount", "Count", Scalar),
         ],
         Some("shell") => &[("thickness", "Thickness", Length)],
         Some("sweep") => &[
@@ -571,6 +583,7 @@ pub(super) fn project(
         if let FeatureOperation::Sketch(sketch) = &operation {
             preceding.insert(sketch.as_str().to_owned());
         }
+        preceding.insert(source.id.clone());
         let typed_operation = !matches!(
             operation,
             FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
