@@ -2,9 +2,10 @@
 
 use super::read_chamfer;
 use super::{
-    neutral_parameter, raw_parameter, reference, reference_list, test_feature, test_label,
+    cache, neutral_parameter, raw_parameter, reference, reference_list, test_feature, test_label,
     test_projection_index, test_property,
 };
+use crate::design::{ParameterValue, ReadParameter};
 use crate::feature::operation::{
     operands::{ChamferSize, EdgeRead, UnreadChamfer},
     Operation,
@@ -15,7 +16,6 @@ use crate::feature::{
 };
 use crate::pmdc::PmDcU32List;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::scalar::{Angle, Length};
 
 fn index_list(values: &[u32]) -> PmDcU32List {
@@ -110,7 +110,7 @@ fn dimensions(
     raw: &[crate::design::PmDcParameter; 3],
     second: f64,
     angle: f64,
-) -> Vec<DesignParameter> {
+) -> Vec<ReadParameter> {
     vec![
         neutral_parameter(
             &raw[0],
@@ -222,11 +222,14 @@ fn oriented_chamfers_keep_support_identity_and_require_admitted_dimensions() {
     for slot in [0, 1, 2] {
         let properties = chamfer_properties(if slot == 2 { 1 } else { 2 });
         let mut neutral = dimensions(&raw, 2.0, 0.5);
-        neutral[slot].value = Some(if slot == 2 {
-            ParameterValue::Length(Length::new(0.5).expect("length"))
-        } else {
-            ParameterValue::Angle(Angle::new(2.0).expect("angle"))
-        });
+        cache(
+            &mut neutral[slot],
+            Some(if slot == 2 {
+                ParameterValue::Length(Length::new(0.5).expect("length"))
+            } else {
+                ParameterValue::Angle(Angle::new(2.0).expect("angle"))
+            }),
+        );
         let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
         assert!(read_chamfer(&ctx, &source, &label, &index).is_none());
     }
@@ -327,7 +330,7 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
             &inventory,
             &design,
             &sketch,
-            &crate::test_support::records::read_parameters(&neutral),
+            &neutral,
             &ProjectedSketches {
                 sketches: &[],
                 entities: &[],

@@ -21,10 +21,9 @@
 //! restrictions. This replaces the separate zero check used before checked
 //! constructor composition; callers must not depend on the old error precedence.
 
-use crate::features::geometry::FinitePoint3;
 use crate::math::{Point3, Vector3};
 use crate::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
-use crate::sketches::OrderedMajorRadius;
+use crate::units::FinitePoint3;
 use crate::units::{OrthonormalFrame3, UnitVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -1065,7 +1064,7 @@ impl EllipseCurve {
     /// minor radius is not above it, so only its sign is tested.
     ///
     /// ```
-    /// use cadmpeg_ir::features::geometry::FinitePoint3;
+    /// use cadmpeg_ir::units::FinitePoint3;
     /// use cadmpeg_ir::geometry::analytic::EllipseCurve;
     /// use cadmpeg_ir::math::{Point3, Vector3};
     /// use cadmpeg_ir::scalar::PositiveReal;
@@ -1559,6 +1558,40 @@ ordered_as_written!(
     ParabolaCurve => ParabolaCurveWire,
     HyperbolaCurve => HyperbolaCurveWire,
 );
+
+/// Positive ellipse radii with a major radius at least the minor radius.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OrderedMajorRadius {
+    major: PositiveLength,
+    minor: PositiveLength,
+}
+
+impl OrderedMajorRadius {
+    /// Admit the relation between two positive radii.
+    pub fn new(major: PositiveLength, minor: PositiveLength) -> Option<Self> {
+        (major.get() >= minor.get()).then_some(Self { major, minor })
+    }
+
+    /// Return the major radius.
+    pub const fn major(self) -> PositiveLength {
+        self.major
+    }
+
+    /// Return the minor radius.
+    pub const fn minor(self) -> PositiveLength {
+        self.minor
+    }
+}
+
+impl Serialize for OrderedMajorRadius {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut radii = serializer.serialize_struct("EllipseRadii", 2)?;
+        radii.serialize_field("major_radius", &self.major)?;
+        radii.serialize_field("minor_radius", &self.minor)?;
+        radii.end()
+    }
+}
 
 #[cfg(test)]
 mod tests;

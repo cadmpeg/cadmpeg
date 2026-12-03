@@ -126,7 +126,7 @@ fn projected(
     read
 }
 
-fn sketch1_binding(read: &DesignRead) -> Option<cadmpeg_ir::sketches::SketchId> {
+fn sketch1_binding(read: &DesignRead) -> Option<cadmpeg_ir::design::ids::SketchId> {
     let nodes = &read.configuration_nodes[&read.configurations[0].id];
     let node = nodes
         .iter()

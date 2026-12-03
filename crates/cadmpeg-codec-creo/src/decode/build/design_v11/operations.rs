@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::SketchId;
 
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{Operation, TreeNode};
