@@ -255,8 +255,8 @@ pub(super) fn plan(
         builder.add_property(
             name,
             "LinkedObject",
-            "App::PropertyLink",
-            vec![FcstdPropertyValue::attribute("Link", "value", prototype)],
+            "App::PropertyXLink",
+            vec![FcstdPropertyValue::attribute("XLink", "name", prototype)],
         )?;
         if let Some(transform) = occurrence.transform {
             placement(&mut builder, name, "LinkPlacement", transform)?;

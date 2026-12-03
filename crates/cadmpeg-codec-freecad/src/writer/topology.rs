@@ -2,6 +2,7 @@
 //! Neutral topology to text B-rep construction.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -137,9 +138,11 @@ impl Shapes {
                 );
                 for (index, point) in points.iter().enumerate() {
                     let p = point.get();
-                    text.push_str(&format!("{} {} {} ", p.x, p.y, p.z));
+                    write!(text, "{} {} {} ", p.x, p.y, p.z)
+                        .map_err(|_| unsupported("BREP text"))?;
                     if let Some(weights) = &weights {
-                        text.push_str(&format!("{} ", weights[index].get()));
+                        write!(text, "{} ", weights[index].get())
+                            .map_err(|_| unsupported("BREP text"))?;
                     }
                 }
                 text.push_str(&knots);
@@ -259,9 +262,11 @@ impl Shapes {
                                 .pole(u, v)
                                 .ok_or_else(|| unsupported("missing surface pole"))?
                                 .get();
-                            text.push_str(&format!("{} {} {} ", p.x, p.y, p.z));
+                            write!(text, "{} {} {} ", p.x, p.y, p.z)
+                                .map_err(|_| unsupported("BREP text"))?;
                             if let Some(weight) = surface.weight(u, v) {
-                                text.push_str(&format!("{} ", weight.get()));
+                                write!(text, "{} ", weight.get())
+                                    .map_err(|_| unsupported("BREP text"))?;
                             }
                         }
                     }
@@ -343,7 +348,10 @@ fn knots(values: &[f64]) -> (String, usize) {
         while index < values.len() && values[index] == value {
             index += 1;
         }
-        text.push_str(&format!("{value} {} ", index - start));
+        text.push_str(&value.to_string());
+        text.push(' ');
+        text.push_str(&(index - start).to_string());
+        text.push(' ');
         count += 1;
     }
     (text, count)
@@ -430,14 +438,16 @@ pub(super) fn body(ir: &CadIr, body: &Body) -> Result<(Vec<u8>, BTreeSet<String>
         text.push_str(&data);
         text.push_str("0101000\n");
         for (index, sense) in children {
-            text.push_str(&format!(
-                "{}{} 0 ",
-                if sense == Sense::Forward { '+' } else { '-' },
-                count - index
-            ));
+            text.push(if sense == Sense::Forward { '+' } else { '-' });
+            text.push_str(&(count - index).to_string());
+            text.push_str(" 0 ");
         }
         text.push_str("*\n");
     }
-    text.push_str(&format!("+{} {root_location}\n", count - root));
+    text.push('+');
+    text.push_str(&(count - root).to_string());
+    text.push(' ');
+    text.push_str(&root_location.to_string());
+    text.push('\n');
     Ok((text.into_bytes(), shapes.held))
 }

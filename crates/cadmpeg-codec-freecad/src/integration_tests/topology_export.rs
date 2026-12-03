@@ -144,8 +144,8 @@ fn topology_export_round_trips_two_bodies_assembly_and_colors() {
         .model
         .occurrences
         .iter()
-        .find(|item| item.name.as_deref() == Some("Occurrence0"))
-        .unwrap();
+        .find(|item| item.id.as_str() == "fcstd:model:occurrence#Occurrence0:instance")
+        .expect("the written App::Link occurrence");
     for (actual, expected) in instance
         .transform
         .unwrap()
