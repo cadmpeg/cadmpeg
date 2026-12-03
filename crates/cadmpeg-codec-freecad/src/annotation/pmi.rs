@@ -481,6 +481,22 @@ impl Reader<'_, '_> {
             }
         }
         let placement = self.placement(Self::offset)?;
+        if matches!(placement, Some(Placement::Drawing { at: Some(_), .. }))
+            && self
+                .record
+                .references
+                .get("References2D")
+                .and_then(|links| links.first())
+                .and_then(Option::as_ref)
+                .is_none()
+        {
+            losses.push(
+                FreecadLossCode::DrawingDimensionPositionFrameAssumed.note(format!(
+                    "{}: dimension X/Y assumed to use the listing page or clip frame",
+                    self.record.object
+                )),
+            );
+        }
         let in_view = self.view().is_some();
         let display = DimensionDisplay {
             number_format: number,

@@ -1230,3 +1230,75 @@ fn a_zero_horizontal_axis_stays_native_with_an_explicit_loss() {
     assert_eq!(value, None);
     assert_eq!(anchors, Vec::<[f64; 2]>::new());
 }
+
+#[test]
+fn dimension_text_position_survives_without_a_view_reference() {
+    use crate::test_support::test_archive::archive_entries;
+
+    for runtime in [
+        "TechDraw::DrawViewDimension",
+        "TechDraw::DrawViewDimExtent",
+        "TechDraw::LandmarkDimension",
+    ] {
+        for reference in [
+            "",
+            r#"<Property name="References2D" type="App::PropertyLinkSubList"><LinkSubList count="0"/></Property>"#,
+            r#"<Property name="References2D" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="View" sub="Edge1"/></LinkSubList></Property>"#,
+        ] {
+            for positioned in [false, true] {
+                let coordinates = if positioned {
+                    r#"<Property name="X" type="App::PropertyDistance"><Float value="17"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="-9"/></Property>"#
+                } else {
+                    ""
+                };
+                let count = usize::from(!reference.is_empty()) + usize::from(positioned) * 2;
+                let document = format!(
+                    r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="3"><Object type="TechDraw::DrawPage" name="Page"/><Object type="TechDraw::DrawViewPart" name="View"/><Object type="{runtime}" name="Dimension"/></Objects><ObjectData Count="3"><Object name="Page"><Properties Count="1"><Property name="Views" type="App::PropertyLinkList"><LinkList count="2"><Link value="View"/><Link value="Dimension"/></LinkList></Property></Properties></Object><Object name="View"><Properties Count="3"><Property name="X" type="App::PropertyDistance"><Float value="50"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="60"/></Property><Property name="Scale" type="App::PropertyFloat"><Float value="2"/></Property></Properties></Object><Object name="Dimension"><Properties Count="{count}">{reference}{coordinates}</Properties></Object></ObjectData></Document>"#
+                );
+                let result = decode(archive_entries(&[("Document.xml", document.as_bytes())]));
+                let ir = result.ir();
+                assert_valid_document(ir);
+                let linked = reference.contains("Edge1");
+                let host = drawing(ir, if linked { "View" } else { "Page" });
+                let (_, shown) = presentation(ir, "Dimension");
+                assert_eq!(
+                    shown.placement,
+                    Some(Placement::Drawing {
+                        on: host.id.clone(),
+                        at: if positioned {
+                            cadmpeg_ir::units::FiniteVector::new([17.0, -9.0])
+                        } else {
+                            None
+                        },
+                        rotation: None,
+                    }),
+                    "{runtime} {reference} {positioned}"
+                );
+                assert_eq!(
+                    shown.anchor,
+                    positioned.then_some(cadmpeg_ir::pmi::TextAnchor::CENTER)
+                );
+                assert!(matches!(shown.form, Some(PresentationForm::Dimension(_))));
+                assert_eq!(
+                    dimension(ir, "Dimension").1.dimension,
+                    if runtime == "TechDraw::DrawViewDimExtent" {
+                        PmiDimensionKind::Extent
+                    } else {
+                        PmiDimensionKind::Linear
+                    }
+                );
+                assert_eq!(
+                    result
+                        .report()
+                        .losses
+                        .iter()
+                        .filter(|loss| {
+                            loss.code.local_code() == "drawing.dimension-position-frame-assumed"
+                        })
+                        .count(),
+                    usize::from(positioned && !linked)
+                );
+            }
+        }
+    }
+}

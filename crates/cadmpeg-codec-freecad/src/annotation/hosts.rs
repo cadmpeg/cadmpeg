@@ -217,7 +217,10 @@ fn stands_alone(kind: AnnotationRuntimeType) -> bool {
     use AnnotationRuntimeType as Kind;
     matches!(
         kind,
-        Kind::DrawViewAnnotation
+        Kind::DrawViewDimension
+            | Kind::DrawViewDimExtent
+            | Kind::LandmarkDimension
+            | Kind::DrawViewAnnotation
             | Kind::DrawViewAnnotationPython
             | Kind::DrawRichAnno
             | Kind::DrawRichAnnoPython
