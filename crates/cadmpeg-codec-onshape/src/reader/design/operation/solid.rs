@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid feature parameter forms.
-use super::*;
+use super::{
+    axis_construction, boolean, features, picks, Angle, BTreeMap, Construction, ConstructionInput,
+    Context, Dimension, FeatureOperation, InputReference, InputRole, Length, NativeOptions,
+    OnshapeLossCode, Reading, Relation, Source, Subject,
+};
 use cadmpeg_ir::design::ops::body::{
     DeleteBodies, Pattern, PatternInstances, PatternSeeds, Retention, TransformBodies,
     TransformMode, TransformStep, Transformation,
