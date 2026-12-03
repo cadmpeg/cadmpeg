@@ -631,7 +631,7 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
     .enumerate()
     .map(|(index, (kind, suffixes))| {
         let id = format!("{STREAM}:design-parameter-scope#{}", 100 + index);
-        ir.design.features[index].native_ref = Some(id.clone());
+        ir.design.features[index].native_ref = Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
         let mut record = DesignParameterScope::empty(
             &id,
             DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
