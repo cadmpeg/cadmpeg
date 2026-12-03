@@ -702,11 +702,6 @@
           "offset": 834,
           "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "coedge"
-        },
-        "f3d:design:sketch-curve-link#19": {
-          "offset": 0,
-          "stream": "f3d:native",
-          "tag": "sketch_curve_link"
         }
       }
     },

@@ -19,6 +19,7 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -223,7 +224,7 @@ pub(super) fn project(
             comment: None,
             native_options,
             source_settings,
-            native_ref: parameter.native_ref.clone(),
+            native_ref: parameter.native_ref.clone().and_then(native_record_id),
         });
     }
     projected.sort_by(|a, b| a.id.cmp(&b.id));
@@ -325,14 +326,12 @@ impl<'a> Catalog<'a> {
                     .refused
                     .insert((property.owner.as_str(), property.name.as_str()));
             }
-            let label = (property.name == "Label" && property.type_name == "App::PropertyString")
-                .then(|| property.values().iter().find(|value| value.tag == "String"))
-                .flatten()
-                .and_then(|value| value.attributes.get("value"));
-            if let (Some(label), Some(object)) = (label, ids.get(property.owner.as_str())) {
+            if let (Some(label), Some(object)) =
+                (property.label(), ids.get(property.owner.as_str()))
+            {
                 catalog
                     .labels
-                    .entry(label.as_str())
+                    .entry(label)
                     .and_modify(|found| *found = None)
                     .or_insert(Some(object));
             }

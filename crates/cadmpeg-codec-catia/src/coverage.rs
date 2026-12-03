@@ -456,8 +456,6 @@ pub(crate) const TRANSFERRED_DEFINITION_CHAIN_PARAMETER_COUNT: CoverageKey =
     CoverageKey::new("transferred_definition_chain_parameter_count");
 pub(crate) const TRANSFERRED_FEATURE_COUNT: CoverageKey =
     CoverageKey::new("transferred_feature_count");
-pub(crate) const TRANSFERRED_FEATURE_PARENT_COUNT: CoverageKey =
-    CoverageKey::new("transferred_feature_parent_count");
 pub(crate) const TRANSFERRED_FORMULA_DESIGN_RECORD_COUNT: CoverageKey =
     CoverageKey::new("transferred_formula_design_record_count");
 pub(crate) const TRANSFERRED_LEGACY_FORMULA_COUNT: CoverageKey =
@@ -1258,7 +1256,6 @@ const ALL: &[CoverageKey] = &[
     TRANSFERRED_CONSOLIDATED_REVOLUTION_COUNT,
     TRANSFERRED_DEFINITION_CHAIN_PARAMETER_COUNT,
     TRANSFERRED_FEATURE_COUNT,
-    TRANSFERRED_FEATURE_PARENT_COUNT,
     TRANSFERRED_FORMULA_DESIGN_RECORD_COUNT,
     TRANSFERRED_LEGACY_FORMULA_COUNT,
     TRANSFERRED_LEGACY_PARAMETER_COUNT,

@@ -89,7 +89,7 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     }
     let input = context.state(source);
     let ids = picks::ids(source, "entities")?;
-    let seeds = picks::edge_picks(&ids, input.as_deref())?;
+    let seeds = picks::edge_picks(source, "entities", &ids, input.as_deref())?;
     if seeds.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter("entities".into()),
@@ -240,7 +240,7 @@ pub(super) fn chamfer(
         .copied()
         .filter(|id| tangent || !overridden.contains(id))
         .collect();
-    let overrides = picks::edge_picks(&overridden, input.as_deref())?;
+    let overrides = picks::edge_picks(source, "entities", &overridden, input.as_deref())?;
     let set = |edges, flip| ChamferSet {
         edges,
         size: Some(size.clone()),
@@ -250,7 +250,7 @@ pub(super) fn chamfer(
     };
     let mut sets = Vec::new();
     if !base.is_empty() {
-        let base = picks::edge_picks(&base, input.as_deref())?;
+        let base = picks::edge_picks(source, "entities", &base, input.as_deref())?;
         let edges = if tangent || features::parameter(source.record, "tangentPropagation").is_ok() {
             picks::blend(
                 base,
@@ -275,6 +275,8 @@ pub(super) fn chamfer(
             &mut native_options,
             "chamfer_seed_order",
             NativeOption::OrderedSelection(picks::selection(picks::edge_picks(
+                source,
+                "entities",
                 &ids,
                 input.as_deref(),
             )?)?),
@@ -502,7 +504,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
             }
             Targets::unread(Anchor::Input)
         } else {
-            Targets::Selected(picks::named_ids(ids)?)
+            Targets::Selected(picks::owned_ids(source, "scope", ids)?)
         }
     } else {
         Targets::unread(Anchor::Input)

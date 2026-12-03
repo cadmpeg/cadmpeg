@@ -3,7 +3,7 @@
 
 use super::super::sketch_ids::{sketch_constraint_id, sketch_entity_id};
 use crate::decode::section::relation::{
-    NativeOperand, OperandField, SameCoordinate, SectionLocus, SectionRelation, SectionRelationKind,
+    SameCoordinate, SectionLocus, SectionRelation, SectionRelationKind,
 };
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::axis::SectionAxis;
@@ -67,22 +67,18 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
     for skamp in relations.skamps() {
         let candidate = (|| {
             let unique_skamp_id = complete_skamps && skamp_id_counts.get(&skamp.id) == Some(&1);
-            let joined_equation_id = if unique_skamp_id
+            let joined_equation = unique_skamp_id
                 && relations
                     .triples
                     .as_ref()
                     .is_none_or(SolverSubtable::is_complete)
-            {
-                let mut equation_ids = relations
+                && relations
                     .triples()
                     .iter()
                     .filter(|triple| triple.skamp_id == Some(skamp.id))
-                    .filter_map(|triple| triple.equation_id);
-                let equation_id = equation_ids.next();
-                equation_id.filter(|_| equation_ids.next().is_none())
-            } else {
-                None
-            };
+                    .filter(|triple| triple.equation_id.is_some())
+                    .count()
+                    == 1;
             let active = section_skamp_active(skamp.status);
             let native_constraint = || {
                 let mut entities = Vec::new();
@@ -96,41 +92,11 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                     };
                     entities.push(id);
                 }
-                let mut operands = Vec::new();
-                for item in &skamp.items {
-                    operands.push(NativeOperand {
-                        native_kind: cadmpeg_core::nonblank_literal!("skamp_ptr"),
-                        field: Some(OperandField {
-                            name: cadmpeg_core::nonblank_literal!("items.entity_id"),
-                            role: Some(item.sense),
-                        }),
-                        object_index: item.entity_id,
-                    });
-                }
-                if let Some(equation_id) = joined_equation_id {
-                    operands.push(NativeOperand {
-                        native_kind: cadmpeg_core::nonblank_literal!("triples_ptr"),
-                        field: Some(OperandField {
-                            name: cadmpeg_core::nonblank_literal!("equation_id"),
-                            role: None,
-                        }),
-                        object_index: equation_id,
-                    });
-                }
-                let mut native_properties = BTreeMap::new();
-                if !unique_skamp_id {
-                    let key = "id".to_owned();
-                    let value = format!("{}", skamp.id);
-                    native_properties.insert(key, value);
-                }
                 SectionRelationKind::Native {
                     native_kind: cadmpeg_core::nonblank_literal!("creo:skamp:{}", skamp.kind),
-                    native_state: Some(u64::from(skamp.status)),
-                    native_flags: Some(u64::from(skamp.flags)),
-                    native_properties,
                     entities,
                     parameter: None,
-                    operands,
+                    indexed: !skamp.items.is_empty() || joined_equation,
                 }
             };
             let item_geometry = |item: &crate::feature::definitions::FeatureSkampItem| {
@@ -607,8 +573,10 @@ mod tests {
     use super::sketch_constraint_loci_compatible_with_policy;
     use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
     use crate::decode::section::SectionGeometry;
+    use crate::test_support::test_design::entity_kind;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand, PlanarCurve, SketchRelation};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchGeometryDefinition};
+    use cadmpeg_ir::sketches::SketchEntityId;
     use std::collections::BTreeMap;
 
     fn make_definition(duplicate: bool) -> crate::feature::definitions::FeatureDefinition {
@@ -1064,22 +1032,6 @@ mod tests {
                 let compatible =
                     sketch_constraint_loci_compatible_with_policy(relation, geometry, false);
                 assert_eq!(compatible, admitted, "{relation:?} on {geometry:?}");
-                let arena = relation.arena(None).expect("arena relation");
-                let (restricted, restriction) = arena
-                    .kind()
-                    .entity_kind_restriction()
-                    .expect("a restricted relation");
-                assert_eq!(restricted, &target);
-                let target_geometry = geometry.get(&target).expect("target geometry");
-                assert_eq!(
-                    compatible,
-                    restriction.admits(
-                        crate::decode::section::arena_geometry(target_geometry)
-                            .expect("arena geometry")
-                            .definition()
-                    ),
-                    "the Creo gate and the IR rule disagree on {relation:?} on {geometry:?}"
-                );
             }
         }
     }
@@ -1142,35 +1094,36 @@ mod tests {
         result: &cadmpeg_ir::codec::DecodeResult,
         target: &SketchEntityId,
     ) {
-        let model = &result.ir().model;
-        let point = model
+        let design = &result.ir().design;
+        let point = design
             .sketch_entities
             .iter()
             .find(|entity| {
                 matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Point { .. }
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Point(_))
                 )
             })
             .expect("solved point");
-        let [relation] = model
+        let [relation] = design
             .sketch_constraints
             .iter()
             .filter(|constraint| constraint.id.as_str().ends_with(":skamp:5"))
             .collect::<Vec<_>>()[..]
         else {
-            panic!("one type-35 relation: {:#?}", model.sketch_constraints);
+            panic!("one type-35 relation: {:#?}", design.sketch_constraints);
         };
-        let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native {
-            native_kind,
-            entities,
-            ..
-        } = relation.definition.kind()
-        else {
+        let SketchRelation::Native { kind, operands, .. } = &relation.relation else {
             panic!("a native type-35 relation: {relation:#?}");
         };
-        assert_eq!(native_kind, "creo:skamp:35");
-        assert_eq!(entities, &vec![target.clone(), point.id().clone()]);
+        assert_eq!(kind.as_str(), "creo:skamp:35");
+        assert_eq!(
+            operands,
+            &[
+                Operand::Entity(target.clone()),
+                Operand::Entity(point.id.clone())
+            ]
+        );
         let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
             .expect("validate the neutral model");
         assert!(validation.is_ok(), "{validation:#?}");
@@ -1190,53 +1143,46 @@ mod tests {
             REFERENCE_LINE_ROW,
             &[],
         );
-        let model = &result.ir().model;
-        let reference_line = model
+        let design = &result.ir().design;
+        let reference_line = design
             .sketch_entities
             .iter()
             .find(|entity| {
                 matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::ReferenceLine { .. }
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::InfiniteLine { .. })
                 )
             })
             .expect("solved reference line");
-        let point = model
+        let point = design
             .sketch_entities
             .iter()
             .find(|entity| {
                 matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Point { .. }
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Point(_))
                 )
             })
             .expect("solved point");
-        let [relation] = model
-            .sketch_constraints
+        let [relation] = design.sketch_constraints
             .iter()
             .filter(|constraint| {
-                !matches!(
-                    constraint.definition.kind(),
-                    cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native { native_kind, .. }
-                        if native_kind == "creo:segtab:verhor"
-                )
+                !matches!(&constraint.relation, SketchRelation::Native { kind, .. } if kind.as_str() == "creo:segtab:verhor")
             })
             .collect::<Vec<_>>()[..]
         else {
-            panic!("one solver relation: {:#?}", model.sketch_constraints);
+            panic!("one solver relation: {:#?}", design.sketch_constraints);
         };
-        let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native {
-            native_kind,
-            entities,
-            ..
-        } = relation.definition.kind()
-        else {
+        let SketchRelation::Native { kind, operands, .. } = &relation.relation else {
             panic!("type-35 relation on a reference line: {relation:#?}");
         };
-        assert_eq!(native_kind, "creo:skamp:35");
+        assert_eq!(kind.as_str(), "creo:skamp:35");
         assert_eq!(
-            entities,
-            &vec![reference_line.id().clone(), point.id().clone()]
+            operands,
+            &[
+                Operand::Entity(reference_line.id.clone()),
+                Operand::Entity(point.id.clone())
+            ]
         );
         let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
             .expect("validate the neutral model");
@@ -1258,18 +1204,12 @@ mod tests {
         );
         let reference_line = result
             .ir()
-            .model
+            .design
             .sketch_entities
             .iter()
-            .find(|entity| {
-                matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Native { native_kind }
-                        if native_kind == "reference_line"
-                )
-            })
+            .find(|entity| entity_kind(entity) == Some("creo:reference_line"))
             .expect("unresolved reference line");
-        assert_type35_retains_its_native_form(&result, reference_line.id());
+        assert_type35_retains_its_native_form(&result, &reference_line.id);
     }
 
     #[test]
@@ -1288,17 +1228,12 @@ mod tests {
         );
         let axis_line = result
             .ir()
-            .model
+            .design
             .sketch_entities
             .iter()
-            .find(|entity| {
-                matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Native { native_kind } if native_kind == "line"
-                )
-            })
+            .find(|entity| entity_kind(entity) == Some("creo:line"))
             .expect("unresolved axis line");
-        assert_type35_retains_its_native_form(&result, axis_line.id());
+        assert_type35_retains_its_native_form(&result, &axis_line.id);
     }
 
     /// An opaque `segtab` row with the unknown type 99 and external identifier
@@ -1322,14 +1257,14 @@ mod tests {
 
     /// The decoded sketch entity with external identifier 42.
     fn entity_42(result: &cadmpeg_ir::codec::DecodeResult) -> &SketchEntityId {
-        result
+        &result
             .ir()
-            .model
+            .design
             .sketch_entities
             .iter()
-            .find(|entity| entity.id().as_str().ends_with(":42"))
+            .find(|entity| entity.id.as_str().ends_with(":42"))
             .expect("entity 42")
-            .id()
+            .id
     }
 
     const POINT_9: [(u8, u8, &[u8]); 2] = [(1, 9, &X), (2, 9, &[0xe4])];
@@ -1376,28 +1311,25 @@ mod tests {
         assert!(validation.is_ok(), "{validation:#?}");
         let entity = result
             .ir()
-            .model
+            .design
             .sketch_entities
             .iter()
-            .find(|entity| entity.id().as_str().ends_with(":42"))
+            .find(|entity| entity.id.as_str().ends_with(":42"))
             .expect("entity 42");
-        let SketchGeometryDefinition::Native { native_kind } = entity.geometry.definition() else {
-            panic!("a native entity 42: {entity:#?}");
-        };
-        native_kind.as_str()
+        entity_kind(entity).expect("a native entity 42")
     }
 
     #[test]
     fn a_type35_target_role_labels_an_opaque_row_line_or_arc() {
         let result = decode_type35_section(&POINT_9, opaque_row(42), &[]);
-        assert_eq!(native_kind_42(&result), "line_or_arc");
+        assert_eq!(native_kind_42(&result), "creo:line_or_arc");
     }
 
     #[test]
     fn a_type35_target_role_labels_a_solver_only_entity_line_or_arc() {
         // Entity 42 has no `segtab` row; the row is entity 44.
         let result = decode_type35_section(&POINT_9, opaque_row(44), &[]);
-        assert_eq!(native_kind_42(&result), "line_or_arc");
+        assert_eq!(native_kind_42(&result), "creo:line_or_arc");
     }
 
     #[test]
@@ -1408,19 +1340,19 @@ mod tests {
             opaque_row(42),
             &[b"\x06\x02\x00\x00\xf8\x01\xf7\x6c\xfb\xe2\x2a\x00"],
         );
-        let model = &result.ir().model;
-        let [relation] = model
+        let design = &result.ir().design;
+        let [relation] = design
             .sketch_constraints
             .iter()
             .filter(|constraint| constraint.id.as_str().ends_with(":skamp:5"))
             .collect::<Vec<_>>()[..]
         else {
-            panic!("one type-35 relation: {:#?}", model.sketch_constraints);
+            panic!("one type-35 relation: {:#?}", design.sketch_constraints);
         };
-        let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Midpoint {
-            point: cadmpeg_ir::sketches::SketchLocus::Entity(point),
-            entity,
-        } = relation.definition.kind()
+        let SketchRelation::Midpoint {
+            point,
+            of: Operand::Entity(entity),
+        } = &relation.relation
         else {
             panic!("a midpoint relation: {relation:#?}");
         };

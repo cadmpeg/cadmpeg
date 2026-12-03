@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted partial-curve selections bind trimmed neutral Extrude regions.
 
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchFrame, SketchGeometry};
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
+use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_core::json;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometry, SketchPlacement};
 
 use crate::design::extrude_travel::TravelSides;
 use crate::design::geometry::ProfileGeometryWork;
@@ -32,8 +32,16 @@ use crate::history_records::{
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint, AsmHistoricalRelation,
     AsmHistoricalTopology,
 };
+fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
+    SketchGeometry::line(
+        cadmpeg_ir::math::Point2::new(start.0, start.1),
+        cadmpeg_ir::math::Point2::new(end.0, end.1),
+    )
+    .unwrap()
+}
+
 fn fixture_with_flags(
-    geometry: Vec<serde_json::Value>,
+    geometry: Vec<SketchGeometry>,
     profile_entities: &[&[usize]],
     members: &[(u32, bool)],
 ) -> (
@@ -50,7 +58,7 @@ fn fixture_with_flags(
         entities.push(SketchEntity::new(
             crate::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
             sketch_id.clone(),
-            json::from_value::<SketchGeometry>(geometry).unwrap(),
+            geometry,
         ));
         curves.push(SketchCurveIdentity {
             id: format!("f3d:Design/BulkStream.dat:curve#{primary}"),
@@ -74,22 +82,24 @@ fn fixture_with_flags(
         .map(|indices| {
             indices
                 .iter()
-                .map(|index| json!({"entity": entities[*index].id(), "reversed": false}))
-                .collect::<Vec<_>>()
+                .map(|index| SketchEntityUse {
+                    entity: entities[*index].id().clone(),
+                    reversed: false,
+                })
+                .collect()
         })
-        .collect::<Vec<_>>();
+        .collect();
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: SketchFrame::new(
             Point3::new(0.0, 0.0, 10.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: json::from_value(json!(profiles)).unwrap(),
+        profiles,
         native_ref: None,
     };
     let members = members
@@ -341,19 +351,15 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
     let outline = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)];
     let mut geometry = Vec::new();
     for k in 0..4 {
-        geometry.push(
-            json!({"kind": "line", "start": {"u": outline[k].0, "v": outline[k].1},
-            "end": {"u": outline[(k+1)%4].0, "v": outline[(k+1)%4].1}}),
-        );
+        geometry.push(line(outline[k], outline[(k + 1) % 4]));
     }
-    geometry
-        .push(json!({"kind": "line", "start": {"u": 2.0, "v": 0.0}, "end": {"u": 2.0, "v": 2.0}}));
+    geometry.push(line((2.0, 0.0), (2.0, 2.0)));
     let (mut sketch, entities, curves, scope) = fixture_with_flags(
         geometry,
         &[&[0, 1, 2, 3]],
         &[(99, false), (surviving, false)],
     );
-    sketch.placement = SketchPlacement::try_resolved(
+    sketch.frame = SketchFrame::new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
@@ -421,7 +427,6 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
                 members: &[],
                 sketches: std::slice::from_ref(&sketch),
                 curve_resolution: &SketchCurveSelectionResolution {
-                    scopes: std::slice::from_ref(&scope),
                     groups: &[],
                     operands: &[],
                     profile_curves: &[],

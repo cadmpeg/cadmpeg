@@ -11,8 +11,9 @@ use crate::design::constraints::project_sketch_constraints;
 use crate::design::decode::operands::face_operand_frames::has_typed_edge_treatment_group;
 use crate::design::decode::parameters::parse_design_parameter_record;
 use crate::design::decode::sketch::bind_sketch_graph;
-use crate::design::sketch_project::{project_sketch_design, SketchProjectInputs};
+use crate::design::sketch_project::SketchProjectInputs;
 use crate::design::test_support::parameter_record;
+use crate::design::test_support::project_sketch_design;
 use crate::design::{design_feature_family, is_localized_edge_treatment, DesignFeatureFamily};
 use crate::ids::feature_input_topology_id;
 use crate::ids::{
@@ -367,16 +368,15 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
         crate::loss::F3dLossCode::SketchRelationOwnerUnresolved.kind()
     );
 
-    let (mut sketches, mut entities) = crate::test_support::with_decode_context(|decode_ctx| {
+    let (sketches, entities) = crate::test_support::with_decode_context(|decode_ctx| {
         project_sketch_design(
             decode_ctx,
             &SketchProjectInputs::new(&placements, &points, &[], &[], &[]),
             1.0e-6,
         )
     })
-    .expect("sketch lanes pair")
-    .into_tuple();
-    let mut constraints = crate::test_support::with_decode_context(|decode_ctx| {
+    .expect("sketch lanes pair");
+    let constraints = crate::test_support::with_decode_context(|decode_ctx| {
         project_sketch_constraints(
             decode_ctx,
             &placements,
@@ -401,7 +401,7 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
     assert_eq!(
         entities
             .iter()
-            .map(cadmpeg_ir::SketchEntity::id)
+            .map(crate::design::sketches::SketchEntity::id)
             .collect::<HashSet<_>>()
             .len(),
         2
@@ -430,35 +430,26 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
         parameter.source_ordinal = record_index;
         parameter
     };
-    let crate::design::feature_project::ProjectedParameterDesign { parameters, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = &[];
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    native: &[
-                        parameter("A", 40, "Width", "1 mm"),
-                        parameter("A", 41, "Half", "Width / 2"),
-                        parameter("B", 40, "Width", "2 mm"),
-                    ],
-                    scopes,
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
+    let native = [
+        parameter("A", 40, "Width", "1 mm"),
+        parameter("A", 41, "Half", "Width / 2"),
+        parameter("B", 40, "Width", "2 mm"),
+    ];
+    let parameters = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &native,
+            ..Default::default()
+        },
+        &mut Vec::new(),
+    )
+    .unwrap();
     let half = parameters
         .iter()
         .find(|parameter| parameter.name == "Half")
         .expect("projected Half parameter");
     let a_width = parameters
         .iter()
-        .find(|parameter| {
-            parameter.name == "Width"
-                && parameter.native_ref.as_deref() == Some("f3d:A:parameter#40")
-        })
+        .find(|parameter| parameter.name == "Width" && parameter.record == "f3d:A:parameter#40")
         .expect("projected stream A Width parameter");
     assert_eq!(
         half.dependencies.as_slice(),
@@ -472,22 +463,4 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
             .len(),
         3
     );
-
-    for sketch in &mut sketches {
-        sketch.native_ref = None;
-    }
-    for entity in &mut entities {
-        entity.native_ref = None;
-    }
-    for constraint in &mut constraints {
-        constraint.native_ref = None;
-    }
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.sketches = sketches;
-    ir.model.sketch_entities = entities;
-    ir.model.sketch_constraints = constraints;
-    ir.finalize();
-    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model");
-    assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }

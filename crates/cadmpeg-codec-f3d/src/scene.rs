@@ -419,7 +419,7 @@ pub(crate) fn bind(
         if !occurrence
             .native_ref
             .as_ref()
-            .is_some_and(|reference| sources.contains_key(reference))
+            .is_some_and(|reference| sources.contains_key(reference.as_str()))
         {
             continue;
         }
@@ -433,7 +433,7 @@ pub(crate) fn bind(
                 break;
             }
             if let Some(reference) = &record.native_ref {
-                if let Some(pair) = sources.get(reference) {
+                if let Some(pair) = sources.get(reference.as_str()) {
                     chain.push(*pair);
                 } else {
                     valid = false;

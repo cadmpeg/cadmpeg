@@ -2836,6 +2836,12 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         s.push(V::from(r.cstring()?));
         let mut l = if ver_or(r, 0) >= 16000 || r.ver.is_none() {
             18
+        } else if (13000..14000).contains(&ver_or(r, 0)) {
+            if r.zeros(r.p, 14) && !objat(r, r.p + 12) && objat(r, r.p + 14) {
+                14
+            } else {
+                12
+            }
         } else {
             14
         };

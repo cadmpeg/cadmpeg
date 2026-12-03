@@ -244,7 +244,8 @@ pub(crate) fn apply_hidden_occurrences(
     let carrier_of = |occurrence: &cadmpeg_ir::products::Occurrence| {
         occurrence
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|native| by_id.get(native).copied())
             .into_iter()
             .chain(roots.get(&occurrence.id).into_iter().flatten().copied())

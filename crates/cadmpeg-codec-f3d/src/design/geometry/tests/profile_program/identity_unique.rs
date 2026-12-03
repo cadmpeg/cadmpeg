@@ -9,7 +9,7 @@ fn coincident_members_have_one_identity_match_with_conflicting_directions() {
         SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
             sketch.id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+            SketchGeometry::line(start, end).unwrap(),
         )
     };
     let entities = vec![
@@ -92,11 +92,7 @@ fn a_member_ring_that_omits_a_closing_curve_stays_unresolved() {
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:id#side-{i}")).unwrap(),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: points[i],
-                    end: points[(i + 1) % 4],
-                })
-                .unwrap(),
+                SketchGeometry::line(points[i], points[(i + 1) % 4]).unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -126,22 +122,14 @@ fn an_unselected_divider_keeps_a_whole_boundary_unresolved() {
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:id#side-{i}")).unwrap(),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: points[i],
-                    end: points[(i + 1) % 4],
-                })
-                .unwrap(),
+                SketchGeometry::line(points[i], points[(i + 1) % 4]).unwrap(),
             )
         })
         .collect::<Vec<_>>();
     entities.push(SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#divider").unwrap(),
         sketch.id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(2.0, 0.0),
-            end: Point2::new(2.0, 3.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(2.0, 0.0), Point2::new(2.0, 3.0)).unwrap(),
     ));
     let members = entities[..4].iter().map(|entity| (entity, false)).collect();
     assert!(member_selection(&sketch, &entities, &[members]).is_none());

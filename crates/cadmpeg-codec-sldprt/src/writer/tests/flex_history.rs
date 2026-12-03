@@ -7,7 +7,6 @@ use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
-const EPS_SCALAR_ROUND_TRIP: f64 = 1.0e-12;
 
 use std::io::Cursor;
 
@@ -17,8 +16,9 @@ use crate::SldprtCodec;
 
 #[test]
 fn decode_reads_flex_operations() {
-    use cadmpeg_ir::features::direct_edit::FlexMode;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::body::FlexKind;
+    use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -29,26 +29,52 @@ fn decode_reads_flex_operations() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let FeatureDefinition::Operation(FeatureOperation::Flex { axis, mode }) =
-        decoded.ir().model.features[0].evaluation.definition()
-    else {
-        panic!("typed flex feature");
+    let feature = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Bend"))
+        .unwrap();
+    let FeatureOperation::Flex(flex) = &feature.definition.operation else {
+        panic!("flex")
     };
-    assert_eq!(
-        axis.map(cadmpeg_ir::features::geometry::FeatureDirection3::get),
-        Some(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
+    assert!(matches!(flex.kind, FlexKind::Native(_)));
+    let native = sldprt_native(decoded.ir());
+    let record = native.feature_histories[0]
+        .features
+        .iter()
+        .find(|record| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(record.id.as_str())
+        })
+        .unwrap();
+    assert_eq!(record.properties["Mode"], "Bending");
+    assert_eq!(record.properties["Axis"], "0,1,0");
+    let parameter = decoded
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter.owner == Some(ParameterOwner::Feature(feature.id.clone()))
+                && parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "Angle")
+        })
+        .unwrap();
+    assert!(
+        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - std::f64::consts::FRAC_PI_6).abs() < 1e-12)
     );
-    assert!(matches!(
-        mode,
-        FlexMode::Bending { angle }
-            if (angle.get() - std::f64::consts::FRAC_PI_6).abs() < 1.0e-12
-    ));
 }
 
 #[test]
 fn decode_reads_all_flex_modes() {
-    use cadmpeg_ir::features::direct_edit::FlexMode;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -64,43 +90,44 @@ fn decode_reads_all_flex_modes() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    for feature in &decoded.ir().model.features {
-        let FeatureDefinition::Operation(FeatureOperation::Flex { axis, mode }) =
-            feature.evaluation.definition()
-        else {
-            panic!("untyped flex feature");
-        };
-        let (expected_axis, expected, read) = match (feature.name.as_deref().unwrap(), mode) {
-            ("Bend", FlexMode::Bending { angle }) => {
-                ([1.0, 0.0, 0.0], 10.0_f64.to_radians(), angle.get())
-            }
-            ("Twist", FlexMode::Twisting { angle }) => {
-                ([0.0, 1.0, 0.0], 20.0_f64.to_radians(), angle.get())
-            }
-            ("Taper", FlexMode::Tapering { factor }) => ([0.0, 0.0, 1.0], 1.5, factor.get()),
-            ("Stretch", FlexMode::Stretching { distance }) => {
-                ([1.0, 1.0, 0.0], 8.0, distance.get())
-            }
-            other => panic!("unexpected flex {other:?}"),
-        };
-        assert!(
-            (read - expected).abs() < EPS_SCALAR_ROUND_TRIP,
-            "{feature:?}"
-        );
-        let axis = axis.expect("a stated axis").get();
-        for (read, expected) in [axis.x, axis.y, axis.z].into_iter().zip(expected_axis) {
-            assert!(
-                (read - expected).abs() < EPS_SCALAR_ROUND_TRIP,
-                "{feature:?}"
-            );
-        }
+    let native = sldprt_native(decoded.ir());
+    for (name, mode, axis, dimension, text) in [
+        ("Bend", "Bending", "1,0,0", "Angle", "10deg"),
+        ("Twist", "Twisting", "0,1,0", "Angle", "20deg"),
+        ("Taper", "Tapering", "0,0,1", "Factor", "1.5"),
+        ("Stretch", "Stretching", "1,1,0", "Distance", "8mm"),
+    ] {
+        let feature = decoded
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap();
+        assert!(matches!(
+            feature.definition.operation,
+            FeatureOperation::Flex(_)
+        ));
+        let record = native.feature_histories[0]
+            .features
+            .iter()
+            .find(|record| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(record.id.as_str())
+            })
+            .unwrap();
+        assert_eq!(record.properties["Mode"], mode);
+        assert_eq!(record.properties["Axis"], axis);
+        assert_eq!(record.parameters[dimension], text);
     }
 }
 
 #[test]
 fn semantic_writer_retains_partial_native_flex_construction() {
-    use cadmpeg_ir::features::direct_edit::{FlexForm, FlexMode};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -122,25 +149,13 @@ fn semantic_writer_retains_partial_native_flex_construction() {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    assert_eq!(decoded.ir().model.features.len(), 4);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Flex {
-            axis: None,
-            mode: FlexMode::Bending { .. },
-        })
-    ));
-    for (index, form) in [FlexForm::Twisting, FlexForm::Tapering, FlexForm::Stretching]
-        .into_iter()
-        .enumerate()
-    {
+    assert_eq!(decoded.ir().design.features.len(), 4);
+    for feature in &decoded.ir().design.features {
         assert!(matches!(
-            decoded.ir().model.features[index + 1].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Flex {
-                axis: Some(_),
-                mode: FlexMode::Unresolved { form: Some(actual) },
-            }) if *actual == form
+            feature.definition.operation,
+            FeatureOperation::Flex(_)
         ));
+        assert!(feature.native_ref.is_some());
     }
 
     for (index, feature) in decoded.ir_mut().design.features.iter_mut().enumerate() {
@@ -157,7 +172,6 @@ fn semantic_writer_retains_partial_native_flex_construction() {
 #[test]
 fn decode_reads_native_feature_leaf_text() {
     use crate::records::FeatureContent;
-    use cadmpeg_ir::features::FeatureSourceContent;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -193,29 +207,9 @@ fn decode_reads_native_feature_leaf_text() {
             FeatureContent::Dimension("B".into()),
         ]
     );
-    let neutral_macro = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.source_tag.as_deref() == Some("MacroFeature"))
-        .unwrap();
-    assert!(matches!(
-        &*neutral_macro.source_content,
-        [
-            FeatureSourceContent::Text(prefix),
-            FeatureSourceContent::Parameter(_),
-            FeatureSourceContent::Feature(_),
-            FeatureSourceContent::Text(suffix),
-            FeatureSourceContent::Parameter(_),
-        ] if prefix == "prefix" && suffix == "suffix"
-    ));
-    let neutral_definition = decoded
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.source_tag.as_deref() == Some("Definition"))
-        .unwrap();
-    assert_eq!(neutral_definition.source_text.as_deref(), Some("a & b < c"));
+    assert!(decoded.ir().design.features.iter().any(|feature| feature
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        == Some(macro_feature.id.as_str())));
 }

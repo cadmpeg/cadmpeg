@@ -1866,8 +1866,7 @@ pub(super) fn try_decode_geometry(
         .pcurves
         .retain(|pcurve| referenced_pcurves.contains(&pcurve.id));
     retain_live_unknown_links(&ir, &mut unknowns, &mut annotations)?;
-    let mut annotations = annotations.build();
-    retain_live_annotations(&ir, &unknowns, &mut annotations);
+    let annotations = annotations.build();
     let completion_budget = CompletionBudgetStatus {
         pcurves: crate::decode::report::PcurveCompletionStatus {
             exact_boundary_exhausted: transfer_budget_exhausted(&exact_transfer_budget),
@@ -2032,7 +2031,9 @@ fn prune_unreferenced_unknown_carriers(ir: &mut CadIr) {
     });
 }
 
-fn retain_live_annotations(
+/// Drops the annotations of the records the decoder read and neither `ir` nor
+/// `unknowns` states.
+pub(super) fn retain_live_annotations(
     ir: &CadIr,
     unknowns: &[UnknownRecord],
     annotations: &mut cadmpeg_ir::Annotations,
@@ -2591,13 +2592,11 @@ fn finalize_point_topology(
         derived.id_from_display(&cadmpeg_ir::identity_component!("point-region"), 0)?;
     let shell_id: ShellId =
         derived.id_from_display(&cadmpeg_ir::identity_component!("point-shell"), 0)?;
-    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     for key in [
         cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
         cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
         cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
     ] {
-        annotations.note(&key, &stream, 0, Some("derived_point_topology"));
         annotations.exactness(&key, Exactness::Inferred);
     }
 
@@ -2606,7 +2605,6 @@ fn finalize_point_topology(
     for (index, point) in ir.geometry.points.iter().enumerate() {
         let vertex_id: VertexId =
             derived.id_from_display(&cadmpeg_ir::identity_component!("point-vertex"), index)?;
-        annotations.note(&vertex_id, &stream, 0, Some("derived_point_topology"));
         annotations.exactness(&vertex_id, Exactness::Inferred);
         ir.geometry.vertices.push(Vertex {
             id: vertex_id.clone(),

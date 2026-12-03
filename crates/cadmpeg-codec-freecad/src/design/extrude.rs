@@ -1,20 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A pad, pocket, or part extrusion as its properties store it.
-//!
-//! [`ReadExtrude::arena`] is the feature-arena copy. The design statement
-//! matches this record.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection as ArenaDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart,
-    ExtrusionDirectionSource, LinearTermination,
-};
-use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::sweeps::{FaceMaker, InnerWireTaper};
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
@@ -143,32 +131,6 @@ struct ShapeFlags {
     inner_wire_taper: Option<ReadInnerTaper>,
     along_profile_normal: Option<bool>,
     allow_multi_profile_faces: Option<bool>,
-}
-
-impl ReadExtrude {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        let face_maker = self
-            .face_maker
-            .as_ref()
-            .and_then(|class| FaceMaker::new(class.clone()));
-        let inner_wire_taper = self.inner_wire_taper.map(|taper| match taper {
-            ReadInnerTaper::Inverted => InnerWireTaper::Inverted,
-            ReadInnerTaper::SameAsOuter => InnerWireTaper::SameAsOuter,
-        });
-        FeatureOperation::Extrude {
-            profile: self.profile.arena(),
-            direction: arena_direction(&self.direction),
-            start: ExtrudeStart::ProfilePlane {},
-            extent: arena_extent(&self.extent),
-            op: self.boolean.arena(),
-            solid: self.solid,
-            face_maker,
-            inner_wire_taper,
-            length_along_profile_normal: self.along_profile_normal,
-            allow_multi_profile_faces: self.allow_multi_profile_faces,
-        }
-    }
 }
 
 pub(super) fn read(
@@ -645,52 +607,4 @@ fn side_type(
     } else {
         Some(0)
     })
-}
-
-fn arena_direction(direction: &ReadDirection) -> ArenaDirection {
-    match direction {
-        ReadDirection::ProfileNormal => ArenaDirection::ProfileNormal {},
-        ReadDirection::ReversedProfileNormal => ArenaDirection::ReversedProfileNormal {},
-        ReadDirection::Explicit { vector, source } => ArenaDirection::Explicit {
-            vector: FeatureDirection3::from(*vector),
-            source: Some(match source {
-                ReadDirectionSource::Custom => ExtrusionDirectionSource::Custom {},
-                ReadDirectionSource::Edge(property) => ExtrusionDirectionSource::Edge {
-                    reference: PathRef::Native(property.clone()),
-                },
-                ReadDirectionSource::ProfileNormal => ExtrusionDirectionSource::ProfileNormal {},
-            }),
-        },
-    }
-}
-
-fn arena_extent(extent: &ReadExtent) -> ExtrudeExtent {
-    let side = |side: &ReadSide| ExtrudeSide {
-        termination: arena_termination(&side.termination),
-        draft: side.draft,
-    };
-    match extent {
-        ReadExtent::OneSided { side: value } => ExtrudeExtent::OneSided { side: side(value) },
-        ReadExtent::TwoSided { first, second } => ExtrudeExtent::TwoSided {
-            first: side(first),
-            second: side(second),
-        },
-        ReadExtent::Symmetric { side: value } => ExtrudeExtent::Symmetric { side: side(value) },
-    }
-}
-
-fn arena_termination(termination: &ReadTermination) -> LinearTermination {
-    match termination {
-        ReadTermination::Blind(length) => LinearTermination::Blind { length: *length },
-        ReadTermination::ThroughAll => LinearTermination::ThroughAll {},
-        ReadTermination::ToFirst => LinearTermination::ToFirst {},
-        ReadTermination::ToLast => LinearTermination::ToLast {},
-        ReadTermination::ToFace { property, offset } => LinearTermination::ToFace {
-            face: FaceSelection::Native(property.clone()),
-            offset: *offset,
-        },
-        ReadTermination::ToShape { property } => LinearTermination::ToShape {
-            target: FaceSelection::Native(property.clone()),
-        },
-    }
 }

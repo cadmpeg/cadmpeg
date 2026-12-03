@@ -12,6 +12,8 @@ use crate::swift::Reference;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::pmi::modifiers::{DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::pmi::PmiQuantity;
 use cadmpeg_ir::pmi::PmiTarget;
@@ -274,7 +276,12 @@ fn parses_and_projects_semantic_graph() {
     );
     assert_eq!(
         modifiers,
-        &["maximum_material_requirement", "sldprt:projected_zone:4_mm"]
+        &[
+            ToleranceModifier::MaximumMaterialRequirement,
+            ToleranceModifier::ProjectedZone {
+                length: cadmpeg_ir::scalar::PositiveLength::new(4.0)
+            }
+        ]
     );
     assert_eq!(
         position
@@ -307,7 +314,10 @@ fn parses_and_projects_semantic_graph() {
         .first()
         .expect("primary datum reference");
     assert_eq!(datum_reference.precedence.get(), 1);
-    assert_eq!(datum_reference.modifiers, ["least_material_requirement"]);
+    assert_eq!(
+        datum_reference.modifiers,
+        [cadmpeg_ir::pmi::modifiers::DatumModifier::LeastMaterialRequirement]
+    );
 
     assert_eq!(dimension_nominal(&annotations, "A30"), None);
 
@@ -854,10 +864,7 @@ fn a_declared_display_list_that_its_head_does_not_frame_reports_its_loss() {
 
 #[test]
 fn tolerance_maximum_uses_typed_field_only_when_valid() {
-    for (value, expected_maximum, expected_text) in [
-        (2.0, Some(2.0), None),
-        (0.1, None, Some("sldprt:maximum_tolerance:0.1_mm")),
-    ] {
+    for (value, expected_maximum) in [(2.0, Some(2.0)), (0.1, None)] {
         let mut root = semantic_root();
         let position = root
             .annotations
@@ -867,16 +874,15 @@ fn tolerance_maximum_uses_typed_field_only_when_valid() {
         position.integers.insert("IsMaxTolerance".into(), 1);
         position.doubles.insert("MaxTolerance".into(), value);
         let annotations = project(&root);
-        let definition = &annotations
+        let annotation = annotations
             .iter()
             .find(|annotation| annotation.name.as_deref() == Some("Position 1"))
-            .unwrap()
-            .definition;
+            .unwrap();
         let PmiDefinition::GeometricTolerance {
             maximum_upper,
             modifiers,
             ..
-        } = definition
+        } = &annotation.definition
         else {
             panic!("position definition")
         };
@@ -884,12 +890,73 @@ fn tolerance_maximum_uses_typed_field_only_when_valid() {
             maximum_upper.map(cadmpeg_ir::scalar::PositiveLength::get),
             expected_maximum
         );
+        let named = ToleranceModifier::Native(NativeName::text(
+            cadmpeg_ir::codec_id!("sldprt"),
+            cadmpeg_core::nonblank_literal!("IsMaxTolerance"),
+        ));
+        assert_eq!(modifiers.contains(&named), expected_maximum.is_none());
+        let stored = annotation.native_options.get("sldprt:MaxTolerance");
+        assert_eq!(stored.is_some(), expected_maximum.is_none());
+    }
+}
+
+#[test]
+fn a_tolerance_word_without_an_arm_keeps_its_stored_form() {
+    let mut root = semantic_root();
+    let position = root
+        .annotations
+        .entities
+        .get_mut(1)
+        .expect("position fixture");
+    for (key, value) in [
+        ("Modifier", 7),
+        ("IsToBeInspected", 1),
+        ("ProjectedZoneEnabled", 1),
+        ("PerUnitArea", 1),
+        ("PerUnitAreaType", 5),
+    ] {
+        position.integers.insert(key.into(), value);
+    }
+    position.doubles.insert("ProjectedZoneValue".into(), 0.0);
+    let integers = |value| NativeName {
+        codec: cadmpeg_ir::codec_id!("sldprt"),
+        value: NativeNameValue::Integers(vec![value]),
+    };
+    let inspected = NativeName::text(
+        cadmpeg_ir::codec_id!("sldprt"),
+        cadmpeg_core::nonblank_literal!("IsToBeInspected"),
+    );
+    for typed in [true, false] {
+        if !typed {
+            let position = root.annotations.entities.get_mut(1);
+            let position = position.expect("position fixture");
+            position.integers.remove("PerUnitAreaType");
+        }
+        let annotations = project(&root);
+        let annotation = annotations
+            .iter()
+            .find(|annotation| annotation.name.as_deref() == Some("Position 1"))
+            .expect("position annotation");
+        let PmiDefinition::GeometricTolerance {
+            modifiers,
+            defined_area_unit,
+            ..
+        } = &annotation.definition
+        else {
+            panic!("position definition")
+        };
         assert_eq!(
-            modifiers
-                .iter()
-                .find(|modifier| modifier.starts_with("sldprt:maximum_tolerance"))
-                .map(String::as_str),
-            expected_text
+            modifiers,
+            &[
+                ToleranceModifier::Native(integers(7)),
+                ToleranceModifier::Native(inspected.clone()),
+                ToleranceModifier::ProjectedZone { length: None },
+            ]
         );
+        let unit = typed.then(|| DefinedAreaUnit::Native(integers(5)));
+        assert_eq!(defined_area_unit, &unit);
+        let options = &annotation.native_options;
+        assert!(options.contains_key("sldprt:ProjectedZoneValue"));
+        assert_eq!(options.contains_key("sldprt:PerUnitArea"), !typed);
     }
 }

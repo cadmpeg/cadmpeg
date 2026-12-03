@@ -810,6 +810,7 @@ fn work_plane_scope_display_name_wire_validates_bounds_and_kind() {
     use super::{DesignFeatureKind, DesignParameterScope, DesignParameterScopeSerde};
     let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
     scope.display_name = Some("Body Split".into());
+    scope.configured_suppression = Some(true);
     let wire = json::to_value(&scope).unwrap();
     let owned = json::to_value(DesignParameterScopeSerde::from(scope.clone())).unwrap();
     assert_eq!(wire, owned);

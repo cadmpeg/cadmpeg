@@ -3,11 +3,11 @@
 
 use super::{sketch_profile_member_entity, ScopedExtrudeProfileResolution};
 use crate::design::extrude_travel::ExtrudeTravel;
+use crate::design::profiles::PlanarProfileRef;
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchEntityUse};
 
 pub(super) fn resolve(
     stream: &str,
@@ -56,7 +56,15 @@ pub(super) fn resolve(
         resolution.ctx,
     )?
     else {
-        return Ok(None);
+        return Ok(crate::design::geometry::member_loop_union::resolve_rings(
+            sketch,
+            entities,
+            &rings,
+            resolution.linear_tolerance,
+            resolution.profile_work,
+            resolution.ctx,
+        )?
+        .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()));
     };
     let crossing_runs_assumed = selected.crossing_runs_assumed();
     if !allow_assumptions
@@ -244,12 +252,12 @@ pub(super) fn resolve_stale(
 fn assign_region(
     index: usize,
     owned: &[Vec<cadmpeg_ir::sketches::SketchEntityId>],
-    regions: &[cadmpeg_ir::features::profiles::SketchProfileRegion],
+    regions: &[crate::design::profiles::SketchProfileRegion],
     assignments: &mut [Option<usize>],
     visited: &mut [bool],
 ) -> bool {
     for (target, region) in regions.iter().enumerate() {
-        let cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed {
+        let crate::design::profiles::SketchProfileRegion::Trimmed {
             outer_boundary,
             hole_boundaries,
         } = region

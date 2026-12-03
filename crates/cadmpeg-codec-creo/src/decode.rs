@@ -22,7 +22,6 @@ mod curve_expressions;
 mod expanded;
 mod feature_history;
 mod feature_record;
-mod feature_result;
 mod holes;
 mod native;
 mod native_records;

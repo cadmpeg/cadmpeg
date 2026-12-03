@@ -24,6 +24,7 @@ use crate::design::ids::{MachineId, PresetId, ToolId};
 use crate::design::names::NativeName;
 use crate::design::options::Hand;
 use crate::design::units::UnitSymbol;
+use crate::ids::Identity;
 use crate::scalar::{Angle, Length, PositiveLength};
 
 /// An optional length that a process parameter can drive.
@@ -118,7 +119,7 @@ pub struct Tool {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// The ISO 14649-111 and 14649-121 tool classes.
@@ -565,7 +566,7 @@ pub struct Preset {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// A machine.
@@ -719,7 +720,7 @@ cadmpeg_core::named_optional_field!(deserialize_link, NonBlankString, "link");
 cadmpeg_core::named_optional_field!(deserialize_material, NonBlankString, "material");
 cadmpeg_core::named_optional_field!(deserialize_model, NonBlankString, "model");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_number, ProcessDimension<u32>, "number");
 cadmpeg_core::named_optional_field!(
     deserialize_overall_length,

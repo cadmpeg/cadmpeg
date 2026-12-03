@@ -245,8 +245,12 @@ pub(crate) enum StepLossCode {
     SubdOmitted,
     /// Parametric or design records were not represented.
     ParametricDesignRecordsOmitted,
-    /// Drawing or presentation records were not represented.
+    /// Drawing records were not written.
     DrawingPresentationRecordsOmitted,
+    /// A drawing was written without a part of it.
+    DrawingReduced,
+    /// A view was written with a camera that the document does not state in full.
+    DrawingCameraAssumed,
     /// Document assets were not represented.
     DocumentAssetOmitted,
     /// Assembly joints were not represented.
@@ -445,6 +449,8 @@ pub(crate) enum StepLossCode {
     PmiToleranceOnDimension,
     /// A parameter or the datum of a datum target is not read.
     PmiDatumTargetParameterUnread,
+    /// A modifier of a datum reference has a value that it cannot have or a name AP242 does not have.
+    PmiDatumModifierUnread,
     /// A dimension of a kind without a path follows a path.
     PmiDimensionPathOmitted,
     /// A curve or a mesh that an annotation occurrence draws has no carrier of its presentation.
@@ -582,6 +588,8 @@ impl StepLossCode {
             Self::SubdOmitted => "geometry.subd-omitted",
             Self::ParametricDesignRecordsOmitted => "design.parametric-records-omitted",
             Self::DrawingPresentationRecordsOmitted => "presentation.drawing-records-omitted",
+            Self::DrawingReduced => "presentation.drawing-reduced",
+            Self::DrawingCameraAssumed => "presentation.drawing-camera-assumed",
             Self::DocumentAssetOmitted => "asset.document-omitted",
             Self::AssemblyJointOmitted => "assembly.joint-omitted",
             Self::ProductNonPartKind => "product.non-part-kind",
@@ -670,6 +678,7 @@ impl StepLossCode {
             Self::PmiToleranceMagnitudeUnread => "pmi.tolerance-magnitude-unread",
             Self::PmiToleranceOnDimension => "pmi.tolerance-on-dimension",
             Self::PmiDatumTargetParameterUnread => "pmi.datum-target-parameter-unread",
+            Self::PmiDatumModifierUnread => "pmi.datum-modifier-unread",
             Self::PmiDimensionPathOmitted => "pmi.dimension-path-omitted",
             Self::PmiPresentationElementOmitted => "pmi.presentation-element-omitted",
             Self::CalloutVisibilityMixed => "pmi.callout-visibility-mixed",
@@ -791,6 +800,8 @@ impl StepLossCode {
             | Self::CoedgeUseCurveNotRepresented
             | Self::TopologyMetadataNotRepresented
             | Self::DrawingPresentationRecordsOmitted
+            | Self::DrawingReduced
+            | Self::DrawingCameraAssumed
             | Self::DisplayColorUnstyled
             | Self::SourceAttributeNotWritten => LossTaxonomy::AttributesNotTransferred,
             Self::PlacementReferenceInferred => LossTaxonomy::CarrierAxisInferred,
@@ -928,6 +939,7 @@ impl StepLossCode {
             | Self::PmiToleranceMagnitudeUnread
             | Self::PmiToleranceOnDimension
             | Self::PmiDatumTargetParameterUnread
+            | Self::PmiDatumModifierUnread
             | Self::PmiDimensionPathOmitted
             | Self::PmiPresentationElementOmitted
             | Self::CalloutVisibilityMixed
@@ -1100,6 +1112,8 @@ mod tests {
                 "geometry.subd-omitted",
                 "design.parametric-records-omitted",
                 "presentation.drawing-records-omitted",
+                "presentation.drawing-reduced",
+                "presentation.drawing-camera-assumed",
                 "asset.document-omitted",
                 "assembly.joint-omitted",
                 "product.non-part-kind",
@@ -1186,6 +1200,7 @@ mod tests {
                 "pmi.tolerance-magnitude-unread",
                 "pmi.tolerance-on-dimension",
                 "pmi.datum-target-parameter-unread",
+                "pmi.datum-modifier-unread",
                 "pmi.dimension-path-omitted",
                 "pmi.presentation-element-omitted",
                 "pmi.callout-visibility-mixed",

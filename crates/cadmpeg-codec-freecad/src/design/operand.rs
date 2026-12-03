@@ -6,9 +6,6 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::sketches::SketchId;
@@ -33,17 +30,6 @@ pub(super) enum ReadProfile {
 }
 
 impl ReadProfile {
-    /// The feature-arena copy.
-    pub(super) fn planar(&self) -> PlanarProfileRef {
-        match self {
-            Self::Sketch(id) => PlanarProfileRef::Sketch(id.clone()),
-            Self::Feature(id) => PlanarProfileRef::Feature(id.clone()),
-            Self::Native(name) => PlanarProfileRef::Native(name.clone()),
-            Self::Unresolved(owner) => PlanarProfileRef::Unresolved(owner.clone()),
-            Self::Elements { whole, .. } => whole.planar(),
-        }
-    }
-
     /// The profile whose sub-elements the link names, else the profile.
     pub(super) fn whole(&self) -> &Self {
         match self {
@@ -63,11 +49,6 @@ impl ReadProfile {
             whole => whole,
         }
     }
-
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> ProfileRef {
-        ProfileRef::Planar(self.planar())
-    }
 }
 
 /// The boolean a solid feature applies. An additive feature that starts its
@@ -81,16 +62,6 @@ pub(super) enum ReadBoolean {
 }
 
 impl ReadBoolean {
-    /// The feature-arena copy.
-    pub(super) fn arena(self) -> BooleanOp {
-        match self {
-            Self::NewBody => BooleanOp::NewBody,
-            Self::Join => BooleanOp::Join,
-            Self::Cut => BooleanOp::Cut,
-            Self::Intersect => BooleanOp::Intersect,
-        }
-    }
-
     /// Whether the feature removes material from the body it changes.
     pub(super) fn removes(self) -> bool {
         match self {
@@ -174,19 +145,6 @@ impl ReadFaces {
             resolved: Vec::new(),
         }
     }
-
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FaceSelection {
-        let native = self.selection.property.clone();
-        if self.resolved.is_empty() {
-            FaceSelection::Native(native)
-        } else {
-            FaceSelection::Resolved {
-                faces: self.resolved.clone(),
-                native,
-            }
-        }
-    }
 }
 
 /// A path property, and the edges of the current model its sub-elements name.
@@ -202,15 +160,6 @@ impl ReadPath {
         Self {
             selection,
             resolved: Vec::new(),
-        }
-    }
-
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> PathRef {
-        if self.resolved.is_empty() {
-            PathRef::Native(self.selection.property.clone())
-        } else {
-            PathRef::Edges(self.resolved.clone())
         }
     }
 }
@@ -229,22 +178,6 @@ pub(super) enum ReadEdges {
         /// Empty where an edge is no edge of the current model.
         resolved: Vec<EdgeId>,
     },
-}
-
-impl ReadEdges {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> EdgeSelection {
-        match self {
-            Self::All(_) => EdgeSelection::All,
-            Self::Named { base, resolved, .. } if resolved.is_empty() => {
-                EdgeSelection::Native(base.property.clone())
-            }
-            Self::Named { base, resolved, .. } => EdgeSelection::Resolved {
-                edges: resolved.clone(),
-                native: base.property.clone(),
-            },
-        }
-    }
 }
 
 /// A selection of a record whose members the current model can hold.
@@ -372,15 +305,6 @@ impl ReadMultiFace {
     pub(super) fn stored(self) -> Option<bool> {
         match self {
             Self::None | Self::Absent => None,
-            Self::Stored(allow) => Some(allow),
-        }
-    }
-
-    /// The feature-arena copy.
-    pub(super) fn arena(self) -> Option<bool> {
-        match self {
-            Self::None => None,
-            Self::Absent => Some(false),
             Self::Stored(allow) => Some(allow),
         }
     }

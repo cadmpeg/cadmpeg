@@ -11,7 +11,6 @@ use crate::coverage as key;
 
 use super::super::feature_history::round::replayed_torus_minor_radius;
 use super::super::feature_record::FeatureRecord;
-use super::super::feature_result::FeatureResult;
 use super::super::operation::{
     Effect, FillBoundary, Helix, HelixAxis, HoleForm, HolePlacement, Operand, Operation, Profile,
 };
@@ -136,7 +135,6 @@ impl Tally {
 pub(super) fn collect_feature_coverage(
     scan: &ContainerScan,
     records: &[FeatureRecord],
-    results: &[FeatureResult],
     geometry_generator_feature_count: usize,
     coverage: &mut cadmpeg_ir::report::decode::Coverage,
 ) {
@@ -174,14 +172,6 @@ pub(super) fn collect_feature_coverage(
     coverage.extend(tally.0);
     coverage.extend([
         (key::TRANSFERRED_FEATURE_COUNT, records.len()),
-        (
-            key::TRANSFERRED_FEATURE_RESULT_EDGE_COUNT,
-            results.iter().map(|result| result.curves.len()).sum(),
-        ),
-        (
-            key::TRANSFERRED_FEATURE_RESULT_TOPOLOGY_COUNT,
-            results.len(),
-        ),
         (key::TRANSFERRED_TYPED_FEATURE_COUNT, typed),
         (
             key::TRANSFERRED_GEOMETRY_GENERATOR_FEATURE_COUNT,
@@ -457,7 +447,6 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
             tally.count(key::TRANSFERRED_NATIVE_FEATURE_COUNT);
         }
         Operation::Sketch(_)
-        | Operation::Section(_)
         | Operation::DatumPlane(Some(_))
         | Operation::CoordinateSystem(Some(_))
         | Operation::StoredGeometry

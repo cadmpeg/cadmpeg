@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -39,13 +38,13 @@ pub(crate) fn work_plane(
 fn frame_converts_centimetres_and_takes_the_normal_from_u_cross_v() {
     let plane = work_plane(3, [0.0, 0.0, 1.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     let admitted = frame(&plane).expect("orthonormal frame");
-    assert_eq!(admitted.origin().get(), Point3::new(0.0, 0.0, 15.0));
-    assert_eq!(admitted.normal().get(), Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(admitted.u_axis().get(), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(admitted.origin.get(), Point3::new(0.0, 0.0, 15.0));
+    assert_eq!(admitted.normal.get(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(admitted.u_axis.get(), Vector3::new(1.0, 0.0, 0.0));
     let plane = work_plane(3, [2.0, -1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
     let admitted = frame(&plane).expect("orthonormal frame");
-    assert_eq!(admitted.origin().get(), Point3::new(20.0, -10.0, 0.0));
-    assert_eq!(admitted.normal().get(), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(admitted.origin.get(), Point3::new(20.0, -10.0, 0.0));
+    assert_eq!(admitted.normal.get(), Vector3::new(1.0, 0.0, 0.0));
 }
 
 #[test]
@@ -64,50 +63,41 @@ fn frame_refuses_axes_that_are_not_orthonormal() {
     }
 }
 
-fn copied(
+fn node(
     plane: &PmDcWorkPlane,
     label: &crate::feature::PmDcFeatureLabel,
-) -> cadmpeg_ir::features::Feature {
-    let mut sources = crate::arenas::Sources::default();
-    sources.planes.insert(plane.id(), Some(plane));
-    let node = crate::feature::node::Node::new(
+) -> crate::feature::node::Node {
+    crate::feature::node::Node::new(
         &plane.identity,
         plane.id(),
         0,
         Some(label),
         NodeKind::WorkPlane(super::plane(plane)),
     )
-    .expect("node");
-    crate::arenas::feature(&node, None, &sources, None).expect("copy")
+    .expect("node")
 }
 
 #[test]
 fn projection_writes_a_named_datum_plane_or_a_native_work_plane() {
     let label = test_label(3, 7, ClassId::try_from("0".repeat(32)).expect("class"), &[]);
     let plane = work_plane(3, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    let feature = copied(&plane, &label);
+    let feature = node(&plane, &label);
     assert_eq!(feature.name.as_deref(), Some("Feature 7"));
     assert_eq!(feature.ordinal, 7);
-    assert_eq!(feature.source_tag.as_deref(), Some("work_plane"));
-    assert_eq!(feature.native_ref, Some(plane.id()));
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumPlane { frame })
-            if Some(*frame) == super::frame(&plane)
-    ));
-    assert!(native_losses(crate::test_support::records::read(&[feature]).nodes).is_empty());
+    assert_eq!(feature.record, plane.id());
+    assert!(
+        matches!(&feature.kind, NodeKind::WorkPlane(Some(read)) if Some(read.clone()) == super::plane(&plane))
+    );
+    assert!(native_losses(&[feature]).is_empty());
 
     let skewed = work_plane(3, [0.0; 3], [1.0, 0.0, 0.0], [0.6, 0.8, 0.0]);
-    let feature = copied(&skewed, &label);
-    assert_eq!(feature.source_tag.as_deref(), Some("native"));
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: NativeFeatureKind::Other(kind),
-            ..
-        }) if kind == NATIVE_KIND
-    ));
-    let losses = native_losses(crate::test_support::records::read(&[feature]).nodes);
+    let feature = node(&skewed, &label);
+    assert!(matches!(feature.kind, NodeKind::WorkPlane(None)));
+    assert_eq!(
+        feature.native(&crate::feature::operation::Operations::new()),
+        Some(NATIVE_KIND)
+    );
+    let losses = native_losses(&[feature]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,

@@ -14,11 +14,9 @@ use cadmpeg_ir::ContainerSummary;
 
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope_joint::ScopeJoint;
 use cadmpeg_ir::report::loss::LossNote;
 
 mod archive;
-mod combine_tools;
 mod member_keys;
 pub(crate) mod merge;
 pub(crate) mod observer;
@@ -137,18 +135,10 @@ fn compose(
     if ctx.container_only() {
         members.clear();
         report.losses.append(&mut outer_losses);
-        return finalize_result(
-            ctx,
-            ir,
-            source,
-            report,
-            fidelity,
-            &merge::InstanceScopes::new(),
-            Vec::new(),
-        );
+        return finalize_result(ctx, ir, source, report, fidelity, merge::Stated::default());
     }
 
-    let (merged, instance_scopes, joints) = merge::merge_archive(
+    let (merged, stated) = merge::merge_archive(
         ctx,
         session,
         members,
@@ -167,16 +157,15 @@ fn compose(
     report.notes.push(format!(
         "merged {merged} external occurrence(s) from the f3z archive"
     ));
-    combine_tools::bind(ctx, &mut ir, &mut report.losses)?;
     crate::scene::bind(
         ctx,
         &mut ir,
         &scene_sources,
-        &instance_scopes,
+        &stated.instance_scopes,
         &mut report.losses,
     )?;
     report.losses.append(&mut outer_losses);
-    finalize_result(ctx, ir, source, report, fidelity, &instance_scopes, joints)
+    finalize_result(ctx, ir, source, report, fidelity, stated)
 }
 
 /// Gives each given-up part in `stream` that keeps only a digest a copy of
@@ -232,19 +221,22 @@ fn finalize_result(
     source: cadmpeg_ir::SourceMeta,
     mut body: DecodeBody,
     mut source_fidelity: cadmpeg_ir::SourceFidelity,
-    instance_scopes: &merge::InstanceScopes,
-    mut joints: Vec<ScopeJoint>,
+    stated: merge::Stated,
 ) -> Result<Decoded, CodecError> {
-    let members = member_keys::MemberKeys::new(&ir.model, instance_scopes);
+    let merge::Stated {
+        instance_scopes,
+        mut joints,
+        linear_tolerances,
+    } = stated;
+    let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes);
     body.losses.extend(crate::tree::own_once(
         ctx,
         &mut ir,
         &mut joints,
-        instance_scopes,
+        &instance_scopes,
     )?);
     body.losses
         .extend(merge::charge_placement_bound_joints(&ir.model, &joints));
-    crate::design::owners::release_unbound(&mut ir.model);
     body.losses
         .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
     members.apply(
@@ -254,6 +246,10 @@ fn finalize_result(
         &mut source_fidelity,
         &mut body.losses,
     )?;
+    let linear_tolerances = linear_tolerances
+        .into_iter()
+        .map(|(prefix, tolerance)| (members.map_prefix(&prefix).unwrap_or(prefix), tolerance))
+        .collect();
     let depth = body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
     cadmpeg_ir::design::projection::project_layer(
@@ -262,11 +258,19 @@ fn finalize_result(
         &mut ir,
         &mut body.losses,
         |ir, losses| {
-            projected = crate::design_v11::project(ctx, ir, depth, &joints, None, losses)?;
+            projected = crate::design_v11::project(
+                ctx,
+                ir,
+                depth,
+                &joints,
+                &linear_tolerances,
+                None,
+                losses,
+            )?;
             Ok(())
         },
     )?;
-    crate::design_v11::exactness::annotate(&mut source_fidelity.annotations, projected.marks)?;
+    crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

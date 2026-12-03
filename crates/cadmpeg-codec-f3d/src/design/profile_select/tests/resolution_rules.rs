@@ -9,6 +9,10 @@ use crate::design::profile_select::{
     transition_inserted_profile_selection, transition_profile_selection, ExtrudeProfileResolution,
     ResolvedProfileSelection,
 };
+use crate::design::profiles::{
+    NonEmpty, PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
+};
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder,
     AsmHistoricalEdge, AsmHistoricalEntityDelta, AsmHistoricalPoint, AsmHistoricalRelation,
@@ -19,15 +23,8 @@ use crate::records::sketch_relations::SketchRelationOperand;
 use crate::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMember,
 };
-use cadmpeg_ir::features::profiles::{
-    PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
-    SketchProfileRegions,
-};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn extrude_group(members: Vec<u32>) -> DesignExtrudeSelectionGroup {
     let member_offsets = vec![37; members.len()];
@@ -104,15 +101,14 @@ fn make_sketch(id: &str, profiles: Vec<Vec<SketchEntityId>>) -> Sketch {
     Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(sketch_profiles).unwrap(),
+        profiles: sketch_profiles,
         native_ref: None,
     }
 }
@@ -121,7 +117,7 @@ fn line_entity(sketch_id: &SketchId, name: &str, start: Point2, end: Point2) -> 
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
         sketch_id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+        SketchGeometry::line(start, end).unwrap(),
     )
 }
 
@@ -129,11 +125,7 @@ fn circle_entity(sketch_id: &SketchId, name: &str, center: Point2, radius: f64) 
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
         sketch_id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center,
-            radius: cadmpeg_ir::scalar::Length::new(radius).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(center, cadmpeg_ir::scalar::Length::new(radius).unwrap()).unwrap(),
     )
 }
 
@@ -180,6 +172,18 @@ fn make_member(
 // ---------------------------------------------------------------------------
 // 1. Fallback & Negatives: multi-loop curve selects smallest entity count
 // ---------------------------------------------------------------------------
+
+fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
+    SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
+}
+
+fn circle(center: (f64, f64), radius: f64) -> SketchGeometry {
+    SketchGeometry::circle(
+        Point2::new(center.0, center.1),
+        cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+    )
+    .unwrap()
+}
 
 #[test]
 fn multiloop_fallback_selects_smallest_profile() {
@@ -309,7 +313,7 @@ fn multiloop_fallback_fails_when_member_not_curve() {
 fn merged_selection_retained_when_untrimmed_loops_in_explicit() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec").unwrap();
     let explicit_profiles = Some(vec![0, 1]);
-    let regions: SketchProfileRegions = vec![
+    let regions: NonEmpty<SketchProfileRegion> = vec![
         SketchProfileRegion::loops(0, vec![]).unwrap(),
         SketchProfileRegion::loops(1, vec![]).unwrap(),
     ]
@@ -350,7 +354,7 @@ fn explicit_precedence_when_merged_region_trimmed() {
         Vec::new(),
     )
     .unwrap();
-    let regions: SketchProfileRegions = vec![trimmed].try_into().unwrap();
+    let regions: NonEmpty<SketchProfileRegion> = vec![trimmed].try_into().unwrap();
     let merged = ProfileRef::Planar(PlanarProfileRef::SketchRegions {
         sketch: sk_id,
         regions,
@@ -374,9 +378,10 @@ fn explicit_precedence_when_merged_region_trimmed() {
 fn explicit_precedence_when_merged_loop_not_in_explicit() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec_outside").unwrap();
     let explicit_profiles = Some(vec![0]);
-    let regions: SketchProfileRegions = vec![SketchProfileRegion::loops(1, vec![]).unwrap()]
-        .try_into()
-        .unwrap();
+    let regions: NonEmpty<SketchProfileRegion> =
+        vec![SketchProfileRegion::loops(1, vec![]).unwrap()]
+            .try_into()
+            .unwrap();
     let merged = ProfileRef::Planar(PlanarProfileRef::SketchRegions {
         sketch: sk_id,
         regions,
@@ -982,18 +987,9 @@ fn unresolved_explicit_region_fixture(
 
     let sketch_id = SketchId::mint("f3d:model:sketch#explicit_conflict").unwrap();
     let specs = [
-        (
-            100_u32,
-            json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 2.0}),
-        ),
-        (
-            101_u32,
-            json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 1.0}),
-        ),
-        (
-            200_u32,
-            json!({"kind": "circle", "center": {"u": 10.0, "v": 0.0}, "radius": 3.0}),
-        ),
+        (100_u32, circle((0.0, 0.0), 2.0)),
+        (101_u32, circle((0.0, 0.0), 1.0)),
+        (200_u32, circle((10.0, 0.0), 3.0)),
     ];
     let mut entities = Vec::new();
     let mut curves = Vec::new();
@@ -1001,7 +997,7 @@ fn unresolved_explicit_region_fixture(
         entities.push(SketchEntity::new(
             crate::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
             sketch_id.clone(),
-            json::from_value::<SketchGeometry>(geom).unwrap(),
+            geom,
         ));
         curves.push(crate::records::sketch_geometry::SketchCurveIdentity {
             id: format!("f3d:Design/BulkStream.dat:curve#{primary}"),
@@ -1119,7 +1115,6 @@ fn a_ring_that_is_one_loop_outranks_the_selection_group() {
                     sketches: &sketches,
                     curve_resolution:
                         &crate::design::profile_select::SketchCurveSelectionResolution {
-                            scopes: &scopes,
                             groups: &[],
                             operands: &[],
                             profile_curves: &[],
@@ -1237,7 +1232,6 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
                     sketches: &sketches,
                     curve_resolution:
                         &crate::design::profile_select::SketchCurveSelectionResolution {
-                            scopes: &scopes,
                             groups: &[],
                             operands: &[],
                             profile_curves: &[],
@@ -1281,22 +1275,10 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
     crate::test_support::with_decode_context(|ctx| {
         let sketch_id = SketchId::mint("f3d:model:sketch#resolved_exp_conflict").unwrap();
         let line_specs = [
-            (
-                100_u32,
-                json!({"kind": "line", "start": {"u": -3.0, "v": -3.0}, "end": {"u": 3.0, "v": -3.0}}),
-            ),
-            (
-                101_u32,
-                json!({"kind": "line", "start": {"u": 3.0, "v": -3.0}, "end": {"u": 0.0, "v": 3.0}}),
-            ),
-            (
-                102_u32,
-                json!({"kind": "line", "start": {"u": 0.0, "v": 3.0}, "end": {"u": -3.0, "v": -3.0}}),
-            ),
-            (
-                200_u32,
-                json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 0.5}),
-            ),
+            (100_u32, line((-3.0, -3.0), (3.0, -3.0))),
+            (101_u32, line((3.0, -3.0), (0.0, 3.0))),
+            (102_u32, line((0.0, 3.0), (-3.0, -3.0))),
+            (200_u32, circle((0.0, 0.0), 0.5)),
         ];
         let mut entities = Vec::new();
         let mut curves = Vec::new();
@@ -1304,7 +1286,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
             entities.push(SketchEntity::new(
                 crate::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
                 sketch_id.clone(),
-                json::from_value::<SketchGeometry>(geom).unwrap(),
+                geom,
             ));
             curves.push(crate::records::sketch_geometry::SketchCurveIdentity {
                 id: format!("f3d:Design/BulkStream.dat:curve#{primary}"),
@@ -1503,7 +1485,6 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 members: &members,
                 sketches: &sketches,
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
-                    scopes: &scopes,
                     groups: &[],
                     operands: &[],
                     profile_curves: &[],
@@ -1592,7 +1573,6 @@ fn historical_face_profile_of(curved: bool) -> Option<PlanarProfileRef> {
         &[&group],
         &[member],
         Some(0),
-        &cadmpeg_ir::features::FeatureId::mint("test:model:feature#extrude").unwrap(),
         std::slice::from_ref(&history),
         &mut note,
     )

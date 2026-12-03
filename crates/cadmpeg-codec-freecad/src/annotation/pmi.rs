@@ -571,7 +571,7 @@ impl Reader<'_, '_> {
             }
         }
         self.facts.rest(place);
-        let native_ref = Some(self.record.object.clone());
+        let native_ref = cadmpeg_ir::native::native_record_id(self.record.object.clone());
         presentation.native_ref.clone_from(&native_ref);
         let charged = semantic.as_ref().unwrap_or(&presentation);
         if !self.facts.unstated.is_empty() {
@@ -905,10 +905,10 @@ impl Reader<'_, '_> {
             DimensionType::Area => PmiDimensionKind::Area {
                 holes_excluded: self.facts.flag("UseActualArea")?,
             },
-            DimensionType::Other(name) => match NonBlankString::new(format!("fcstd:{name}")) {
-                Some(name) => PmiDimensionKind::Other(name),
-                None => return Err(CodecError::malformed("dimension type has no name")),
-            },
+            DimensionType::Other(value) => PmiDimensionKind::Native(NativeName {
+                codec: cadmpeg_ir::codec_id!("fcstd"),
+                value: value.clone(),
+            }),
         })
     }
 
