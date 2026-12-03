@@ -197,11 +197,15 @@ fn a_stored_edge_is_named_by_the_faces_its_hops_name() {
         picked.target,
         PickTarget::Entity(TopoName::Bounded {
             faces: [
-                face(GenerationRole::Side, None),
+                face(GenerationRole::Side, Some(1)),
                 face(GenerationRole::Start, Some(0)),
             ]
             .into(),
-            ends: [face(GenerationRole::Side, None)].into(),
+            ends: [
+                face(GenerationRole::Side, Some(2)),
+                face(GenerationRole::Side, Some(3)),
+            ]
+            .into(),
             index: None,
         })
     );
@@ -248,9 +252,8 @@ fn vectors_with_the_same_hops_state_one_pick() {
         },
         None,
     );
-    // The two names agree; the native names tell the edges apart.
     assert_eq!(picks.len(), 2);
-    assert_eq!(picks[0].target, picks[1].target);
+    assert_ne!(picks[0].target, picks[1].target);
 }
 
 #[test]

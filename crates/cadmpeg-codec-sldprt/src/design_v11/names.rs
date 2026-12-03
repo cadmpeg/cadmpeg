@@ -302,7 +302,8 @@ fn face_name(
     };
     match (code, fields) {
         (class::FROM_SKETCH_ENTITY, [_]) | (class::FROM_SKETCH_ENTITY_3INT, [_, _, _]) => {
-            match generated(Some(GenerationRole::Side), None) {
+            let index = side_generator.is_none().then_some(fields[0]);
+            match generated(Some(GenerationRole::Side), index) {
                 TopoName::Generated {
                     kind,
                     feature,

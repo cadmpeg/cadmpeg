@@ -3180,6 +3180,9 @@ end-face class. A path of an edge along a side face between the two end faces
 lists the two side faces, then the end-face entries 1 and 0. A path of an edge
 on the end face with local identifier 1 lists that face, the side face beside
 the edge, then the two side faces at the edge's ends.
+A side-face name carries its sketch-entity generator when the profile join
+resolves it. Otherwise its index carries the local side-face identifier.
+
 Wrapping classes are `moLPatternSurfIdRep_c` (57: two instance indices),
 `moCirPatternSurfIdRep2_c` (124: instance, 0), `moCurvePatternSurfIdRep_c` (54:
 instance, 0), `moMirPatternSurfIdRep_c` (59: none), `moMirPatternSurfIdRep2_c`
