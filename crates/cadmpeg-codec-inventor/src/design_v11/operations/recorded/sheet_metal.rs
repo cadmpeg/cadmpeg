@@ -173,15 +173,11 @@ fn attachment_edges(
     use crate::feature::operation::operands::EdgeRead;
     use cadmpeg_ir::design::selection::NativeOwner;
     let (items, native) = match value {
-        EdgeRead::Historical {
-            state,
-            edges,
-            native,
-        } => (
+        EdgeRead::Historical { edges, native } => (
             edges
                 .iter()
                 .map(|edge| {
-                    let key = serde_json::to_string(&(state, &edge.id))
+                    let key = serde_json::to_string(&edge.id)
                         .map_err(|_| "the historical attachment key is invalid")?;
                     selections::named(&key, None)
                 })
