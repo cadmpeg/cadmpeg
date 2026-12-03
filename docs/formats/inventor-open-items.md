@@ -204,7 +204,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Known.** A scalar parameter unit with one supported numerator, no denominator, and no derived-unit reference transfers with exact length, angle, or dimensionless semantics. Literal, parameter-reference, unary, and binary arithmetic expression records form a closed ordered graph. Function-call codes 1, 2, and 3 are cosine, sine, and tangent.
 
-**Need.** Compound or derived units and other function codes require exact dimensional and textual semantics before neutral transfer.
+**Need.** Save a part with a parameter that uses a product unit and a quotient unit; change only the unit display scale between saves. Compare the unit-definition numerator and denominator arrays, base-unit magnitude and factor fields, and parameter and literal unit references. Save a part with a derived unit and an offset unit; change only the unit definition between saves. Compare the derived-unit references, base-unit fields, and literal expression records to establish scale composition and offset application. Save a part with each function outside cosine, sine, and tangent; change only the function between saves while keeping its arguments fixed. Compare the function-call code, ordered argument references, argument and result unit graphs, and stored formula text to establish each function name, arity, and dimensional rule.
 
 ### DE-03. Additional sketch geometry and relations
 
