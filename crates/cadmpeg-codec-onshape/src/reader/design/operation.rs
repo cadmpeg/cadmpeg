@@ -165,11 +165,7 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         outside: None,
         sheet_cut: None,
         output: SolidOutput {
-            body: Some(BodyForm::Thin(ThinWall {
-                thickness: thin.thickness.clone(),
-                ends: None,
-                corner_round: None,
-            })),
+            body: Some(BodyForm::Thin(ThinWall::new(thin.thickness.clone()))),
             boolean: Some(boolean),
         },
         native_options: NativeOptions::new(),

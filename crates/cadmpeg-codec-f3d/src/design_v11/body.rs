@@ -425,11 +425,17 @@ pub(super) fn project(
         let operation = operation(ctx, &mut source, losses)?;
         if let Some(operation) = &operation {
             let mut selected = exactness::selected(operation, read.groups(scope))?;
-            if matches!(operation, FeatureOperation::Extrude(_))
-                && source.unstated.contains(&"the wall thickness")
-            {
-                selected.native.remove("f3d:Side1WallThickness");
-                selected.native.remove("f3d:Side2WallThickness");
+            if let FeatureOperation::Extrude(extrude) = operation {
+                if source.unstated.contains(&"the wall thickness") {
+                    selected.native.remove("f3d:Side1WallThickness");
+                    selected.native.remove("f3d:Side2WallThickness");
+                    if matches!(
+                        &extrude.output.body,
+                        Some(BodyForm::Thin(wall)) if matches!(wall.thickness, Thickness::Native(_))
+                    ) {
+                        selected.native.remove("output");
+                    }
+                }
             }
             if selected.omitted {
                 source.unread.push("the entities that a group selects");

@@ -636,10 +636,12 @@ impl Walk for ThinWall {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self {
             thickness,
+            start,
             ends,
             corner_round,
         } = self;
         thickness.walk(into)?;
+        start.walk(into)?;
         ends.walk(into)?;
         corner_round.walk(into)?;
         Ok(())

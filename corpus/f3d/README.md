@@ -331,3 +331,25 @@ timeline.
 - `join_absorbs_new_body_mirror.f3d`: `join_absorbs_new_body.f3d` and a feature
   Mirror of Extrude2 and Extrude3 across the plane x = 25 mm. 1 body,
   4322 mm³, 24 faces. Mirror1.bodies is the plate.
+
+# Fusion API fixtures: thin Extrudes
+
+These files are CC0. Each was written through the Fusion API in Autodesk Fusion
+2706.1.17 from a new design. Sketch1 on the XY plane holds one slot centred at
+the origin, 10 x 4 mm overall: arcs of radius 2 mm centred at (±3, 0) and
+lines at y = ±2 mm. One New Body Extrude of the slot profile starts at the
+profile plane. The API read the body at the end of the timeline. For this
+profile, wall location Side1 lies inside the slot and Side2 outside it.
+
+- `thin_extrude_inside.f3d`: one side, +Z 5 mm, wall 1 mm at Side1.
+  107.124 mm³, 10 faces.
+- `thin_extrude_center.f3d`: one side, +Z 5 mm, wall 1 mm at Center.
+  122.832 mm³, 10 faces.
+- `thin_extrude_outside.f3d`: one side, +Z 5 mm, wall 1 mm at Side2.
+  138.540 mm³, 10 faces.
+- `thin_extrude_symmetric.f3d`: symmetric, 5 mm whole length, wall 1 mm at
+  Side1. 107.124 mm³, 10 faces.
+- `thin_extrude_two_sided.f3d`: two sides, side one +Z 5 mm with wall 1 mm at
+  Side1, side two -Z 3 mm with wall 2 mm at Side2. 292.221 mm³, 20 faces.
+- `thin_extrude_off.f3d`: one side, +Z 5 mm, made with wall 1 mm at Center,
+  then edited to a solid Extrude. 182.832 mm³, 6 faces.

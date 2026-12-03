@@ -270,7 +270,13 @@ pub(super) fn check_implicit_sweep(
         }
         _ => {}
     }
-    options::check_solid_output(index, site, &sweep.output, findings);
+    options::check_solid_output(
+        index,
+        site,
+        &sweep.output,
+        options::WallOwner::Other,
+        findings,
+    );
 }
 
 pub(super) fn check_boundary_fill(

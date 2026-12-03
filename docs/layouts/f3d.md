@@ -5440,6 +5440,21 @@ Parsed by:
 | 4 | 1 | `zero_separator` | `u8` | little | spec | one zero byte follows the ordinal |
 | 5 | 4 | `first_side_extent` | `u32` | little | spec | the first-side value `2` follows that byte |
 
+## `current_extrude_wall_block`
+
+Spec §3.1 · layout: byte offsets · size: 9 B
+
+Offsets are relative to the u32 measurement word of a current reference-aware Extrude whose first side is not a target. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/walls.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `measurement` | `u32` | little | spec | The thin-wall block follows the measurement word |
+| 4 | 1 | `thin` | `u8` | little | spec | the thin flag byte at measurement-word offset `+4` |
+| 5 | 4 | `first_location` | `u32` | little | spec | the first side's location at measurement-word offset `+5` |
+
 ## `sketch_extrude_scope_frame`
 
 Spec §Records of a sketch-driven Extrude · layout: byte offsets · size: 349 B
@@ -5463,7 +5478,15 @@ Parsed by:
 | 95 | 11 | `taper_angle_owner` | `bytes[11]` | little | spec | the `TaperAngle` owner, and an absent slot |
 | 106 | 1 | `absent_slot_6` | `u8` | little | spec | the `TaperAngle` owner, and an absent slot · value `0` |
 | 107 | 17 | `extent_fields` | `bytes[17]` | little | spec | The layout `current_extrude_non_target_extent_pair`: first-side extent 1, five zero bytes, target option 0, and second-side extent 0. |
-| 124 | 23 | `zero_run_23` | `bytes[23]` | little | spec | Then come twenty-three zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 124 | 6 | `taper_gap_zero_run_6` | `bytes[6]` | little | spec | Then come six zero bytes, an absent side-two taper slot · value `[0, 0, 0, 0, 0, 0]` |
+| 130 | 1 | `side_two_taper_slot` | `u8` | little | spec | an absent side-two taper slot, a zero byte · value `0` |
+| 131 | 1 | `measurement_separator` | `u8` | little | spec | an absent side-two taper slot, a zero byte · value `0` |
+| 132 | 4 | `measurement` | `u32` | little | spec | measurement word `0`, thin flag `0` · value `0` |
+| 136 | 1 | `thin` | `u8` | little | spec | measurement word `0`, thin flag `0` · value `0` |
+| 137 | 4 | `first_wall_location` | `u32` | little | spec | the first-side wall location, an absent wall slot |
+| 141 | 1 | `first_wall_slot` | `u8` | little | spec | the first-side wall location, an absent wall slot · value `0` |
+| 142 | 4 | `second_wall_location` | `u32` | little | spec | the second-side wall location, and an absent wall slot |
+| 146 | 1 | `second_wall_slot` | `u8` | little | spec | the second-side wall location, and an absent wall slot · value `0` |
 | 147 | 4 | `profile_group_count` | `u32` | little | spec | the profile-group count `1` and the profile group · value `1` |
 | 151 | 11 | `profile_group` | `bytes[11]` | little | spec | the profile-group count `1` and the profile group |
 | 162 | 4 | `zero_word_162` | `u32` | little | spec | a zero u32, the result-body node count `1` · value `0` |
@@ -5686,7 +5709,7 @@ Offsets are relative to the scope's primary indexed header. The feature item tai
 | 95 | 11 | `taper_angle_owner` | `bytes[11]` | little | spec | the `TaperAngle` owner, and an absent slot |
 | 106 | 1 | `absent_slot_6` | `u8` | little | spec | the `TaperAngle` owner, and an absent slot · value `0` |
 | 107 | 17 | `extent_fields` | `bytes[17]` | little | spec | The layout `current_extrude_non_target_extent_pair`: first-side extent 1, five zero bytes, target option 0, and second-side extent 0. |
-| 124 | 23 | `zero_run_23` | `bytes[23]` | little | spec | After the extent fields come twenty-three zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 124 | 23 | `distance_tail_and_walls` | `bytes[23]` | little | spec | The fields at offsets 124 through 146 of `sketch_extrude_scope_frame`. |
 | 147 | 4 | `profile_group_count` | `u32` | little | spec | the profile-group count `1` and the profile group · value `1` |
 | 151 | 11 | `profile_group` | `bytes[11]` | little | spec | the profile-group count `1` and the profile group |
 | 162 | 4 | `zero_word_162` | `u32` | little | spec | the profile-group count `1` and the profile group, a zero u32 · value `0` |

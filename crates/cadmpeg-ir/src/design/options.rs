@@ -193,8 +193,18 @@ pub enum BodyForm {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ThinWall {
-    /// The wall's thickness and where it lies.
+    /// The wall's thickness and where it lies. Where `start` is stated, the
+    /// wall from an extrude's origin to the span's end.
     pub thickness: Thickness,
+    /// The wall from an extrude's origin to the span's start, on a span whose
+    /// start is not at the origin. `None` gives the whole result the
+    /// `thickness` wall.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_start"
+    )]
+    pub start: Option<Thickness>,
     /// How the wall ends where the profile is open.
     #[serde(
         default,
@@ -209,6 +219,20 @@ pub struct ThinWall {
         deserialize_with = "deserialize_corner_round"
     )]
     pub corner_round: Option<CornerRound>,
+}
+
+impl ThinWall {
+    /// A wall of `thickness` over the whole result, with no stated ends or
+    /// corners.
+    #[must_use]
+    pub fn new(thickness: Thickness) -> Self {
+        Self {
+            thickness,
+            start: None,
+            ends: None,
+            corner_round: None,
+        }
+    }
 }
 
 /// The corners of a thin wall.
@@ -623,6 +647,7 @@ cadmpeg_core::named_optional_field!(deserialize_ends, ThinEnds, "ends");
 cadmpeg_core::named_optional_field!(deserialize_flip, Dimension<bool>, "flip");
 cadmpeg_core::named_optional_field!(deserialize_side, WallSide, "side");
 cadmpeg_core::named_optional_field!(deserialize_solid, Solidify, "solid");
+cadmpeg_core::named_optional_field!(deserialize_start, Thickness, "start");
 cadmpeg_core::named_optional_field!(deserialize_support, Support, "support");
 cadmpeg_core::named_optional_field!(deserialize_targets, Targets, "targets");
 cadmpeg_core::named_optional_field!(deserialize_weight, Dimension<PositiveReal>, "weight");

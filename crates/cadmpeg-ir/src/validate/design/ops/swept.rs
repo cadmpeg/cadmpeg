@@ -48,7 +48,13 @@ pub(super) fn check_extrude(
             ),
         );
     }
-    options::check_solid_output(index, site, &extrude.output, findings);
+    options::check_solid_output(
+        index,
+        site,
+        &extrude.output,
+        options::WallOwner::Extrude(extrude.span.as_ref()),
+        findings,
+    );
 }
 
 fn cuts(output: &SolidOutput) -> bool {
@@ -154,7 +160,13 @@ pub(super) fn check_revolve(
     if let Some(fit) = &revolve.fit {
         check_fit(site, fit, findings);
     }
-    options::check_solid_output(index, site, &revolve.output, findings);
+    options::check_solid_output(
+        index,
+        site,
+        &revolve.output,
+        options::WallOwner::Other,
+        findings,
+    );
 }
 
 /// `SpineLimits` targets are points or planes (§6.6).
@@ -238,7 +250,13 @@ pub(super) fn check_sweep(
             ),
         );
     }
-    options::check_solid_output(index, site, &sweep.output, findings);
+    options::check_solid_output(
+        index,
+        site,
+        &sweep.output,
+        options::WallOwner::Other,
+        findings,
+    );
 }
 
 fn check_controls(
@@ -333,7 +351,13 @@ pub(super) fn check_helical_sweep(
     if let Some(crate::design::ops::swept::HelixStart::Circle(circle)) = &sweep.helix.start {
         check_helix_circle(index, site, circle, findings);
     }
-    options::check_solid_output(index, site, &sweep.output, findings);
+    options::check_solid_output(
+        index,
+        site,
+        &sweep.output,
+        options::WallOwner::Other,
+        findings,
+    );
 }
 
 /// `HelixStart::Circle` selects exactly one circle or arc. An edge or a
@@ -488,7 +512,13 @@ pub(super) fn check_primitive(
         }
         _ => {}
     }
-    options::check_solid_output(index, site, &primitive.output, findings);
+    options::check_solid_output(
+        index,
+        site,
+        &primitive.output,
+        options::WallOwner::Other,
+        findings,
+    );
 }
 
 fn check_wedge(
@@ -666,7 +696,13 @@ pub(super) fn check_loft(
         }
         Some(Spine::Computed) | None => {}
     }
-    options::check_solid_output(index, site, &loft.output, findings);
+    options::check_solid_output(
+        index,
+        site,
+        &loft.output,
+        options::WallOwner::Other,
+        findings,
+    );
 }
 
 /// Where a `CornerTransition` other than a sweep's occurs.
