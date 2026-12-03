@@ -4,7 +4,8 @@
 //! A Creo extrude travels along its section's normal and spans from the
 //! section plane. The record states the travel as a model-space vector, which
 //! is the section normal or its reverse; it is stated here against the
-//! sketch's frame.
+//! sketch's frame, and as that vector where the frame is not read or the
+//! vector does not lie along its normal.
 
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -72,19 +73,24 @@ fn span(value: ExtrudeExtent) -> Option<Span<Length>> {
 }
 
 /// The travel's sense against the section's normal, where the travel lies
-/// along it.
+/// along it, and otherwise the travel's vector.
 fn direction(value: Travel, holder: &FeatureId, stated: &Stated<'_>) -> Option<ExtrudeDirection> {
     let Travel::Vector(vector) = value else {
         return None;
     };
-    let frame = stated.profile_frame(holder)?;
     let travel = UnitVector3::normalized_nonzero(vector.into())?;
-    let cosine = Vector3::from(travel).dot(Vector3::from(frame.z_axis));
-    if (cosine.abs() - 1.0).abs() > PARALLEL {
-        return None;
-    }
-    Some(ExtrudeDirection::ProfileNormal {
-        reversed: Some(Dimension::Literal(cosine < 0.0)),
+    let reversed = stated.profile_frame(holder).and_then(|frame| {
+        let cosine = Vector3::from(travel).dot(Vector3::from(frame.z_axis));
+        ((cosine.abs() - 1.0).abs() <= PARALLEL).then_some(cosine < 0.0)
+    });
+    Some(match reversed {
+        Some(reversed) => ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(reversed)),
+        },
+        None => ExtrudeDirection::Along {
+            direction: Box::new(selections::unread_construction(Some(travel))),
+            lengths_along_normal: None,
+        },
     })
 }
 

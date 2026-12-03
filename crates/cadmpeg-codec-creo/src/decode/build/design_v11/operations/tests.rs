@@ -233,17 +233,43 @@ fn a_symmetric_depth_is_the_total() {
     );
 }
 
+/// The direction a travel of `vector` is stated as where the section normal
+/// does not give it.
+fn travel_along(vector: [f64; 3]) -> ExtrudeDirection {
+    ExtrudeDirection::Along {
+        direction: Box::new(selections::unread_construction(Some(unit(vector)))),
+        lengths_along_normal: None,
+    }
+}
+
 #[test]
-fn a_travel_off_the_section_normal_is_unstated_and_marked() {
+fn a_travel_off_the_section_normal_is_its_vector() {
     let projected = project(extrude(
         [0.0, 1.0, 1.0],
         ExtrudeExtent::OneSided(depth(4.0)),
     ));
-    assert!(projected.partial);
+    assert!(!projected.partial);
     let FeatureOperation::Extrude(extrude) = projected.operation else {
         panic!("extrude");
     };
-    assert_eq!(extrude.direction, None);
+    assert_eq!(extrude.direction, Some(travel_along([0.0, 1.0, 1.0])));
+}
+
+#[test]
+fn a_travel_whose_section_frame_is_not_read_is_its_vector() {
+    let projected = project(Operation::Extrude(Extrude {
+        profile: Profile::Unread,
+        travel: Travel::new([0.0, -2.0, 0.0]),
+        extent: Some(ExtrudeExtent::OneSided(depth(8.0))),
+        effect: Effect::Join,
+        solid: Some(true),
+    }));
+    let FeatureOperation::Extrude(extrude) = projected.operation else {
+        panic!("extrude");
+    };
+    assert!(matches!(extrude.profile.picks, Picks::Unread));
+    assert_eq!(extrude.direction, Some(travel_along([0.0, -1.0, 0.0])));
+    assert_eq!(extrude.origin, Some(ExtrudeOrigin::ProfilePlane));
 }
 
 #[test]
