@@ -1278,7 +1278,7 @@ fn a_hole_to_the_next_material_exit_keeps_its_bore_and_marks_the_extent() {
     assert!(value.direction.is_some());
     assert_eq!(
         reason,
-        "the next-material exit has no equivalent first-face limit"
+        "the body that terminates the next-material exit is not read"
     );
 }
 
