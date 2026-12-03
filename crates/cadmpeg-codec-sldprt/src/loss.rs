@@ -1737,6 +1737,7 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.bom-exclusion-not-transferred",
+                "assembly.document-link-native",
                 "design.feature-unresolved",
                 "design.native-value-omitted",
                 "design.datum-unresolved",

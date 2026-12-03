@@ -46,6 +46,7 @@ pub(super) struct NativeAssembly {
 
 #[derive(Debug, serde::Serialize)]
 pub(super) struct AssemblyLink {
+    pub(super) id: String,
     pub(super) definition: ProductDefinitionId,
     pub(super) document: ExternalDocument,
 }

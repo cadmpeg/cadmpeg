@@ -792,6 +792,7 @@ impl<'a> Walk<'_, 'a> {
                 .charge_entities(1, "project SolidWorks assembly model")?;
             if let Some(path) = self.file_path(model).filter(|path| !path.trim().is_empty()) {
                 self.native.push_link(native::AssemblyLink {
+                    id: format!("sldprt:assembly:link#{model}"),
                     definition: id.clone(),
                     document: cadmpeg_ir::products::ExternalDocument::path(path)
                         .with_object(
