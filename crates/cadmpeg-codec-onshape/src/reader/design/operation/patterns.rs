@@ -216,7 +216,7 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
 
 fn inputs(
     source: &Source<'_>,
-    key: &str,
+    key: &'static str,
     opposite: &'static str,
 ) -> Reading<Vec<super::ConstructionInput>> {
     Ok(vec![super::ConstructionInput {
