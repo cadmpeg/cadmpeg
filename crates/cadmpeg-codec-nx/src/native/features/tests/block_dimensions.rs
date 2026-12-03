@@ -63,6 +63,7 @@ fn nx_block_dimensions_do_not_cross_expression_sections() {
         unit: ExpressionUnit::Millimeter,
         expression: index.to_string(),
         value: Some(cadmpeg_ir::scalar::FiniteReal::try_from(f64::from(index)).unwrap()),
+        cached_value: None,
         source_entry: source_entry.into(),
         source_table: cadmpeg_core::text::NonBlankString::new(source_table).unwrap(),
         source_offset: u64::from(index),
@@ -178,6 +179,7 @@ fn nx_block_dimensions_refuse_an_inch_length_that_overflows_millimeters() {
         unit: ExpressionUnit::Millimeter,
         expression: index.to_string(),
         value: Some(cadmpeg_ir::scalar::FiniteReal::try_from(f64::from(index)).unwrap()),
+        cached_value: None,
         source_entry: source_entry.into(),
         source_table: cadmpeg_core::text::NonBlankString::new(source_table).unwrap(),
         source_offset: u64::from(index),
@@ -272,6 +274,7 @@ fn block_dimension_admits_fixture() {
                 cadmpeg_ir::scalar::FiniteReal::try_from(f64::from(index))
                     .expect("finite expression value"),
             ),
+            cached_value: None,
             source_entry: "section".into(),
             source_table: cadmpeg_core::text::NonBlankString::new("table").expect("source table"),
             source_offset: u64::from(index),

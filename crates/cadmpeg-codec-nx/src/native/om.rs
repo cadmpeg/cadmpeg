@@ -703,7 +703,8 @@ pub(crate) fn stated_expressions(
                 .declaration
                 .as_ref()
                 .filter(|id| uses.get(id.as_str()) == Some(&1))
-                .and_then(|id| declarations.get(id).copied().flatten()),
+                .and_then(|id| declarations.get(id).copied().flatten())
+                .or(expression.cached_value),
             id: expression.id,
             owner_record: expression.owner.map(|owner| owner.record),
             name: expression.name.as_str().to_owned(),
@@ -870,6 +871,8 @@ pub(super) struct ParameterFormula {
     /// Finite numeric value after context-free and dependency-graph evaluation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) value: Option<FiniteReal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) cached_value: Option<FiniteReal>,
     /// Directory entry containing the OM section.
     pub(super) source_entry: String,
     /// Self-contained expression table selected by the nearest preceding table marker.
@@ -892,6 +895,8 @@ struct ExpressionRef<'a> {
     expression: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cached_value: Option<f64>,
     source_entry: &'a str,
     source_table: &'a str,
     source_offset: u64,
@@ -910,6 +915,7 @@ impl Serialize for ParameterFormula {
             unit: &self.unit,
             expression: &self.expression,
             value: self.value.map(FiniteReal::get),
+            cached_value: self.cached_value.map(FiniteReal::get),
             source_entry: &self.source_entry,
             source_table: self.source_table.as_str(),
             source_offset: self.source_offset,
@@ -956,6 +962,8 @@ struct ExpressionWire {
         deserialize_with = "deserialize_value"
     )]
     value: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cached_value: Option<FiniteReal>,
     /// Directory entry containing the OM section.
     source_entry: String,
     /// Self-contained expression table selected by the nearest preceding table marker.
@@ -982,6 +990,7 @@ impl From<ParameterFormula> for ExpressionWire {
             unit: value.unit,
             expression: value.expression,
             value: value.value.map(FiniteReal::get),
+            cached_value: value.cached_value,
             source_entry: value.source_entry,
             source_table: value.source_table.as_str().to_owned(),
             source_offset: value.source_offset,
@@ -1012,6 +1021,7 @@ impl TryFrom<ExpressionWire> for ParameterFormula {
                 .value
                 .map(|value| FiniteReal::new(value).ok_or("expression value must be finite"))
                 .transpose()?,
+            cached_value: wire.cached_value,
             source_entry: wire.source_entry,
             source_table: cadmpeg_core::text::NonBlankString::new(wire.source_table)
                 .ok_or("source_table must not be empty")?,
@@ -4957,6 +4967,48 @@ pub(super) fn expressions(
     container: &Container,
     declarations: &[ExpressionDeclaration],
 ) -> Result<Vec<ParameterFormula>, CodecError> {
+    let mut unindexed = BTreeMap::<(String, String), Vec<(Option<String>, FiniteReal)>>::new();
+    for (entry, section) in container.om_sections()? {
+        if !section
+            .types
+            .iter()
+            .any(|kind| kind.name == "UGS::EXP_expression")
+        {
+            continue;
+        }
+        let Some((entry_offset, entry_len)) = entry.file_span() else {
+            continue;
+        };
+        let (Ok(entry_offset), Ok(entry_len)) =
+            (usize::try_from(entry_offset), usize::try_from(entry_len))
+        else {
+            continue;
+        };
+        let Some(section_end) = section.offset.checked_add(section.byte_len()) else {
+            continue;
+        };
+        if section_end > entry_len {
+            continue;
+        }
+        let Some(start) = entry_offset.checked_add(section.offset) else {
+            continue;
+        };
+        let Some(end) = entry_offset.checked_add(section_end) else {
+            continue;
+        };
+        let Some(bytes) = container.data.get(start..end) else {
+            continue;
+        };
+        let Some(directory_entry) = container.entries.get(entry.index()) else {
+            continue;
+        };
+        for value in crate::om::unindexed_expression_caches(bytes) {
+            unindexed
+                .entry((directory_entry.name.clone(), value.name.to_owned()))
+                .or_default()
+                .push((value.formula.map(str::to_owned), value.value));
+        }
+    }
     let mut declarations_by_name = BTreeMap::<(&str, &str), Vec<&ExpressionDeclaration>>::new();
     for declaration in declarations {
         declarations_by_name
@@ -5053,10 +5105,42 @@ pub(super) fn expressions(
                 },
                 expression: expression.expression.to_owned(),
                 value,
+                cached_value: None,
                 source_entry: entry.name.clone(),
                 source_table,
                 source_offset,
             });
+        }
+    }
+    let mut uses = BTreeMap::<(String, String), usize>::new();
+    for expression in &expressions {
+        *uses
+            .entry((
+                expression.source_entry.clone(),
+                expression.name.as_str().to_owned(),
+            ))
+            .or_default() += 1;
+    }
+    for expression in &mut expressions {
+        if expression.declaration.is_some() {
+            continue;
+        }
+        let key = (
+            expression.source_entry.clone(),
+            expression.name.as_str().to_owned(),
+        );
+        if let Some([(_, value)]) = unindexed
+            .get(&key)
+            .filter(|_| uses.get(&key) == Some(&1))
+            .filter(|values| match values.as_slice() {
+                [(formula, _)] => formula
+                    .as_ref()
+                    .is_none_or(|text| text == &expression.expression),
+                _ => false,
+            })
+            .map(Vec::as_slice)
+        {
+            expression.cached_value = Some(*value);
         }
     }
     evaluate_expression_graphs(&mut expressions);

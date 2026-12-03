@@ -1091,6 +1091,10 @@ impl<'a> FixedEntityRecord<'a> {
 }
 
 impl<'a> Section<'a> {
+    pub(crate) fn byte_len(&self) -> usize {
+        self.byte_len
+    }
+
     fn record_area_parts(&self) -> Option<(usize, &'a [u8])> {
         self.record_area.map(|area| (area.offset, area.bytes))
     }
@@ -2775,50 +2779,125 @@ pub(crate) fn expression_declaration_name(bytes: &[u8]) -> Option<ExpressionDecl
 }
 
 fn expression_declaration_cache(bytes: &[u8]) -> Option<FiniteReal> {
-    const MARKER: &[u8] = &[0x82, 0xcc, 0x01];
     let mut found = None;
-    for (offset, _) in bytes
-        .windows(MARKER.len())
-        .enumerate()
-        .filter(|(_, b)| *b == MARKER)
-    {
-        if offset < 2 || bytes[offset - 2] != 0x02 || !matches!(bytes[offset - 1], 0x01 | 0x03) {
-            continue;
-        }
-        let Some(mut at) = offset.checked_add(MARKER.len() + 1) else {
-            continue;
-        };
-        let mut first = None;
-        let mut valid = true;
-        for index in 0..3 {
-            let Some(tail) = bytes.get(at..) else {
-                valid = false;
-                break;
-            };
-            let (value, width) = match tail.first() {
-                Some(0) => (FiniteReal::ZERO, 1),
-                Some(1) => (FiniteReal::ONE, 1),
-                _ => match pattern::PatternAtom::read(tail) {
-                    Some(atom) => (atom.value(), atom.raw().len()),
-                    None => {
-                        valid = false;
-                        break;
-                    }
-                },
-            };
-            if index == 0 {
-                first = Some(value);
-            }
-            at += width;
-        }
-        if valid
-            && matches!(bytes.get(at..at + 2), Some([0xf0, 0x00 | 0x01]))
-            && found.replace(first?).is_some()
-        {
+    for offset in 0..bytes.len() {
+        let candidate = expression_cache_lane(&bytes[offset..]);
+        if candidate.is_some() && found.replace(candidate?.0).is_some() {
             return None;
         }
     }
     found
+}
+
+fn expression_cache_lane(bytes: &[u8]) -> Option<(FiniteReal, usize)> {
+    let forms: &[(usize, usize)] = match bytes {
+        [0x02, 0x01 | 0x03, 0x82, 0xcc | 0xc8, 0x01, _, ..] => &[(6, 3), (5, 1)],
+        [0x02, 0x03, 0x01, 0x0c, ..] => &[(4, 1)],
+        [0x22, 0x01, 0x82, 0xc8, 0x01, ..] => &[(5, 1)],
+        _ => return None,
+    };
+    let mut found = None;
+    for &(mut at, count) in forms {
+        let parsed = (|| {
+            let mut first = None;
+            for index in 0..count {
+                let tail = bytes.get(at..)?;
+                let (value, width) = match tail.first()? {
+                    0 => (Some(FiniteReal::ZERO), 1),
+                    1 => (Some(FiniteReal::ONE), 1),
+                    2 => (FiniteReal::new(2.0), 1),
+                    _ => {
+                        let atom = pattern::PatternAtom::read(tail)?;
+                        (Some(atom.value()), atom.raw().len())
+                    }
+                };
+                if index == 0 {
+                    first = value;
+                }
+                at += width;
+            }
+            matches!(bytes.get(at..at + 2), Some([0xf0, 0x00 | 0x01])).then_some((first?, at + 2))
+        })();
+        if parsed.is_some() && found.replace(parsed?).is_some() {
+            return None;
+        }
+    }
+    found
+}
+
+pub(crate) struct UnindexedExpressionCache<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) formula: Option<&'a str>,
+    pub(crate) value: FiniteReal,
+}
+
+pub(crate) fn unindexed_expression_caches(bytes: &[u8]) -> Vec<UnindexedExpressionCache<'_>> {
+    let mut values = Vec::new();
+    for start in 0..bytes.len() {
+        let parsed = (|| {
+            (bytes.get(start) == Some(&0x04)).then_some(())?;
+            let name_end = start.checked_add(usize::from(*bytes.get(start + 1)?))?;
+            let name = std::str::from_utf8(bytes.get(start + 2..name_end)?).ok()?;
+            (!name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
+            .then_some(())?;
+            (bytes.get(name_end) == Some(&0)).then_some(())?;
+            let field_start = name_end + 1;
+            let (formula, after_field) = match bytes.get(field_start)? {
+                0x04 => {
+                    let end = field_start.checked_add(usize::from(*bytes.get(field_start + 1)?))?;
+                    let text = std::str::from_utf8(bytes.get(field_start + 2..end)?).ok()?;
+                    (bytes.get(end) == Some(&0)).then_some(())?;
+                    (Some(text), end + 1)
+                }
+                0x06 => {
+                    let index = CompactIndexAtom::read(bytes.get(field_start + 1..)?)?;
+                    (None, field_start + 1 + usize::from(index.byte_len()))
+                }
+                _ => return None,
+            };
+            let mut header = after_field;
+            match bytes.get(header..)? {
+                [0xff, 0, ..] => header += 2,
+                [0xff, 1, 2, ..] => {
+                    header += 3;
+                    let index = state_index::StateIndexToken::read_at(bytes, header)?;
+                    header += usize::from(index.byte_len());
+                }
+                _ => return None,
+            }
+            matches!(bytes.get(header), Some(0x0a | 0x0b)).then_some(())?;
+            header += 1;
+            let zeroes = bytes.get(header..header + 10)?;
+            zeroes.iter().all(|byte| *byte == 0).then_some(())?;
+            let mut at = header + 10;
+            match bytes.get(at..)? {
+                [0x11, ..] => {
+                    at += 1;
+                    at += usize::from(state_index::StateIndexToken::read_at(bytes, at)?.byte_len());
+                }
+                [0x80, 0x90, _, _, ..] => at += 4,
+                _ => return None,
+            }
+            let (value, width) = expression_cache_lane(bytes.get(at..)?)?;
+            at += width;
+            let first = CompactIndexAtom::read(bytes.get(at..)?)?;
+            let next = at + usize::from(first.byte_len());
+            let second = CompactIndexAtom::read(bytes.get(next..)?)?;
+            (first.raw() == second.raw()).then_some(())?;
+            Some(UnindexedExpressionCache {
+                name,
+                formula,
+                value,
+            })
+        })();
+        if let Some(value) = parsed {
+            values.push(value);
+        }
+    }
+    values
 }
 
 /// Decode the unique direct primary-body field in one operation.

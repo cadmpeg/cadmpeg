@@ -441,3 +441,14 @@ fn a_declaration_cache_is_used_in_the_declared_unit() {
         .iter()
         .all(|parameter| parameter.value.is_none()));
 }
+
+#[test]
+fn an_unindexed_cache_is_used_without_a_declaration() {
+    let mut expression = parameter("1", "p1", "millimeter", "11 / 2");
+    expression["cached_value"] = json!(5.5);
+    let parameters = projected(&[expression]);
+    assert_eq!(
+        parameters[0].value,
+        Some(ParameterValue::Number(FiniteReal::new(5.5).unwrap()))
+    );
+}

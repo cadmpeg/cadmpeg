@@ -193,3 +193,110 @@ fn declaration_scalar_lane_reads_the_first_value_and_rejects_ambiguous_frames() 
         None
     );
 }
+
+#[test]
+fn declaration_single_scalar_lanes_read_their_value() {
+    for prefix in [
+        &[0x02, 0x03, 0x01, 0x0c][..],
+        &[0x02, 0x03, 0x82, 0xc8, 0x01][..],
+        &[0x02, 0x01, 0x82, 0xc8, 0x01][..],
+        &[0x02, 0x03, 0x82, 0xcc, 0x01][..],
+        &[0x22, 0x01, 0x82, 0xc8, 0x01][..],
+    ] {
+        let mut record = b"\x04\x04p1\0".to_vec();
+        record.extend(prefix);
+        let mut raw = (5.5_f64 * 4.0).to_be_bytes();
+        raw[0] -= 0x10;
+        record.extend(raw);
+        record.extend([0xf0, 0]);
+        assert_eq!(
+            expression_declaration_name_for_test(&record)
+                .unwrap()
+                .cached_value
+                .map(cadmpeg_ir::scalar::FiniteReal::get),
+            Some(5.5)
+        );
+    }
+}
+
+#[test]
+fn unindexed_expression_cache_requires_the_complete_declaration_frame() {
+    let mut record = b"\x04\x04p2\0\x04\x0611/2\0\xff\0\x0b".to_vec();
+    record.extend([0; 10]);
+    record.extend([0x11, 0x18, 0x02, 0x03, 0x82, 0xc8, 0x01]);
+    let mut raw = (5.5_f64 * 4.0).to_be_bytes();
+    raw[0] -= 0x10;
+    record.extend(raw);
+    record.extend([0xf0, 0, 0x1f, 0x1f]);
+    let found = crate::om::unindexed_expression_caches(&record);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].name, found[0].formula, found[0].value.get()),
+        ("p2", Some("11/2"), 5.5)
+    );
+    record.pop();
+    assert!(crate::om::unindexed_expression_caches(&record).is_empty());
+
+    let mut indexed_text = b"\x04\x04p2\0\x06\x0d\xff\0\x0b".to_vec();
+    indexed_text.extend([0; 10]);
+    indexed_text.extend([0x11, 0x18, 0x02, 0x03, 0x82, 0xc8, 0x01]);
+    indexed_text.extend(raw);
+    indexed_text.extend([0xf0, 0, 0x1f, 0x1f]);
+    let found = crate::om::unindexed_expression_caches(&indexed_text);
+    assert_eq!(
+        (found[0].name, found[0].formula, found[0].value.get()),
+        ("p2", None, 5.5)
+    );
+    indexed_text.truncate(indexed_text.len() - 2);
+    indexed_text.extend([0x81, 0x7b, 0x81, 0x7b]);
+    assert_eq!(
+        crate::om::unindexed_expression_caches(&indexed_text).len(),
+        1
+    );
+    let index_at = indexed_text.iter().position(|byte| *byte == 0x11).unwrap();
+    indexed_text.splice(index_at..index_at + 2, [0x80, 0x90, 0x82, 0xf9]);
+    assert_eq!(
+        crate::om::unindexed_expression_caches(&indexed_text).len(),
+        1
+    );
+
+    let mut dependent = b"\x04\x04p2\0\x04\x04p1\0\xff\x01\x02\x4d\x0a".to_vec();
+    dependent.extend([0; 10]);
+    dependent.extend([0x11, 0xa0, 0x19, 0xca, 0x02, 0x03, 0x82, 0xc8, 0x01]);
+    dependent.extend(raw);
+    dependent.extend([0xf0, 0, 0x1f, 0x1f]);
+    let found = crate::om::unindexed_expression_caches(&dependent);
+    assert_eq!(
+        (found[0].name, found[0].formula, found[0].value.get()),
+        ("p2", Some("p1"), 5.5)
+    );
+}
+
+#[test]
+fn three_value_declaration_accepts_an_exact_two_secondary_slot() {
+    let mut record = b"\x04\x04p1\0\x02\x03\x82\xc8\x01\x03".to_vec();
+    let mut raw = (3.5_f64 * 4.0).to_be_bytes();
+    raw[0] -= 0x10;
+    record.extend(raw);
+    record.extend(raw);
+    record.extend([2, 0xf0, 0]);
+    assert_eq!(
+        expression_declaration_name_for_test(&record)
+            .unwrap()
+            .cached_value
+            .map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(3.5)
+    );
+}
+
+#[test]
+fn declaration_single_scalar_can_state_exact_two() {
+    let record = b"\x04\x04p1\0\x02\x03\x82\xcc\x01\x02\xf0\0";
+    assert_eq!(
+        expression_declaration_name_for_test(record)
+            .unwrap()
+            .cached_value
+            .map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(2.0)
+    );
+}
