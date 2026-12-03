@@ -108,10 +108,16 @@ fn flipped_offset_plane_keeps_native_with_named_loss() {
 
 #[test]
 fn unsupported_plane_type_keeps_native_with_named_loss() {
-    let (_, report) = read(&offset_bundle(false, "THREE_POINT")).unwrap();
-    assert!(report.losses().iter().any(|loss| loss.code.as_deref()
-        == Some("onshape/plane.not-supported")
-        && loss.detail.contains("cplaneType")));
+    for kind in ["THREE_POINT", "SYNTHETIC_UNKNOWN"] {
+        let (model, report) = read(&offset_bundle(false, kind)).unwrap();
+        let datum = review::design_operation(&model.ir, "raised-datum");
+        assert_eq!(datum["kind"], "unresolved");
+        assert_eq!(datum["value"]["family"], "datum");
+        assert!(report.losses().iter().any(|loss| loss.code.as_deref()
+            == Some("onshape/plane.not-supported")
+            && loss.detail.contains(kind)
+            && loss.detail.contains("oriented in-plane frame")));
+    }
 }
 
 #[test]

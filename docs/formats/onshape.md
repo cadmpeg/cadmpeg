@@ -319,6 +319,15 @@ wall into the input body and keeps its original outer boundary. A `true` value
 grows the wall outward and keeps the original boundary as the inner boundary.
 A removed face leaves an opening in either direction.
 
+An unresolved feature retains its operation family and its stored parameters
+as native options. Parameter `items` retain their stored order. Each item's
+`parameters` retain value order within that item. Query lists retain their
+stored order. Quantity expressions remain text when no typed quantity is
+projected. A loft with unresolved section references, guide references or
+end conditions retains these parameters with `loft.not-supported`.
+An unresolved `cPlane` definition reports its `cplaneType` value with
+`plane.not-supported`.
+
 ## 5. Admission bounds
 
 | Resource | Bound |
