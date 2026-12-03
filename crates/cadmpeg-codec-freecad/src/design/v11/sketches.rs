@@ -73,8 +73,6 @@ pub(crate) struct StoredSketch {
     pub(crate) id: SketchId,
     /// The feature of the sketch object.
     pub(crate) feature: FeatureId,
-    /// The object's name. A sketch feature owns this name (§6.1).
-    pub(crate) name: String,
     /// The sketch object's id.
     pub(crate) native_ref: Option<String>,
     /// The frame the placement stores, where its axes normalize.
@@ -544,7 +542,6 @@ fn sketch(
             reversed: None,
         });
     }
-    own_sketch_name(feature, &record.name, &mut source_settings);
     out.sketches.push(Sketch {
         id: record.id.clone(),
         owner: feature.id.clone(),
@@ -582,23 +579,6 @@ fn builtin(id: &SketchEntityId) -> bool {
     ]
     .iter()
     .any(|suffix| id.as_str().ends_with(suffix))
-}
-
-/// The name of a sketch that its sketch feature owns (§6.1). A name that
-/// differs from the feature's is the source setting `fcstd:sketch_name`.
-fn own_sketch_name(feature: &mut Feature, sketch_name: &str, settings: &mut NativeOptions) {
-    let Some(name) = NonBlankString::new(sketch_name.to_owned()) else {
-        return;
-    };
-    match feature.name.as_deref() {
-        Some(owner) if owner == name.as_str() => {}
-        None => feature.name = Some(name.as_str().to_owned()),
-        Some(_) => option(
-            settings,
-            "sketch_name",
-            NativeOption::Text(Dimension::Literal(name)),
-        ),
-    }
 }
 
 /// The roles that the active, unnamed internal alignments of a sketch give

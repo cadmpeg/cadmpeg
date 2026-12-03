@@ -8,9 +8,9 @@ use super::{
 use crate::design::constraints::project_sketch_constraints;
 use crate::design::dimensions::exact_atomic_constraint;
 use crate::design::dimensions::point_lies_on_sketch_geometry;
-use crate::design::feature_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
 use crate::design::geometry::point_on_sketch_entity;
 use crate::design::geometry::sketch_entity_endpoints;
+use crate::design::sketch_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
 use crate::design::sketches::{SketchAxis, SketchConstraintDefinition};

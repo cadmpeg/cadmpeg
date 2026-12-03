@@ -356,7 +356,9 @@ pub(crate) fn transfer(
             id,
             object: object.id().to_owned(),
             kind: object.type_name.clone(),
-            name: object.name().to_owned(),
+            name: property(&owned, "Label")
+                .and_then(PropertyRecord::label)
+                .map(str::to_owned),
             ordinal: feature_ordinals[object.id().as_str()],
             suppressed: bool_property(ctx, &owned, "Suppressed")?,
             refine: cleanup.refine,
@@ -739,15 +741,11 @@ impl<'a> ExpressionObjects<'a> {
             let Some(properties) = properties_by_owner.get(object.id().as_str()) else {
                 continue;
             };
-            let Some(label) = property(properties, "Label")
-                .filter(|property| property.type_name == "App::PropertyString")
-                .and_then(|property| property.values().iter().find(|value| value.tag == "String"))
-                .and_then(|value| value.attributes.get("value"))
-            else {
+            let Some(label) = property(properties, "Label").and_then(PropertyRecord::label) else {
                 continue;
             };
             labels
-                .entry(label.clone())
+                .entry(label.to_owned())
                 .and_modify(|object| *object = None)
                 .or_insert(Some(object));
         }
@@ -1972,7 +1970,6 @@ fn parse_sketch(
         stored: StoredSketch {
             id,
             feature: feature_id(object)?,
-            name: object.name().to_owned(),
             native_ref: Some(object.id().to_owned()),
             frame: frame.as_ref().and_then(stated_frame),
             entities: read_entities,

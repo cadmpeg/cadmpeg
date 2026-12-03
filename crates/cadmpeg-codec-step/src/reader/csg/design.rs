@@ -166,6 +166,7 @@ pub(in crate::reader) fn attach(
             current.push(state(Member::Feature(stored), others));
         }
         ir.design.containers.push(Container::Unordered {
+            name: None,
             id: container.clone(),
             kind: UnorderedKind::Group,
             members: container_members,
