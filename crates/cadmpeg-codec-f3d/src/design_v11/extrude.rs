@@ -284,10 +284,6 @@ pub(super) fn extrude(
     }
     if WALLS.iter().any(|role| !source.held(role).is_empty()) {
         source.unstated("the wall thickness");
-        losses.push(F3dLossCode::FeatureExtrudeWallThicknessNative.note(format!(
-            "Extrude {} retains its wall-thickness inputs in the native scope.",
-            source.feature
-        )));
     }
     for (role, key) in [
         (WALLS[0], cadmpeg_ir::codec_name!("f3d:Side1WallThickness")),

@@ -8,9 +8,10 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::SldprtCodec;
 
+use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue, PmiDimensionSubtype};
 use cadmpeg_ir::design::units::UnitSymbol;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::{dimension_subtype, exact_count, parameter_is_count, patch_payload, patch_slots};
@@ -108,22 +109,16 @@ fn dimension(subtype: &str, value: f64) -> PmiDimension {
     }
 }
 
-fn named_feature(id: &str, name: &str) -> Feature {
-    Feature {
-        product_definition: None,
+fn named_feature(id: &str, name: &str) -> Node {
+    Node {
         id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
         name: Some(name.into()),
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-        ),
-        native_ref: None,
+        suppressed: false,
+        native_ref: String::new(),
+        role: Role::Other,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     }
 }
 
@@ -143,44 +138,8 @@ fn empty_subtype_requires_established_count_semantics() {
 
 #[test]
 fn linear_pattern_primary_and_secondary_counts_are_count_parameters() {
-    use std::collections::BTreeMap;
-
-    use cadmpeg_ir::features::{
-        patterns::{PatternKind, PatternTransform},
-        Feature, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#pattern").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Pattern {
-                seeds: Vec::new(),
-                pattern: PatternKind::new(PatternTransform::Linear {
-                    direction: None,
-                    spacing: cadmpeg_ir::scalar::PositiveLength::new(10.0).unwrap(),
-                    count: 2,
-                    second: None,
-                    omitted_instances: Vec::new(),
-                    symmetric: false,
-                })
-                .unwrap(),
-            }),
-        ),
-        native_ref: None,
-    };
-
-    let [node] = crate::test_support::design_read::nodes(&[feature])
-        .try_into()
-        .unwrap();
+    let mut node = named_feature("synthetic:test:id#pattern", "Pattern");
+    node.role = Role::LinearPattern;
     assert!(parameter_is_count(&node, "D1", None));
     assert!(parameter_is_count(&node, "D2", None));
     assert!(!parameter_is_count(&node, "D3", None));
@@ -205,14 +164,7 @@ fn explicit_keywords_dimension_precedes_pmi_value() {
     }];
     let record = dimension("Linear", 0.034);
 
-    super::apply_to_parameters(
-        &mut parameters,
-        &crate::test_support::design_read::nodes(&[feature]),
-        &[record],
-        None,
-        None,
-    )
-    .unwrap();
+    super::apply_to_parameters(&mut parameters, &[feature], &[record], None, None).unwrap();
 
     let parameter = &parameters[0];
     assert_eq!(parameter.expression, "12mm");
@@ -260,7 +212,7 @@ fn bare_keywords_length_in(
     }];
     let refined = super::apply_to_parameters(
         &mut parameters,
-        &crate::test_support::design_read::nodes(&[feature]),
+        &[feature],
         &[dimension(subtype, metres)],
         unit,
         places,
@@ -509,14 +461,7 @@ fn conflicting_pmi_dimensions_do_not_bind_a_parameter() {
     second.guid = "guid-2".into();
     let mut parameters = Vec::new();
 
-    super::apply_to_parameters(
-        &mut parameters,
-        &crate::test_support::design_read::nodes(&[feature]),
-        &[first, second],
-        None,
-        None,
-    )
-    .unwrap();
+    super::apply_to_parameters(&mut parameters, &[feature], &[first, second], None, None).unwrap();
 
     assert!(parameters.is_empty());
 }
@@ -530,14 +475,8 @@ fn equivalent_pmi_dimensions_bind_once_to_lowest_record_id() {
     alias.guid = "guid-2".into();
     let mut parameters = Vec::new();
 
-    super::apply_to_parameters(
-        &mut parameters,
-        &crate::test_support::design_read::nodes(&[feature]),
-        &[canonical, alias],
-        None,
-        None,
-    )
-    .unwrap();
+    super::apply_to_parameters(&mut parameters, &[feature], &[canonical, alias], None, None)
+        .unwrap();
 
     let [parameter] = parameters.as_slice() else {
         panic!("one PMI-backed parameter");
@@ -950,27 +889,22 @@ fn decode_extracts_pmi_semantic_dimension() {
     assert!(dimension.reference_only);
     assert_eq!(
         decoded.source_fidelity().annotations.provenance[&dimension.id].offset,
-        dimension.offset
+        Some(dimension.offset)
     );
-    let parameter = decoded
-        .ir()
-        .model
-        .parameters
+    let readings = pmi_readings(decoded.ir());
+    let parameter = readings
         .iter()
         .find(|parameter| parameter.name == "D1")
         .expect("PMI-backed parameter");
     assert_eq!(parameter.expression, "25mm");
     assert_eq!(
         parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(25.0).unwrap()
         ))
     );
     let semantic = parameter.pmi.as_ref().expect("PMI semantics");
-    assert_eq!(
-        semantic.subtype,
-        cadmpeg_ir::features::parameters::PmiDimensionSubtype::Linear
-    );
+    assert_eq!(semantic.subtype, PmiDimensionSubtype::Linear);
     assert_eq!(semantic.native_ref, dimension.id);
     crate::test_support::plan_fixture_write_with_native_envelope(
         decoded.ir(),
@@ -1116,10 +1050,7 @@ fn multi_item_pmi_dimension_is_not_bound() {
         panic!("one native PMI dimension");
     };
     assert_eq!(dimension.item_count.get(), 2);
-    assert!(!decoded
-        .ir()
-        .model
-        .parameters
+    assert!(!pmi_readings(decoded.ir())
         .iter()
         .any(|parameter| parameter.name == "D1" && parameter.pmi.is_some()));
     assert!(decoded.report().losses.iter().any(|loss| {
@@ -1184,7 +1115,7 @@ fn duplicate_pmi_records_share_one_parameter_and_round_trip_edits() {
         .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     assert_eq!(sldprt_native(decoded.ir()).pmi_dimensions.len(), 2);
-    assert_eq!(decoded.ir().model.parameters.len(), 1);
+    assert_eq!(decoded.ir().design.parameters.len(), 1);
     assert!(decoded.report().losses.iter().all(|loss| !loss
         .message
         .contains("semantic dimension record(s) are not bound")));
@@ -1234,7 +1165,6 @@ fn semantically_distinct_pmi_records_remain_unbound() {
 
 #[test]
 fn ordinate_pmi_dimensions_round_trip_typed_values() {
-    use cadmpeg_ir::features::parameters::{ParameterValue, PmiDimensionSubtype};
     use cadmpeg_ir::scalar::Length;
 
     let mut source = sldprt_with_body(&triangle_body());
@@ -1261,10 +1191,8 @@ fn ordinate_pmi_dimensions_round_trip_typed_values() {
         )
         .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let ordinate = decoded
-        .ir()
-        .model
-        .parameters
+    let readings = pmi_readings(decoded.ir());
+    let ordinate = readings
         .iter()
         .find(|parameter| parameter.name == "D1")
         .expect("ordinate parameter");
@@ -1296,10 +1224,10 @@ fn ordinate_pmi_dimensions_round_trip_typed_values() {
 
 #[test]
 fn decode_uses_pmi_dimension_to_project_sparse_extrusion() {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::selection::Picks;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -1321,32 +1249,56 @@ fn decode_uses_pmi_dimension_to_project_sparse_extrusion() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Unresolved(_)),
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length
-                    },
-                    ..
-                }
-            },
-            op: BooleanOp::Unresolved,
-            ..
-        }) if actual_length.get() == 25.0
-    ));
-    let parameter = decoded
-        .ir()
-        .model
+    let design = &decoded.ir().design;
+    let feature = design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .expect("extrusion");
+    let parameter = design
         .parameters
         .iter()
-        .find(|parameter| parameter.owner.as_ref() == Some(&decoded.ir().model.features[0].id))
+        .find(|parameter| parameter.name.as_ref().is_some_and(|name| name == "D1"))
         .expect("PMI extrusion parameter");
-    assert_eq!(parameter.name, "D1");
-    assert_eq!(parameter.expression, "25mm");
-    assert!(parameter.pmi.is_some());
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("extrude")
+    };
+    assert!(matches!(extrude.profile.picks, Picks::Unread));
+    assert!(
+        matches!(&extrude.span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::Amount(Dimension::Parameter(id)) if id == &parameter.id))
+    );
+    assert_eq!(
+        parameter.value,
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+            FiniteReal::new(25.0).unwrap()
+        ))
+    );
+    let native = sldprt_native(decoded.ir());
+    assert!(native
+        .pmi_dimensions
+        .iter()
+        .any(|record| record.cad_text == "D1@Boss" && record.value.get() == 0.025));
+    assert!(
+        matches!(&parameter.owner, Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(id)) if id == &feature.id)
+    );
+}
+
+/// Reconstruct the parameter readings from the native records used by the patcher.
+fn pmi_readings(ir: &cadmpeg_ir::CadIr) -> Vec<Parameter> {
+    let native = sldprt_native(ir);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let datums = crate::resolved_features::datums::Datums::default();
+    let nodes = crate::design_read::nodes::read(
+        &native.feature_histories,
+        &datums,
+        &native.feature_input_lanes,
+    )
+    .unwrap();
+    let mut parameters =
+        crate::history::parameters::project_parameters(&ctx, &native.feature_histories).unwrap();
+    super::apply_to_parameters(&mut parameters, &nodes, &native.pmi_dimensions, None, None)
+        .unwrap();
+    parameters
 }
 
 #[test]
@@ -1368,16 +1320,12 @@ fn u16_precision_survives_plain_patch_round_trip() {
     let native = sldprt_native(decoded.ir());
     let record = &native.pmi_dimensions[0];
     assert_eq!(record.precision, 3);
-    assert!(decoded
-        .ir()
-        .model
-        .parameters
-        .iter()
-        .any(|p| p.pmi.is_some()));
+    let parameters = pmi_readings(decoded.ir());
+    assert!(parameters.iter().any(|parameter| parameter.pmi.is_some()));
     let original = payload.clone();
     patch_payload(
         decoded.ir(),
-        &crate::test_support::design_read::read_of(decoded.ir()).parameters,
+        &parameters,
         &record.parent,
         &mut payload,
         &|_| true,
@@ -1407,7 +1355,7 @@ fn pmi_parameter_ordinal_overflow_is_refused_not_saturated() {
     }];
     let error = super::apply_to_parameters(
         &mut parameters,
-        &crate::test_support::design_read::nodes(&[feature]),
+        &[feature],
         &[dimension("Linear", 0.034)],
         None,
         None,
@@ -1419,8 +1367,6 @@ fn pmi_parameter_ordinal_overflow_is_refused_not_saturated() {
 
 #[test]
 fn a_count_beyond_float_precision_keeps_the_stored_value_and_is_named() {
-    use cadmpeg_ir::features::parameters::{ParameterValue, PmiDimensionSubtype};
-
     let payload = crate::test_support::pmi::pmi_semantic_payload_record(
         "D1@Sketch1",
         "01234567-89ab-cdef-0123-456789abcdef",
@@ -1439,17 +1385,17 @@ fn a_count_beyond_float_precision_keeps_the_stored_value_and_is_named() {
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
     let parent = sldprt_native(decoded.ir()).pmi_dimensions[0].parent.clone();
-    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    {
-        let mut ir = decoded.ir_mut();
-        let parameter = &mut ir.model.parameters[0];
-        parameter.value = Some(ParameterValue::Integer((1_i64 << 53) + 1));
-        parameter.pmi.as_mut().unwrap().subtype = PmiDimensionSubtype::Count;
-    }
+    let mut parameters = pmi_readings(decoded.ir());
+    let parameter = parameters
+        .iter_mut()
+        .find(|parameter| parameter.pmi.is_some())
+        .unwrap();
+    parameter.value = Some(ParameterValue::Integer((1_i64 << 53) + 1));
+    parameter.pmi.as_mut().unwrap().subtype = PmiDimensionSubtype::Count;
     let mut patched = payload.clone();
     let kept = patch_payload(
         decoded.ir(),
-        &crate::test_support::design_read::read_of(decoded.ir()).parameters,
+        &parameters,
         &parent,
         &mut patched,
         &|_| true,
@@ -1706,7 +1652,7 @@ fn duplicate_member_identity_replays_and_names_a_semantic_edit_over_the_stored_s
         .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     assert_eq!(sldprt_native(decoded.ir()).pmi_dimensions.len(), 2);
-    assert_eq!(decoded.ir().model.parameters.len(), 1);
+    assert_eq!(decoded.ir().design.parameters.len(), 1);
     assert!(decoded
         .source_fidelity()
         .retained_record(crate::SOURCE_IMAGE_ID)
@@ -1738,7 +1684,7 @@ fn duplicate_member_identity_replays_and_names_a_semantic_edit_over_the_stored_s
     .unwrap()
     .write_to(&mut Vec::new())
     .unwrap();
-    let parameter = decoded.ir().model.parameters[0].id.as_str();
+    let parameter = decoded.ir().design.parameters[0].id.as_str();
     assert!(
         report
             .losses

@@ -44,6 +44,7 @@ use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::{IdentityKeyTail, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
@@ -144,7 +145,11 @@ pub(super) fn outside(
                 native_ref: None,
             },
         };
-        let native = member.native_ref.as_deref().or(native);
+        let native = member
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .or(native);
         out.entry(prefix(native)).or_default().push(member);
     }
     for stored in stored.iter().filter(|stored| {
@@ -181,7 +186,7 @@ fn owner(stored: &Stored<'_>, operation: FeatureOperation) -> Feature {
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(stored.scope.id.clone()),
+        native_ref: native_record_id(stored.scope.id.clone()),
     }
 }
 
@@ -211,6 +216,7 @@ pub(super) fn hold(
     let group = group_id(prefix);
     ctx.charge_entities(1, "project F3D v11 sketch group")?;
     into.containers.push(Container::Unordered {
+        name: None,
         id: group,
         kind: UnorderedKind::Group,
         members: owners
@@ -578,7 +584,7 @@ fn restate(
             native: None,
             native_options: scope.incidence.point_options(entity.native_ref.as_deref()),
             source_settings: NativeOptions::new(),
-            native_ref: entity.native_ref.clone(),
+            native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
     for constraint in &held.constraints {
@@ -626,7 +632,7 @@ fn restate(
             active: None,
             native_options: relations::native_options(&constraint.definition),
             source_settings: NativeOptions::new(),
-            native_ref: constraint.native_ref.clone(),
+            native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
     }
     out.records.push(Sketch {
@@ -656,7 +662,7 @@ fn restate(
         },
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-        native_ref: record.native_ref.clone(),
+        native_ref: record.native_ref.clone().and_then(native_record_id),
     });
     Ok(())
 }
@@ -783,7 +789,9 @@ fn mint(
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-        native_ref: stored.map(|stored| stored.record.clone()),
+        native_ref: stored
+            .map(|stored| stored.record.clone())
+            .and_then(native_record_id),
     });
     true
 }

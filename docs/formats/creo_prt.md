@@ -5173,6 +5173,9 @@ definition references that record through `native_ref`; ambiguous ownership
 does not produce a reference. An unlabeled positional definition has no
 record-name identifier; until an exact owner join supplies one, its native
 record identity is `creo:featdefs:feature_definition#offset:<offset>`.
+Each definition also states its ordinary section-segment and dimension row
+counts. Its uniquely joined section profiles state the sketch identity, owner
+feature identifier, and section normal.
 
 Feature-definition `local_sys f9 04 03` and `transf f9 04 03` bodies use the
 twelve-slot local-system language. `18 e5` expands to `[0, 1, 0]`; `18 10`,
@@ -6274,6 +6277,8 @@ class-200 entry with that source identifier binds the spline into the owning
 sweep profile and to its generated spline surface. Clamped spline profile
 connectivity uses the first and last evaluated control points.
 
+A native curve-expression record states `entity_type: crv_fr_eqn` and whether the source record is a backup.
+
 A curve-from-equation entity stores `expression f8 <count>` followed by exactly `count` NUL-terminated UTF-8 source lines. `entity(crv_fr_eqn)` is the active equation record and `backup_ents(crv_fr_eqn)` is its separately identified backup record. Source-line order is significant. Lines beginning with `/*` are comments. Executable lines use `identifier = expression`; identifiers referenced on the right-hand side are expression dependencies. Identifier binding is ASCII case-insensitive while source spelling is retained. A dependency symbol may carry one or more colon-delimited alphanumeric or underscore scope segments; the complete scoped symbol is one dependency. Numeric literals, quoted UTF-8 string literals, previously assigned identifiers, the reserved immutable geometric constant `PI`, and parentheses form expressions. Literal contents are not dependencies. `PI` has the value π and is not a dependency. Operator precedence from highest to lowest is grouping and function calls, right-associative exponentiation `^`, unary `+`, `-`, `!`, and `~`, multiplication and division, addition and subtraction, one comparison, logical AND `&`, and logical OR `|`. Numeric `+` adds; string `+` concatenates. Comparisons are `==`, `>`, `>=`, `<`, `<=`, and the equivalent not-equal forms `!=`, `<>`, and `~=`. Strings admit equality and inequality comparisons. Comparisons and logical operators return numeric one or zero; zero is false and every nonzero scalar is true. Function names followed by an argument list are operators rather than dependencies. The scalar function set is `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `sign`, `mod`, `if`, `bound`, `dead`, `near`, `min`, `max`, `log`, `ln`, `exp`, `pow`, `sqrt`, `abs`, `ceil`, `floor`, and `dbl_in_tol`. Deterministic string functions are `itos`, `rtos`, `search`, `extract`, `string_length`, `string_starts`, `string_ends`, `string_match`, and `string_pattern`; function names are case-insensitive. `itos` rounds its numeric argument to an integer. `rtos(real)` uses the real's decimal representation, `rtos(real, decimals)` emits the requested fixed number of decimal places, and a true third argument selects scientific notation. Scientific exponents contain at least two digits and omit a leading plus sign. Both conversion functions return an empty string for zero. `search` returns the one-based character position of the first substring occurrence or zero. `extract` uses a one-based character position and character count. `string_match` tests exact whole-string equality. `string_pattern` applies its regular-expression pattern to the complete string; an invalid or resource-exceeding pattern remains unresolved. `rel_model_name()` returns the current model name from the unique counted part filename; `rel_model_type()` returns `part` for a part document. `exists(string)` returns true when the case-insensitive string names an identifier declared by any assignment in the same complete program, independent of source order or conditional activation, or a decoded section dimension identified by `d<external_id>`. A decoded section dimension initializes `d<external_id>` with its value when every occurrence of that identifier has one equal decoded value. Linear and schema-defined values retain their stored scalar; angular values convert from stored radians to relation degrees. An unresolved or conflicting occurrence leaves the value unresolved while preserving existence. A name absent from those decoded namespaces remains unresolved. Circular trigonometric arguments and inverse-trigonometric results use degrees. `log` is base ten and `ln` is natural logarithm. A right-hand reference to a uniquely assigned program identifier binds to that assignment independent of source order. Evaluate assignments in source order; an assignment remains symbolic when a dependency has not yet acquired a value or an operation is outside its domain. Reassigning an identifier in any letter case replaces its preceding value; an unresolved reassignment leaves the identifier unresolved for following lines.
 
 Tangent is undefined at angles congruent to 90 degrees modulo 180 degrees. `atan2` is undefined when both arguments are zero.
@@ -6976,12 +6981,16 @@ that occurs more than once has the list of its values in row order.
 | `creo:loop_restore.direction`, `creo:loop_restore.direction2` | The stored direction code. |
 | `creo:revolution_extent` | `full_turn`, where the operation states no angle. |
 | `creo:generated_entities` | For each entity table, its entries that name a section entity, each as the list of entity id, section entity id, and entry class. |
-| `creo:row_classes` | The schema classes of the feature's rows, where they establish none. |
+| `creo:schema_class` | The feature's selected schema class. |
+| `creo:row_classes` | The schema classes stated by the feature's rows. |
 | `creo:faces` | The faces a surface merge names. |
 | `creo:bore_axes` | Each axis of a hole, as a point and a direction. |
 
-A parent that the stored order puts after the feature is not in `creo:parents`.
-`feature.parent-after-feature` reports it.
+The `creo:recipe` source setting keeps the admitted recipe's stored name.
+
+A recipe parent is in `creo:parents` even where an operand also names the
+feature. Where the stored order puts a parent after its feature, the
+`creo:parents` selection is anchored at the current state after the timeline.
 
 ### 8.11 General tolerance record
 

@@ -161,7 +161,8 @@ fn sketches() -> Vec<Sketch> {
                 solve,
                 native_options: native_options(),
                 source_settings: NativeOptions::new(),
-                native_ref: named.then(|| "sldprt:history:sketch#3".to_owned()),
+                native_ref: named
+                    .then(|| crate::ids::Identity::new("sldprt:history:sketch#3").unwrap()),
             }
         })
         .collect()
@@ -176,7 +177,7 @@ fn spatial_sketches() -> Vec<SpatialSketch> {
             solve: solves().remove(0),
             native_options: NativeOptions::new(),
             source_settings: native_options(),
-            native_ref: Some("sldprt:history:sketch#4".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:history:sketch#4").unwrap()),
         },
         SpatialSketch {
             id: id("spatial-sketch", 2),
@@ -511,7 +512,7 @@ fn sketch_entities<S: Fixture>() -> Vec<SketchEntity<S>> {
             native: Some(native_name()),
             native_options: native_options(),
             source_settings: NativeOptions::new(),
-            native_ref: Some("sldprt:sketch:segment#12".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:sketch:segment#12").unwrap()),
         },
         SketchEntity {
             id: S::entity(2),
@@ -861,7 +862,7 @@ fn sketch_constraints<S: Fixture>() -> Vec<SketchConstraint<S>> {
             active: Some(bound(2)),
             native_options: native_options(),
             source_settings: NativeOptions::new(),
-            native_ref: Some("catia:sketch:constraint#4".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("catia:sketch:constraint#4").unwrap()),
         },
         SketchConstraint {
             id: S::constraint(2),

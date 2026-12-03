@@ -222,7 +222,7 @@ pub(super) fn project(
             .map_err(|refusal| refused(source, Some(OperationFamily::Sketch), refusal));
     }
     match &source.read {
-        Read::Plane(plane) => offset_plane(*plane)
+        Read::Plane(plane) => offset_plane(*plane, source)
             .map(|datum| (FeatureOperation::Datum(Box::new(datum)), None))
             .map_err(|refusal| unresolved(source, refusal)),
         Read::Variable => Err(Fallback {
@@ -334,7 +334,7 @@ fn targets(source: &Source<'_>, default: &'static str, key: &'static str) -> Rea
         source.usage.remark(key, picks::UNREADABLE);
         return Ok(Targets::unread(Anchor::Input));
     }
-    Ok(Targets::Selected(picks::named_ids(ids)?))
+    Ok(Targets::Selected(picks::owned_ids(source, key, ids)?))
 }
 
 fn source_profile(
@@ -854,7 +854,10 @@ fn axis_construction(axis: &Axis) -> Reading<Construction<kinds::Axis>> {
 }
 
 /// An offset input on the resolved support plane (§6.2).
-fn offset_plane(OffsetPlane { support, distance }: OffsetPlane) -> Reading<Datum> {
+fn offset_plane(
+    OffsetPlane { support, distance }: OffsetPlane,
+    source: &Source<'_>,
+) -> Reading<Datum> {
     let axis = |axis: [f64; 3]| {
         FiniteVector3::new(axis.into())
             .and_then(UnitVector3::normalized_nonzero)
@@ -879,7 +882,7 @@ fn offset_plane(OffsetPlane { support, distance }: OffsetPlane) -> Reading<Datum
         x_axis: support.x_axis,
     };
     let support = Construction::<kinds::Plane> {
-        inputs: Vec::new(),
+        inputs: picks::support(source, "entities")?,
         after: Vec::new(),
         solution: None,
         mode: None,

@@ -158,12 +158,9 @@ pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Ope
             ));
         }
     }
-    let (profile, path) = operands(feature, "profiles", inputs)?;
-    Ok(Operation::Sweep {
-        profile,
-        path,
-        op: features::operation(feature)?,
-    })
+    operands(feature, "profiles", inputs)?;
+    features::operation(feature)?;
+    Ok(Operation::Sweep)
 }
 
 pub(super) fn operands(

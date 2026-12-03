@@ -13,7 +13,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 
-pub(crate) mod arena;
 pub(crate) mod fragment_fallback;
 pub(crate) mod group_edges;
 mod surface_patch;
@@ -23,15 +22,6 @@ use surface_patch::{surface_patch_grouped_recipe_edges, SurfacePatchRecipeEdges}
 const EPS_EDGE_RESOLVE_RADIUS_EDGE_GROUP_CANDIDATES_E9: f64 = 1.0e-9;
 const EPS_EDGE_RESOLVE_RADIUS_EDGE_IDENTITY_GROUP_CANDIDATES_E9: f64 = 1.0e-9;
 
-macro_rules! or_none {
-    ($value:expr) => {
-        match $value {
-            Some(value) => value,
-            None => return Ok(None),
-        }
-    };
-}
-
 fn sorted_transition_slots(slots: &[i64]) -> Vec<i64> {
     let mut sorted = slots.to_vec();
     sorted.sort_unstable();
@@ -39,7 +29,7 @@ fn sorted_transition_slots(slots: &[i64]) -> Vec<i64> {
     sorted
 }
 
-fn edge_group(
+pub(in crate::design) fn edge_group(
     group: &DesignConstructionOperandGroup,
     groups: &[DesignConstructionOperandGroup],
     operands: &[DesignEdgeOperand],
@@ -245,25 +235,7 @@ pub(crate) struct EdgeTreatmentInputs<'a> {
     pub(crate) vertex_operands: &'a [DesignEdgeTreatmentVertexOperand],
     pub(crate) histories: &'a [crate::history_records::AsmHistory],
     pub(crate) previous_state_id: Option<i64>,
-    pub(crate) feature_id: &'a cadmpeg_ir::features::FeatureId,
     pub(crate) treatment_radius: Option<f64>,
-}
-
-/// The history state that the edge operands of a scope without its own
-/// state identity share. Edge-treatment selections of such a scope resolve
-/// in this state.
-pub(crate) fn edge_treatment_recipe_state_id(
-    scope: &crate::records::feature::scope::DesignParameterScope,
-    operands: &[DesignEdgeOperand],
-) -> Option<i64> {
-    let stream = native_stream(&scope.id);
-    let mut scope_operands = operands.iter().filter(|operand| {
-        native_stream(&operand.id) == stream && operand.scope_record_index == scope.record_index
-    });
-    let state = scope_operands.next()?.recipe_state_id?;
-    scope_operands
-        .all(|operand| operand.recipe_state_id == Some(state))
-        .then_some(state)
 }
 
 /// Resolve an edge-treatment group. With `shared_transition`, the group's
@@ -1509,7 +1481,6 @@ pub(crate) struct ScopeTreatmentInputs<'a> {
     pub(crate) vertex_operands: &'a [DesignEdgeTreatmentVertexOperand],
     pub(crate) histories: &'a [crate::history_records::AsmHistory],
     pub(crate) previous_state_id: Option<i64>,
-    pub(crate) feature_id: &'a cadmpeg_ir::features::FeatureId,
 }
 
 impl<'a> ScopeTreatmentInputs<'a> {
@@ -1521,7 +1492,6 @@ impl<'a> ScopeTreatmentInputs<'a> {
             vertex_operands: self.vertex_operands,
             histories: self.histories,
             previous_state_id: self.previous_state_id,
-            feature_id: self.feature_id,
             treatment_radius,
         }
     }
@@ -2781,203 +2751,34 @@ fn selector_candidate_edges(
     }
 }
 
+/// The edges of the edge-treatment `group` read alone, without histories
+/// or corner operands.
 #[cfg(test)]
-fn project_fixed_fillet(
-    scope: &DesignParameterScope,
-    construction_groups: &[DesignConstructionOperandGroup],
-    edge_operands: &[DesignEdgeOperand],
-    edge_identity_operands: &[DesignEdgeIdentityOperand],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
-    project_fixed_fillet_with_corners(
-        scope,
-        construction_groups,
-        edge_operands,
-        edge_identity_operands,
-        &[],
-        &[],
-        (ctx, &mut Vec::new()),
-    )
-}
-
-pub(super) fn project_fixed_fillet_with_corners(
-    scope: &DesignParameterScope,
-    construction_groups: &[DesignConstructionOperandGroup],
-    edge_operands: &[DesignEdgeOperand],
-    edge_identity_operands: &[DesignEdgeIdentityOperand],
-    vertex_operands: &[DesignEdgeTreatmentVertexOperand],
-    histories: &[crate::history_records::AsmHistory],
-    (ctx, losses): (
-        &DecodeContext<'_>,
-        &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    ),
-) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
-    use cadmpeg_ir::features::{
-        edge_treatments::{FilletGroup, RadiusSpec, VariableRadius},
-        FeatureDefinition, FeatureOperation,
-    };
-    use cadmpeg_ir::scalar::Length;
-
-    let fixed = or_none!(scope.fixed_fillet_parameters());
-    let stream = or_none!(native_stream(&scope.id));
-    let radius_spec =
-        |group: &crate::records::feature::fixed_parameters::DesignFixedFilletGroup| -> Result<Option<RadiusSpec>, CodecError> { Ok(match group.law() {
-            crate::records::feature::fixed_parameters::DesignFixedFilletLaw::Constant(radius) => {
-                let Some(radius) = cadmpeg_ir::scalar::PositiveLength::new(radius.value.get() * 10.0) else { return Ok(None); };
-                Some(RadiusSpec::Constant {
-                    radius,
-                })
-            }
-            crate::records::feature::fixed_parameters::DesignFixedFilletLaw::Variable {
-                start,
-                end,
-                intermediate,
-            } => {
-                let mut points = Vec::new();
-                let Some(start_radius) = Length::new(start.value.get() * 10.0) else { return Ok(None); };
-                points.push(VariableRadius {
-                    parameter: 0.0,
-                    radius: start_radius,
-                });
-                for row in intermediate {
-
-                    let Some(radius) = Length::new(row.radius.value.get() * 10.0) else { return Ok(None); };
-                    points.push(VariableRadius {
-                        parameter: row.parameter.value.get(),
-                        radius,
-                    });
-                }
-                let Some(end_radius) = Length::new(end.value.get() * 10.0) else { return Ok(None); };
-                points.push(VariableRadius {
-                    parameter: 1.0,
-                    radius: end_radius,
-                });
-                let Some(points) = cadmpeg_ir::features::edge_treatments::VariableRadii::new(points).ok() else { return Ok(None); };
-                Some(RadiusSpec::Variable {
-                    points,
-                })
-            }
-        }) };
-    let mut scope_groups = Vec::new();
-    for group in construction_groups.iter().filter(|group| {
-        native_stream(&group.id) == Some(stream)
-            && group.scope_record_index == scope.record_index
-            && !group.members().is_empty()
-    }) {
-        scope_groups.push(group);
-    }
-    scope_groups.sort_by(|left, right| {
-        left.scope_reference_ordinal
-            .cmp(&right.scope_reference_ordinal)
-    });
-    let mut complete_edge_groups = Vec::new();
-    for group in scope_groups.iter().copied().filter(|group| {
-        group
-            .members()
-            .iter()
-            .map(|member| &member.value)
-            .all(|member| {
-                edge_operands.iter().any(|operand| {
-                    native_stream(&operand.id) == Some(stream)
-                        && operand.scope_record_index == scope.record_index
-                        && operand.record_index() == *member
-                })
-            })
-    }) {
-        complete_edge_groups.push(group);
-    }
-    let selection_pair =
-        crate::design::decode::operands::fillets::fillet_edge_and_face_groups(&scope_groups);
-    let assignments = if let (Some(pair), [fixed_group]) = (selection_pair, fixed.groups.as_slice())
-    {
-        pair.map(|group| (fixed_group, group)).to_vec()
-    } else if complete_edge_groups.len() == fixed.groups.len() {
-        fixed.groups.iter().zip(complete_edge_groups).collect()
-    } else if fixed.groups.len() == 1 && complete_edge_groups.is_empty() {
-        let group = {
-            // Support-face operands share the compact persistent-identity
-            // prefix. A sole construction group cannot be a support group
-            // alongside an unrepresented edge group: it is the Fillet's edge
-            // selection when every member has one exact identity record and
-            // the fixed radius selects a nonempty transition chain.
-            let [group] = scope_groups.as_slice() else {
-                return Ok(None);
-            };
-            let radius = radius_spec(&fixed.groups[0])?;
-            let Some(RadiusSpec::Constant { radius }) = radius else {
-                return Ok(None);
-            };
-            let mut identities = Vec::new();
-            for member in group.members().iter().map(|member| &member.value) {
-                let mut matches = edge_identity_operands.iter().filter(|operand| {
-                    native_stream(&operand.id) == Some(stream)
-                        && operand.scope_record_index == scope.record_index
-                        && operand.group_record_index == group.record_index
-                        && operand.record_index() == *member
-                });
-                let Some(operand) = matches.next().filter(|_| matches.next().is_none()) else {
-                    return Ok(None);
-                };
-                if !operand.layout().is_compact() {
-                    return Ok(None);
-                }
-                identities.push(operand);
-            }
-            or_none!(radius_edge_identity_group_candidates(
-                &identities,
-                radius.get()
-            ));
-            *group
-        };
-        vec![(&fixed.groups[0], group)]
-    } else {
-        return Ok(None);
-    };
-    let mut radii = Vec::new();
-    let mut treatment_groups = Vec::new();
-    for &(fixed_group, edge_group) in &assignments {
-        let radius = or_none!(radius_spec(fixed_group)?);
-        treatment_groups.push(ScopeTreatmentGroup {
-            group: Some(edge_group),
-            radius: match radius {
-                RadiusSpec::Constant { radius } => Some(radius.get()),
-                RadiusSpec::Chordal { .. }
-                | RadiusSpec::Asymmetric { .. }
-                | RadiusSpec::Variable { .. }
-                | RadiusSpec::Unresolved { .. } => None,
+pub(in crate::design) fn treatment_edges(
+    group: &DesignConstructionOperandGroup,
+    groups: &[DesignConstructionOperandGroup],
+    operands: &[DesignEdgeOperand],
+    identity_operands: &[DesignEdgeIdentityOperand],
+    previous_state_id: Option<i64>,
+    treatment_radius: Option<f64>,
+) -> Result<GroupEdges, CodecError> {
+    crate::test_support::with_decode_context(|ctx| {
+        treatment_group(
+            group,
+            EdgeTreatmentInputs {
+                groups,
+                operands,
+                identity_operands,
+                vertex_operands: &[],
+                histories: &[],
+                previous_state_id,
+                treatment_radius,
             },
-        });
-        radii.push(radius);
-    }
-    let feature_id = crate::ids::neutral_feature_id(scope);
-    let selections = arena::resolved_fillet_scope_groups(
-        &treatment_groups,
-        ScopeTreatmentInputs {
-            groups: construction_groups,
-            operands: edge_operands,
-            identity_operands: edge_identity_operands,
-            vertex_operands,
-            histories,
-            previous_state_id: scope.previous_history_state_id(),
-            feature_id: &feature_id,
-        },
-        ctx,
-    )?;
-    let mut groups = Vec::new();
-    for (((fixed_group, _), radius), selection) in assignments.iter().zip(radii).zip(selections) {
-        let selection = or_none!(selection);
-        losses.extend(selection.losses);
-        groups.push(FilletGroup {
-            edges: selection.edges,
-            radius,
-            tangency_weight: fixed_group.tangency_weight().map(|tangency| tangency.value),
-        });
-    }
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Fillet {
-            groups: or_none!(groups.try_into().ok()),
-        },
-    )))
+            None,
+            ctx,
+            &mut Vec::new(),
+        )
+    })
 }
 
 #[cfg(test)]

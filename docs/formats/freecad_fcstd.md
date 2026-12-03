@@ -736,7 +736,9 @@ no occurrence of its own: a container, joint, or link that lists or names it doe
 an `App::LinkGroup` that lists it shows it at the link group's placement. An
 `App::LinkGroup` applies its placement to each object of its `ElementList`. The bodies of a
 definition come only from the `Shape` property of its object. Other shape payloads, such as
-`AddSubShape` and `InternalShape`, are not definition bodies. A datum (`PartDesign::Plane`,
+`AddSubShape` and `InternalShape`, are not definition bodies. The name of a design feature is
+the `Label` of its object, the name the user sees, and a feature whose object stores no `Label`
+states no name; the object's `name` attribute is its identity. A datum (`PartDesign::Plane`,
 `Line`, `Point`, or `CoordinateSystem`) is a feature: a container that lists it holds it as a
 member, and its `Shape` is its display shape, kept in its shape payload record. When `Shape` holds a
 non-null shape whose root location is a rigid transform, that transform is the restored
@@ -1907,6 +1909,8 @@ subelement identity separately from the map mode. The persisted resolved `Placem
 `AttachmentOffset` remain distinct matrices. The native `effective_frame` summary contains
 `Placement × AttachmentOffset` when both are present, and the sole present matrix otherwise.
 The frame of a primitive is the resolved `Placement`.
+FreeCAD rejects a pitch outside [-90, 90] degrees, so an expression that gives
+`AttachmentOffset.Rotation.Pitch` such a value leaves the stored rotation unchanged.
 Validation checks support identity, finite matrices, and the native effective-frame rule. Each named attachment
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
@@ -2173,7 +2177,7 @@ place for the stored value.
 | Projection on a surface | `Mode`, `Height`, `Offset` (a) | |
 | Face | `FaceMakerClass` (field `loops`) | |
 | Datum | | `Length`, `Width`, `ResizeMode`, `MapMode` where the datum has no support |
-| Sketch | | `MapMode` where the sketch has no support, `sketch_name` where its name is not that of its feature |
+| Sketch | | `MapMode` where the sketch has no support |
 | Attachment in mode `MidPoint` | | `MapReversed` |
 | Sketch constraint | `orientation`, `value`, `metadata`, `alignment`, `alignment_index` (a) | `visible`, `virtual_space`, `label_distance`, `label_position` |
 | Parameter of a sketch constraint | `constraint_name` (a), where an earlier constraint of the sketch has the name | |
