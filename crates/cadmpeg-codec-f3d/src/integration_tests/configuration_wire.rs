@@ -411,7 +411,7 @@ pub(crate) fn own(ir: &CadIr, parameter: &ParameterId) -> (String, f64) {
 
 /// The text of the cell of row `row` in the column of the document property
 /// `key` of the table document at `entry` of `ir`.
-fn property_cell(ir: &CadIr, entry: &str, row: &str, key: &str) -> Option<String> {
+pub(super) fn property_cell(ir: &CadIr, entry: &str, row: &str, key: &str) -> Option<String> {
     let table = stored_table(ir, entry);
     let column = table
         .columns

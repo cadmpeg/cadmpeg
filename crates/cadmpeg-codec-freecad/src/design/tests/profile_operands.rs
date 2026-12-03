@@ -334,7 +334,7 @@ fn a_malformed_non_sketch_profile_frame_gives_up_the_frame_and_keeps_the_pocket(
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Pocket"))
+        .find(|feature| crate::test_support::of_object(feature, "Pocket"))
         .expect("pocket feature");
     let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
         &pocket.definition.operation

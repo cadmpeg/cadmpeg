@@ -340,14 +340,7 @@ fn project_brep(
                     let Some(end_point) = edge.end().and_then(|end| vertices.get(end)) else {
                         continue;
                     };
-                    crate::annotations::note(
-                        annotations,
-                        &id,
-                        source_stream,
-                        0,
-                        "feature_input_profile_edge",
-                        Exactness::Derived,
-                    )?;
+                    crate::annotations::derived(annotations, &id);
                     let native_edge_ref = format!("{stream_ordinal}:{}", edge.id.as_str());
                     let geometry_ref = edge
                         .curve()
@@ -407,14 +400,7 @@ fn project_brep(
             }) else {
                 continue;
             };
-            crate::annotations::note(
-                annotations,
-                &id,
-                source_stream,
-                0,
-                "feature_input_profile_point",
-                Exactness::Derived,
-            )?;
+            crate::annotations::derived(annotations, &id);
             let entity_sketch_id = sketch_id.clone();
             let native_vertex_ref = format!("{stream_ordinal}:{}", vertex.id.as_str());
             let mut endpoint_refs = Vec::new();
@@ -478,11 +464,10 @@ fn project_brep(
                 block_offset,
                 stream_ordinal,
                 face_ordinal,
-                stream: source_stream,
             },
             annotations,
             constraints,
-        )?;
+        );
         let name = (!sketch_name.is_empty() && !is_kernel_transmit_header(sketch_name))
             .then(|| sketch_name.to_owned());
         let configuration = configuration.map(str::to_owned);

@@ -345,7 +345,39 @@ fn regions<'a>(
                 hole_boundaries,
             } => {
                 let arrangement = arrangements.get(entities, &sketch.id).ok()?;
-                arrangement.region(outer_boundary, hole_boundaries).ok()
+                let holes = hole_boundaries
+                    .iter()
+                    .map(|hole| {
+                        let [first, second] = hole.as_slice() else {
+                            return hole.as_slice().to_vec();
+                        };
+                        let [start, middle] = first.parameter_range.endpoints();
+                        let [next, end] = second.parameter_range.endpoints();
+                        let circle = entities.iter().any(|entity| {
+                            entity.id() == &first.entity
+                                && matches!(entity.geometry, SketchGeometry::Curve(PlanarCurve::Circle { .. }))
+                        });
+                        if circle
+                            && first.entity == second.entity
+                            && first.reversed == second.reversed
+                            && start == 0.0
+                            && middle == next
+                            && middle > start
+                            && middle < end
+                            && end == std::f64::consts::TAU
+                        {
+                            if let Ok(range) = cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([start, end]) {
+                                let mut whole = first.clone();
+                                whole.parameter_range = range;
+                                return vec![whole];
+                            }
+                            hole.as_slice().to_vec()
+                        } else {
+                            hole.as_slice().to_vec()
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                arrangement.region(outer_boundary, &holes).ok()
             }
         })
         .collect()

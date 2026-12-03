@@ -299,10 +299,9 @@ fn native_patch_edits_nurbs_carriers_beside_untyped_surfaces() {
         )));
 }
 
-#[test]
-fn native_patch_edits_points_without_dropping_untyped_surfaces() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
+/// A triangle on an untyped surface whose three corner points the native
+/// patch writes in place.
+fn untyped_triangle_body() -> Vec<u8> {
     let mut body = Vec::new();
     body.extend(bridge(10, 20, 999));
     body.extend(loop_head(20, 30, 10));
@@ -318,13 +317,20 @@ fn native_patch_edits_points_without_dropping_untyped_surfaces() {
     body.extend(world_point(60, [0.0, 0.0, 0.0]));
     body.extend(world_point(61, [1.0, 0.0, 0.0]));
     body.extend(world_point(62, [0.0, 1.0, 0.0]));
+    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
+    body
+}
 
+#[test]
+fn native_patch_edits_points_without_dropping_untyped_surfaces() {
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+
+    let body = untyped_triangle_body();
     let deltas = parasolid_with_body(
         "deltas body",
         "SCH_SW_33103_11000",
         &line_carrier(800, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
     );
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
     let mut source = sldprt_with_body(&body);
     source.extend(make_block(0x21, "Contents/Config-0-Deltas", &deltas));
     let decoded = SldprtCodec
@@ -373,55 +379,68 @@ fn native_patch_edits_points_without_dropping_untyped_surfaces() {
 }
 
 #[test]
-fn native_patch_requires_point_provenance_annotation() {
-    let mut body = Vec::new();
-    body.extend(bridge(10, 20, 999));
-    body.extend(loop_head(20, 30, 10));
-    body.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    body.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    body.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    body.extend(edge_use(40, 0));
-    body.extend(edge_use(41, 0));
-    body.extend(edge_use(42, 0));
-    body.extend(vertex_use(50, 60));
-    body.extend(vertex_use(51, 61));
-    body.extend(vertex_use(52, 62));
-    body.extend(world_point(60, [0.0, 0.0, 0.0]));
-    body.extend(world_point(61, [1.0, 0.0, 0.0]));
-    body.extend(world_point(62, [0.0, 1.0, 0.0]));
-
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
+fn native_patch_falls_back_for_a_moved_point_with_no_source_position() {
+    let decoded = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(sldprt_with_body(&untyped_triangle_body())),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    let records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
+    let annotations = &decoded.source_fidelity().annotations;
+    let image = records
+        .iter()
+        .find(|record| record.id.as_str() == "sldprt:file:source-image#0")
+        .and_then(|record| record.data)
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    let point_id = decoded.ir().geometry.points[1].id.as_str().to_owned();
-    assert!(decoded
-        .source_fidelity()
-        .annotations
-        .provenance
-        .contains_key(&point_id));
-    let moved = decoded.ir_mut().geometry.points[1].position().get();
-    decoded.ir_mut().geometry.points[1].set_position(
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let input = SourceInput::new(image);
+    let source = Some(input.image(&ctx).unwrap());
+    let mut moved = decoded.ir().clone();
+    let point = &mut moved.geometry.points[1];
+    let position = point.position().get();
+    point.set_position(
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            1_250.0, moved.y, moved.z,
+            1_250.0, position.y, position.z,
         ))
         .expect("a finite position is a point"),
     );
-    decoded
-        .source_fidelity_mut()
-        .annotations
-        .provenance
-        .remove(point_id.as_str());
-
-    let error =
-        crate::test_support::plan_inherited_write_declined(decoded.ir(), decoded.source_fidelity());
+    let id = point.id.as_str().to_owned();
+    let stated = annotations.provenance[id.as_str()].clone();
+    assert!(stated.offset.is_some());
     assert!(
-        error.contains("requires provenance annotation") && error.contains(&point_id),
-        "{error}"
+        super::patch_partition(&moved, annotations, source, 0.001, &ctx)
+            .unwrap()
+            .is_some()
+    );
+
+    // A point the decoder built has no provenance, or a stream and no
+    // position: the patch declines and the writer rebuilds the BREP.
+    let mut unnoted = annotations.clone();
+    unnoted.provenance.remove(id.as_str());
+    assert!(
+        super::patch_partition(&moved, &unnoted, source, 0.001, &ctx)
+            .unwrap()
+            .is_none()
+    );
+    let mut builder = cadmpeg_ir::AnnotationBuilder::resume(annotations.clone());
+    let stream = cadmpeg_ir::annotations::StreamHandle::new(
+        cadmpeg_ir::StreamName::try_from(stated.stream().to_owned()).unwrap(),
+    );
+    builder.note(
+        crate::annotations::native_key(&id).unwrap(),
+        &stream,
+        None,
+        stated.tag.as_deref(),
+    );
+    let unplaced = builder.build();
+    assert_eq!(unplaced.provenance[id.as_str()].offset, None);
+    assert!(
+        super::patch_partition(&moved, &unplaced, source, 0.001, &ctx)
+            .unwrap()
+            .is_none()
     );
 }
 

@@ -23,7 +23,7 @@ use cadmpeg_test_support::wire;
 
 use super::super::{
     mesh_attribute_channels, mesh_texture_asset, mesh_texture_assignments,
-    report_design_projection_gaps, MeshProjection,
+    report_design_projection_gaps,
 };
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
@@ -240,91 +240,6 @@ fn capped_rectangular_pattern_instance_search_reports_a_loss() {
         .find(|loss| loss.code == F3dLossCode::FeaturePatternInstanceSearchCapped.kind())
         .expect("pattern instance search loss");
     assert_eq!(loss.message, "1 rectangular pattern(s) have no instance transforms or direction because their instance search exceeded the local cap RECTANGULAR_PATTERN_RUN_WORK (1048576).");
-}
-
-#[test]
-fn mesh_feature_binds_tessellations_in_design_body_order() {
-    let scope_id = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
-    let mut scope = DesignParameterScope::empty(
-        scope_id,
-        crate::records::feature::scope::DesignFeatureKind::BaseMeshFeature,
-        10,
-    );
-    // The feature's owning entity reference is distinct from its scope index.
-    scope
-        .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![221]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    let mut features = vec![Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:model:feature#mesh-import").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: Some("Base Mesh Feature".into()),
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Base Mesh Feature".into(),
-                parameters: std::collections::BTreeMap::new(),
-            }),
-        ),
-        native_ref: Some(scope_id.into()),
-    }];
-    let projection = MeshProjection {
-        count: 2,
-        unjoined: 0,
-        tessellations_by_scope: std::collections::HashMap::from([(
-            ("f3d:Design/BulkStream.dat".into(), 10),
-            vec![
-                "test:model:tessellation#z-body".into(),
-                "test:model:tessellation#a-body".into(),
-            ],
-        )]),
-    };
-
-    let archive = crate::test_support::zip_fixture::synthetic_f3d(false);
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        with_test_ctx(|ctx| {
-            super::super::mesh_import::bind_features(
-                ctx,
-                scan,
-                &mut features,
-                &[scope],
-                &projection,
-            )
-            .unwrap();
-        });
-    });
-
-    assert_eq!(
-        *features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::MeshImport {
-            tessellations: cadmpeg_ir::features::mesh::MeshSelection::Tessellations(
-                vec![
-                    cadmpeg_ir::tessellation::TessellationId::mint(
-                        "test:model:tessellation#z-body"
-                    )
-                    .unwrap(),
-                    cadmpeg_ir::tessellation::TessellationId::mint(
-                        "test:model:tessellation#a-body"
-                    )
-                    .unwrap(),
-                ]
-                .try_into()
-                .unwrap()
-            ),
-        })
-    );
 }
 
 #[test]

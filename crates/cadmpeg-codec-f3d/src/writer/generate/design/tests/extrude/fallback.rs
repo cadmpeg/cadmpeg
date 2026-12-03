@@ -468,7 +468,7 @@ fn a_sketch_whose_records_fail_is_dropped_with_the_item_that_needs_it() {
     let _failing = fail_records([profile.as_str()]);
     let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::GeometryTrue);
     assert_eq!(kinds(&decoded), ["sketch", "base"], "{:#?}", report.losses);
-    assert_eq!(decoded.model.sketches.len(), 1);
+    assert_eq!(decoded.design.sketches.len(), 1);
     let missing = loss(&report, EVALUATION_MISSING).join("\n");
     assert!(
         missing.contains(&format!(

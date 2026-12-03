@@ -795,7 +795,7 @@ fn driven_constraint_keeps_its_source_expression_on_the_named_native_object() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sketch"))
+        .find(|feature| crate::test_support::of_object(feature, "Sketch"))
         .unwrap();
     assert_eq!(
         feature

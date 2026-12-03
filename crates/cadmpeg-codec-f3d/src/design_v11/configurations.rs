@@ -184,13 +184,13 @@ pub(crate) fn project(
         (
             F3dLossCode::ConfigurationReferencedDesignUnscoped,
             unscoped.len(),
-            "configuration row(s) of documents with no design scope of their own stay v10 configurations",
+            "configuration row(s) of documents with no design scope of their own are not stated in the design",
             unscoped.join(" "),
         ),
         (
             F3dLossCode::ConfigurationScopeWithoutActiveRow,
             inactive.len(),
-            "configuration row(s) of scopes whose active row does not resolve stay v10 configurations",
+            "configuration row(s) of scopes whose active row does not resolve are not stated in the design",
             inactive.join(" "),
         ),
         (

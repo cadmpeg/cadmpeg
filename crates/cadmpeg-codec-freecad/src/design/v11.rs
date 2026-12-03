@@ -109,8 +109,8 @@ pub(crate) fn project(
         .filter(|id| !history.contained.contains(**id))
         .map(|id| Member::Feature((*id).clone()))
         .collect::<BTreeSet<_>>();
-    let mut places = places(ir, &definition, objects, assembly.nodes, losses);
-    places.extend(unresolved_places(objects, &assembly.nodes.unresolved));
+    let mut places = places(ir, &definition, &source, assembly.nodes, losses);
+    places.extend(unresolved_places(&source, &assembly.nodes.unresolved));
     grouped.extend(places.iter().map(|place| Member::Feature(place.id.clone())));
     features.extend(places);
     let joints = joints::project(
@@ -413,7 +413,7 @@ fn spanned_definitions<'a>(
 fn places(
     ir: &CadIr,
     definition: &ProductDefinitionId,
-    objects: &[ObjectRecord],
+    source: &Source<'_>,
     nodes: &ProductNodes,
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature> {
@@ -445,10 +445,6 @@ fn places(
         .product_definitions
         .iter()
         .filter_map(|definition| Some((&definition.id, definition.native_ref.as_ref()?.as_str())))
-        .collect::<HashMap<_, _>>();
-    let names = objects
-        .iter()
-        .map(|object| (object.id().as_str(), object.name()))
         .collect::<HashMap<_, _>>();
     let mut features = Vec::new();
     for link in nodes
@@ -498,9 +494,7 @@ fn places(
         features.push(Feature {
             unstated: None,
             id,
-            name: names
-                .get(link.object.as_str())
-                .map(|name| (*name).to_owned()),
+            name: source.label(&link.object),
             suppressed: None,
             definition: FeatureDefinition {
                 operation,
@@ -520,7 +514,7 @@ fn places(
 /// The feature of each link given up for a member or element list
 /// stored in a form the decoder cannot read: a `Place` whose operation is
 /// unresolved, at the placement the link stores (§3.3).
-fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) -> Vec<Feature> {
+fn unresolved_places(source: &Source<'_>, unresolved: &[UnresolvedLink]) -> Vec<Feature> {
     let mut features = Vec::new();
     for link in unresolved {
         let Ok(id) = FeatureId::mint(format!(
@@ -532,10 +526,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
         features.push(Feature {
             unstated: None,
             id,
-            name: objects
-                .iter()
-                .find(|object| object.id() == &link.object)
-                .map(|object| object.name().to_owned()),
+            name: source.label(&link.object),
             suppressed: None,
             definition: FeatureDefinition {
                 operation: FeatureOperation::unresolved(OperationFamily::Place),
@@ -702,14 +693,7 @@ impl<'a> Source<'a> {
 
     /// The `Label` that object `object` stores, its user-visible name.
     fn label(&self, object: &str) -> Option<String> {
-        self.property(object, "Label")
-            .filter(|property| property.type_name == "App::PropertyString")?
-            .values()
-            .iter()
-            .find(|value| value.tag == "String")?
-            .attributes
-            .get("value")
-            .cloned()
+        self.property(object, "Label")?.label().map(str::to_owned)
     }
 
     /// The `Placement` that object `object` stores, as a construction: `None`
@@ -860,7 +844,7 @@ fn feature(
     Feature {
         unstated: None,
         id: read.id.clone(),
-        name: Some(read.name.clone()),
+        name: read.name.clone(),
         suppressed: read.suppressed.map(Dimension::Literal),
         definition: FeatureDefinition {
             operation,

@@ -169,7 +169,7 @@ fn equation_annotation_uses_definition_source_base() {
     assert_eq!(equations.len(), 1);
     assert_eq!(
         equations[0].offset,
-        cadmpeg_core::decode::u64_from_index(1000 + row_start)
+        Some(cadmpeg_core::decode::u64_from_index(1000 + row_start))
     );
 }
 

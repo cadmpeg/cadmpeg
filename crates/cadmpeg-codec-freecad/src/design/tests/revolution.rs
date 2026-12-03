@@ -65,7 +65,7 @@ fn revolve_and_groove_keep_reversed_axis_and_each_side() {
                     .design
                     .features
                     .iter()
-                    .find(|feature| feature.name.as_deref() == Some("Sweep"))
+                    .find(|feature| crate::test_support::of_object(feature, "Sweep"))
                     .unwrap();
                 let operation = &feature.definition.operation;
                 if !admitted {

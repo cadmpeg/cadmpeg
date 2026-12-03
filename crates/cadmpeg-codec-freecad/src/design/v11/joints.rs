@@ -272,10 +272,7 @@ pub(super) fn project(
                 joints.features.push(Feature {
                     unstated: None,
                     id,
-                    name: products
-                        .names
-                        .get(record.object())
-                        .map(|name| (*name).to_owned()),
+                    name: source.label(record.object()),
                     suppressed: record.parameters().suppressed().map(Dimension::Literal),
                     definition: FeatureDefinition {
                         operation: FeatureOperation::Joint(Box::new(joint)),

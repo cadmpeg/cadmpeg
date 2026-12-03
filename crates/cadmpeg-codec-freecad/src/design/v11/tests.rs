@@ -480,6 +480,45 @@ fn an_object_of_a_document_with_no_body_is_a_member_of_the_root_group() {
 }
 
 #[test]
+fn a_feature_is_named_by_its_stored_label() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3">
+ <Object type="Part::Feature" name="Pad" id="1"/>
+ <Object type="Part::Feature" name="Unlabelled" id="2"/>
+ <Object type="App::Link" name="Instance" id="3"/>
+</Objects>
+<ObjectData Count="3">
+ <Object name="Pad"><Properties Count="1">
+  <Property name="Label" type="App::PropertyString"><String value="Boss &amp; Rim"/></Property>
+ </Properties></Object>
+ <Object name="Unlabelled"><Properties Count="0"/></Object>
+ <Object name="Instance"><Properties Count="2">
+  <Property name="Label" type="App::PropertyString"><String value="Spacer"/></Property>
+  <Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Unlabelled"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let name = |id: &str| {
+        ir.design
+            .features
+            .iter()
+            .find(|feature| feature.id.as_str() == id)
+            .unwrap()
+            .name
+            .clone()
+    };
+    assert_eq!(
+        name("fcstd:design:feature#Pad").as_deref(),
+        Some("Boss & Rim")
+    );
+    assert_eq!(name("fcstd:design:feature#Unlabelled"), None);
+    assert_eq!(
+        name("fcstd:design:feature#Instance").as_deref(),
+        Some("Spacer")
+    );
+}
+
+#[test]
 fn a_body_with_no_member_states_no_scope_and_no_container() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="PartDesign::Body" name="Body" id="1"/></Objects>
@@ -1000,7 +1039,7 @@ fn instance_place(ir: &CadIr) -> Place {
         .iter()
         .find(|feature| Member::Feature(feature.id.clone()) == instance)
         .unwrap_or_else(|| panic!("{:?}", ir.design.features));
-    assert_eq!(feature.name.as_deref(), Some("Instance"));
+    assert_eq!(feature.name, None);
     let FeatureOperation::Place(place) = &feature.definition.operation else {
         panic!("{:?}", feature.definition.operation);
     };
@@ -1208,7 +1247,7 @@ fn a_joint_with_a_connector_that_names_no_object_is_a_loss() {
         ir.design
             .features
             .iter()
-            .all(|feature| feature.name.as_deref() != Some("Broken")),
+            .all(|feature| !crate::test_support::of_object(feature, "Broken")),
         "{:?}",
         ir.design.features
     );

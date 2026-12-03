@@ -38,7 +38,7 @@ fn placement(record_index: u32) -> DesignSketchPlacement {
             DesignSketchFrameForm::ScopeExplicit(identity.try_into().unwrap()),
         )
         .unwrap(),
-        id: format!("f3d:Design/BulkStream.dat:sketch-placement#{record_index}"),
+        id: format!("f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat:sketch-placement#{record_index}"),
         scope_record_index: Some(10),
         entity_id: format!("0_{record_index}").try_into().unwrap(),
         visibility: None,
@@ -51,7 +51,8 @@ fn placement(record_index: u32) -> DesignSketchPlacement {
 
 fn point() -> SketchPoint {
     SketchPoint::try_from(SketchPointDraft {
-        id: "f3d:Design/BulkStream.dat:sketch-point#30".to_owned(),
+        id: "f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat:sketch-point#30"
+            .to_owned(),
         record_index: 30,
         owner_reference: None,
         geometry_group: None,
@@ -75,7 +76,9 @@ fn point() -> SketchPoint {
 
 fn relation() -> SketchRelation {
     SketchRelation::try_new(SketchRelationDraft {
-        id: "f3d:Design/BulkStream.dat:sketch-relation#40".to_owned(),
+        id:
+            "f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat:sketch-relation#40"
+                .to_owned(),
         record_index: 40,
         class_tag: "300".to_owned().try_into().unwrap(),
         byte_offset: 0,
@@ -158,6 +161,13 @@ fn the_sketch_read_decides_the_provenance_of_sketches() {
         })
         .unwrap()
         .provenance;
+        for note in provenance.values() {
+            assert_eq!(
+                note.stream(),
+                "f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat"
+            );
+            assert_eq!(note.offset, None);
+        }
         ids.iter()
             .filter_map(|id| Some(((*id).to_owned(), provenance.get(*id)?.tag.clone()?)))
             .collect::<BTreeMap<_, _>>()

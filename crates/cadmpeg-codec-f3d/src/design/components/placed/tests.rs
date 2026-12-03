@@ -1,4 +1,4 @@
-use super::{arena, read, Sources};
+use super::{read, Sources};
 use crate::design::components::paths::LocalOccurrencePaths;
 use crate::design::components::ComponentInserts;
 use crate::loss::F3dLossCode;
@@ -6,45 +6,8 @@ use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::{features::selections::InsertedComponents, members::DistinctMembers};
-use std::collections::BTreeMap;
-
-/// The arena features and the losses of the occurrences that `scopes` place.
-pub(crate) fn project(
-    features: &mut [Feature],
-    scopes: &[DesignParameterScope],
-    sources: &Sources<'_>,
-) -> Vec<LossNote> {
-    let mut scopes = scopes.to_vec();
-    let timeline_scopes = features
-        .iter()
-        .filter_map(|feature| feature.native_ref.clone())
-        .collect();
-    let losses = read(&mut scopes, &timeline_scopes, sources);
-    arena(features, &scopes).expect("placed occurrences");
-    losses
-}
-
-pub(crate) fn project_features(
-    features: &mut [Feature],
-    scopes: &[DesignParameterScope],
-    paths: &LocalOccurrencePaths,
-    occurrences: &[Occurrence],
-) -> Vec<LossNote> {
-    project(
-        features,
-        scopes,
-        &Sources {
-            references: &[],
-            paths,
-            carriers: &[],
-            occurrences,
-        },
-    )
-}
 
 fn scope() -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
@@ -58,26 +21,22 @@ fn scope() -> DesignParameterScope {
     scope
 }
 
-fn feature(scope: &DesignParameterScope) -> Feature {
-    Feature {
-        product_definition: None,
-        id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:model:feature#insert").unwrap(),
-        ordinal: 1,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: Some("Component Insert".to_owned()),
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Component Insert".into(),
-                parameters: BTreeMap::default(),
-            }),
-        ),
-        native_ref: Some(scope.id.clone()),
-    }
+pub(crate) fn placed(
+    scopes: &mut [DesignParameterScope],
+    paths: &LocalOccurrencePaths,
+    occurrences: &[Occurrence],
+) -> Vec<LossNote> {
+    let timeline = scopes.iter().map(|scope| scope.id.clone()).collect();
+    read(
+        scopes,
+        &timeline,
+        &Sources {
+            references: &[],
+            paths,
+            carriers: &[],
+            occurrences,
+        },
+    )
 }
 
 #[test]
@@ -124,18 +83,17 @@ fn authored_partial_insert_retains_placement_and_an_unresolved_source() {
             .collect::<Vec<_>>(),
         [&F3dLossCode::ComponentInsertContainerAssumed.kind()]
     );
-    let mut feature = feature(&scope);
-    let losses = project_features(
-        std::slice::from_mut(&mut feature),
-        scopes,
+    let mut placed_scope = [scope.clone()];
+    let losses = placed(
+        &mut placed_scope,
         &LocalOccurrencePaths::default(),
         &occurrences,
     );
+    let placed = placed_scope[0].placed_occurrences.as_ref().unwrap();
+    assert!(placed.complete());
     assert_eq!(
-        feature.evaluation.definition(),
-        &FeatureDefinition::Operation(FeatureOperation::InsertComponent {
-            occurrence: occurrence.id.clone()
-        })
+        placed.occurrences.as_slice(),
+        std::slice::from_ref(&occurrence.id)
     );
     assert_eq!(losses.len(), 1);
     assert_eq!(
@@ -147,23 +105,11 @@ fn authored_partial_insert_retains_placement_and_an_unresolved_source() {
 #[test]
 fn an_insert_without_a_projected_occurrence_retains_native_membership() {
     let scope = scope();
-    let mut feature = feature(&scope);
-    let losses = project_features(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &LocalOccurrencePaths::default(),
-        &[],
-    );
-    let FeatureDefinition::Operation(FeatureOperation::InsertComponents {
-        components: InsertedComponents::Native { native },
-    }) = feature.evaluation.definition()
-    else {
-        panic!("expected unresolved insertion membership")
-    };
-    assert_eq!(
-        native.as_str(),
-        "f3d:Design/BulkStream.dat:design-parameter-scope#30"
-    );
+    let mut scopes = [scope];
+    let losses = placed(&mut scopes, &LocalOccurrencePaths::default(), &[]);
+    let held = scopes[0].placed_occurrences.as_ref().unwrap();
+    assert!(held.occurrences.is_empty());
+    assert_eq!(held.unjoined, [30]);
     assert_eq!(
         losses[0].code,
         F3dLossCode::FeatureComponentInsertMembershipAssumed.kind()
@@ -177,16 +123,9 @@ fn a_scope_without_an_admitted_placement_keeps_its_current_definition() {
         DesignFeatureKind::ComponentInsert,
         40,
     );
-    let mut feature = feature(&scope);
-    let before = feature.clone();
-    assert!(project_features(
-        std::slice::from_mut(&mut feature),
-        &[scope],
-        &LocalOccurrencePaths::default(),
-        &[]
-    )
-    .is_empty());
-    assert_eq!(feature, before);
+    let mut scopes = [scope];
+    assert!(placed(&mut scopes, &LocalOccurrencePaths::default(), &[]).is_empty());
+    assert!(scopes[0].placed_occurrences.is_none());
 }
 
 #[test]
@@ -207,12 +146,15 @@ fn repeated_native_tokens_keep_per_scope_occurrences_with_membership_assumptions
     assert_eq!(occurrences.len(), 2);
     assert_ne!(occurrences[0].id, occurrences[1].id);
     for (scope, occurrence) in scopes.iter().zip(occurrences) {
-        let mut feature = feature(scope);
-        let losses = project_features(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(scope),
+        let mut scopes = [scope.clone()];
+        let losses = placed(
+            &mut scopes,
             &LocalOccurrencePaths::default(),
-            &[occurrence],
+            std::slice::from_ref(&occurrence),
+        );
+        assert_eq!(
+            scopes[0].placed_occurrences.as_ref().unwrap().occurrences,
+            [occurrence.id]
         );
         assert_eq!(
             losses[0].code,
@@ -267,18 +209,19 @@ fn legacy_partial_insert_projection_names_its_membership_assumption() {
         let inserts = ComponentInserts::decide(scopes, &timelines, &[]);
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
         assert_eq!(occurrences.len(), 1);
-        let mut feature = feature(&scope);
-        let losses = project_features(
-            std::slice::from_mut(&mut feature),
-            scopes,
+        let mut placed_scope = [scope.clone()];
+        let losses = placed(
+            &mut placed_scope,
             &LocalOccurrencePaths::default(),
             &occurrences,
         );
         assert_eq!(
-            feature.evaluation.definition(),
-            &FeatureDefinition::Operation(FeatureOperation::InsertComponent {
-                occurrence: occurrences[0].id.clone()
-            })
+            placed_scope[0]
+                .placed_occurrences
+                .as_ref()
+                .unwrap()
+                .occurrences,
+            [occurrences[0].id.clone()]
         );
         assert_eq!(
             losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
@@ -314,20 +257,13 @@ fn a_paste_of_a_local_component_places_its_copy() {
             copied_transform_offset: 0,
         });
     }
-    let mut feature = feature(&scope);
-    let losses = project_features(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &LocalOccurrencePaths::default(),
-        &[],
-    );
+    let mut scopes = [scope];
+    let losses = placed(&mut scopes, &LocalOccurrencePaths::default(), &[]);
     assert!(losses.is_empty());
     assert_eq!(
-        feature.evaluation.definition(),
-        &FeatureDefinition::Operation(FeatureOperation::InsertComponent {
-            occurrence: crate::ids::neutral_component_occurrence_id(
-                &DesignOccurrenceKey::try_from(guid("3")).unwrap()
-            ),
-        })
+        scopes[0].placed_occurrences.as_ref().unwrap().occurrences,
+        [crate::ids::neutral_component_occurrence_id(
+            &DesignOccurrenceKey::try_from(guid("3")).unwrap()
+        )]
     );
 }

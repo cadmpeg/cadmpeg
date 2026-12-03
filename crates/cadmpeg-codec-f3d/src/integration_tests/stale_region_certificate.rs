@@ -427,7 +427,6 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
                 members: &[],
                 sketches: std::slice::from_ref(&sketch),
                 curve_resolution: &SketchCurveSelectionResolution {
-                    scopes: std::slice::from_ref(&scope),
                     groups: &[],
                     operands: &[],
                     profile_curves: &[],

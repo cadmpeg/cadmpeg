@@ -3984,19 +3984,7 @@ fn decode_graph_inner(
         let (mut start_id, mut end_id) = if let Some((position, _)) = closed_point {
             let point_id = id_closed_point(e);
             let vertex_id = id_closed_vertex(e);
-            let seam_note = if carriers.curve(curve_attr).is_some_and(|curve| {
-                matches!(
-                    curve.carrier().geometry,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-                )
-            }) {
-                "derived_closed_circle_seam"
-            } else {
-                "derived_closed_curve_seam"
-            };
-            annotations.note(&point_id, &source_stream, 0, Some(seam_note));
             annotations.exactness(&point_id, Exactness::Derived);
-            annotations.note(&vertex_id, &source_stream, 0, Some(seam_note));
             annotations.exactness(&vertex_id, Exactness::Derived);
             let finite_position = cadmpeg_ir::units::FinitePoint3::new(position)
                 .ok_or(Point::NON_FINITE_POSITION)
@@ -4398,21 +4386,17 @@ fn decode_graph_inner(
                             &pcurve_namespace(),
                             cadmpeg_ir::identity_key!("intersection:").then(ce_attr),
                         );
-                        let offset = curve_carrier.offset;
-                        annotations.note(
-                            &id,
-                            &source_stream,
-                            u64_from_index(offset),
-                            Some(match source {
-                                IntersectionPcurveSource::StoredCache => "surface_intersection_uv",
-                                IntersectionPcurveSource::AnalyticInverse => {
-                                    "derived_intersection_analytic_uv"
-                                }
-                                IntersectionPcurveSource::NurbsInverse => {
-                                    "derived_intersection_nurbs_uv"
-                                }
-                            }),
-                        );
+                        // A pcurve inverted from the curve and surface has no
+                        // record of its own; a stored cache is read from the
+                        // intersection record.
+                        if source == IntersectionPcurveSource::StoredCache {
+                            annotations.note(
+                                &id,
+                                &source_stream,
+                                u64_from_index(curve_carrier.offset),
+                                Some("surface_intersection_uv"),
+                            );
+                        }
                         annotations.exactness(&id, Exactness::Derived);
                         admit_brep_entity(ctx)?;
                         out.pcurves.push(Pcurve {
@@ -5324,14 +5308,14 @@ fn decode_graph_inner(
             });
         }
     }
-    synthesize_cylinder_seams(ctx, &mut out, &mut annotations, &source_stream)?;
-    synthesize_sphere_seams(ctx, &mut out, &mut annotations, &source_stream)?;
+    synthesize_cylinder_seams(ctx, &mut out, &mut annotations)?;
+    synthesize_sphere_seams(ctx, &mut out, &mut annotations)?;
     phase_full_turn_edge_ranges(&mut out, &mut annotations)?;
-    derive_planar_pcurves(ctx, &mut out, &mut annotations, &source_stream)?;
-    derive_cylindrical_pcurves(ctx, &mut out, &mut annotations, &source_stream)?;
-    derive_revolved_circle_pcurves(ctx, &mut out, &mut annotations, &source_stream)?;
-    derive_spherical_pcurves(ctx, &mut out, &mut annotations, &source_stream)?;
-    derive_nurbs_isoparametric_pcurves(ctx, &mut out, &mut annotations, &source_stream)?;
+    derive_planar_pcurves(ctx, &mut out, &mut annotations)?;
+    derive_cylindrical_pcurves(ctx, &mut out, &mut annotations)?;
+    derive_revolved_circle_pcurves(ctx, &mut out, &mut annotations)?;
+    derive_spherical_pcurves(ctx, &mut out, &mut annotations)?;
+    derive_nurbs_isoparametric_pcurves(ctx, &mut out, &mut annotations)?;
     prune_rejected_topology(&mut out, &unbuilt_uses);
     out.stats.tolerant_edges_without_curve = out
         .edges
@@ -5376,12 +5360,13 @@ fn decode_graph_inner(
         let mut annotate_group = |key: AnnotationKey,
                                   source: Option<(usize, &str)>|
          -> Result<(), cadmpeg_core::CodecError> {
-            let (offset, tag, exactness) = source.map_or(
-                (0, "synthetic_grouping", Exactness::Derived),
-                |(offset, tag)| (offset, tag, Exactness::ByteExact),
-            );
+            // A grouping with no BODY record is derived and has no provenance.
+            let Some((offset, tag)) = source else {
+                annotations.exactness(key, Exactness::Derived);
+                return Ok(());
+            };
             annotations.note(&key, &source_stream, u64_from_index(offset), Some(tag));
-            annotations.exactness(key, exactness);
+            annotations.exactness(key, Exactness::ByteExact);
             Ok(())
         };
         annotate_group(
@@ -5692,7 +5677,6 @@ fn derive_planar_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let loop_faces = out
         .loops
@@ -5886,7 +5870,6 @@ fn derive_planar_pcurves(
             }];
             out.coedges[*index].pcurves = uses;
         }
-        annotations.note(&id, source_stream, 0, Some("derived_planar_pcurve"));
         annotations.exactness(&id, Exactness::Derived);
         admit_brep_entity(ctx)?;
         out.pcurves.push(pcurve);
@@ -5898,7 +5881,6 @@ fn derive_cylindrical_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut refusals = Vec::new();
     let loop_faces = out
@@ -6264,7 +6246,6 @@ fn derive_cylindrical_pcurves(
             }];
             out.coedges[*index].pcurves = uses;
         }
-        annotations.note(&id, source_stream, 0, Some("derived_cylindrical_pcurve"));
         annotations.exactness(&id, Exactness::Derived);
         admit_brep_entity(ctx)?;
         out.pcurves.push(pcurve);
@@ -6632,7 +6613,6 @@ fn derive_revolved_circle_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let loop_faces = out
         .loops
@@ -6797,12 +6777,6 @@ fn derive_revolved_circle_pcurves(
             }];
             out.coedges[*index].pcurves = uses;
         }
-        annotations.note(
-            &id,
-            source_stream,
-            0,
-            Some("derived_revolved_circle_pcurve"),
-        );
         annotations.exactness(&id, Exactness::Derived);
         admit_brep_entity(ctx)?;
         out.pcurves.push(pcurve);
@@ -6909,7 +6883,6 @@ fn derive_spherical_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     if !has_sphere_surface(&out.surfaces) {
         return Ok(());
@@ -7172,7 +7145,6 @@ fn derive_spherical_pcurves(
                     parameter_range,
                 });
         }
-        annotations.note(&id, source_stream, 0, Some("derived_spherical_pcurve"));
         annotations.exactness(&id, Exactness::Derived);
         admit_brep_entity(ctx)?;
         out.pcurves.push(pcurve);
@@ -7184,7 +7156,6 @@ fn derive_nurbs_isoparametric_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let loop_faces = out
         .loops
@@ -7388,16 +7359,6 @@ fn derive_nurbs_isoparametric_pcurves(
             }];
             out.coedges[*index].pcurves = uses;
         }
-        annotations.note(
-            &id,
-            source_stream,
-            0,
-            Some(if cache {
-                "derived_nurbs_surface_cache_pcurve"
-            } else {
-                "derived_nurbs_isoparametric_pcurve"
-            }),
-        );
         annotations.exactness(&id, Exactness::Derived);
         if let Some(tolerance) = pcurve.fit_tolerance().filter(|_| cache) {
             out.approximations.inverse_boundary(tolerance.get());
@@ -9161,7 +9122,6 @@ fn synthesize_cylinder_seams(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let surfaces = out
         .surfaces
@@ -9349,7 +9309,6 @@ fn synthesize_cylinder_seams(
             AnnotationKey::from(&seam_a),
             AnnotationKey::from(&seam_b),
         ] {
-            annotations.note(&key, source_stream, 0, Some("derived_periodic_seam"));
             annotations.exactness(key, Exactness::Derived);
         }
         admit_brep_entity(ctx)?;
@@ -9436,7 +9395,6 @@ fn synthesize_sphere_seams(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
 ) -> Result<(), cadmpeg_core::CodecError> {
     if !has_sphere_surface(&out.surfaces) {
         return Ok(());
@@ -9556,7 +9514,6 @@ fn synthesize_sphere_seams(
             &cadmpeg_ir::identity_namespace!("sldprt", "brep", "curve"),
             cadmpeg_ir::identity_key!("sphere-seam:").then(out.edges[edge_index].id.key()),
         );
-        annotations.note(&curve_id, source_stream, 0, Some("derived_sphere_seam"));
         annotations.exactness(&curve_id, Exactness::Derived);
         admit_brep_entity(ctx)?;
         out.curves.push(Curve {
@@ -9721,7 +9678,6 @@ fn synthesize_sphere_seams(
                     AnnotationKey::from(&point_id),
                     AnnotationKey::from(&vertex_id),
                 ] {
-                    annotations.note(&key, source_stream, 0, Some("derived_sphere_seam"));
                     annotations.exactness(key, Exactness::Derived);
                 }
                 admit_brep_entity(ctx)?;
@@ -9759,7 +9715,6 @@ fn synthesize_sphere_seams(
             AnnotationKey::from(&coedge_id),
             AnnotationKey::from(&pcurve_id),
         ] {
-            annotations.note(&key, source_stream, 0, Some("derived_sphere_seam"));
             annotations.exactness(key, Exactness::Derived);
         }
         admit_brep_entity(ctx)?;
@@ -11762,9 +11717,7 @@ mod tests {
             ..Default::default()
         };
         let mut annotations = AnnotationBuilder::new();
-        let source_stream =
-            cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test"));
-        super::derive_cylindrical_pcurves(&ctx, &mut brep, &mut annotations, &source_stream)
+        super::derive_cylindrical_pcurves(&ctx, &mut brep, &mut annotations)
             .expect("cylindrical pcurve derivation");
 
         assert!(brep.pcurves.is_empty());

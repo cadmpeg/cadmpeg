@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    derived_base_groups, derived_base_output_order, derived_base_scopes_property,
-    feature_derived_base_scopes, DesignDerivedBaseOwner,
-};
+use super::{derived_base_groups, DesignDerivedBaseOwner};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -111,63 +107,6 @@ fn a_derived_base_group_beside_an_unreadable_sibling_does_not_hold() {
     assert!(
         grouped(&other_kind).is_empty(),
         "only derived base scopes group"
-    );
-}
-
-fn feature(native_ref: &str, group: Option<&str>) -> cadmpeg_ir::features::Feature {
-    let mut feature = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:test:feature#1").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::members::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Native {
-                    kind: "Derived Base Feature".into(),
-                    parameters: std::collections::BTreeMap::default(),
-                },
-            ),
-        ),
-        native_ref: Some(native_ref.to_owned()),
-    };
-    if let Some(group) = group {
-        feature
-            .source_properties
-            .insert(derived_base_scopes_property(), group.to_owned());
-    }
-    feature
-}
-
-#[test]
-fn a_projected_derive_feature_lists_its_scopes_and_orders_its_outputs_by_scope() {
-    let scopes = [derived(70, 62, 77, Some(50)), derived(79, 77, 78, Some(50))];
-    let leader = feature(&scopes[0].id, Some("70,79"));
-    let members = feature_derived_base_scopes(&leader, &scopes).expect("group");
-    assert_eq!(
-        members
-            .iter()
-            .map(|scope| scope.record_index)
-            .collect::<Vec<_>>(),
-        [70, 79]
-    );
-    let states = HashMap::from([((0, 77), Some(vec![5])), ((0, 78), Some(vec![3]))]);
-    assert_eq!(
-        derived_base_output_order(&members, 0, &states, vec![3, 5]),
-        [5, 3]
-    );
-
-    let plain = feature(&scopes[0].id, None);
-    assert!(feature_derived_base_scopes(&plain, &scopes).is_none());
-    let unknown = feature(&scopes[0].id, Some("70,99"));
-    assert!(
-        feature_derived_base_scopes(&unknown, &scopes).is_none(),
-        "a listed record without a scope voids the group"
     );
 }
 

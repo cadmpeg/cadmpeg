@@ -5998,25 +5998,6 @@ pub(super) fn project_to_sketch(sketch: &crate::design::sketches::Sketch, point:
     Point2::new(offset.dot(u_axis.get()), offset.dot(v_axis))
 }
 
-/// Model-space position of the sketch-plane point `point`.
-pub(super) fn sketch_point_to_model(
-    sketch: &crate::design::sketches::Sketch,
-    point: Point2,
-) -> Option<cadmpeg_ir::units::FinitePoint3> {
-    let crate::design::sketches::SketchFrame {
-        origin,
-        normal,
-        u_axis,
-    } = sketch.frame;
-    let v_axis = normal.cross(u_axis.get());
-    cadmpeg_ir::units::FinitePoint3::new(
-        origin
-            .get()
-            .translated(u_axis.get(), point.u)
-            .translated(v_axis, point.v),
-    )
-}
-
 pub(super) fn point_on_sketch_entity(
     point: Point2,
     entity: &crate::design::sketches::SketchEntity,

@@ -10,8 +10,6 @@ use cadmpeg_ir::design::regions::TrimmedUse;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::FaceId;
 
-mod arena;
-
 const EMPTY: &str = "a selection has no member";
 const REPEATED: &str = "a selection names a member twice";
 

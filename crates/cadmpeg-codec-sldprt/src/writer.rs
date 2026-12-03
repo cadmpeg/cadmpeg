@@ -2053,7 +2053,15 @@ fn patch_retained_swobjects_metadata(
             unwritten.record(attribute.id.as_str(), reason, held);
             continue;
         }
-        attributes.push((provenance.stream().to_owned(), provenance.offset, attribute));
+        let Some(offset) = provenance.offset else {
+            unwritten.record(
+                attribute.id.as_str(),
+                Unwritten::RetainedMismatch,
+                Held::Source,
+            );
+            continue;
+        };
+        attributes.push((provenance.stream().to_owned(), offset, attribute));
     }
     attributes.sort_by(|left, right| (&left.0, Reverse(left.1)).cmp(&(&right.0, Reverse(right.1))));
 

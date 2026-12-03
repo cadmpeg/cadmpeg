@@ -228,6 +228,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let sources = super::super::Sources {
         records: &super::super::records::Records::default(),
         sketches: &crate::design::sketches::Sketches::default(),
+        parameters: &[],
         scan: &scan,
         scope_histories: &scope_histories,
         history_owners: &history_owners,

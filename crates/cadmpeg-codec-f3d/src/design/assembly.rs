@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -1715,36 +1714,6 @@ fn rigid_group_member_joints(
     projected
 }
 
-/// Make each native feature whose scope has a joint in `joints` a joint
-/// feature. It binds the first joint of the scope.
-pub(crate) fn bind_assembly_joint_features<'a>(
-    features: &mut [Feature],
-    joints: impl IntoIterator<Item = &'a ScopeJoint>,
-) {
-    let scopes = joints
-        .into_iter()
-        .map(|joint| joint.scope.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    for feature in features {
-        let joined = feature
-            .native_ref
-            .as_deref()
-            .is_some_and(|scope| scopes.contains(scope));
-        if joined
-            && matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
-            )
-        {
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(
-                    FeatureOperation::AssemblyJoint {},
-                ));
-        }
-    }
-}
-
 fn projected_frame_sense(
     scope: &DesignParameterScope,
 ) -> Option<crate::records::feature::assembly::DesignJointFrameSense> {
@@ -1931,7 +1900,7 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::text::NonBlankString;
 
-    use crate::records::feature::scope_joint::{JointForm, Operand, OperandContainer, ScopeJoint};
+    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
 
     mod placement_owner_run;
 
@@ -1996,11 +1965,6 @@ mod tests {
 
     use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
     use std::collections::BTreeMap;
-
-    use cadmpeg_ir::{
-        design::ids::FeatureId,
-        features::{Feature, FeatureDefinition, FeatureOperation},
-    };
 
     use crate::records::feature::{
         assembly::{
@@ -2092,30 +2056,6 @@ mod tests {
         selector.role_byte_offset = 1_140;
         selector.occurrence_role_offset = 1_169;
         selector
-    }
-
-    fn feature(native_ref: &str, definition: FeatureDefinition) -> Feature {
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint(format!(
-                "test:model:feature#{}",
-                native_ref.replace('#', ":")
-            ))
-            .expect("identity grammar"),
-            ordinal: 0,
-            name: None,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                definition,
-            ),
-            native_ref: Some(native_ref.into()),
-        }
     }
 
     #[test]
@@ -3789,35 +3729,6 @@ mod tests {
             project(&unframed, &inserts).is_none(),
             "a JointOrigin whose frame does not project is no operand"
         );
-    }
-
-    #[test]
-    fn assemble_features_bind_only_to_projected_joints() {
-        let native = FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: "Assemble".into(),
-            parameters: BTreeMap::new(),
-        });
-        let scope = "f3d:Design/BulkStream.dat:design-parameter-scope#3";
-        let mut features = [
-            feature(scope, native.clone()),
-            feature(
-                "f3d:Design/BulkStream.dat:design-parameter-scope#4",
-                native.clone(),
-            ),
-        ];
-        let joint = ScopeJoint::fixed(
-            "f3d:model:joint#3",
-            scope,
-            ["origin-0", "origin-1"].map(|object| Operand::root(object.to_owned(), Vec::new())),
-        );
-
-        super::bind_assembly_joint_features(&mut features, [&joint]);
-
-        assert_eq!(
-            *features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {})
-        );
-        assert_eq!(*features[1].evaluation.definition(), native);
     }
 
     #[test]

@@ -60,7 +60,7 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
     {
         let feature = features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap_or_else(|| panic!("missing {name}"));
 
         let native_object = native_objects
@@ -129,7 +129,7 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
         ir.design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap_or_else(|| panic!("missing {name}"))
     };
     let carrier_body_id = stored_body(feature("CurveCarriers"));
@@ -459,7 +459,7 @@ fn body_for_feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Body {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
+        .find(|feature| crate::test_support::of_object(feature, name))
         .unwrap_or_else(|| panic!("missing {name}"));
     let body_id = stored_body(feature);
     ir.geometry

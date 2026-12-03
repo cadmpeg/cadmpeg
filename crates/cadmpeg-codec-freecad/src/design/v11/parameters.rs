@@ -326,14 +326,12 @@ impl<'a> Catalog<'a> {
                     .refused
                     .insert((property.owner.as_str(), property.name.as_str()));
             }
-            let label = (property.name == "Label" && property.type_name == "App::PropertyString")
-                .then(|| property.values().iter().find(|value| value.tag == "String"))
-                .flatten()
-                .and_then(|value| value.attributes.get("value"));
-            if let (Some(label), Some(object)) = (label, ids.get(property.owner.as_str())) {
+            if let (Some(label), Some(object)) =
+                (property.label(), ids.get(property.owner.as_str()))
+            {
                 catalog
                     .labels
-                    .entry(label.as_str())
+                    .entry(label)
                     .and_modify(|found| *found = None)
                     .or_insert(Some(object));
             }

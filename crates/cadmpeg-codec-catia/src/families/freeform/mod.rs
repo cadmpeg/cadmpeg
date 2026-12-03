@@ -1260,7 +1260,7 @@ fn attach_standalone_wires(
             annotations,
             &key,
             "consolidated_curve_wire",
-            0,
+            None,
             "standalone_wire_owner",
             Exactness::Inferred,
         )?;

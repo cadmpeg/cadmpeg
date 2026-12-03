@@ -213,7 +213,6 @@ fn bound_fixture_with_losses(
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    scopes: &scopes,
                     groups: &[],
                     operands: &[],
                     profile_curves: &[],

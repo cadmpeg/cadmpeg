@@ -1115,7 +1115,6 @@ fn a_ring_that_is_one_loop_outranks_the_selection_group() {
                     sketches: &sketches,
                     curve_resolution:
                         &crate::design::profile_select::SketchCurveSelectionResolution {
-                            scopes: &scopes,
                             groups: &[],
                             operands: &[],
                             profile_curves: &[],
@@ -1233,7 +1232,6 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
                     sketches: &sketches,
                     curve_resolution:
                         &crate::design::profile_select::SketchCurveSelectionResolution {
-                            scopes: &scopes,
                             groups: &[],
                             operands: &[],
                             profile_curves: &[],
@@ -1487,7 +1485,6 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 members: &members,
                 sketches: &sketches,
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
-                    scopes: &scopes,
                     groups: &[],
                     operands: &[],
                     profile_curves: &[],

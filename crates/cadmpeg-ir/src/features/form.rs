@@ -213,6 +213,11 @@ impl FormReferenceGroup {
     pub const fn from_label(label: u64) -> Self {
         Self(label)
     }
+
+    #[doc = "The stored value of the group label."]
+    pub const fn label(self) -> u64 {
+        self.0
+    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_inline_type_guid, String, "inline_type_guid");

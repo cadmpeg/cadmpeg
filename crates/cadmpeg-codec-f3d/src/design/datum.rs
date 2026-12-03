@@ -7,10 +7,14 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::records::feature::work_geometry::DesignWorkPointConstruction;
+use crate::ids::native_stream;
+use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::work_geometry::{
+    DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
+};
 use crate::records::sketch_placement::SketchPlacementMatrix;
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 
-pub(crate) mod arena;
 pub(crate) mod axis;
 
 const MM_PER_CM: f64 = 10.0;
@@ -84,5 +88,41 @@ impl Frame {
             y_axis: UnitVector3::new(y)?,
             z_axis: UnitVector3::new(z)?,
         })
+    }
+}
+
+pub(in crate::design) fn work_point_edge_operand<'a>(
+    scope: &DesignParameterScope,
+    input: &DesignWorkPointInput,
+    edge_operands: &'a [DesignEdgeOperand],
+) -> Option<&'a DesignEdgeOperand> {
+    let DesignWorkPointInputCarrier::EdgeRecipe { operand_id } = input.carrier()? else {
+        return None;
+    };
+    let stream = native_stream(&scope.id)?;
+    let mut matching = edge_operands.iter().filter(|operand| {
+        operand.id == *operand_id
+            && native_stream(&operand.id) == Some(stream)
+            && operand.scope_record_index == scope.record_index
+            && operand.record_index() == input.record_index()
+    });
+    let operand = matching.next()?;
+    matching.next().is_none().then_some(operand)
+}
+
+pub(in crate::design) fn work_point_input_history_state_id(
+    scope: &DesignParameterScope,
+    input: &DesignWorkPointInput,
+    edge_operands: &[DesignEdgeOperand],
+) -> Option<i64> {
+    match input.carrier()? {
+        DesignWorkPointInputCarrier::EdgeRecipe { .. } => {
+            work_point_edge_operand(scope, input, edge_operands)?.recipe_state_id
+        }
+        DesignWorkPointInputCarrier::VertexRecipe { recipe } => {
+            recipe.resolution.map(|resolution| resolution.state_id)
+        }
+        DesignWorkPointInputCarrier::WorkPlane { .. }
+        | DesignWorkPointInputCarrier::SketchPoint { .. } => None,
     }
 }

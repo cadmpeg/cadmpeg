@@ -2,28 +2,33 @@
 //! The sketches of a Fusion document, as its sketch records state them.
 //!
 //! A planar sketch holds its curves in sketch millimetres and a spatial sketch
-//! in model millimetres. The arenas of the old model are a copy of this read.
+//! in model millimetres.
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ids::{
-    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::ArrangedEntity;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle, PositiveLength, PositiveReal};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::{
+    design::ids::{
+        SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+    },
+    sketches::{
+        SketchGeometry as ArenaSketchGeometry, SketchGeometryDefinition,
+        SketchTextHorizontalAlignment, SketchTextVerticalAlignment,
+    },
+};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
 use crate::records::sketch_geometry::SketchText;
 
-pub(crate) mod arena;
 mod read;
 
 pub(crate) use read::{read, Sketches, Sources};
@@ -937,4 +942,31 @@ impl SpatialSketchConstraintDefinition {
         };
         consistent.then_some(self)
     }
+}
+
+pub(crate) fn text_geometry(text: &SketchText) -> Option<ArenaSketchGeometry> {
+    let alignment = text.alignment();
+    ArenaSketchGeometry::from_parts(SketchGeometryDefinition::<FinitePoint2, _, _, _>::Text {
+        text: NonBlankString::new(text.text.clone())?,
+        font_family: NonBlankString::new(text.font_family.clone())?,
+        font_weight: text.font_weight.try_into().ok()?,
+        height: text.height,
+        width_factor: text
+            .width_factor()
+            .and_then(|factor| PositiveReal::try_from(factor).ok()),
+        placement: text.placement(),
+        horizontal_alignment: alignment.map(|alignment| match alignment.horizontal {
+            1 => SketchTextHorizontalAlignment::Left,
+            2 => SketchTextHorizontalAlignment::Right,
+            3 => SketchTextHorizontalAlignment::Center,
+            code => SketchTextHorizontalAlignment::Native(code),
+        }),
+        vertical_alignment: alignment.map(|alignment| match alignment.vertical {
+            1 => SketchTextVerticalAlignment::Top,
+            2 => SketchTextVerticalAlignment::Bottom,
+            3 => SketchTextVerticalAlignment::Middle,
+            code => SketchTextVerticalAlignment::Native(code),
+        }),
+    })
+    .ok()
 }

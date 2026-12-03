@@ -74,21 +74,15 @@ fn bind(
     (feature.evaluation.outputs().clone(), charged)
 }
 
-fn unlinked(feature: &cadmpeg_ir::features::Feature, scope: &str, reason: &str) -> String {
-    format!(
-        "{} has state 1 of scope {scope} in the body history, and {reason}.",
-        feature.id
-    )
+fn unlinked(feature: &cadmpeg_ir::design::ids::FeatureId, scope: &str, reason: &str) -> String {
+    format!("{feature} has state 1 of scope {scope} in the body history, and {reason}.")
 }
 
-fn project_scopes(
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
+fn producers<'a>(
+    scopes: &'a [crate::records::feature::scope::DesignParameterScope],
     item: u64,
     body_bindings: &[crate::records::bodies::DesignBodyBinding],
-) -> Vec<cadmpeg_ir::features::Feature> {
-    use crate::design::feature_project::{
-        project_parameter_design_with_edge_identities, ProjectInputs,
-    };
+) -> Vec<crate::design::stored_results::Producer<'a>> {
     use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
     use crate::records::identity::Located;
     use std::num::NonZeroU64;
@@ -108,19 +102,9 @@ fn project_scopes(
         NonZeroU64::new(1).unwrap(),
     )
     .unwrap();
-    crate::test_support::with_decode_context(|ctx| {
-        project_parameter_design_with_edge_identities(
-            ctx,
-            &ProjectInputs {
-                scopes,
-                timelines: std::slice::from_ref(&timeline),
-                body_bindings,
-                ..Default::default()
-            },
-        )
-    })
-    .unwrap()
-    .features
+    let timelines = std::slice::from_ref(&timeline);
+    let ordinals = crate::design::features::ordinals(scopes, timelines);
+    crate::design::stored_results::read(scopes, timelines, &ordinals, body_bindings)
 }
 
 /// The previous state of a scope that stores none is the state to which its
@@ -201,7 +185,7 @@ fn a_held_state_binds_through_the_previous_state_its_histories_link() {
         (
             Vec::new(),
             vec![unlinked(
-                &feature,
+                &feature.id,
                 &scope.id,
                 "the histories that hold it link it to previous states 0 and 7"
             )]
@@ -219,7 +203,7 @@ fn a_held_state_binds_through_the_previous_state_its_histories_link() {
         (
             Vec::new(),
             vec![unlinked(
-                &feature,
+                &feature.id,
                 &scope.id,
                 "a history that holds it links it to previous state 7 by its transition and to previous state 0 by its header"
             )]
@@ -252,7 +236,7 @@ fn a_held_state_binds_through_the_previous_state_its_histories_link() {
         ),
         (
             Vec::new(),
-            vec![unlinked(&feature, &scope.id, "a history holds it twice")]
+            vec![unlinked(&feature.id, &scope.id, "a history holds it twice")]
         ),
         "a history that holds the state twice"
     );
@@ -261,7 +245,7 @@ fn a_held_state_binds_through_the_previous_state_its_histories_link() {
         (
             Vec::new(),
             vec![unlinked(
-                &feature,
+                &feature.id,
                 &scope.id,
                 "no history that holds it links it to a previous state"
             )]
@@ -349,9 +333,11 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
         scope
     };
     let scopes = [derived(70, 1, None), derived(79, 2, Some(1))];
-    let [feature]: [cadmpeg_ir::features::Feature; 1] =
-        project_scopes(&scopes, 50, &[]).try_into().unwrap();
-    assert_eq!(feature.native_ref.as_deref(), Some(scopes[0].id.as_str()));
+    let producers = producers(&scopes, 50, &[]);
+    let [producer] = producers.as_slice() else {
+        panic!("one producer: {}", producers.len());
+    };
+    assert_eq!(producer.scope.id, scopes[0].id);
     let body = super::active_body();
     let mut second = body.clone();
     second.id = "f3d:brep:entity#2".try_into().unwrap();
@@ -373,19 +359,17 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
         ],
     );
     let none = HashMap::new();
-    let mut bound = feature.clone();
-    let losses = bind_feature_outputs(
-        std::slice::from_mut(&mut bound),
-        &scopes,
+    let bound = crate::history::feature_outputs::bind_source_outputs(
+        &producers,
         &mut [history.clone()],
         &bodies,
         &none,
         None,
     )
-    .unwrap()
-    .losses;
+    .unwrap();
+    let losses = bound.losses;
     assert_eq!(
-        bound.evaluation.outputs().as_slice(),
+        bound.bodies[&scopes[0].id].as_slice(),
         bodies.each_ref().map(|body| body.id.clone())
     );
     assert!(losses
@@ -393,18 +377,16 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
         .all(|loss| loss.code != F3dLossCode::FeatureOutputStateChainUnbound.kind()));
 
     let mut histories = [history, linked_tail(7)];
-    let mut unbound = feature.clone();
-    let losses = bind_feature_outputs(
-        std::slice::from_mut(&mut unbound),
-        &scopes,
+    let unbound = crate::history::feature_outputs::bind_source_outputs(
+        &producers,
         &mut histories,
         &bodies,
         &none,
         None,
     )
-    .unwrap()
-    .losses;
-    assert!(unbound.evaluation.outputs().is_empty());
+    .unwrap();
+    let losses = unbound.losses;
+    assert!(unbound.bodies.get(&scopes[0].id).is_none_or(Vec::is_empty));
     assert_eq!(
         losses
             .iter()
@@ -412,7 +394,7 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
             .map(|loss| loss.message.clone())
             .collect::<Vec<_>>(),
         vec![unlinked(
-            &feature,
+            &producer.id,
             &scopes[0].id,
             "the histories that hold it link it to previous states 0 and 7"
         )]
@@ -510,17 +492,16 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
     .unwrap();
     let scopes = [scope];
     let bindings = [binding];
-    let projected = project_scopes(&scopes, 10, &bindings);
-    assert_eq!(projected.len(), 1);
+    let producers = producers(&scopes, 10, &bindings);
+    assert_eq!(producers.len(), 1);
     assert_eq!(
-        projected[0].evaluation.outputs().as_slice(),
-        std::slice::from_ref(&copy.id)
+        producers[0].results.as_deref(),
+        Some(std::slice::from_ref(&copy.id))
     );
     let bodies = [inferred, copy];
     let mut unread_transition = inferred_history.clone();
     unread_transition.states_mut()[0].transition = None;
     for history in [inferred_history, unread_transition] {
-        let mut features = projected.clone();
         let mut histories = [history, copied_history.clone()];
         let scope_histories = crate::history::scope_histories::bind_scope_histories(
             &scopes,
@@ -531,18 +512,21 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
             &mut Vec::new(),
         );
         assert!(scope_histories.is_empty());
-        let result = bind_feature_outputs(
-            &mut features,
-            &scopes,
+        let result = crate::history::feature_outputs::bind_source_outputs(
+            &producers,
             &mut histories,
             &bodies,
             &scope_histories,
             None,
         )
         .unwrap();
+        let outputs = producers[0]
+            .results
+            .clone()
+            .or_else(|| result.bodies.get(&scopes[0].id).cloned());
         assert_eq!(
-            features[0].evaluation.outputs().as_slice(),
-            std::slice::from_ref(&bodies[1].id),
+            outputs.as_deref(),
+            Some(std::slice::from_ref(&bodies[1].id)),
         );
         assert!(result.losses.iter().all(|loss| loss.code
             != F3dLossCode::FeatureOutputStateChainUnbound.kind()

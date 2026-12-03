@@ -4,10 +4,10 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::{
     historical_profile_face_candidates, resolve_entity_selection_path,
-    resolve_entity_selection_profile, resolved_loft_entity_selection_path,
-    resolved_sketch_profile_regions, resolved_spatial_extrude_profile_selection,
-    resolved_spatial_sketch_profile_regions, spatial_profile_containing_entity,
-    EntitySelectionPathResolution, ExtrudeProfileResolution, SketchProfileResolution,
+    resolve_entity_selection_profile, resolved_sketch_profile_regions,
+    resolved_spatial_extrude_profile_selection, resolved_spatial_sketch_profile_regions,
+    spatial_profile_containing_entity, EntitySelectionPathResolution, ExtrudeProfileResolution,
+    SketchProfileResolution,
 };
 use crate::design::geometry::{region_containing_points, ProfileGeometryWork};
 use crate::design::profiles::PathCurves;
@@ -44,7 +44,6 @@ mod counted_regions;
 mod crossing_loops;
 mod duplicate_identities;
 mod loft_sketch_profile_binding;
-mod path_pattern_binding;
 mod resolution_rules;
 mod revolve_axis;
 mod spatial_transition;
@@ -676,7 +675,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketch_entities,
     );
     assert_eq!(
-        resolved_loft_entity_selection_path(&group, &resolution),
+        resolve_entity_selection_path(&group, &resolution.path_resolution()),
         Some(
             PathCurves::sketch(
                 sketch.clone(),
@@ -698,7 +697,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketches,
         &sketch_entities,
     );
-    assert!(resolved_loft_entity_selection_path(&group, &mixed_resolution).is_none());
+    assert!(resolve_entity_selection_path(&group, &mixed_resolution.path_resolution()).is_none());
 
     let incomplete_resolution = planar_resolution(
         &operands,
@@ -707,7 +706,9 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketches,
         &sketch_entities,
     );
-    assert!(resolved_loft_entity_selection_path(&group, &incomplete_resolution).is_none());
+    assert!(
+        resolve_entity_selection_path(&group, &incomplete_resolution.path_resolution()).is_none()
+    );
 }
 
 #[test]

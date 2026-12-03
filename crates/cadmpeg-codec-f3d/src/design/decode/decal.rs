@@ -16,26 +16,20 @@ use crate::layout::design_decal_placement_prefix as decal_placement;
 use crate::layout::design_decal_scope_extended_prefix as decal_extended_scope;
 use crate::loss::F3dLossCode;
 use crate::records::{
-    decal::{DesignDecalAsset, DesignDecalImage, DesignDecalPlacement, DesignDecalScopeLayout},
-    feature::scope::DesignParameterScope,
-    topology::{
-        body_recipe::DesignBodyRecipeOperand, construction::DesignConstructionOperandGroup,
+    decal::{
+        DesignDecalAsset, DesignDecalImage, DesignDecalPlacement, DesignDecalPrefix,
+        DesignDecalScopeLayout,
     },
+    feature::scope::DesignParameterScope,
 };
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent};
-use cadmpeg_ir::features::datums::DecalMapping;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::native::native_record_id;
 
 const TYPED_ASSET_REFERENCE_TYPE: &str = "9A9B75AF-D286-4548-9301-28910E24EA20";
 const TYPED_TARGET_GROUP_REFERENCE_TYPE: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const TYPED_ASSET_ENTITY_TYPE: &str = "878C70A7-15B8-4B0B-B1B7-C2A7A23CC45C";
-
-const DECAL_TARGET_ROLE: crate::records::topology::extrude_selection::DesignOperandRole =
-    crate::records::topology::extrude_selection::DesignOperandRole::BODIES_A;
 
 /// Decode every structurally complete Decal image record.
 pub(crate) fn decode_decal_images(
@@ -51,15 +45,12 @@ pub(crate) fn decode_decal_images(
     )
 }
 
-/// The raster assets of the Decal images of `scopes`, the features of the
-/// timelines, and their arena copy as decal features.
+/// The raster assets of the Decal images of timeline scopes.
 pub(crate) fn project_decal_images(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     scopes: &[&DesignParameterScope],
     images: &[DesignDecalImage],
-    targets: DecalTargets<'_>,
-    features: &mut [Feature],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
@@ -73,92 +64,18 @@ pub(crate) fn project_decal_images(
             scope.record_index == image.scope_record_index()
                 && ids::native_stream(&scope.id) == ids::native_stream(&image.id)
         });
-        let feature_id = crate::ids::neutral_feature_id(scope);
-        let mut feature = features.iter_mut().find(|feature| feature.id == feature_id);
-        let (asset, faces) = if let Some(image) = image {
-            let asset = match embedded_image_asset(ctx, scan, image.asset.name())? {
+        let asset = if let Some(image) = image {
+            match embedded_image_asset(ctx, scan, image.asset.name())? {
                 Some(asset) => asset,
                 None => {
                     unresolved_images += 1;
                     unresolved_image_asset(Some(image.asset.name()), &image.id)?
                 }
-            };
-            if image.placement.is_some() {
-                let target_faces = match targets.faces(scope, image.target_group_record_index) {
-                    Some(FaceSelection::Resolved { faces, .. }) => Some(
-                        faces
-                            .iter()
-                            .map(cadmpeg_ir::ids::FaceId::as_str)
-                            .collect::<Vec<_>>()
-                            .join(" "),
-                    ),
-                    _ => None,
-                };
-                for (key, value) in [
-                    ("decal:asset", asset.id.to_string()),
-                    (
-                        "decal:asset-record-index",
-                        image.asset.record_index().to_string(),
-                    ),
-                    (
-                        "decal:target-group-record-index",
-                        image.target_group_record_index.to_string(),
-                    ),
-                ]
-                .into_iter()
-                .chain(target_faces.map(|faces| ("decal:target-faces", faces)))
-                {
-                    if let Some(feature) = &mut feature {
-                        feature.source_properties.extend(
-                            cadmpeg_core::text::NonBlankString::new(key).map(|key| (key, value)),
-                        );
-                    }
-                }
-                assets.push(asset);
-                continue;
             }
-            let faces = targets
-                .faces(scope, image.target_group_record_index)
-                .unwrap_or_else(|| FaceSelection::Native(scope.id.clone()));
-            (asset, faces)
         } else {
             unresolved_definitions += 1;
-            let prefix = scope_prefix(scan, scope)?;
-            let faces = prefix
-                .as_ref()
-                .and_then(|prefix| targets.faces(scope, prefix.target_group_record_index))
-                .unwrap_or_else(|| FaceSelection::Native(scope.id.clone()));
-            if let Some(prefix) = prefix {
-                for (key, value) in [
-                    (
-                        "decal:asset-record-index",
-                        prefix.asset_record_index.to_string(),
-                    ),
-                    ("decal:scope-code", prefix.scope_code.to_string()),
-                    (
-                        "decal:target-group-record-index",
-                        prefix.target_group_record_index.to_string(),
-                    ),
-                ] {
-                    if let Some(feature) = &mut feature {
-                        feature.source_properties.extend(
-                            cadmpeg_core::text::NonBlankString::new(key).map(|key| (key, value)),
-                        );
-                    }
-                }
-            }
-            (unresolved_image_asset(None, &scope.id)?, faces)
+            unresolved_image_asset(None, &scope.id)?
         };
-        if let Some(feature) = feature {
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(FeatureOperation::Decal {
-                    asset: asset.id.clone(),
-                    faces,
-                    mapping: DecalMapping::FitToFaces,
-                    opacity: None,
-                }));
-        }
         assets.push(asset);
     }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
@@ -191,60 +108,6 @@ fn unresolved_image_asset(name: Option<&str>, native: &str) -> Result<Asset, Cod
     .map_err(CodecError::Malformed)
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct DecalTargets<'a> {
-    pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    pub(crate) operands: &'a [DesignBodyRecipeOperand],
-}
-
-impl DecalTargets<'_> {
-    pub(crate) fn faces(
-        self,
-        scope: &DesignParameterScope,
-        target_group_record_index: u32,
-    ) -> Option<FaceSelection> {
-        let native_stream = ids::native_stream(&scope.id);
-        let group = self.groups.iter().find(|group| {
-            group.scope_record_index == scope.record_index
-                && group.record_index == target_group_record_index
-                && group.role() == DECAL_TARGET_ROLE
-                && ids::native_stream(&group.id) == native_stream
-        })?;
-        let mut faces = Vec::new();
-        let mut native = None;
-        for (ordinal, member) in group.members().iter().enumerate() {
-            let ordinal = u32::try_from(ordinal).ok()?;
-            let operand = self.operands.iter().find(|operand| {
-                operand.scope_record_index == scope.record_index
-                    && operand.owner.group() == Some((group.record_index, ordinal))
-                    && operand.record_index() == member.value
-                    && ids::native_stream(&operand.id) == native_stream
-            })?;
-            let resolved = faces.len();
-            faces.extend(
-                operand
-                    .references()
-                    .iter()
-                    .flat_map(|reference| reference.candidate_faces.iter())
-                    .cloned(),
-            );
-            if faces.len() == resolved {
-                return None;
-            }
-            native.get_or_insert(&operand.id);
-        }
-        let native = if group.members().len() == 1 {
-            native?.clone()
-        } else {
-            native?;
-            group.id.clone()
-        };
-        faces.sort_by(|a, b| a.as_str().cmp(b.as_str()));
-        faces.dedup();
-        Some(FaceSelection::Resolved { faces, native })
-    }
-}
-
 fn parse_decal_image(
     bytes: &[u8],
     stream: &str,
@@ -265,17 +128,10 @@ fn decal_reference(bytes: &[u8], at: usize, typed: bool, type_guid: &str) -> Opt
     }
 }
 
-struct DecalScopePrefix {
-    layout: DesignDecalScopeLayout,
-    asset_record_index: u32,
-    scope_code: u8,
-    target_group_record_index: u32,
-}
-
-fn scope_prefix(
+pub(crate) fn scope_prefix(
     scan: &ContainerScan,
     scope: &DesignParameterScope,
-) -> Result<Option<DecalScopePrefix>, CodecError> {
+) -> Result<Option<DesignDecalPrefix>, CodecError> {
     let Some(entry) = scan.entries.iter().find(|entry| {
         scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
             && ids::native_stream(&scope.id) == Some(ids::native_scope(&entry.name).as_str())
@@ -295,7 +151,7 @@ fn scope_prefix(
     Ok(unique_scope_prefix(bytes, start))
 }
 
-fn unique_scope_prefix(bytes: &[u8], scope_at: usize) -> Option<DecalScopePrefix> {
+fn unique_scope_prefix(bytes: &[u8], scope_at: usize) -> Option<DesignDecalPrefix> {
     let mut prefixes = DesignDecalScopeLayout::ALL
         .into_iter()
         .filter_map(|layout| parse_decal_scope_prefix(bytes, scope_at, layout));
@@ -307,7 +163,7 @@ fn parse_decal_scope_prefix(
     bytes: &[u8],
     scope_at: usize,
     layout: DesignDecalScopeLayout,
-) -> Option<DecalScopePrefix> {
+) -> Option<DesignDecalPrefix> {
     let header = bytes.get(scope_at + 11..scope_at + layout.asset_reference())?;
     if layout.extended() {
         let code_at = decal_extended_scope::EXTRA_CODE - 11;
@@ -320,7 +176,7 @@ fn parse_decal_scope_prefix(
     } else if header.iter().any(|byte| *byte != 0) {
         return None;
     }
-    Some(DecalScopePrefix {
+    Some(DesignDecalPrefix {
         layout,
         asset_record_index: decal_reference(
             bytes,
@@ -606,14 +462,7 @@ mod tests {
     use crate::records::feature::scope::DesignParameterScope;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::assets::{Asset, AssetContent};
-    use cadmpeg_ir::features::datums::DecalMapping;
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{
-        Feature, FeatureDefinition, FeatureOperation, SketchFeatureBinding,
-    };
     use cadmpeg_ir::report::loss::LossNote;
-    use std::collections::BTreeMap;
     use std::io::{Cursor, Write};
     use zip::CompressionMethod;
 
@@ -820,85 +669,16 @@ mod tests {
     }
 
     #[test]
-    fn decal_with_a_placement_record_keeps_its_definition_native() {
+    fn decal_with_a_placement_record_keeps_its_asset_and_source_fields() {
         for scope_code in [0x01, 0x60] {
             let image = placed_image(scope_code, &placement_record(0, 1, 4)).unwrap();
-            let native = feature(&scope()).evaluation.definition().clone();
-            let (assets, definition, _) = project(&archive(true), &image, &[], &[]);
+            let (assets, losses) = project(&archive(true), &image);
             assert_eq!(assets.len(), 1);
             assert_eq!(assets[0].id, crate::ids::neutral_asset_id(ENTRY));
-            assert_eq!(definition, native);
+            assert_eq!(image.asset.record_index(), 17);
+            assert_eq!(image.target_group_record_index, 24);
+            assert!(losses.is_empty());
         }
-    }
-
-    #[test]
-    fn decal_with_a_placement_record_names_its_resolved_target_faces() {
-        let image = placed_image(0x01, &placement_record(0, 1, 4)).unwrap();
-        let (group, operand, face) = resolved_target();
-        let scope = scope();
-        let mut features = [feature(&scope)];
-        let mut losses = Vec::new();
-        crate::test_support::zip_fixture::with_scan(&archive(true), |scan| {
-            super::project_decal_images(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                scan,
-                &[&scope],
-                std::slice::from_ref(&image),
-                super::DecalTargets {
-                    groups: std::slice::from_ref(&group),
-                    operands: std::slice::from_ref(&operand),
-                },
-                &mut features,
-                &mut losses,
-            )
-            .unwrap()
-        });
-        assert_eq!(
-            features[0]
-                .source_properties
-                .iter()
-                .find(|(key, _)| key.as_str() == "decal:target-faces")
-                .map(|(_, value)| value.as_str()),
-            Some(face.as_str())
-        );
-        assert!(losses.is_empty());
-    }
-
-    #[test]
-    fn decal_with_a_placement_record_names_its_image_and_target_group() {
-        let image = placed_image(0x01, &placement_record(0, 1, 4)).unwrap();
-        let scope = scope();
-        let mut features = [feature(&scope)];
-        let mut losses = Vec::new();
-        crate::test_support::zip_fixture::with_scan(&archive(true), |scan| {
-            super::project_decal_images(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                scan,
-                &[&scope],
-                std::slice::from_ref(&image),
-                super::DecalTargets {
-                    groups: &[],
-                    operands: &[],
-                },
-                &mut features,
-                &mut losses,
-            )
-            .unwrap()
-        });
-        let properties = features[0]
-            .source_properties
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()))
-            .collect::<Vec<_>>();
-        let asset = crate::ids::neutral_asset_id(ENTRY).to_string();
-        assert_eq!(
-            properties,
-            [
-                ("decal:asset", asset.as_str()),
-                ("decal:asset-record-index", "17"),
-                ("decal:target-group-record-index", "24"),
-            ]
-        );
     }
 
     #[test]
@@ -928,27 +708,6 @@ mod tests {
         )
     }
 
-    fn feature(scope: &DesignParameterScope) -> Feature {
-        Feature {
-            product_definition: None,
-            id: crate::ids::neutral_feature_id(scope),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::members::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Sketch {
-                    sketch: SketchFeatureBinding::Unresolved,
-                },
-            )),
-            native_ref: Some(scope.id.clone()),
-        }
-    }
-
     fn archive(with_image: bool) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let stored = crate::zip_write::file_options(CompressionMethod::Stored);
@@ -960,14 +719,8 @@ mod tests {
         zip.finish().unwrap().into_inner()
     }
 
-    fn project(
-        archive: &[u8],
-        image: &DesignDecalImage,
-        groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-        operands: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand],
-    ) -> (Vec<Asset>, FeatureDefinition, Vec<LossNote>) {
+    fn project(archive: &[u8], image: &DesignDecalImage) -> (Vec<Asset>, Vec<LossNote>) {
         let scope = scope();
-        let mut features = [feature(&scope)];
         let mut losses = Vec::new();
         let assets = crate::test_support::zip_fixture::with_scan(archive, |scan| {
             super::project_decal_images(
@@ -975,14 +728,11 @@ mod tests {
                 scan,
                 &[&scope],
                 std::slice::from_ref(image),
-                super::DecalTargets { groups, operands },
-                &mut features,
                 &mut losses,
             )
             .unwrap()
         });
-        let [feature] = features;
-        (assets, feature.evaluation.definition().clone(), losses)
+        (assets, losses)
     }
 
     #[test]
@@ -1057,142 +807,19 @@ mod tests {
         }
     }
 
-    fn resolved_target() -> (
-        crate::records::topology::construction::DesignConstructionOperandGroup,
-        crate::records::topology::body_recipe::DesignBodyRecipeOperand,
-        cadmpeg_ir::ids::FaceId,
-    ) {
-        let group = crate::records::topology::construction::DesignConstructionOperandGroup::try_from(
-            crate::records::topology::construction::DesignConstructionOperandGroupDraft {
-                id: "f3d:Design/BulkStream.dat:operand-group#24".into(),
-                scope_record_index: 23,
-                scope_reference_ordinal: 0,
-                record_index: 24,
-                byte_offset: 900,
-                class_tag: crate::records::references::DesignClassTag::try_from("269".to_owned()).unwrap(),
-                members: vec![crate::records::identity::Located { value: 100, offset: 926 }],
-                lost_edge_references: Vec::new(),
-                frame: crate::records::topology::construction::DesignConstructionOperandGroupFrame::try_from(
-                    crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                        member_count_offset: 921,
-                        auxiliary_records: Vec::new(),
-                        auxiliary_paths: Vec::new(),
-                        trailing_records: vec![crate::records::identity::Located { value: 200, offset: 943 }],
-                        trailing_transforms: Vec::new(),
-                        trailing_dual_transforms: Vec::new(),
-                        trailing_flags: Vec::new(),
-                        opaque_index: 1,
-                        opaque_index_offset: 971,
-                        opaque_scalar: 0.0,
-                        opaque_scalar_offset: 975,
-                        variant: false,
-                        closing_flag: false,
-                    },
-                ).unwrap(),
-                operand_role: crate::records::topology::construction::DesignConstructionOperandRole::Other(
-                    crate::records::topology::extrude_selection::DesignOperandRole::BODIES_A,
-                ),
-                role_offset: 953,
-                paired_class_tag: crate::records::references::DesignClassTag::try_from("265".to_owned()).unwrap(),
-                paired_byte_offset: 1024,
-            },
-        ).unwrap();
-        let face = cadmpeg_ir::ids::FaceId::mint("test:model:face#1").unwrap();
-        let operand = crate::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(
-            crate::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
-                id: "f3d:Design/BulkStream.dat:body-operand#100".into(),
-                scope_record_index: 23,
-                owner: crate::records::topology::body_recipe::DesignOperandOwner::Group {
-                    group_record_index: 24,
-                    group_member_ordinal: 0,
-                },
-                record_index: 100,
-                byte_offset: 1000,
-                class_tag: crate::records::references::DesignClassTag::try_from("365".to_owned())
-                    .unwrap(),
-                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
-                    "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE".to_owned(),
-                )
-                .unwrap(),
-                asset_id_offset: 1056,
-                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
-                    "11111111-2222-4333-8444-555555555555".to_owned(),
-                )
-                .unwrap(),
-                context_id_offset: 1090,
-                selector_tail: None,
-                references: vec![
-                    crate::records::topology::body_recipe::DesignBodyRecipeReference {
-                        design_reference: 1,
-                        design_reference_offset: 1025,
-                        form: 1,
-                        form_offset: 1033,
-                        candidate_faces: vec![face.clone()],
-                        preceding_candidate_faces: Vec::new(),
-                        preceding_body_slots: Vec::new(),
-                    },
-                ],
-                nested_record_index: 103,
-                nested_record_index_offset: 1038,
-                recipe_id: "f3d:Design/BulkStream.dat:recipe#1".into(),
-                resolved_face_slot: None,
-                resolved_body_state_id: None,
-                resolved_body_slot: None,
-                resolved_body_face_slots: Vec::new(),
-                next_record_index: 104,
-                next_byte_offset: 1200,
-            },
-        )
-        .unwrap();
-        (group, operand, face)
-    }
-
     #[test]
     fn decal_projection_emits_one_asset() {
         let image = image(DesignDecalScopeLayout::Compact, 0x60);
-        let (group, operand, face) = resolved_target();
-        let (assets, definition, _) = project(
-            &archive(true),
-            &image,
-            std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-        );
+        let (assets, losses) = project(&archive(true), &image);
         assert_eq!(assets.len(), 1);
         assert_eq!(assets[0].id, crate::ids::neutral_asset_id(ENTRY));
-        assert_eq!(
-            definition,
-            FeatureDefinition::Operation(FeatureOperation::Decal {
-                asset: crate::ids::neutral_asset_id(ENTRY),
-                faces: FaceSelection::Resolved {
-                    faces: vec![face],
-                    native: operand.id.clone(),
-                },
-                mapping: DecalMapping::FitToFaces,
-                opacity: None,
-            })
-        );
-    }
-
-    #[test]
-    fn decal_projection_keeps_an_unresolved_target() {
-        let image = image(DesignDecalScopeLayout::TypedExtended, 0x01);
-        let (assets, definition, _) = project(&archive(true), &image, &[], &[]);
-        assert_eq!(assets.len(), 1);
-        assert_eq!(
-            definition,
-            FeatureDefinition::Operation(FeatureOperation::Decal {
-                asset: crate::ids::neutral_asset_id(ENTRY),
-                faces: FaceSelection::Native(scope().id),
-                mapping: DecalMapping::FitToFaces,
-                opacity: None,
-            })
-        );
+        assert!(losses.is_empty());
     }
 
     #[test]
     fn decal_projection_assumes_an_external_image_without_an_archive_entry() {
         let image = image(DesignDecalScopeLayout::Compact, 0x60);
-        let (assets, definition, _) = project(&archive(false), &image, &[], &[]);
+        let (assets, losses) = project(&archive(false), &image);
         let [asset] = assets.as_slice() else {
             panic!("one external Decal image asset");
         };
@@ -1214,15 +841,9 @@ mod tests {
             &asset.content,
             AssetContent::External { uri } if uri.as_str() == image.id
         ));
-        assert!(matches!(
-            definition,
-            FeatureDefinition::Operation(FeatureOperation::Decal {
-                asset: ref id,
-                faces: FaceSelection::Native(ref native),
-                mapping: DecalMapping::FitToFaces,
-                opacity: None,
-            }) if *id == asset.id && native == &scope().id
-        ));
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::F3dLossCode::DecalImageUnresolved.kind()));
     }
     #[test]
     fn missing_image_definition_preserves_scope_bindings() {
@@ -1252,46 +873,23 @@ mod tests {
         zip.write_all(&bytes[at..at + 44]).unwrap();
         zip.write_all(&[0; 139]).unwrap();
         let archive = zip.finish().unwrap().into_inner();
-        let mut features = [feature(&scope)];
-        let mut losses = Vec::new();
-        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-            super::project_decal_images(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                scan,
-                &[&scope],
-                &[],
-                super::DecalTargets {
-                    groups: &[],
-                    operands: &[],
-                },
-                &mut features,
-                &mut losses,
-            )
-            .unwrap();
+        let prefix = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            super::scope_prefix(scan, &scope)
+                .unwrap()
+                .expect("source prefix")
         });
-        let properties: Vec<_> = features[0]
-            .source_properties
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()))
-            .collect();
-        assert_eq!(
-            properties,
-            [
-                ("decal:asset-record-index", "17"),
-                ("decal:scope-code", "96"),
-                ("decal:target-group-record-index", "24"),
-            ]
-        );
-        assert!(matches!(
-            features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Decal { .. })
-        ));
+        assert_eq!(prefix.asset_record_index, 17);
+        assert_eq!(prefix.scope_code, 96);
+        assert_eq!(prefix.target_group_record_index, 24);
+        scope.decal_prefix = Some(prefix.clone());
+        let stored = json::to_value(&scope).unwrap();
+        let loaded: DesignParameterScope = json::from_value(stored).unwrap();
+        assert_eq!(loaded.decal_prefix, Some(prefix));
     }
 
     #[test]
     fn decal_projection_retains_a_missing_definition_as_an_external_source() {
         let scope = scope();
-        let mut features = [feature(&scope)];
         let mut losses = Vec::new();
         let assets = crate::test_support::zip_fixture::with_scan(&archive(false), |scan| {
             super::project_decal_images(
@@ -1299,11 +897,6 @@ mod tests {
                 scan,
                 &[&scope],
                 &[],
-                super::DecalTargets {
-                    groups: &[],
-                    operands: &[],
-                },
-                &mut features,
                 &mut losses,
             )
             .unwrap()
@@ -1312,9 +905,8 @@ mod tests {
         assert!(
             matches!(&assets[0].content, AssetContent::External { uri } if uri.as_str() == scope.id)
         );
-        assert!(matches!(features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Decal {
-                asset, faces: FaceSelection::Native(native), mapping: DecalMapping::FitToFaces, opacity: None,
-            }) if *asset == assets[0].id && native == &scope.id));
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::F3dLossCode::DecalDefinitionUnresolved.kind()));
     }
 }

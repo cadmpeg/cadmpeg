@@ -9,8 +9,6 @@ use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
-use cadmpeg_ir::features::operation_settings::ShellMode;
-use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -102,25 +100,6 @@ fn removed_face_selection(
     (!removed.is_empty() && removed.len() == distinct_members).then_some(removed)
 }
 
-/// The wall offset that one side of a `Shell` adds to each kept face.
-fn wall_offset(thickness: f64, mode: Option<ShellMode>) -> Option<f64> {
-    match mode {
-        None => Some(thickness),
-        Some(ShellMode::BothSides) => Some(thickness / 2.0),
-        Some(ShellMode::Skin | ShellMode::Pipe) => None,
-    }
-}
-
-/// The wall and the states of one `Shell` feature.
-pub(super) struct ShellWalls<'a> {
-    pub(super) thickness: f64,
-    pub(super) mode: Option<ShellMode>,
-    pub(super) previous_state_id: i64,
-    pub(super) transition: &'a AsmHistoricalTransition,
-    pub(super) input: Option<&'a AsmHistoricalTopology>,
-    pub(super) output: Option<&'a AsmHistoricalTopology>,
-}
-
 /// A loss for each Shell scope whose face recipes and whose walls select
 /// different removed faces.
 pub(crate) fn losses(
@@ -195,54 +174,6 @@ fn dispute(scope: &str, recipes: &BTreeSet<i64>, walls: &[i64]) -> Option<LossNo
             "Shell {scope} has recipe removed faces {recipes:?} and wall-derived removed faces {walls:?}; the recipe faces are retained (DR-223)."
         ))
     })
-}
-
-/// Bind a selection that still names its removed-face group to the faces that
-/// its transition opens.
-pub(super) fn bind_shell_removed_faces(
-    selection: &mut FaceSelection,
-    feature_id: &cadmpeg_ir::design::ids::FeatureId,
-    scope: &DesignParameterScope,
-    groups: &[DesignConstructionOperandGroup],
-    walls: &ShellWalls<'_>,
-) {
-    let FaceSelection::Native(native) = selection else {
-        return;
-    };
-    let mut matching = groups.iter().filter(|group| group.id == *native);
-    let (Some(group), None) = (matching.next(), matching.next()) else {
-        return;
-    };
-    if group.scope_record_index != scope.record_index
-        || crate::ids::native_stream(&group.id) != crate::ids::native_stream(&scope.id)
-    {
-        return;
-    }
-    let (Some(input), Some(output)) = (walls.input, walls.output) else {
-        return;
-    };
-    let Some(offset) = wall_offset(walls.thickness, walls.mode) else {
-        return;
-    };
-    let members: Vec<u32> = group.members().iter().map(|member| member.value).collect();
-    let Some(faces) = removed_face_selection(&members, offset, walls.transition, input, output)
-    else {
-        return;
-    };
-    let prefix = crate::ids::feature_input_prefix(feature_id, walls.previous_state_id);
-    let selected: Vec<_> = faces
-        .into_iter()
-        .map(|slot| {
-            crate::ids::history_input_face_id(&prefix, cadmpeg_ir::ids::IdentityKey::from(slot))
-        })
-        .collect();
-    if let Ok(historical) = FaceSelection::historical(
-        crate::ids::history_input_state_id(&prefix),
-        selected,
-        native.clone(),
-    ) {
-        *selection = historical;
-    }
 }
 
 #[cfg(test)]

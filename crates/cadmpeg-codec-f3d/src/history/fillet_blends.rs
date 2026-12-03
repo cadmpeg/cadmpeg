@@ -928,7 +928,7 @@ pub(crate) fn bind_treatment_edges(
 /// The transition, input topology and output topology of a fillet state.
 pub(super) fn fillet_states<'a>(
     histories: &'a [AsmHistory],
-    state: &super::face_selections::FaceSelectionState<'_>,
+    state: &super::face_selections::FaceSelectionState,
 ) -> Option<(
     &'a AsmHistoricalTransition,
     &'a AsmHistoricalTopology,

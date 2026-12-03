@@ -986,11 +986,11 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
             assert_eq!(source.stream(), "nx:test");
             assert_eq!(
                 source.offset,
-                cadmpeg_core::decode::u64_from_index(
+                Some(cadmpeg_core::decode::u64_from_index(
                     raw.windows(4)
                         .position(|bytes| bytes == [0, 17, 0, 42])
                         .expect("primary FIN source offset")
-                )
+                ))
             );
             assert_eq!(source.tag.as_deref(), Some("INTERSECTION_PCURVE"));
         } else {

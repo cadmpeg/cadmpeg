@@ -30,10 +30,6 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::parameters::ParameterValue as V10Value;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
@@ -210,40 +206,70 @@ fn sketch_and_extrude_of(profile: Source, span: Span<Length>, later: bool) -> Ca
 }
 
 /// The decoded features' kinds in timeline order.
-fn kinds(decoded: &CadIr) -> Vec<&'static str> {
-    let mut features = decoded.model.features.iter().collect::<Vec<_>>();
+pub(super) fn kinds(decoded: &CadIr) -> Vec<&'static str> {
+    let native = super::f3d_native(decoded);
+    let ordinals = crate::design::features::ordinals(
+        &native.design_parameter_scopes,
+        &native.design_feature_timelines,
+    );
+    let mut features = crate::design::features::read(
+        &native.design_parameter_scopes,
+        &ordinals,
+        &native.design_sketch_placements,
+        &mut Vec::new(),
+    );
     features.sort_by_key(|feature| feature.ordinal);
     features
         .iter()
-        .filter_map(|feature| match feature.evaluation.definition() {
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Sketch { .. },
-            ) => Some("sketch"),
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Extrude { .. },
-            ) => Some("extrude"),
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::BaseFeature { .. },
-            ) => Some("base"),
+        .filter_map(|feature| match feature.scope.kind() {
+            crate::records::feature::scope::DesignFeatureKind::Sketch => Some("sketch"),
+            crate::records::feature::scope::DesignFeatureKind::Extrude => Some("extrude"),
+            crate::records::feature::scope::DesignFeatureKind::BaseFeature => Some("base"),
             _ => None,
         })
         .collect()
 }
 
-fn decoded_extrude(decoded: &CadIr) -> &cadmpeg_ir::features::Feature {
+fn decoded_extrude(decoded: &CadIr) -> &cadmpeg_ir::design::feature::Feature {
     decoded
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::Extrude { .. }
-                )
-            )
-        })
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Extrude(_)))
         .expect("a decoded Extrude")
+}
+
+/// Resolve the end of the decoded one-sided span through its design parameter.
+fn decoded_depth(decoded: &CadIr) -> f64 {
+    let FeatureOperation::Extrude(extrude) = &decoded_extrude(decoded).definition.operation else {
+        unreachable!()
+    };
+    let Some(Span::Between { start, end }) = &extrude.span else {
+        panic!("one-sided span: {:?}", extrude.span)
+    };
+    assert!(matches!(**start, Limit::AtOrigin));
+    let Limit::Amount(amount) = &**end else {
+        panic!("blind end: {end:?}")
+    };
+    match amount {
+        Dimension::Literal(value) => value.get(),
+        Dimension::Parameter(id) | Dimension::Negated(id) => {
+            let parameter = decoded
+                .design
+                .parameters
+                .iter()
+                .find(|p| &p.id == id)
+                .expect("span parameter");
+            let Some(ParameterValue::Number(value)) = &parameter.value else {
+                panic!("numeric span parameter: {parameter:?}")
+            };
+            if matches!(amount, Dimension::Negated(_)) {
+                -value.get()
+            } else {
+                value.get()
+            }
+        }
+    }
 }
 
 #[test]
@@ -255,36 +281,17 @@ fn the_extrude_replaces_the_base_feature() {
         "{:#?}",
         report.losses
     );
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Extrude {
-            profile,
-            extent,
-            op,
-            solid,
-            ..
-        },
-    ) = decoded_extrude(&decoded).evaluation.definition()
-    else {
-        panic!("an Extrude");
+    let FeatureOperation::Extrude(extrude) = &decoded_extrude(&decoded).definition.operation else {
+        unreachable!()
     };
     assert!(
-        matches!(
-            profile,
-            ProfileRef::Planar(
-                PlanarProfileRef::Sketch(_) | PlanarProfileRef::SketchRegions { .. }
-            )
-        ),
-        "{profile:?}"
+        matches!(extrude.profile.picks, Picks::Named(_)),
+        "{:?}",
+        extrude.profile
     );
-    let ExtrudeExtent::OneSided { side } = extent else {
-        panic!("one side: {extent:?}");
-    };
-    let LinearTermination::Blind { length } = &side.termination else {
-        panic!("blind: {side:?}");
-    };
-    assert!((length.get() - SIDE).abs() <= TOLERANCE, "{length:?}");
-    assert_eq!(*op, BooleanOp::NewBody);
-    assert_ne!(*solid, Some(false));
+    assert!((decoded_depth(&decoded) - SIDE).abs() <= TOLERANCE);
+    assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
+    assert_ne!(extrude.output.body, Some(BodyForm::Sheet));
     assert!(
         loss(&report, EVALUATION_MISSING)
             .iter()
@@ -555,34 +562,33 @@ fn an_extrude_design_with_workplane_items_names_no_base_feature_in_its_notes() {
 fn the_distance_is_an_owned_parameter_of_the_extrude() {
     let (_, decoded) = write(&sketch_and_extrude(blind(), false));
     let extrude = decoded_extrude(&decoded).id.clone();
-    let owned = decoded
-        .model
-        .parameters
-        .iter()
-        .filter(|parameter| parameter.owner.as_ref() == Some(&extrude))
-        .collect::<Vec<_>>();
+    let owned = decoded.design.parameters.iter().filter(|parameter| matches!(&parameter.owner, Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(owner)) if *owner == extrude)).collect::<Vec<_>>();
     let depth = owned
         .iter()
-        .find(|parameter| parameter.name == "D1")
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "D1")
+        })
         .unwrap_or_else(|| panic!("D1 is owned by the Extrude: {owned:#?}"));
-    let Some(V10Value::Length(length)) = &depth.value else {
-        panic!("D1 is a length: {depth:#?}");
-    };
-    assert!((length.get() - SIDE).abs() <= TOLERANCE);
+    assert!(
+        matches!(&depth.value, Some(ParameterValue::Number(value)) if (value.get() - SIDE).abs() <= TOLERANCE)
+    );
     assert_eq!(owned.len(), 2, "{owned:#?}");
     let taper = owned
         .iter()
-        .find(|parameter| parameter.name != "D1")
+        .find(|parameter| parameter.id != depth.id)
         .expect("the taper");
     assert!(
-        matches!(&taper.value, Some(V10Value::Angle(angle)) if angle.get() == 0.0),
+        matches!(&taper.value, Some(ParameterValue::Number(value)) if value.get() == 0.0),
         "{taper:#?}"
     );
-    assert!(decoded
-        .model
-        .parameters
-        .iter()
-        .any(|parameter| parameter.name == "Width" && parameter.owner.is_none()));
+    assert!(decoded.design.parameters.iter().any(|parameter| parameter
+        .name
+        .as_ref()
+        .is_some_and(|name| name.as_str() == "Width")
+        && parameter.owner.is_none()));
 }
 
 /// The LP-UTF16 string at `at` and the offset after it.
@@ -676,11 +682,11 @@ fn the_parameter_records_of_an_extrude_design_store_one_discriminator() {
     }
     assert!(kinds.contains("User Parameter"), "{kinds:?}");
     assert!(kinds.contains("AlongDistance"), "{kinds:?}");
-    assert!(decoded
-        .model
-        .parameters
-        .iter()
-        .any(|parameter| parameter.name == "Width" && parameter.owner.is_none()));
+    assert!(decoded.design.parameters.iter().any(|parameter| parameter
+        .name
+        .as_ref()
+        .is_some_and(|name| name.as_str() == "Width")
+        && parameter.owner.is_none()));
     let notes = loss(&report, "export/record.residual-unavailable")
         .into_iter()
         .filter(|message| message.contains("user parameter"))
@@ -701,7 +707,7 @@ fn the_extrude_commits_the_head_state() {
         panic!("one body");
     };
     assert_eq!(
-        decoded_extrude(&decoded).evaluation.outputs().as_slice(),
+        decoded.design.scopes[0].current[0].bodies.as_slice(),
         std::slice::from_ref(&body.id)
     );
 }
@@ -1273,10 +1279,15 @@ fn a_design_of_d_names_writes_the_stated_context_value_without_a_loss() {
         report.losses
     );
     let mut names = decoded
-        .model
+        .design
         .parameters
         .iter()
-        .map(|parameter| parameter.name.as_str())
+        .filter_map(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+        })
         .collect::<Vec<_>>();
     names.sort_unstable();
     assert_eq!(names, ["d1", "d2", "d3"]);
@@ -1301,11 +1312,11 @@ fn a_renamed_dimension_parameter_charges_the_chosen_context_value() {
         "{:#?}",
         report.losses
     );
-    assert!(decoded
-        .model
-        .parameters
-        .iter()
-        .any(|parameter| parameter.name == "Edge" && parameter.owner.is_some()));
+    assert!(decoded.design.parameters.iter().any(|parameter| parameter
+        .name
+        .as_ref()
+        .is_some_and(|name| name.as_str() == "Edge")
+        && parameter.owner.is_some()));
     assert_eq!(context_value(&bytes), 3);
     let notes = context_notes(&report);
     let [note] = notes.as_slice() else {
