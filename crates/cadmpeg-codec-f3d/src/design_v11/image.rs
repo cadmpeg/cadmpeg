@@ -174,7 +174,7 @@ fn place(
             None
         }
     };
-    let z_axis = UnitVector3::normalized(z)?;
+    let z_axis = UnitVector3::normalized(z.scale(-1.0))?;
     let x_axis = UnitVector3::normalized(if (turned == Some(true)) ^ against {
         u.scale(-1.0)
     } else {

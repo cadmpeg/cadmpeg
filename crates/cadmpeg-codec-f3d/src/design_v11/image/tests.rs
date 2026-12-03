@@ -113,7 +113,17 @@ fn decal(flags: [u8; 3], normal: f64, data: &[u8]) -> Stated {
 
 /// The decal with this normal and this count of zero bytes before it.
 fn framed_decal(flags: [u8; 3], normal: [f64; 3], gap: u8, data: &[u8]) -> Stated {
-    let image = json::from_value(cadmpeg_core::json!({
+    edited_decal(flags, normal, gap, data, |_| {})
+}
+
+fn edited_decal(
+    flags: [u8; 3],
+    normal: [f64; 3],
+    gap: u8,
+    data: &[u8],
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> Stated {
+    let mut wire = cadmpeg_core::json!({
         "id": format!("{STREAM}:decal#0"), "scope_record_index": SCOPE,
         "scope_layout": "compact", "asset_reference_offset": 222,
         "scope_code": 96, "scope_code_offset": 232, "target_group_record_index": 24,
@@ -129,8 +139,9 @@ fn framed_decal(flags: [u8; 3], normal: [f64; 3], gap: u8, data: &[u8]) -> State
             "reference_separator": 1, "normal_gap": gap, "normal": normal,
             "origin": [1.0, 2.0, 3.0], "image_name": "mark", "triangle_index_count": 3
         }
-    }))
-    .unwrap();
+    });
+    edit(&mut wire);
+    let image = json::from_value(wire).unwrap();
     let mut document = Document::new([scope(DesignFeatureKind::Decal)]).groups([group(
         0,
         24,
@@ -173,11 +184,11 @@ fn a_decal_states_its_image_its_faces_and_its_size() {
 #[test]
 fn the_flags_and_the_normal_of_a_decal_state_its_frame_and_its_mirror() {
     for (flags, normal, x, z, mirrored) in [
-        ([1, 0, 0], 1.0, 1.0, 1.0, false),
-        ([1, 1, 0], 1.0, 1.0, 1.0, true),
-        ([1, 0, 1], 1.0, -1.0, 1.0, true),
-        ([1, 1, 1], 1.0, -1.0, 1.0, false),
-        ([1, 0, 0], -1.0, -1.0, -1.0, true),
+        ([1, 0, 0], 1.0, 1.0, -1.0, false),
+        ([1, 1, 0], 1.0, 1.0, -1.0, true),
+        ([1, 0, 1], 1.0, -1.0, -1.0, true),
+        ([1, 1, 1], 1.0, -1.0, -1.0, false),
+        ([1, 0, 0], -1.0, -1.0, 1.0, true),
     ] {
         let stated = decal(flags, normal, PNG);
         assert!(stated.complete());
@@ -221,5 +232,35 @@ fn a_decal_notes_a_frame_that_its_layout_does_not_settle() {
         F3dLossCode::DecalPlacementNormalAssumed,
     ] {
         assert!(!settled.noted(code) && tilted.noted(code));
+    }
+}
+
+#[test]
+fn a_decal_height_runs_against_v_for_every_scope_code() {
+    for scope_code in [0x00, 0x01, 0x60, 0xe2] {
+        for mirror in [0, 1] {
+            let stated = edited_decal([1, mirror, 0], [0.0, 0.0, -1.0], 4, PNG, |wire| {
+                wire["scope_code"] = cadmpeg_core::json!(scope_code);
+                wire["placement"]["u_axis"] = cadmpeg_core::json!([0.5, 0.0, 0.0]);
+                wire["placement"]["v_axis"] = cadmpeg_core::json!([0.0, -0.5, 0.0]);
+                wire["placement"]["origin"] = cadmpeg_core::json!([1.0, 2.0, 0.0]);
+            });
+            assert!(stated.complete());
+            let placed = placement(&stated);
+            let frame = placed.frame.resolved.as_ref().unwrap();
+            assert_eq!(frame.origin.get(), Point3::new(10.0, 20.0, 0.0));
+            assert_eq!(*frame.x_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
+            assert_eq!(*frame.y_axis.as_raw(), Vector3::new(0.0, 1.0, 0.0));
+            assert_eq!(placed.mirrored, Some(mirror == 1));
+            for (size, expected) in [
+                (&placed.width, std::f64::consts::SQRT_2 * 5.0),
+                (&placed.height, std::f64::consts::SQRT_2 * 2.5),
+            ] {
+                let Some(Dimension::Literal(size)) = size else {
+                    panic!("expected a literal size")
+                };
+                assert!(near(size.get(), expected));
+            }
+        }
     }
 }
