@@ -10023,8 +10023,7 @@ mod tests {
         use std::f64::consts::{FRAC_PI_2, PI, TAU};
         let poles = super::meridian_poles([0.0, TAU], 0.0, 1.0e-10);
         assert_eq!(poles, vec![FRAC_PI_2, PI + FRAC_PI_2]);
-        assert!(super::meridian_poles([FRAC_PI_2, PI + FRAC_PI_2], 0.0, 1.0e-10)
-            .is_empty());
+        assert!(super::meridian_poles([FRAC_PI_2, PI + FRAC_PI_2], 0.0, 1.0e-10).is_empty());
     }
 
     #[test]
