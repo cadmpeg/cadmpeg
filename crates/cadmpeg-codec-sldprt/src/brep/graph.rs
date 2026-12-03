@@ -10035,12 +10035,10 @@ mod tests {
         for pair in bounds.windows(2) {
             let (origin, direction) =
                 super::meridian_line(longitude, 0.0, Some(pair[0].midpoint(pair[1])));
-            let origin = origin.as_raw();
-            let direction = direction.as_raw();
             for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 let parameter = pair[0] + fraction * (pair[1] - pair[0]);
-                let u = origin.x + parameter * direction.x;
-                let v = origin.y + parameter * direction.y;
+                let u = origin.u + parameter * direction.u;
+                let v = origin.v + parameter * direction.v;
                 let actual = [v.cos() * u.cos(), v.cos() * u.sin(), v.sin()];
                 let expected = [
                     parameter.cos() * longitude.cos(),
