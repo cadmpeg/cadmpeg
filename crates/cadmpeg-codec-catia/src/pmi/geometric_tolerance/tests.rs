@@ -545,6 +545,10 @@ fn decode(bytes: &[u8]) -> (CadIr, super::Transfer) {
     (ir, stats)
 }
 
+fn stated(magnitude: Option<&cadmpeg_ir::pmi::PmiMagnitude>) -> Option<f64> {
+    magnitude.map(|magnitude| magnitude.get().value.get())
+}
+
 #[test]
 fn transfers_length_magnitude_ordered_datums_and_source_aspect_across_encodings() {
     for (base, wide, compact_schema) in
@@ -575,7 +579,7 @@ fn transfers_length_magnitude_ordered_datums_and_source_aspect_across_encodings(
             panic!("tolerance with datum system");
         };
         assert_eq!(tolerance, &GeometricToleranceKind::Parallelism);
-        assert!((magnitude.get().value.get() - 0.762).abs() < VALUE_TOLERANCE);
+        assert!((stated(magnitude.as_ref()).expect("magnitude") - 0.762).abs() < VALUE_TOLERANCE);
         let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
         let expected_source_id = native
             .entity_records
@@ -586,8 +590,7 @@ fn transfers_length_magnitude_ordered_datums_and_source_aspect_across_encodings(
             .as_str();
         assert!(matches!(
             annotation.targets.as_slice(),
-            [target] if matches!(&target.entity, PmiTarget::ShapeAspect { source_id }
-                if source_id.as_str() == expected_source_id)
+            [target] if target.entity.unresolved_text() == Some(expected_source_id)
         ));
         assert_eq!(stats.unresolved_bindings, 4);
         assert_eq!(stats.unresolved_target_bindings, 0);
@@ -610,13 +613,16 @@ fn transfers_length_magnitude_ordered_datums_and_source_aspect_across_encodings(
                     .iter()
                     .find(|p| p.id == r.datum)
                     .expect("datum");
-                let PmiDefinition::Datum { identification } = &datum.definition else {
+                let PmiDefinition::Datum {
+                    identification: Some(identification),
+                } = &datum.definition
+                else {
                     panic!("datum definition");
                 };
-                (identification.as_str(), r.precedence.get(), r.common_group)
+                (identification.as_str(), r.precedence.get())
             })
             .collect::<Vec<_>>();
-        assert_eq!(labels, [("A", 1, None), ("B", 2, None), ("C", 3, None)]);
+        assert_eq!(labels, [("A", 1), ("B", 2), ("C", 3)]);
     }
 }
 
@@ -648,7 +654,9 @@ fn active_secondary_reuses_source_target_and_inactive_defaults_stay_native() {
             else {
                 panic!("secondary tolerance");
             };
-            assert!((magnitude.get().value.get() - 0.127).abs() < VALUE_TOLERANCE);
+            assert!(
+                (stated(magnitude.as_ref()).expect("magnitude") - 0.127).abs() < VALUE_TOLERANCE
+            );
             let frame = ir
                 .model
                 .pmi
@@ -686,14 +694,14 @@ fn common_compartment_keeps_shared_precedence() {
         frame
             .as_slice()
             .iter()
-            .map(|r| (r.precedence.get(), r.common_group))
+            .map(|r| r.precedence.get())
             .collect::<Vec<_>>(),
-        [(1, None), (2, Some(2)), (2, Some(2))]
+        [1, 2, 2]
     );
 }
 
 #[test]
-fn unknown_subtype_owner_key_duplicate_and_negative_stay_native() {
+fn unknown_subtype_owner_key_and_duplicate_stay_native() {
     for options in [
         Options {
             subtype: 99,
@@ -709,10 +717,6 @@ fn unknown_subtype_owner_key_duplicate_and_negative_stay_native() {
         },
         Options {
             case: FixtureCase::DuplicateField,
-            ..Options::default()
-        },
-        Options {
-            case: FixtureCase::NegativeMain,
             ..Options::default()
         },
     ] {
@@ -923,12 +927,10 @@ fn retained_pmi_is_idempotent_and_carries_source_provenance() {
         assert_eq!(ir, before);
     });
     let annotations = annotations.build();
-    assert_eq!(annotations.provenance.len(), ir.model.pmi.len());
-    assert!(ir
-        .model
-        .pmi
-        .iter()
-        .all(|p| annotations.provenance.contains_key(p.id.as_str())));
+    assert!(ir.model.pmi.iter().all(|p| {
+        !annotations.provenance.contains_key(p.id.as_str())
+            && annotations.exactness()[p.id.as_str()].entity() == Exactness::Derived
+    }));
 }
 
 #[test]
@@ -957,31 +959,36 @@ fn entity_limit_refuses_before_mutating_the_model() {
 }
 
 #[test]
-fn active_secondary_survives_a_negative_main_with_the_same_source_joins() {
+fn a_negative_main_loses_its_magnitude_alone() {
     let (ir, stats) = decode(&fixture(Options {
         case: FixtureCase::NegativeMain,
         secondary: 1,
         subtype: 22,
         ..Options::default()
     }));
-    assert_eq!(stats.main_tolerances, 0);
+    assert_eq!(stats.main_tolerances, 1);
     assert_eq!(stats.secondary_tolerances, 1);
-    assert_eq!(stats.unresolved_candidates, 1);
-    let tolerance = ir
+    assert_eq!(stats.unresolved_candidates, 0);
+    assert_eq!(stats.unresolved_magnitudes, 1);
+    let tolerances = ir
         .model
         .pmi
         .iter()
-        .find_map(|p| match &p.definition {
+        .filter_map(|p| match &p.definition {
             PmiDefinition::GeometricTolerance {
                 tolerance,
                 magnitude,
                 ..
-            } => Some((tolerance, magnitude)),
+            } => Some((tolerance, stated(magnitude.as_ref()))),
             _ => None,
         })
-        .expect("source-closed secondary");
-    assert_eq!(tolerance.0, &GeometricToleranceKind::SurfaceProfile);
-    assert!((tolerance.1.get().value.get() - 0.127).abs() < VALUE_TOLERANCE);
+        .collect::<Vec<_>>();
+    let [(main, None), (secondary, Some(magnitude))] = tolerances.as_slice() else {
+        panic!("a main tolerance with no magnitude and its secondary: {tolerances:?}");
+    };
+    assert_eq!(**main, GeometricToleranceKind::SurfaceProfile);
+    assert_eq!(**secondary, GeometricToleranceKind::SurfaceProfile);
+    assert!((magnitude - 0.127).abs() < VALUE_TOLERANCE);
 }
 
 #[test]
@@ -1071,19 +1078,28 @@ fn missing_or_repeated_secondary_field_charges_an_untransferred_secondary() {
 }
 
 #[test]
-fn unreadable_secondary_magnitude_charges_an_untransferred_secondary() {
-    let (_, stats) = decode(&fixture(Options {
+fn unreadable_secondary_magnitude_is_lost_alone() {
+    let (ir, stats) = decode(&fixture(Options {
         secondary: 1,
         secondary_literal: Some(0x55),
         ..Options::default()
     }));
     assert_eq!(stats.main_tolerances, 1);
-    assert_eq!(stats.secondary_tolerances, 0);
-    assert_eq!(stats.unresolved_secondaries, 1);
+    assert_eq!(stats.secondary_tolerances, 1);
+    assert_eq!(stats.unresolved_secondaries, 0);
+    assert_eq!(stats.unresolved_magnitudes, 1);
+    assert!(ir.model.pmi.iter().any(|p| matches!(
+        &p.definition,
+        PmiDefinition::GeometricTolerance {
+            magnitude: None,
+            datum_system: Some(_),
+            ..
+        }
+    )));
 }
 
 #[test]
-fn exactness_omits_an_absent_datum_system() {
+fn exactness_omits_an_absent_datum_system_and_magnitude() {
     let (mut ir, _) = decode(&fixture(Options::default()));
     let annotation = ir
         .model
@@ -1091,13 +1107,32 @@ fn exactness_omits_an_absent_datum_system() {
         .iter_mut()
         .find(|p| matches!(p.definition, PmiDefinition::GeometricTolerance { .. }))
         .expect("tolerance");
-    let PmiDefinition::GeometricTolerance { datum_system, .. } = &mut annotation.definition else {
+    let names = |annotation: &cadmpeg_ir::pmi::PmiAnnotation| {
+        super::exact_fields(annotation)
+            .iter()
+            .map(|(field, _)| *field)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(annotation),
+        [
+            "definition.magnitude",
+            "definition.tolerance",
+            "targets",
+            "definition.datum_system"
+        ]
+    );
+    let PmiDefinition::GeometricTolerance {
+        datum_system,
+        magnitude,
+        ..
+    } = &mut annotation.definition
+    else {
         panic!("tolerance definition");
     };
     *datum_system = None;
-    assert!(!super::exact_fields(annotation)
-        .iter()
-        .any(|(field, _)| *field == "definition.datum_system"));
+    *magnitude = None;
+    assert_eq!(names(annotation), ["definition.tolerance", "targets"]);
 }
 
 #[test]
@@ -1147,22 +1182,28 @@ fn keyless_main_declaration_transfers_the_tolerance() {
     assert!(ir.model.pmi.iter().any(|p| matches!(
         &p.definition,
         PmiDefinition::GeometricTolerance { magnitude, .. }
-            if (magnitude.get().value.get() - 0.762).abs() < VALUE_TOLERANCE
+            if stated(magnitude.as_ref())
+                .is_some_and(|value| (value - 0.762).abs() < VALUE_TOLERANCE)
     )));
 }
 
 #[test]
-fn unsupported_magnitude_trailer_alone_withholds_the_tolerance() {
+fn unsupported_magnitude_trailer_withholds_the_magnitude_alone() {
     let (ir, stats) = decode(&fixture(Options {
         magnitude_trailer: Some(0x55),
         ..Options::default()
     }));
-    assert_eq!(stats.main_tolerances, 0);
-    assert!(!ir
-        .model
-        .pmi
-        .iter()
-        .any(|p| matches!(p.definition, PmiDefinition::GeometricTolerance { .. })));
+    assert_eq!(stats.main_tolerances, 1);
+    assert_eq!(stats.unresolved_candidates, 0);
+    assert_eq!(stats.unresolved_magnitudes, 1);
+    assert!(ir.model.pmi.iter().any(|p| matches!(
+        &p.definition,
+        PmiDefinition::GeometricTolerance {
+            magnitude: None,
+            datum_system: Some(_),
+            ..
+        }
+    )));
 }
 
 #[test]
@@ -1178,9 +1219,7 @@ fn source_closed_length_tolerances_decode_one_and_zero_control_values() {
             .pmi
             .iter()
             .find_map(|p| match &p.definition {
-                PmiDefinition::GeometricTolerance { magnitude, .. } => {
-                    Some(magnitude.get().value.get())
-                }
+                PmiDefinition::GeometricTolerance { magnitude, .. } => stated(magnitude.as_ref()),
                 _ => None,
             })
             .expect("control-valued magnitude");
@@ -1245,7 +1284,7 @@ fn zero_secondary_preserves_unknown_field_key_with_an_explicit_loss_count() {
     assert_eq!(stats.unresolved_field_keys, 1);
     assert!(ir.model.pmi.iter().any(|p| match &p.definition {
         PmiDefinition::GeometricTolerance { magnitude, .. } =>
-            magnitude.get().value.get().abs() < VALUE_TOLERANCE,
+            stated(magnitude.as_ref()).is_some_and(|value| value.abs() < VALUE_TOLERANCE),
         _ => false,
     }));
 }
@@ -1379,9 +1418,7 @@ fn tabulated_display_preserves_the_independent_numeric_magnitude() {
         .pmi
         .iter()
         .find_map(|p| match &p.definition {
-            PmiDefinition::GeometricTolerance { magnitude, .. } => {
-                Some(magnitude.get().value.get())
-            }
+            PmiDefinition::GeometricTolerance { magnitude, .. } => stated(magnitude.as_ref()),
             _ => None,
         })
         .expect("typed numeric magnitude");
@@ -1470,8 +1507,7 @@ fn conflicting_existing_tolerance_reports_a_collision_and_preserves_the_model() 
     *tolerance = cadmpeg_ir::pmi::PmiMagnitude::new(
         cadmpeg_ir::pmi::PmiValue::new(2.0, cadmpeg_ir::pmi::PmiQuantity::Length)
             .expect("finite length"),
-    )
-    .expect("nonnegative magnitude");
+    );
     let before = ir.clone();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     let stats = crate::test_support::with_service_context(|ctx| {
@@ -1503,12 +1539,16 @@ fn provenance_retention_refusal_keeps_model_and_annotation_tables_unchanged() {
             std::mem::size_of::<cadmpeg_ir::pmi::PmiAnnotation>() + pmi.id.as_str().len();
         for target in &pmi.targets {
             model_bytes += std::mem::size_of::<cadmpeg_ir::references::InstanceTarget<PmiTarget>>();
-            if let PmiTarget::ShapeAspect { source_id } = &target.entity {
-                model_bytes += source_id.as_str().len();
+            if let Some(source_id) = target.entity.unresolved_text() {
+                model_bytes += source_id.len();
             }
         }
         match &pmi.definition {
-            PmiDefinition::Datum { identification } => model_bytes += identification.len(),
+            PmiDefinition::Datum { identification } => {
+                model_bytes += identification
+                    .as_ref()
+                    .map_or(0, |value| value.as_str().len());
+            }
             PmiDefinition::DatumSystem { references } => {
                 for reference in references.as_slice() {
                     model_bytes +=
@@ -1629,7 +1669,7 @@ fn closed_target_members_and_tolerance_values_survive_partial_or_multiple_roster
         else {
             panic!("tolerance")
         };
-        assert!((magnitude.get().value.get() - 0.762).abs() < VALUE_TOLERANCE);
+        assert!((stated(magnitude.as_ref()).expect("magnitude") - 0.762).abs() < VALUE_TOLERANCE);
         assert!(datum_system.is_some());
     }
 }
@@ -1654,7 +1694,7 @@ fn an_unsupported_later_datum_keeps_the_main_value_and_independently_closed_seco
                 magnitude,
                 datum_system,
                 ..
-            } => Some((magnitude.get().value.get(), datum_system)),
+            } => Some((stated(magnitude.as_ref()).expect("magnitude"), datum_system)),
             _ => None,
         })
         .collect::<Vec<_>>();

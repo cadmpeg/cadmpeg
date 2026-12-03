@@ -2744,7 +2744,6 @@ pub(in super::super) fn transfer_native_brep(
                                     )?,
                                     instance_path: Vec::new(),
                                 }),
-                                native_ref: None,
                             },
                         )?;
                     }
@@ -2832,7 +2831,6 @@ pub(in super::super) fn transfer_native_brep(
                                     )?,
                                     instance_path: Vec::new(),
                                 }),
-                                native_ref: None,
                             },
                         )?;
                     }
@@ -3175,14 +3173,7 @@ pub(in super::super) fn transfer_native_brep(
             &crate::identity::VISIBGEOM_POINT,
             vertex_id,
         )?;
-        annotate(
-            annotations,
-            &point_id,
-            "VisibGeom",
-            0,
-            "topological_vertex_point",
-            Exactness::Derived,
-        )?;
+        annotations.exactness(&point_id, Exactness::Derived);
         let source_object = SourceObjectAssociation {
             geometry_role: None,
             format: cadmpeg_ir::codec_id!("creo"),
@@ -3271,14 +3262,7 @@ pub(in super::super) fn transfer_native_brep(
             &crate::identity::VISIBGEOM_POINT,
             vertex_id,
         )?;
-        annotate(
-            annotations,
-            &vertex,
-            "VisibGeom",
-            0,
-            "topological_vertex_orbit",
-            Exactness::Derived,
-        )?;
+        annotations.exactness(&vertex, Exactness::Derived);
         ctx.charge_entities(1, "admit Creo model vertices")?;
         let vertex_position = ir.geometry.vertices.len();
         source_carriers.admit_vertex(
@@ -3287,7 +3271,6 @@ pub(in super::super) fn transfer_native_brep(
                 id: vertex,
                 point: point_id,
                 tolerance: None,
-                native_ref: None,
             },
         )?;
         vertex_ids.admit(
@@ -3439,7 +3422,6 @@ pub(in super::super) fn transfer_native_brep(
                     crate::identity::compose_checked(&crate::identity::VISIBGEOM_VERTEX, end)?,
                 )),
                 tolerance: None,
-                native_ref: None,
             },
         )?;
         numbered_edges.admit(ir.geometry.edges[edge_position].id.as_str(), edge_position);
@@ -3477,7 +3459,6 @@ pub(in super::super) fn transfer_native_brep(
                         })?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             let admitted = ir.geometry.curves[curve_position].id.as_str();
@@ -3497,22 +3478,8 @@ pub(in super::super) fn transfer_native_brep(
             &crate::identity::VISIBGEOM_REGION,
             component_index + 1,
         )?;
-        annotate(
-            annotations,
-            &body_id,
-            "VisibGeom",
-            0,
-            "native_component_body",
-            Exactness::Derived,
-        )?;
-        annotate(
-            annotations,
-            &region_id,
-            "VisibGeom",
-            0,
-            "native_component_region",
-            Exactness::Derived,
-        )?;
+        annotations.exactness(&body_id, Exactness::Derived);
+        annotations.exactness(&region_id, Exactness::Derived);
         let BrepComponentTopology {
             component_face_curves,
             wire_curves,
@@ -3554,14 +3521,7 @@ pub(in super::super) fn transfer_native_brep(
                     format_args!("{}:{}", component_index + 1, shell_index + 1),
                 )?
             };
-            annotate(
-                annotations,
-                &shell_id,
-                "VisibGeom",
-                0,
-                "native_component_shell",
-                Exactness::Derived,
-            )?;
+            annotations.exactness(&shell_id, Exactness::Derived);
             if shell.faces.is_empty() && shell.wire_curves.is_empty() {
                 diagnostics.empty_component_count += 1;
                 continue;
@@ -3594,7 +3554,6 @@ pub(in super::super) fn transfer_native_brep(
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             },
         )?;
@@ -3664,7 +3623,6 @@ pub(in super::super) fn transfer_native_brep(
                             })?,
                             instance_path: Vec::new(),
                         }),
-                        native_ref: None,
                     },
                 )?;
                 surface_positions.admit(&ir.geometry.surfaces, ir.geometry.surfaces.len() - 1);
@@ -3744,7 +3702,6 @@ pub(in super::super) fn transfer_native_brep(
                     name: None,
                     color: None,
                     tolerance: None,
-                    native_ref: None,
                 },
             )?;
             for (native_loop, loop_id) in native_loops.iter().zip(loop_ids) {
@@ -3754,7 +3711,6 @@ pub(in super::super) fn transfer_native_brep(
                     id: crate::identity::copy_checked_id(loop_id.as_str())?,
                     face: crate::identity::copy_checked_id(face.as_str())?,
                     boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                    native_ref: None,
                 });
                 for half_edge in native_loop.half_edges() {
                     let id = crate::identity::compose_checked::<CoedgeId>(
@@ -3984,7 +3940,6 @@ pub(in super::super) fn transfer_native_brep(
                                     id: crate::identity::copy_checked_id(pcurve.as_str())?,
                                     geometry,
                                     metadata,
-                                    native_ref: None,
                                 };
                                 if intersection_pcurve {
                                     ir.geometry.pcurves.push(record);
@@ -4022,7 +3977,6 @@ pub(in super::super) fn transfer_native_brep(
                             sense: native_coedge_sense(half_edge.side),
                             pcurves,
                             use_curve: None,
-                            native_ref: None,
                         },
                     )?;
                 }
@@ -4097,7 +4051,6 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         surface_ids.admit(
@@ -4172,7 +4125,6 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             curve_ids.admit(

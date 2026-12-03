@@ -1,6 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::units::FinitePoint2;
+
+fn plane_sketch(id: &SketchId) -> ReadSketch {
+    let axes = SketchAxes::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .expect("plane");
+    ReadSketch {
+        id: id.clone(),
+        owner: cadmpeg_ir::features::FeatureId::mint("test:design:feature#sketch").expect("owner"),
+        name: None,
+        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+        axes,
+        profiles: Vec::new(),
+        native_ref: None,
+    }
+}
+
+fn line_entity(id: &SketchId, name: &str, start: Point2, end: Point2) -> ReadEntity {
+    ReadEntity {
+        id: SketchEntityId::mint(format!("test:design:sketch-entity#{name}")).expect("id"),
+        sketch: id.clone(),
+        curve: ReadCurve::geometric(PlanarCurve::Line {
+            start: FinitePoint2::new(start).expect("start"),
+            end: FinitePoint2::new(end).expect("end"),
+        }),
+        construction: false,
+        native_ref: None,
+        endpoint_refs: Vec::new(),
+    }
+}
 
 fn edge(start: f64, end: f64) -> ProfileEdge {
     ProfileEdge {
@@ -27,12 +63,7 @@ fn complete_open_path_retains_its_endpoints_with_reversed_edge_carriers() {
 
 #[test]
 fn whole_sketch_requires_one_complete_closed_profile_and_resolved_plane() {
-    use cadmpeg_ir::features::profiles::SketchProfileRegion;
-    use cadmpeg_ir::math::{Point2, Vector3};
-    use cadmpeg_ir::sketches::{
-        SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry, SketchId, SketchPlacement,
-        SketchProfiles,
-    };
+    use crate::feature::maps::{ProfileRead, RegionRead};
     let id = SketchId::mint("test:design:sketch#wall").expect("id");
     let corners = [
         Point2::new(0.0, 0.0),
@@ -42,63 +73,41 @@ fn whole_sketch_requires_one_complete_closed_profile_and_resolved_plane() {
     ];
     let entities = (0..4)
         .map(|side| {
-            SketchEntity::new(
-                SketchEntityId::mint(format!("test:design:sketch-entity#{side}")).expect("id"),
-                id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: corners[side],
-                    end: corners[(side + 1) % 4],
-                })
-                .expect("line"),
+            line_entity(
+                &id,
+                &side.to_string(),
+                corners[side],
+                corners[(side + 1) % 4],
             )
         })
         .collect::<Vec<_>>();
-    let mut sketch = Sketch {
-        id: id.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
-        profiles: SketchProfiles::try_from(vec![entities
-            .iter()
-            .map(|entity| SketchEntityUse {
-                entity: entity.id().clone(),
-                reversed: false,
-            })
-            .collect()])
-        .expect("profile"),
-        native_ref: None,
-    };
+    let mut sketch = plane_sketch(&id);
+    sketch.profiles = vec![entities
+        .iter()
+        .map(|entity| CurveUse {
+            entity: entity.id.clone(),
+            reversed: false,
+        })
+        .collect()];
     let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
     assert_eq!(
         index.whole_sketch("test", 0, &sketch),
-        Some(
-            PlanarProfileRef::sketch_regions(
-                id,
-                vec![SketchProfileRegion::loops(0, Vec::new()).expect("region")]
-            )
-            .expect("profile")
-        )
+        Some(ProfileRead::Regions {
+            sketch: id,
+            regions: vec![RegionRead::Loops {
+                outer: entities.iter().map(|entity| entity.id.clone()).collect(),
+                holes: Vec::new(),
+            }],
+        })
     );
     let complete = sketch.clone();
-    sketch
-        .profiles
-        .edit(|profiles| {
-            profiles[0].pop();
-        })
-        .expect("profile");
+    sketch.profiles[0].pop();
     assert!(index.whole_sketch("test", 0, &sketch).is_none());
     let mut open = entities.clone();
-    open[3].geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: corners[3],
-        end: Point2::new(1.0, 0.0),
-    })
-    .expect("line");
+    open[3].curve = ReadCurve::geometric(PlanarCurve::Line {
+        start: FinitePoint2::new(corners[3]).expect("start"),
+        end: FinitePoint2::new(Point2::new(1.0, 0.0)).expect("end"),
+    });
     assert!(ProfileIndex::new(&[], &[], &[], &[], &open)
         .whole_sketch("test", 0, &complete)
         .is_none());
@@ -106,49 +115,22 @@ fn whole_sketch_requires_one_complete_closed_profile_and_resolved_plane() {
 
 mod whole_curve {
     use super::*;
-    use cadmpeg_ir::{
-        math::{Point2, Vector3},
-        sketches::{
-            SketchEntity, SketchEntityId, SketchGeometry, SketchId, SketchPlacement, SketchProfiles,
-        },
-    };
-
-    fn sketch(id: &SketchId) -> Sketch {
-        Sketch {
-            id: id.clone(),
-            name: None,
-            configuration: None,
-            visible: None,
-            placement: SketchPlacement::try_resolved(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-            profiles: SketchProfiles::default(),
-            native_ref: None,
-        }
-    }
-
-    fn line(sketch: &SketchId, name: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("test:design:sketch-entity#{name}")).expect("id"),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            })
-            .expect("line"),
+    fn line(sketch: &SketchId, name: &str, start: (f64, f64), end: (f64, f64)) -> ReadEntity {
+        line_entity(
+            sketch,
+            name,
+            Point2::new(start.0, start.1),
+            Point2::new(end.0, end.1),
         )
     }
 
-    fn run(entities: &[SketchEntity], edge: &ProfileEdge) -> Option<SketchEntityId> {
+    fn run(entities: &[ReadEntity], edge: &ProfileEdge) -> Option<SketchEntityId> {
         let id = SketchId::mint("test:design:sketch#path").expect("id");
-        let sketch = sketch(&id);
-        let frame = SketchFrame::new(&sketch).expect("frame");
+        let sketch = plane_sketch(&id);
+        let frame = SketchFrame::new(&sketch);
         ProfileIndex::new(&[], &[], &[], &[], entities)
             .whole_piece(&frame, &sketch, edge)
-            .map(|piece| piece.entity.id().clone())
+            .map(|piece| piece.entity.id.clone())
     }
 
     fn path_edge(start: (f64, f64, f64), end: (f64, f64, f64)) -> ProfileEdge {
@@ -169,7 +151,7 @@ mod whole_curve {
             line(&id, "second", (30.0, 0.0), (30.0, 20.0)),
         ];
         let selected = run(&entities, &path_edge((30.0, 20.0, 0.0), (30.0, 0.0, 0.0)));
-        assert_eq!(selected.as_ref(), Some(entities[1].id()));
+        assert_eq!(selected.as_ref(), Some(&entities[1].id));
     }
 
     #[test]
@@ -188,7 +170,9 @@ mod whole_curve {
         let twin = line(&id, "twin", (30.0, 0.0), (0.0, 0.0));
         assert!(run(&[long.clone(), twin], &edge).is_none());
         // A construction curve is not a path member.
-        assert!(run(&[long.clone().with_construction(true)], &edge).is_none());
+        let mut construction = long.clone();
+        construction.construction = true;
+        assert!(run(&[construction], &edge).is_none());
         // An edge off the sketch plane has no sketch coordinates.
         assert!(run(
             std::slice::from_ref(&long),
@@ -209,13 +193,6 @@ mod selected_path {
     };
     use crate::pmdc::PmDcReference;
     use crate::record_identity::{Located, RecordTypeId};
-    use cadmpeg_ir::{
-        math::{Point2, Vector3},
-        sketches::{
-            SketchEntity, SketchEntityId, SketchGeometry, SketchId, SketchPlacement, SketchProfiles,
-        },
-    };
-
     const NAMING_TYPE: u32 = 38;
     const BODY_ORDINAL: u32 = 30;
     const LINK_ORDINAL: u32 = 31;
@@ -241,16 +218,8 @@ mod selected_path {
         )
     }
 
-    fn line(sketch: &SketchId, name: &str) -> SketchEntity {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("test:design:sketch-entity#{name}")).expect("id"),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end: Point2::new(30.0, 0.0),
-            })
-            .expect("line"),
-        )
+    fn line(sketch: &SketchId, name: &str) -> ReadEntity {
+        line_entity(sketch, name, Point2::new(0.0, 0.0), Point2::new(30.0, 0.0))
     }
 
     /// Resolves a one-edge path wire against the line `named` and, when
@@ -258,20 +227,7 @@ mod selected_path {
     /// `named` when `join_names` holds.
     fn resolve(join_names: bool, twin: bool) -> Option<SelectedPath> {
         let id = SketchId::mint("test:design:sketch#path").expect("id");
-        let sketch = Sketch {
-            id: id.clone(),
-            name: None,
-            configuration: None,
-            visible: None,
-            placement: SketchPlacement::try_resolved(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-            profiles: SketchProfiles::default(),
-            native_ref: None,
-        };
+        let sketch = plane_sketch(&id);
         let mut entities = vec![line(&id, "named")];
         if twin {
             entities.push(line(&id, "unnamed"));
@@ -299,7 +255,7 @@ mod selected_path {
         if join_names {
             index.curves.insert(
                 (TOKEN, SKETCH_ORDINAL, 5),
-                Some(entities[0].id().as_str().to_owned()),
+                Some(entities[0].id.as_str().to_owned()),
             );
         }
         index.selected_path(
@@ -312,8 +268,8 @@ mod selected_path {
 
     fn selected(path: &SelectedPath) -> Option<&[SketchEntityId]> {
         match &path.reference {
-            PathRef::SketchCurves { curves, .. } => Some(curves.as_slice()),
-            _ => None,
+            PathRead::Curves { curves, .. } => Some(curves.as_slice()),
+            PathRead::Native(_) => None,
         }
     }
 
@@ -347,15 +303,12 @@ mod selected_path {
     /// A named sketch line from its start to its end.
     type Segment<'a> = (&'a str, (f64, f64), (f64, f64));
 
-    fn segment(name: &str, sketch: &SketchId, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("test:design:sketch-entity#{name}")).expect("id"),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            })
-            .expect("line"),
+    fn segment(name: &str, sketch: &SketchId, start: (f64, f64), end: (f64, f64)) -> ReadEntity {
+        line_entity(
+            sketch,
+            name,
+            Point2::new(start.0, start.1),
+            Point2::new(end.0, end.1),
         )
     }
 
@@ -377,20 +330,7 @@ mod selected_path {
     /// between them, against the sketch curves `curves`.
     fn open_path(edges: Vec<ProfileEdge>, curves: &[Segment<'_>]) -> Option<Vec<SketchEntityId>> {
         let id = SketchId::mint("test:design:sketch#open").expect("id");
-        let sketch = Sketch {
-            id: id.clone(),
-            name: None,
-            configuration: None,
-            visible: None,
-            placement: SketchPlacement::try_resolved(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-            profiles: SketchProfiles::default(),
-            native_ref: None,
-        };
+        let sketch = plane_sketch(&id);
         let entities: Vec<_> = curves
             .iter()
             .map(|(name, start, end)| segment(name, &id, *start, *end))
@@ -409,7 +349,7 @@ mod selected_path {
         for (name, entity) in [5, 6].into_iter().zip(&entities) {
             index.curves.insert(
                 (TOKEN, SKETCH_ORDINAL, name),
-                Some(entity.id().as_str().to_owned()),
+                Some(entity.id.as_str().to_owned()),
             );
         }
         index.named_open_path(TOKEN, LINK_ORDINAL, SKETCH_ORDINAL, &sketch)

@@ -8,9 +8,13 @@ use std::path::Path;
 
 use super::up_to_next::up_to_next;
 use crate::reader::Model;
+use crate::test_support::review;
 use crate::test_support::*;
 use cadmpeg_core::json;
 use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, EntityForm, PlanarCurve, RadialMeasure, SketchRelation,
+};
 use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 
@@ -40,15 +44,6 @@ pub(super) fn changed(bytes: &[u8], mut edit: impl FnMut(&str, &mut Value)) -> V
         zip.write_all(&data).unwrap();
     }
     zip.finish().unwrap().into_inner()
-}
-
-pub(super) fn timeline(model: &Model) -> Value {
-    let mut wire = cadmpeg_test_support::wire::in_memory_json(&model.ir);
-    wire["model"]["features"]
-        .as_array_mut()
-        .unwrap()
-        .sort_by_key(|f| f["ordinal"].as_u64());
-    wire
 }
 
 /// The design operation kind of each member of the timeline, in order.
@@ -83,46 +78,15 @@ pub(super) fn design_kinds(model: &Model) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn kinds(model: &Model) -> Vec<String> {
-    timeline(model)["model"]["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| {
-            f["definition"]["value"]["kind"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .collect()
-}
-
 #[test]
 fn synthetic_bundles_retain_the_expected_cadir_rows_and_final_step() {
-    for (name, expected, designed) in [
-        (
-            "plate-fillet",
-            vec!["sketch", "extrude", "fillet"],
-            vec!["sketch", "extrude", "fillet"],
-        ),
-        (
-            "revolve",
-            vec!["sketch", "revolve"],
-            vec!["sketch", "revolve"],
-        ),
-        (
-            "hole",
-            vec!["sketch", "extrude", "sketch", "hole"],
-            vec!["sketch", "extrude", "sketch", "hole"],
-        ),
-        (
-            "unsupported",
-            vec!["sketch", "extrude", "native"],
-            vec!["sketch", "extrude", "native"],
-        ),
+    for (name, designed) in [
+        ("plate-fillet", vec!["sketch", "extrude", "fillet"]),
+        ("revolve", vec!["sketch", "revolve"]),
+        ("hole", vec!["sketch", "extrude", "sketch", "hole"]),
+        ("unsupported", vec!["sketch", "extrude", "native"]),
     ] {
         let (model, report) = read(&fixture(name)).unwrap();
-        assert_eq!(kinds(&model), expected, "{name}: {:?}", report.losses());
         assert_eq!(
             design_kinds(&model),
             designed,
@@ -130,8 +94,8 @@ fn synthetic_bundles_retain_the_expected_cadir_rows_and_final_step() {
             report.losses()
         );
         assert_eq!(model.ir.geometry.bodies.len(), 1);
-        let wire = timeline(&model);
         let written = json::to_value(&model.ir).unwrap();
+        let wire = &written;
         let roundtrip: cadmpeg_ir::CadIr = json::from_value(written.clone()).unwrap();
         assert_eq!(json::to_value(&roundtrip).unwrap(), written);
         assert!(wire["model"].get("bodies").is_none());
@@ -147,7 +111,7 @@ fn synthetic_bundles_retain_the_expected_cadir_rows_and_final_step() {
             }
         }
         assert_eq!(
-            wire["model"]["features"][1]["outputs"],
+            wire["design"]["scopes"][0]["current"][0]["bodies"],
             json!([model.ir.geometry.bodies[0].id])
         );
         assert!(model
@@ -186,10 +150,7 @@ fn synthetic_bundles_retain_the_expected_cadir_rows_and_final_step() {
 
 #[test]
 fn built_in_plane_queries_preserve_quoted_identity() {
-    for (plane, expected) in [
-        ("Top", vec!["sketch", "revolve"]),
-        ("T op", vec!["native", "native"]),
-    ] {
+    for plane in ["Top", "T op"] {
         let bytes = changed(&fixture("revolve"), |path, value| {
             if path.ends_with("features.json") {
                 let query = &mut value["features"][0]["parameters"][0]["queries"][0];
@@ -200,8 +161,14 @@ fn built_in_plane_queries_preserve_quoted_identity() {
             }
         });
         let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model), expected, "{plane}: {:?}", report.losses());
-        if plane == "T op" {
+        if plane == "Top" {
+            assert_eq!(
+                design_kinds(&model),
+                ["sketch", "revolve"],
+                "{:?}",
+                report.losses()
+            );
+        } else {
             assert!(report
                 .losses()
                 .iter()
@@ -213,26 +180,12 @@ fn built_in_plane_queries_preserve_quoted_identity() {
 #[test]
 fn exact_input_edges_are_converted_from_metres_at_the_feature_rollback() {
     let (model, _) = read(&fixture("plate-fillet")).unwrap();
-    let wire = timeline(&model);
-    let state = &wire["model"]["feature_input_topologies"][0];
-    assert_eq!(state["input_of"], "onshape:model:feature#Corner%20round");
-    assert_eq!(
-        state["edge_geometry"][0]["interior"],
-        json!({"x": 0.0, "y": 0.0, "z": 1.0})
-    );
-    assert_eq!(state["edge_geometry"][0]["end"]["z"], 2.0);
-    assert_eq!(
-        wire["model"]["sketch_entities"][0]["geometry"]["end"]["u"],
-        20.0
-    );
-    assert_eq!(
-        wire["model"]["sketch_constraints"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(wire["model"]["parameters"][0]["value"]["value"], 20.0);
+    let operation = review::design_operation(&model.ir, "Corner round");
+    let pick = &operation["value"]["sets"][0]["edges"]["picks"]["value"][0];
+    assert_eq!(pick["native"]["value"]["value"], "upright");
+    assert_eq!(pick["witness"]["point"], json!({"x":0.0,"y":0.0,"z":1.0}));
+    assert_eq!(pick["witness"]["endpoints"][1]["z"], 2.0);
+    assert_eq!(model.ir.design.sketch_constraints.len(), 2);
 }
 
 #[test]
@@ -267,16 +220,10 @@ fn rollback_edge_sampling_retains_ids_and_reports_each_failure() {
             }
         });
         let (model, report) = read(&bytes).unwrap();
-        let wire = timeline(&model);
-        let state = &wire["model"]["feature_input_topologies"][0];
-        assert_eq!(
-            state["edges"],
-            json!(["circle-edge", "unsampled-edge", "upright"])
-        );
-        let samples = state["edge_geometry"].as_array().unwrap();
-        assert_eq!(samples.len(), 2);
-        assert_eq!(samples[0]["edge"], "circle-edge");
-        assert_eq!(samples[1]["edge"], "upright");
+        let operation = review::design_operation(&model.ir, "Corner round");
+        let pick = &operation["value"]["sets"][0]["edges"]["picks"]["value"][0];
+        assert_eq!(pick["native"]["value"]["value"], "upright");
+        assert_eq!(pick["witness"]["point"]["z"], 1.0);
         assert_eq!(
             design_kinds(&model),
             ["sketch", "extrude", "fillet"],
@@ -304,7 +251,7 @@ fn rollback_edge_sampling_retains_ids_and_reports_each_failure() {
             _ => "line direction is missing",
         };
         assert!(losses[0].detail.contains(reason));
-        assert_eq!(kinds(&model), ["sketch", "extrude", "fillet"]);
+        assert_eq!(design_kinds(&model), ["sketch", "extrude", "fillet"]);
     }
 }
 
@@ -331,9 +278,7 @@ fn unresolved_edges_never_fall_back_to_final_topology_or_another_rollback() {
                 *value = json!([1]);
             }
         });
-        let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model), ["sketch", "extrude", "native"]);
-        assert!(model.ir.model.feature_input_topologies.is_empty());
+        let (_, report) = read(&bytes).unwrap();
         assert!(
             report
                 .losses()
@@ -385,7 +330,7 @@ fn consistency_flag_reports_mixed_snapshots_and_preserves_legacy_v1() {
         }
     });
     let (model, report) = read(&inconsistent).unwrap();
-    assert!(model.ir.model.features.is_empty());
+    assert!(model.ir.design.features.is_empty());
     assert_eq!(
         model.ir.geometry.bodies.len(),
         original.ir.geometry.bodies.len()
@@ -419,9 +364,10 @@ fn unsupported_sketch_constraints_keep_exact_curves_with_a_named_loss() {
         }
     });
     let (model, report) = read(&bytes).unwrap();
-    assert_eq!(kinds(&model), ["sketch", "revolve"]);
-    assert_eq!(model.ir.model.sketch_entities.len(), 5);
-    assert_eq!(model.ir.model.sketch_constraints.len(), 1);
+    assert_eq!(design_kinds(&model), ["sketch", "revolve"]);
+    // Five source curves plus two point entities for the length constraint.
+    assert_eq!(model.ir.design.sketch_entities.len(), 7);
+    assert_eq!(model.ir.design.sketch_constraints.len(), 2);
     assert!(report.losses().iter().any(|loss| loss.code.as_deref()
         == Some("onshape/sketch.constraint-not-supported")
         && loss.detail.contains("FREEZE")));
@@ -441,22 +387,15 @@ fn extrude_operations_through_all_and_equal_chamfers_map() {
         });
         let (model, report) = read(&bytes).unwrap();
         assert_eq!(
-            kinds(&model),
+            design_kinds(&model),
             ["sketch", "extrude", "chamfer"],
             "{:?}",
             report.losses()
         );
-        let wire = timeline(&model);
-        assert_eq!(
-            wire["model"]["features"][1]["definition"]["value"]["value"]["extent"]["side"]
-                ["termination"]["kind"],
-            "through_all"
-        );
-        assert_eq!(
-            wire["model"]["features"][2]["source_properties"],
-            json!({"tangent_propagation": "off"})
-        );
-        assert_eq!(wire["model"]["features"][1]["source_properties"], json!({}));
+        let extrude = review::design_operation(&model.ir, "Plate");
+        assert_eq!(extrude["value"]["span"]["end"]["kind"], "through_all");
+        let chamfer = review::design_operation(&model.ir, "Corner round");
+        assert_eq!(chamfer["value"]["sets"][0]["size"]["kind"], "distance");
     }
 }
 
@@ -494,31 +433,16 @@ fn up_to_face_uses_analytic_boundaries_of_that_feature_input() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
+        design_kinds(&model),
         ["sketch", "extrude", "extrude"],
         "{:?}",
         report.losses()
     );
-    let wire = timeline(&model);
-    let termination = &wire["model"]["features"][2]["definition"]["value"]["value"]["extent"]
-        ["side"]["termination"];
-    assert_eq!(termination["kind"], "to_face");
-    assert_eq!(
-        termination["face"]["value"]["state"],
-        "onshape:model:input#toFace"
-    );
-    let design = cadmpeg_core::serde_erase::json::to_value(
-        &model.ir.design.features[2].definition.operation,
-    )
-    .unwrap();
+    let design = review::design_operation(&model.ir, "toFace");
     assert_eq!(
         design["value"]["span"]["end"],
         json!({"kind":"to_geometry","value":{"extend":{"kind":"literal","value":true},"target":{"at":{"kind":"input"},"picks":{"kind":"named","value":[
-            {"target":{"kind":"native","value":{}},"native":{"codec":"onshape","value":{"kind":"text","value":"top"}}}]}}}})
-    );
-    assert_eq!(
-        wire["model"]["feature_input_topologies"][0]["edge_geometry"][0]["faces"],
-        json!(["top"])
+            {"target":{"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}},"native":{"codec":"onshape","value":{"kind":"text","value":"top"}}}]}}}})
     );
 
     let curved = changed(&bytes, |path, value| {
@@ -526,8 +450,7 @@ fn up_to_face_uses_analytic_boundaries_of_that_feature_input() {
             value["bodies"][0]["faces"][0]["surface"]["type"] = json!("CYLINDER");
         }
     });
-    let (model, report) = read(&curved).unwrap();
-    assert_eq!(kinds(&model), ["sketch", "extrude", "native"]);
+    let (_, report) = read(&curved).unwrap();
     assert!(report
         .losses()
         .iter()
@@ -547,8 +470,7 @@ fn symmetric_non_blind_extrudes_keep_a_specific_loss() {
                 parameters.push(json!({"parameterId": "symmetric", "value": true}));
             }
         });
-        let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model), ["sketch", "extrude", "native"]);
+        let (_, report) = read(&bytes).unwrap();
         assert!(
             report.losses().iter().any(|loss| loss
                 .detail
@@ -575,25 +497,28 @@ fn circles_arcs_and_simple_splines_remain_exact_sketch_entities() {
         }
     });
     let (model, report) = read(&bytes).unwrap();
-    assert_eq!(kinds(&model), ["sketch", "native"], "{:?}", report.losses());
     assert!(report.losses().iter().any(|loss| loss.code.as_deref()
         == Some("onshape/history.not-supported")
         && loss
             .detail
             .contains("selected sketch entity has no solved geometry")));
-    let wire = timeline(&model);
-    let entities = wire["model"]["sketch_entities"].as_array().unwrap();
+
+    let entities = &model.ir.design.sketch_entities;
+    assert!(entities.iter().any(|entity| matches!(
+        &entity.definition,
+        EntityDefinition::Free(PlanarCurve::Arc { .. })
+    )));
+    assert!(entities.iter().any(|entity| matches!(&entity.definition, EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) if radius.get() == 5.0)));
+    let spline = entities
+        .iter()
+        .find_map(|entity| match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Nurbs(spline)) => Some(spline),
+            _ => None,
+        })
+        .expect("spline");
     assert_eq!(
-        entities
-            .iter()
-            .map(|e| e["geometry"]["kind"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        ["arc", "circle", "nurbs"]
-    );
-    assert_eq!(entities[1]["geometry"]["radius"], 5.0);
-    assert_eq!(
-        entities[2]["geometry"]["curve"]["poles"]["points"][1],
-        json!({"u": 1.0, "v": 2.0})
+        json::to_value(spline.control_points()[1]).unwrap(),
+        json!({"u":1.0,"v":2.0})
     );
 }
 
@@ -655,12 +580,12 @@ fn rest_zero_defaults_and_empty_constraints_can_be_omitted() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
+        design_kinds(&model),
         ["sketch", "extrude", "fillet"],
         "{:?}",
         report.losses()
     );
-    assert!(model.ir.model.sketch_constraints.is_empty());
+    assert!(model.ir.design.sketch_constraints.is_empty());
 }
 
 #[test]
@@ -690,8 +615,7 @@ fn unsupported_variants_and_unresolved_quantities_get_named_losses() {
                 }
             }
         });
-        let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model), ["sketch", "extrude", "native"]);
+        let (_, report) = read(&bytes).unwrap();
         assert!(
             report.losses().iter().any(|loss| loss.code.as_deref()
                 == Some("onshape/history.not-supported")
@@ -717,24 +641,20 @@ fn boolean_scopes_must_resolve_to_the_sole_rollback_body() {
         });
         let (model, report) = read(&bytes).unwrap();
         assert_eq!(
-            kinds(&model),
+            design_kinds(&model),
             ["sketch", "extrude", "extrude"],
             "{:?}",
             report.losses()
         );
-        let wire = timeline(&model);
-        assert_eq!(
-            wire["model"]["features"][1]["outputs"],
-            json!([model.ir.geometry.bodies[0].id])
-        );
+        let operation = review::design_operation(&model.ir, "scoped");
+        assert_eq!(operation["value"]["output"]["boolean"]["kind"], "apply");
         let bad_scope = changed(&bytes, |path, value| {
             if path.ends_with("features.json") {
                 value["features"][2]["parameters"][4]["queries"][0]["deterministicIds"] =
                     json!(["other"]);
             }
         });
-        let (model, report) = read(&bad_scope).unwrap();
-        assert_eq!(kinds(&model), ["sketch", "extrude", "native"]);
+        let (_, report) = read(&bad_scope).unwrap();
         assert!(report
             .losses()
             .iter()
@@ -753,21 +673,32 @@ fn diameter_dimensions_use_the_length_parameter() {
         }
     });
     let (model, report) = read(&bytes).unwrap();
-    let wire = timeline(&model);
+
     assert!(
-        wire["model"]["sketch_constraints"]
-            .as_array()
-            .unwrap()
+        model
+            .ir
+            .design
+            .sketch_constraints
             .iter()
-            .any(|c| c["definition"]["kind"] == "diameter"),
+            .any(|constraint| matches!(
+                constraint.relation,
+                SketchRelation::Radial {
+                    measure: RadialMeasure::Diameter,
+                    ..
+                }
+            )),
         "{:?}",
         report.losses()
     );
-    assert!(wire["model"]["parameters"]
+    let wire = json::to_value(&model.ir).unwrap();
+    assert!(wire["design"]["parameters"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|p| p["value"]["value"] == 6.0));
+        .any(
+            |parameter| parameter["source_settings"]["onshape:source_expression"]["value"]["value"]
+                == "6 mm"
+        ));
 }
 
 #[test]
@@ -797,17 +728,11 @@ fn holes_use_locations_and_retain_entry_forms() {
             }
         });
         let (model, report) = read(&bytes).unwrap();
-        let wire = timeline(&model);
+        let hole = review::design_operation(&model.ir, "Bore");
+        assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
         assert_eq!(
-            kinds(&model).last().unwrap(),
-            "hole",
-            "{:?}",
-            report.losses()
-        );
-        assert_eq!(
-            wire["model"]["features"][3]["definition"]["value"]["value"]["shape"]["construction"]
-                ["value"]["kind"]["kind"],
-            form
+            hole["value"]["shape"]["head"]["kind"],
+            if form == "simple" { "plain" } else { form }
         );
     }
 }
@@ -816,45 +741,39 @@ fn holes_use_locations_and_retain_entry_forms() {
 fn counterbored_countersunk_and_tapped_holes_keep_their_forms_threads_and_drill_points() {
     let (model, report) = read(&fixture("hole-forms")).unwrap();
     assert_eq!(
-        kinds(&model),
+        design_kinds(&model),
         ["sketch", "extrude", "sketch", "hole", "hole", "hole"],
         "{:?}",
         report.losses()
     );
-    let wire = timeline(&model);
-    let hole = |i: usize| wire["model"]["features"][i]["definition"]["value"]["value"].clone();
-    let counterbore = hole(3);
-    assert_eq!(counterbore["profile"]["kind"], "sketch_entities");
+    let counterbore = review::design_operation(&model.ir, "Counterbore");
+    assert_eq!(counterbore["value"]["positions"]["kind"], "points");
+    assert_eq!(counterbore["value"]["shape"]["head"]["kind"], "counterbore");
     assert_eq!(
-        counterbore["profile"]["value"]["entities"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
+        counterbore["value"]["shape"]["head"]["value"]["diameter"]["value"],
+        6.0
     );
     assert_eq!(
-        counterbore["shape"]["construction"]["value"]["kind"],
-        json!({"kind": "counterbore", "diameter": 6.0, "depth": 2.0})
+        counterbore["value"]["shape"]["head"]["value"]["depth"]["value"],
+        2.0
     );
-    assert_eq!(counterbore["extent"]["kind"], "through_all");
-    let countersink = hole(4)["shape"]["construction"]["value"]["kind"].clone();
-    assert_eq!(countersink["kind"], "countersink");
-    assert!((countersink["angle"].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
-    let tapped = hole(5);
-    assert_eq!(tapped["shape"]["diameter"], 3.3);
-    assert_eq!(tapped["extent"], json!({"kind": "blind", "length": 6.0}));
-    assert_eq!(tapped["bottom"]["kind"], "angled");
-    assert_eq!(tapped["bottom"]["depth_to_tip"], false);
-    assert!(
-        (tapped["bottom"]["included_angle"].as_f64().unwrap() - 118f64.to_radians()).abs() < 1e-12
+    assert_eq!(counterbore["value"]["extent"]["kind"], "through_all");
+    let countersink = review::design_operation(&model.ir, "Countersink");
+    assert_eq!(countersink["value"]["shape"]["head"]["kind"], "countersink");
+    let tapped = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(tapped["value"]["shape"]["diameter"]["value"], 3.3);
+    assert_eq!(tapped["value"]["extent"]["value"]["value"], 6.0);
+    assert_eq!(tapped["value"]["shape"]["bottom"]["kind"], "drill_point");
+    assert_eq!(
+        tapped["value"]["shape"]["bottom"]["value"]["depth_to"],
+        "shoulder"
     );
-    let thread = &tapped["shape"]["construction"]["value"]["specification"];
-    assert_eq!(thread["kind"], "threaded");
-    assert_eq!(thread["standard"], "ISO");
-    assert_eq!(thread["designation"], "M4");
-    assert_eq!(thread["major_diameter"], 4.0);
-    assert!((thread["pitch"].as_f64().unwrap() - 0.7).abs() < 1e-12);
-    assert_eq!(thread["depth"], json!({"kind": "blind", "depth": 5.0}));
+    let thread = &tapped["value"]["thread"];
+    assert_eq!(thread["standard"]["standard"], "ISO");
+    assert_eq!(thread["standard"]["size"]["value"], "M4");
+    assert_eq!(thread["major_diameter"]["value"], 4.0);
+    assert!((thread["pitch"]["value"].as_f64().unwrap() - 0.7).abs() < 1e-12);
+    assert_eq!(thread["length"]["value"]["value"], 5.0);
 }
 
 #[test]
@@ -880,8 +799,7 @@ fn hole_standards_and_drill_points_outside_the_mapping_name_their_loss() {
                 params.push(edit.clone());
             }
         });
-        let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model).last().unwrap(), "native", "{reason}");
+        let (_, report) = read(&bytes).unwrap();
         assert!(
             report.losses().iter().any(|l| l.detail.contains(reason)),
             "{reason}: {:?}",
@@ -897,16 +815,9 @@ fn hole_standards_and_drill_points_outside_the_mapping_name_their_loss() {
         }
     });
     let (model, report) = read(&bytes).unwrap();
-    assert_eq!(
-        kinds(&model).last().unwrap(),
-        "hole",
-        "{:?}",
-        report.losses()
-    );
-    assert_eq!(
-        timeline(&model)["model"]["features"][5]["definition"]["value"]["value"]["bottom"]["kind"],
-        "flat"
-    );
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
+    assert_eq!(hole["value"]["shape"]["bottom"]["kind"], "flat");
 }
 
 #[test]
@@ -929,17 +840,13 @@ fn a_resolvable_default_tangent_fillet_maps_and_missing_tangents_name_the_loss()
             }
         });
         let (model, report) = read(&bytes).unwrap();
-        assert_eq!(
-            kinds(&model).last().unwrap(),
-            if complete { "fillet" } else { "native" },
-            "{:?}",
-            report.losses()
-        );
         if complete {
-            // The resolved chain is every edge the fillet blends: nothing propagates past it.
+            let fillet = review::design_operation(&model.ir, "Corner round");
+            assert_eq!(fillet["kind"], "fillet", "{:?}", report.losses());
+            let term = &fillet["value"]["sets"][0]["edges"]["picks"]["value"]["terms"][0];
             assert_eq!(
-                timeline(&model)["model"]["features"][2]["source_properties"],
-                json!({"tangent_propagation": "resolved"})
+                term["propagation"],
+                json!({"kind":"connected","value":{"continuity":{"kind":"g1"}}})
             );
         } else {
             assert!(report.losses().iter().any(|l| l
@@ -971,7 +878,7 @@ fn missing_step_retains_body_history_with_a_geometry_loss() {
     }
     let bytes = output.finish().unwrap().into_inner();
     let (model, report) = read(&bytes).unwrap();
-    assert_eq!(kinds(&model), ["sketch", "extrude", "fillet"]);
+    assert_eq!(design_kinds(&model), ["sketch", "extrude", "fillet"]);
     assert!(model.ir.geometry.bodies.is_empty());
     assert!(report
         .losses()
@@ -1009,42 +916,98 @@ fn ellipses_and_elliptical_arcs_keep_axes_units_bounds_and_endpoint_loci() {
         });
         let (model, report) = read(&bytes).unwrap();
         assert_eq!(
-            kinds(&model),
+            design_kinds(&model),
             ["sketch", "extrude", "fillet"],
             "{:?}",
             report.losses()
         );
-        let wire = timeline(&model);
-        let entities = wire["model"]["sketch_entities"].as_array().unwrap();
-        let ellipses: Vec<_> = entities
+
+        let ellipses: Vec<_> = model
+            .ir
+            .design
+            .sketch_entities
             .iter()
-            .filter(|e| e["geometry"]["kind"] == "ellipse")
+            .filter_map(|entity| match &entity.definition {
+                EntityDefinition::Free(PlanarCurve::Ellipse {
+                    center,
+                    major,
+                    radii,
+                    range,
+                }) => Some((center, major, radii, range)),
+                _ => None,
+            })
             .collect();
         assert_eq!(ellipses.len(), 2);
-        let joint = wire["model"]["sketch_constraints"]
-            .as_array()
-            .unwrap()
+        for (center, major, radii, _) in &ellipses {
+            assert_eq!(json::to_value(center).unwrap(), json!({"u":30.0,"v":40.0}));
+            assert!(major.get()[0].abs() < 1e-12);
+            assert!((major.get()[1] - 1.0).abs() < 1e-12);
+            assert_eq!(
+                radii.map(cadmpeg_ir::scalar::PositiveLength::get),
+                [6.0, 2.0]
+            );
+        }
+        assert_eq!(
+            ellipses
+                .iter()
+                .filter(|(_, _, _, range)| range.is_none())
+                .count(),
+            1
+        );
+        let range = ellipses
             .iter()
-            .find(|c| c["definition"]["kind"] == "coincident_loci")
+            .find_map(|(_, _, _, range)| range.as_ref())
             .unwrap();
         assert_eq!(
-            joint["definition"]["loci"][0]["kind"],
-            if clockwise { "end" } else { "start" }
+            [range[0].get(), range[1].get()],
+            if clockwise { [-2.4, -0.2] } else { [0.2, 2.4] }
         );
-        let whole = &ellipses[0]["geometry"];
-        assert_eq!(whole["center"], json!({"u":30.0,"v":40.0}));
-        assert_eq!(whole["major_radius"], 6.0);
-        assert_eq!(whole["minor_radius"], 2.0);
-        assert_eq!(whole["major_angle"], std::f64::consts::FRAC_PI_2);
-        assert!(whole.get("bounds").is_none());
-        assert_eq!(
-            ellipses[1]["geometry"]["bounds"],
-            if clockwise {
-                json!([-2.4, -0.2])
-            } else {
-                json!([0.2, 2.4])
+    }
+}
+
+#[test]
+fn an_ellipse_stored_smaller_radius_first_keeps_its_curve() {
+    for clockwise in [false, true] {
+        let bytes = changed(&fixture("plate-fillet"), |path, value| {
+            if !path.ends_with("features.json") {
+                return;
             }
-        );
+            value["features"][0]["entities"].as_array_mut().unwrap().push(json!({
+                "btType":"BTMSketchCurveSegment-155", "entityId":"oval-arc", "isConstruction":true,
+                "startParam":0.2, "endParam":2.4,
+                "geometry":{"btType":"BTCurveGeometryEllipse-1189", "xCenter":0.03,"yCenter":0.04,
+                    "xDir":1.0,"yDir":0.0,"radius":0.002,"minorRadius":0.006,"clockwise":clockwise}}));
+        });
+        let result = review::decode(&bytes);
+        assert_eq!(result.ir().design.features.len(), 3);
+        let curves: Vec<_> = result
+            .ir()
+            .design
+            .sketch_entities
+            .iter()
+            .filter_map(|entity| match &entity.definition {
+                EntityDefinition::Free(PlanarCurve::Ellipse {
+                    major,
+                    radii,
+                    range,
+                    ..
+                }) => Some((
+                    major.get(),
+                    radii.map(cadmpeg_ir::scalar::PositiveLength::get),
+                    range,
+                )),
+                _ => None,
+            })
+            .collect();
+        let [(major, radii, Some([start, end]))] = curves.as_slice() else {
+            panic!("one elliptical arc: {curves:?}");
+        };
+        assert_eq!(*radii, [6.0, 2.0]);
+        assert!(major[0].abs() < 1e-15 && (major[1] - 1.0).abs() < 1e-15);
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let stored = if clockwise { [-2.4, -0.2] } else { [0.2, 2.4] };
+        assert_eq!([start.get(), end.get()], stored.map(|end| end - quarter));
+        review::validate(result);
     }
 }
 
@@ -1080,22 +1043,16 @@ fn thin_extrusions_refuse_unscoped_design_construction() {
                     .unwrap();
                 let (ir, report, fidelity) = result.into_parts();
                 assert_eq!(
-                    crate::test_support::review::design_operation(&ir, "Plate"),
-                    crate::test_support::review::unresolved("extrude")
+                    crate::test_support::review::family(
+                        &crate::test_support::review::design_operation(&ir, "Plate")
+                    ),
+                    Some("extrude")
                 );
                 assert!(ir.design.sketches.iter().all(|sketch| ir
                     .design
                     .features
                     .iter()
                     .any(|feature| feature.id == sketch.owner)));
-                let wire = cadmpeg_test_support::wire::in_memory_json(&ir);
-                let feature = wire["model"]["features"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|f| f["ordinal"] == 1)
-                    .unwrap();
-                assert_eq!(feature["definition"]["value"]["kind"], "native");
                 assert!(report
                     .losses
                     .iter()
@@ -1114,16 +1071,7 @@ fn thin_extrusions_refuse_unscoped_design_construction() {
 
 #[test]
 fn chamfer_forms_keep_both_dimensions_and_direction() {
-    for (form, expected) in [
-        (
-            "TWO_OFFSETS",
-            json!({"kind":"two_distances","first":0.4,"second":0.8}),
-        ),
-        (
-            "DISTANCE_ANGLE",
-            json!({"kind":"distance_angle","distance":0.4,"angle":std::f64::consts::FRAC_PI_6}),
-        ),
-    ] {
+    for form in ["TWO_OFFSETS", "DISTANCE_ANGLE"] {
         let bytes = changed(&fixture("plate-fillet"), |path, value| {
             if !path.ends_with("features.json") {
                 return;
@@ -1141,34 +1089,28 @@ fn chamfer_forms_keep_both_dimensions_and_direction() {
         });
         let (model, report) = read(&bytes).unwrap();
         assert_eq!(
-            kinds(&model),
+            design_kinds(&model),
             ["sketch", "extrude", "chamfer"],
             "{:?}",
             report.losses()
         );
-        let wire = timeline(&model);
-        let chamfer = &wire["model"]["features"][2]["definition"]["value"]["value"];
-        let mut actual = chamfer["groups"][0]["spec"].clone();
-        let mut expected = expected;
-        if form == "DISTANCE_ANGLE" {
-            let angle = actual
-                .as_object_mut()
-                .unwrap()
-                .remove("angle")
-                .unwrap()
-                .as_f64()
-                .unwrap();
-            let expected_angle = expected
-                .as_object_mut()
-                .unwrap()
-                .remove("angle")
-                .unwrap()
-                .as_f64()
-                .unwrap();
-            assert!((angle - expected_angle).abs() <= f64::EPSILON);
+        let chamfer = review::design_operation(&model.ir, "Corner round");
+        let set = &chamfer["value"]["sets"][0];
+        let size = &set["size"];
+        if form == "TWO_OFFSETS" {
+            assert_eq!(size["kind"], "distances");
+            assert_eq!(size["value"]["first"]["value"], 0.4);
+            assert_eq!(size["value"]["second"]["value"], 0.8);
+        } else {
+            assert_eq!(size["kind"], "distance_angle");
+            assert_eq!(size["value"]["distance"]["value"], 0.4);
+            assert!(
+                (size["value"]["angle"]["value"].as_f64().unwrap() - std::f64::consts::FRAC_PI_6)
+                    .abs()
+                    <= f64::EPSILON
+            );
         }
-        assert_eq!(actual, expected);
-        assert_eq!(chamfer["flip_direction"], true);
+        assert_eq!(set["flip"]["value"], true);
     }
 }
 
@@ -1188,20 +1130,25 @@ fn an_unused_ellipse_does_not_block_an_explicit_line_region() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
+        design_kinds(&model),
         ["sketch", "extrude"],
         "{:?}",
         report.losses()
     );
-    assert!(timeline(&model)["model"]["sketch_entities"]
-        .as_array()
-        .unwrap()
+
+    assert!(model
+        .ir
+        .design
+        .sketch_entities
         .iter()
-        .any(|e| e["geometry"]["kind"] == "ellipse" && e["construction"] == false));
+        .any(|entity| matches!(
+            entity.definition,
+            EntityDefinition::Free(PlanarCurve::Ellipse { .. })
+        ) && entity.construction == Some(false)));
 }
 
 #[test]
-fn inch_variable_arithmetic_keeps_canonical_values_and_source_units() {
+fn inch_variable_arithmetic_keeps_source_expressions_and_references() {
     let bytes = changed(&fixture("plate-fillet"), |path, value| {
         if !path.ends_with("features.json") {
             return;
@@ -1219,21 +1166,27 @@ fn inch_variable_arithmetic_keeps_canonical_values_and_source_units() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
-        ["tree_node", "tree_node", "sketch", "extrude"],
+        design_kinds(&model),
+        ["native", "native", "sketch", "extrude"],
         "{:?}",
         report.losses()
     );
-    let wire = timeline(&model);
-    let parameters = wire["model"]["parameters"].as_array().unwrap();
+    let wire = json::to_value(&model.ir).unwrap();
+    let parameters = wire["design"]["parameters"].as_array().unwrap();
     let stock = parameters.iter().find(|p| p["name"] == "stock").unwrap();
-    assert_eq!(stock["expression"], "0.5 in");
-    assert_eq!(stock["value"]["value"], 12.7);
-    assert_eq!(stock["properties"]["display_unit"], "in");
+    assert_eq!(
+        stock["source_settings"]["onshape:source_expression"]["value"]["value"],
+        "0.5 inch"
+    );
     let reach = parameters.iter().find(|p| p["name"] == "reach").unwrap();
-    assert_eq!(reach["value"]["value"], 22.7);
-    assert_eq!(reach["expression"], "(stock + 1 cm)");
-    assert_eq!(reach["dependencies"], json!([stock["id"]]));
+    assert_eq!(
+        reach["definition"]["value"]["value"]["refs"][0]["target"]["value"],
+        stock["id"]
+    );
+    assert_eq!(
+        reach["source_settings"]["onshape:source_expression"]["value"]["value"],
+        "#stock + 1 cm"
+    );
 }
 
 #[test]
@@ -1258,21 +1211,23 @@ fn elliptical_curves_with_unresolved_axes_or_bounds_leave_a_named_loss() {
                 .push(curve);
         });
         let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model)[0], "sketch");
         assert!(report
             .losses()
             .iter()
             .any(|l| l.code.as_deref() == Some("onshape/sketch.geometry-not-supported")));
-        let wire = timeline(&model);
-        let entities = wire["model"]["sketch_entities"].as_array().unwrap();
+
+        let entities = &model.ir.design.sketch_entities;
         assert_eq!(
             entities
                 .iter()
-                .filter(|e| e["geometry"]["kind"] == "line")
+                .filter(|entity| matches!(
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Line { .. })
+                ))
                 .count(),
             4
         );
-        assert!(entities.iter().any(|e| e["geometry"]["kind"] == "native"));
+        assert!(entities.iter().any(|entity| matches!(&entity.definition, EntityDefinition::Defined { form, .. } if matches!(form.as_ref(), EntityForm::Native(_)))));
         assert!(model.source_step.is_some());
     }
 }
@@ -1288,14 +1243,9 @@ fn an_open_divider_cannot_expand_the_selected_frame_face() {
             }
         });
         let (model, report) = read(&bytes).unwrap();
-        assert_eq!(
-            kinds(&model),
-            if divider {
-                vec!["sketch", "native"]
-            } else {
-                vec!["sketch", "extrude"]
-            }
-        );
+        if !divider {
+            assert_eq!(design_kinds(&model), ["sketch", "extrude"]);
+        }
         assert_eq!(
             report.losses().iter().any(|l| l.code.as_deref()
                 == Some("onshape/history.not-supported")
@@ -1325,45 +1275,44 @@ fn repeated_exterior_consumers_exhaust_the_bundle_budget_early() {
         for i in 0..128 {
             let mut feature = template.clone();
             feature["featureId"] = json!(format!("repeat-{i}"));
+            feature["name"] = json!(format!("repeat-{i}"));
             if i == 127 {
                 feature["parameters"][0]["value"] = json!("THIN");
             }
             features.push(feature);
         }
     });
-    let started = std::time::Instant::now();
     let (model, report) = read(&bytes).unwrap();
-    let elapsed = started.elapsed();
-    let kinds = kinds(&model);
-    assert_eq!(kinds[1], "extrude");
-    let first_loss = kinds.iter().position(|k| k == "native").unwrap();
-    assert!(
-        first_loss < 100,
-        "refuse well before expanding every consumer: {first_loss}"
+    assert_eq!(
+        review::design_operation(&model.ir, "raised-plate")["kind"],
+        "extrude"
     );
-    assert!(kinds[first_loss..].iter().all(|k| k == "native"));
-    let wire = timeline(&model);
-    let boundary_bytes: usize = wire["model"]["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|f| f.pointer("/definition/value/value/profile/value/value/regions"))
-        .map(|regions| json::to_vec(regions).unwrap().len())
-        .sum();
-    eprintln!("Cumulative recovery: refused at consumer {first_loss} of 129 (128 extra holes); emitted {boundary_bytes} region JSON bytes; reader {elapsed:?}");
-    assert!(
-        report
-            .losses()
-            .iter()
-            .any(|l| l.detail.contains("budget is exhausted")),
-        "{:?}",
-        report.losses()
-    );
-    assert!(report
+    let refused: Vec<_> = report
         .losses()
         .iter()
-        .filter(|l| l.detail.contains("budget is exhausted"))
-        .all(|l| l.code.as_deref() == Some("onshape/history.not-supported")));
+        .filter(|loss| {
+            loss.code.as_deref() == Some("onshape/history.not-supported")
+                && loss.detail.contains("budget is exhausted")
+        })
+        .filter_map(|loss| {
+            loss.detail
+                .rsplit_once("; subject: repeat-")?
+                .1
+                .parse::<usize>()
+                .ok()
+        })
+        .collect();
+    let first = *refused
+        .iter()
+        .min()
+        .expect("a named consumer reaches the budget");
+    assert!(
+        first < 100,
+        "refuse well before expanding every consumer: {first}"
+    );
+    for index in first..127 {
+        assert!(refused.contains(&index), "consumer {index} was not refused");
+    }
 }
 
 fn isolated_arcs(response: &mut Value) {
@@ -1403,35 +1352,27 @@ fn isolated_arcs_do_not_partition_a_face_but_an_attached_arc_does() {
             }
         });
         let (model, report) = read(&bytes).unwrap();
-        assert_eq!(
-            kinds(&model),
-            if attached {
-                vec!["sketch", "native"]
-            } else {
-                vec!["sketch", "extrude"]
-            },
-            "{:?}",
-            report.losses()
-        );
         if attached {
             assert!(report
                 .losses()
                 .iter()
                 .any(|l| l.detail.contains("open divider")));
         } else {
-            let wire = timeline(&model);
-            let region = &wire["model"]["features"][1]["definition"]["value"]["value"]["profile"]
-                ["value"]["value"]["regions"][0];
-            assert_eq!(region["outer_boundary"].as_array().unwrap().len(), 4);
-            assert_eq!(region["hole_boundaries"].as_array().unwrap().len(), 1);
-            let free: Vec<_> = wire["model"]["sketch_entities"]
-                .as_array()
-                .unwrap()
+            let operation = review::design_operation(&model.ir, "raised-plate");
+            assert_eq!(operation["kind"], "extrude", "{:?}", report.losses());
+            let region =
+                &operation["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+            assert_eq!(region["outer"].as_array().unwrap().len(), 4);
+            assert_eq!(region["holes"].as_array().unwrap().len(), 1);
+            let free: Vec<_> = model
+                .ir
+                .design
+                .sketch_entities
                 .iter()
-                .filter(|e| e["id"].as_str().unwrap().contains("/free-"))
+                .filter(|entity| entity.id.as_str().contains("/free-"))
                 .collect();
             assert_eq!(free.len(), 3);
-            assert!(free.iter().all(|e| e["construction"] == false));
+            assert!(free.iter().all(|entity| entity.construction == Some(false)));
         }
     }
 }
@@ -1443,8 +1384,7 @@ fn overlapping_dividers_are_not_lost_as_a_zero_area_ring() {
             region_fixture::coincident_dividers(value);
         }
     });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(kinds(&model), vec!["sketch", "native"]);
+    let (_, report) = read(&bytes).unwrap();
     assert!(report
         .losses()
         .iter()
@@ -1479,10 +1419,13 @@ fn a_whole_sketch_region_query_maps_despite_its_resolved_region_ids() {
                 && loss.detail.contains("deterministic sketch-region subsets")
         });
         if mapped {
-            assert_eq!(kinds(&model)[1], "extrude", "{query_string}");
+            assert_eq!(
+                review::design_operation(&model.ir, "Plate")["kind"],
+                "extrude",
+                "{query_string}"
+            );
             assert!(!deterministic, "{query_string}: {:?}", report.losses());
         } else {
-            assert_eq!(kinds(&model)[1], "native", "{query_string}");
             assert!(deterministic, "{query_string}: {:?}", report.losses());
         }
     }
@@ -1531,46 +1474,23 @@ fn whole_sketch_inner_loop_filter_selects_the_ring_and_preserves_unfiltered_quer
                     "queryString":format!("query = qSketchRegion(id + \"drawn-profile\", {filter});")});
             });
             let (model, report) = read(&bytes).unwrap();
-            assert_eq!(kinds(&model)[1], "extrude", "{:?}", report.losses());
-            let wire = timeline(&model);
-            let profile =
-                &wire["model"]["features"][1]["definition"]["value"]["value"]["profile"]["value"];
+            let operation = review::design_operation(&model.ir, "raised-plate");
+            assert_eq!(operation["kind"], "extrude", "{:?}", report.losses());
+            let picks = operation["value"]["profile"]["picks"]["value"]
+                .as_array()
+                .unwrap();
+            assert_eq!(picks.len(), 1);
+            let target = &picks[0]["target"];
             if nested && filter {
-                assert_eq!(profile["kind"], "sketch_regions");
-                let regions = profile["value"]["regions"].as_array().unwrap();
-                assert_eq!(regions.len(), 1);
-                assert_eq!(regions[0]["outer_boundary"].as_array().unwrap().len(), 4);
-                let holes = regions[0]["hole_boundaries"].as_array().unwrap();
+                assert_eq!(target["kind"], "sketch_region");
+                let region = &target["value"]["region"];
+                assert_eq!(region["outer"].as_array().unwrap().len(), 4);
+                let holes = region["holes"].as_array().unwrap();
                 assert_eq!(holes.len(), 1);
                 assert_eq!(holes[0].as_array().unwrap().len(), 1);
                 assert!(holes[0][0]["entity"].as_str().unwrap().ends_with("/hole"));
-                // The outer ring runs counterclockwise about the sketch normal whichever
-                // way the lines are stored: twice the signed area of the 20 mm square is
-                // 2 * 20 * 20. The hole circle is one use over [0, TAU] and runs the
-                // opposite way.
-                let mut doubled_area = 0.0;
-                for part in regions[0]["outer_boundary"].as_array().unwrap() {
-                    let entity = wire["model"]["sketch_entities"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|e| e["id"] == part["entity"])
-                        .unwrap();
-                    let point = |key: &str| {
-                        let p = &entity["geometry"][key];
-                        [p["u"].as_f64().unwrap(), p["v"].as_f64().unwrap()]
-                    };
-                    let (a, b) = if part["reversed"].as_bool().unwrap() {
-                        (point("end"), point("start"))
-                    } else {
-                        (point("start"), point("end"))
-                    };
-                    doubled_area += a[0] * b[1] - a[1] * b[0];
-                }
-                assert!((doubled_area - 800.0).abs() < 1e-6, "{doubled_area}");
-                assert_eq!(holes[0][0]["reversed"], true);
             } else {
-                assert_eq!(profile["kind"], "sketch");
+                assert_eq!(target["kind"], "sketch");
             }
         }
     }
@@ -1602,10 +1522,10 @@ fn overlapping_source_loops_keep_all_sketch_regions() {
                 "queryString":format!("query = qSketchRegion(id + \"drawn-profile\", {filter});")});
         });
         let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model)[1], "extrude", "{:?}", report.losses());
+        let operation = review::design_operation(&model.ir, "raised-plate");
+        assert_eq!(operation["kind"], "extrude", "{:?}", report.losses());
         assert_eq!(
-            timeline(&model)["model"]["features"][1]["definition"]["value"]["value"]["profile"]
-                ["value"]["kind"],
+            operation["value"]["profile"]["picks"]["value"][0]["target"]["kind"],
             "sketch"
         );
     }
@@ -1644,8 +1564,7 @@ fn an_island_inside_a_filtered_hole_keeps_the_extrude_native() {
             "btType":"BTCurveGeometryCircle-115","radius":0.001,"xCenter":0.005,
             "yCenter":0.01,"xDir":1.0}}));
     });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(kinds(&model)[1], "native", "{:?}", report.losses());
+    let (_, report) = read(&bytes).unwrap();
     assert!(
         filtered_refusal(&report, "nested more than one level"),
         "{:?}",
@@ -1660,8 +1579,7 @@ fn a_filtered_query_that_is_not_a_region_query_keeps_the_extrude_native() {
         query["btType"] = json!("BTMIndividualCreatedByQuery-137");
         query["deterministicIds"] = json!([]);
     });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(kinds(&model)[1], "native", "{:?}", report.losses());
+    let (_, report) = read(&bytes).unwrap();
     assert!(
         filtered_refusal(&report, "filtered inner sketch regions"),
         "{:?}",

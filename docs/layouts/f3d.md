@@ -381,7 +381,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 35 B
 
-Offsets are relative to the class-372 parameter header through the expression length. The variable expression is followed by the class-287 expression trailer and remainder.
+Offsets are relative to the parameter header through the expression length. The variable expression is followed by a five-byte expression trailer and the class-287 remainder.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/parameters.rs`
@@ -6878,9 +6878,6 @@ Offsets start after the rectangular-pattern property block, before the variable 
 Spec §3.1 · layout: ordered slots (no stated byte offsets) · size: not stated
 
 Ordered reference roles for Bend angular inputs.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/feature_project/bend_lines.rs`
 
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |

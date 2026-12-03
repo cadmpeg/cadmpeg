@@ -906,7 +906,10 @@ fn nist_ftc_07_transfers_the_semantic_step_geometric_tolerances(decoded: &Editab
                     .iter()
                     .find(|annotation| annotation.id == reference.datum)
                     .expect("datum");
-                let PmiDefinition::Datum { identification } = &datum.definition else {
+                let PmiDefinition::Datum {
+                    identification: Some(identification),
+                } = &datum.definition
+                else {
                     panic!("datum definition");
                 };
                 identification.as_str().to_owned()
@@ -924,7 +927,7 @@ fn nist_ftc_07_transfers_the_semantic_step_geometric_tolerances(decoded: &Editab
         {
             decoded_tolerances.push((
                 tolerance.clone(),
-                magnitude.get().value.get(),
+                magnitude.as_ref().expect("magnitude").get().value.get(),
                 datum_system.as_ref().map(&labels).unwrap_or_default(),
             ));
         }

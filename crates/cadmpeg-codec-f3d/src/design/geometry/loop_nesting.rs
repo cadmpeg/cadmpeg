@@ -3,7 +3,7 @@
 //! nesting.
 
 use super::{profile_boundary, CodecError, DecodeContext, ProfileBoundary, ProfileGeometryWork};
-use cadmpeg_ir::features::profiles::SketchProfileRegion;
+use crate::design::profiles::SketchProfileRegion;
 
 /// The atomic whole-loop regions that cover `regions`, when a region holds a
 /// sketch loop that its hole list does not account for.
@@ -15,8 +15,8 @@ use cadmpeg_ir::features::profiles::SketchProfileRegion;
 /// relates lie one inside the other or apart. `None` when every region is
 /// already atomic or when the loop boundaries do not decide the division.
 pub(in crate::design) fn atomic_loop_regions(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
     regions: &[SketchProfileRegion],
     tolerance: f64,
     work: &ProfileGeometryWork,

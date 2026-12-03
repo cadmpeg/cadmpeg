@@ -10,21 +10,19 @@ use crate::native::attach::feature_projection::counterbore_body_projection;
 use crate::native::attach::feature_projection::counterbore_cylinders;
 use crate::native::attach::feature_projection::counterbore_operations;
 use crate::native::attach::feature_projection::cylindrical_face_witnesses;
-use crate::native::attach::feature_projection::non_boolean_feature_definition_with_parameters;
-use crate::native::attach::feature_projection::offset_surface_feature_definition;
+use crate::native::attach::feature_projection::offset_surface_definition;
 use crate::native::attach::feature_projection::plane_annulus_witness;
-use crate::native::attach::feature_projection::thicken_feature_definition;
+use crate::native::attach::feature_projection::thicken_definition;
 use crate::native::attach::feature_projection::CarrierIndex;
-use crate::native::attach::feature_projection::CounterboreDimensions;
 use crate::native::attach::feature_projection::FeatureProjectionIndex;
 use crate::native::attach::feature_projection::HoleProjection;
 use crate::native::attach::feature_projection::ProjectionArenas;
 use crate::native::attach::feature_projection::SolidBodyIndex;
-use crate::native::attach::preceding_operation_dependency;
+use crate::native::attach::feature_projection::{label_definition, LabelSources};
+use crate::native::operation::{
+    Counterbore, Definition, FaceOperand, Hole, HoleExtent, HoleHead, HolePosition, ThickenSide,
+};
 use crate::test_support::test_bytes::attach_test_body_surface;
-use cadmpeg_ir::features::direct_edit::ThickenSide;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::ProceduralSurfaceId;
@@ -40,7 +38,6 @@ fn insert_test_procedural_surface(
         id: owner.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .add_procedural_surface(owner, procedural)
@@ -65,9 +62,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
     use crate::native::features::holes::SimpleHoleFamily;
     use crate::native::features::holes::SimpleHoleForm;
     use cadmpeg_ir::document::{CadIr, Topology};
-    use cadmpeg_ir::features::extents::LinearTermination;
-    use cadmpeg_ir::features::holes::{HoleKind, HolePlacement};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface};
     use cadmpeg_ir::ids::{
         BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
@@ -105,7 +99,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     geometry.surfaces.push(Surface {
         id: cap_surface.clone(),
@@ -118,7 +111,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let (entry_loop, cylinder_cap_loop, cap_face_loop) = {
         let mut add_circle_loop =
@@ -143,7 +135,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                             .unwrap(),
                         )),
                         source_object: None,
-                        native_ref: None,
                     });
                     geometry.edges.push(Edge {
                         id: edge_id.clone(),
@@ -153,7 +144,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                             VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
                         )),
                         tolerance: None,
-                        native_ref: None,
                     });
                 }
                 let coedge_id = CoedgeId::mint(format!("test:model:entity#{loop_name}-coedge"))
@@ -166,7 +156,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                     sense: Sense::Forward,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
                 loop_id
             };
@@ -203,7 +192,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     geometry.faces.push(Face {
         id: cap_face.clone(),
@@ -214,7 +202,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     let body = BodyId::mint("test:model:entity#blind-body").expect("identity grammar");
     geometry.bodies.push(Body {
@@ -224,7 +211,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     geometry.regions.push(Region::new(
@@ -269,7 +255,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             ),
             BTreeMap::from([(
                 operation.clone(),
-                HolePlacement::Directed {
+                HolePosition::Directed {
                     position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
                         0.0, 0.0, 0.0
                     ))
@@ -281,45 +267,40 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                 },
             )])
         );
-        let definition = non_boolean_feature_definition_with_parameters(
+        let positions = vec![HolePosition::Directed {
+            position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                .unwrap(),
+            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
+                0.0, 0.0, 1.0,
+            ))
+            .unwrap(),
+        }];
+        let definition = label_definition(
             "SIMPLE HOLE",
-            &["Hole_GeneralHole_Simple_Blind"],
-            None,
-            None,
-            HoleProjection {
-                placements: vec![HolePlacement::Directed {
-                    position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        0.0, 0.0, 0.0,
-                    ))
-                    .unwrap(),
-                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                        Vector3::new(0.0, 0.0, 1.0),
-                    )
-                    .unwrap(),
-                }],
-                diameter: Some(Length::new(4.0).unwrap()),
-                extent: Some(LinearTermination::Blind {
-                    length: cadmpeg_ir::scalar::NonZeroLength::new(3.0).unwrap(),
-                }),
-                ..HoleProjection::default()
+            LabelSources {
+                payload_strings: &["Hole_GeneralHole_Simple_Blind"],
+                hole: HoleProjection {
+                    positions: positions.clone(),
+                    diameter: Some(Length::new(4.0).unwrap()),
+                    blind_depth: Some(cadmpeg_ir::scalar::NonZeroLength::new(3.0).unwrap()),
+                    ..HoleProjection::default()
+                },
+                ..LabelSources::default()
             },
-            BTreeMap::new(),
-        )
-        .unwrap();
-        assert!(matches!(
-        definition, FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-
-            extent: Some(LinearTermination::Blind { length: actual_length }),
-            placements,
-            ..
-        }) if matches!((shape.construction(), &shape.diameter(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::Simple,
-                ..
-            }, Some(actual_diameter),) if (placements.as_deref() == Some(&[HolePlacement::Directed {
-            position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-        }][..])) && actual_diameter.get() == 4.0 && actual_length.get() == 3.0)));
+        );
+        assert_eq!(
+            definition,
+            Definition::Hole(Hole {
+                head: HoleHead::Plain,
+                near_chamfer: None,
+                far_chamfer: None,
+                diameter: Some(cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap()),
+                extent: Some(HoleExtent::Blind(
+                    cadmpeg_ir::scalar::NonZeroLength::new(3.0).unwrap()
+                )),
+                positions,
+            })
+        );
 
         let mut missing_cap = ir.clone();
         let removed = FaceId::mint("test:model:entity#blind-cap-face").expect("identity grammar");
@@ -345,7 +326,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         assert!(blind_hole_body_projection(
             &duplicate_cap,
@@ -384,13 +364,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
         BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::{
-        features::{
-            holes::{HoleKind, HolePlacement},
-            FeatureDefinition, FeatureOperation,
-        },
-        scalar::Length,
-    };
+    use cadmpeg_ir::scalar::Length;
 
     use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Region, Sense, Shell};
 
@@ -448,7 +422,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                             .unwrap(),
                         )),
                         source_object: None,
-                        native_ref: None,
                     });
                     geometry.edges.push(Edge {
                         id: edge_id.clone(),
@@ -458,7 +431,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                             VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
                         )),
                         tolerance: None,
-                        native_ref: None,
                     });
                 }
                 geometry.coedges.push(Coedge {
@@ -469,7 +441,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                     sense: Sense::Forward,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
                 loop_id
             };
@@ -483,7 +454,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
         };
         let bore_surface =
@@ -500,7 +470,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let bore_loops = vec![
             add_circle_loop("bore-entry", None, Point3::new(0.0, 0.0, 0.0), 2.0),
@@ -527,7 +496,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let counterbore_loops = vec![
             add_circle_loop(
@@ -558,7 +526,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let shoulder_loops = vec![
             add_circle_loop(
@@ -589,7 +556,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         geometry.regions.push(Region::new(
@@ -638,7 +604,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             projection.counterbores,
             BTreeMap::from([(
                 operation.clone(),
-                CounterboreDimensions {
+                Counterbore {
                     diameter: cadmpeg_ir::scalar::PositiveLength::new(8.0).unwrap(),
                     depth: cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),
                 },
@@ -654,7 +620,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 .unwrap(),
             BTreeMap::from([(
                 operation.clone(),
-                HolePlacement::Axis {
+                HolePosition::Axis {
                     origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
                         0.0, 0.0, 0.0
                     ))
@@ -666,46 +632,42 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 },
             )])
         );
-        let definition = non_boolean_feature_definition_with_parameters(
+        let positions = vec![HolePosition::Axis {
+            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                .unwrap(),
+            axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
+                0.0, 0.0, 1.0,
+            ))
+            .unwrap(),
+        }];
+        let definition = label_definition(
             "CBORE_HOLE",
-            &["Hole_GeneralHole_Counterbored_Through"],
-            None,
-            None,
-            HoleProjection {
-                placements: vec![HolePlacement::Axis {
-                    origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                        0.0, 0.0, 0.0,
-                    ))
-                    .unwrap(),
-                    axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                        0.0, 0.0, 1.0,
-                    ))
-                    .unwrap(),
-                }],
-                diameter: Some(Length::new(4.0).unwrap()),
-                counterbore: projection.counterbores.get(&operation).copied(),
-                ..HoleProjection::default()
-            },
-            BTreeMap::new(),
-        )
-        .unwrap();
-        assert!(matches!(
-        definition, FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-
-            extent: Some(cadmpeg_ir::features::extents::LinearTermination::ThroughAll {}),
-            placements,
-            ..
-        }) if matches!((shape.construction(), &shape.diameter(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::Counterbore {
-                    diameter: actual_diameter,
-                    depth: actual_depth,
+            LabelSources {
+                payload_strings: &["Hole_GeneralHole_Counterbored_Through"],
+                hole: HoleProjection {
+                    positions: positions.clone(),
+                    diameter: Some(Length::new(4.0).unwrap()),
+                    counterbore: projection.counterbores.get(&operation).copied(),
+                    ..HoleProjection::default()
                 },
-                ..
-            }, Some(actual_diameter_2),) if (placements.as_deref() == Some(&[HolePlacement::Axis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-        }][..])) && actual_diameter.get() == 8.0 && actual_depth.get() == 2.0 && actual_diameter_2.get() == 4.0)));
+                ..LabelSources::default()
+            },
+        );
+        let length = |value| cadmpeg_ir::scalar::PositiveLength::new(value).unwrap();
+        assert_eq!(
+            definition,
+            Definition::Hole(Hole {
+                head: HoleHead::Counterbore(Some(Counterbore {
+                    diameter: length(8.0),
+                    depth: length(2.0),
+                })),
+                near_chamfer: None,
+                far_chamfer: None,
+                diameter: Some(length(4.0)),
+                extent: Some(HoleExtent::Through),
+                positions,
+            })
+        );
 
         let mut missing_shoulder = ir.clone();
         let removed = FaceId::mint("test:model:entity#shoulder-face").expect("identity grammar");
@@ -741,12 +703,9 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
 
 #[test]
 fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     ({
         let project_offset = |ir: &cadmpeg_ir::document::CadIr, outputs: &[BodyId]| {
-            offset_surface_feature_definition(
+            offset_surface_definition(
                 &FeatureProjectionIndex::new(ProjectionArenas::of(ir)),
                 outputs,
             )
@@ -765,10 +724,9 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
                         SurfaceId::mint(format!("nx:s4:nurbs-surf#{ordinal}"))
                             .expect("identity grammar"),
                         distance,
-                        Some(1),
-                        Some(1),
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
                         },
@@ -789,10 +747,10 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
         assert_eq!(supports.len(), 2);
         assert!(matches!(
             definition,
-            FeatureDefinition::Operation(FeatureOperation::OffsetSurface {
-                faces: FaceSelection::Native(_),
+            Definition::Offset {
+                faces: FaceOperand::Native(_),
                 distance: None,
-            })
+            }
         ));
 
         let input = BodyId::mint("nx:s4:body#input").expect("identity grammar");
@@ -807,10 +765,10 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
             project_offset(&ir, std::slice::from_ref(&output)).expect("uniquely faced supports");
         assert!(matches!(
             definition,
-            FeatureDefinition::Operation(FeatureOperation::OffsetSurface {
-                faces: FaceSelection::Resolved { faces, .. },
+            Definition::Offset {
+                faces: FaceOperand::Resolved { faces, .. },
                 distance: Some(actual_distance),
-            }) if (faces.len() == 2) && actual_distance.get() == 30.0
+            } if (faces.len() == 2) && actual_distance.get() == 30.0
         ));
 
         for face in ir.geometry.faces.iter_mut().filter(|face| {
@@ -823,10 +781,10 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
             .expect("uniformly reversed support faces");
         assert!(matches!(
             definition,
-            FeatureDefinition::Operation(FeatureOperation::OffsetSurface {
+            Definition::Offset {
                 distance: Some(actual_distance),
                 ..
-            }) if actual_distance.get() == -30.0
+            } if actual_distance.get() == -30.0
         ));
 
         ir.geometry
@@ -841,10 +799,10 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
             .expect("mixed support-face orientations retain offset family");
         assert!(matches!(
             definition,
-            FeatureDefinition::Operation(FeatureOperation::OffsetSurface {
-                faces: FaceSelection::Resolved { .. },
+            Definition::Offset {
+                faces: FaceOperand::Resolved { .. },
                 distance: None,
-            })
+            }
         ));
 
         let mut ambiguous = ir.clone();
@@ -857,10 +815,10 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
             .expect("offset semantics survive ambiguous face identity");
         assert!(matches!(
             definition,
-            FeatureDefinition::Operation(FeatureOperation::OffsetSurface {
-                faces: FaceSelection::Native(_),
+            Definition::Offset {
+                faces: FaceOperand::Native(_),
                 distance: None,
-            })
+            }
         ));
 
         let (unowned, procedural) = make_offset(99, -40.0);
@@ -879,7 +837,7 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
 fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
     ({
         let project_thicken = |ir: &cadmpeg_ir::document::CadIr, outputs: &[BodyId]| {
-            thicken_feature_definition(
+            thicken_definition(
                 &FeatureProjectionIndex::new(ProjectionArenas::of(ir)),
                 outputs,
             )
@@ -898,10 +856,9 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
                         SurfaceId::mint(format!("nx:s4:nurbs-surf#{ordinal}"))
                             .expect("identity grammar"),
                         distance,
-                        Some(1),
-                        Some(1),
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
                         },
@@ -922,10 +879,10 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
         assert_eq!(supports.len(), 2);
         assert!(matches!(
             definition,
-            FeatureDefinition::Operation(FeatureOperation::Thicken {
-                faces: FaceSelection::Native(_),
+            Definition::Thicken {
+                faces: FaceOperand::Native(_),
                 thickness: Some(actual_thickness),
-                side: None, .. }) if actual_thickness.get() == 12.5
+                side: None, .. } if actual_thickness.get() == 12.5
         ));
 
         let mut sheet_output = ir.clone();
@@ -950,11 +907,11 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
             project_thicken(&ir, std::slice::from_ref(&output)).expect("uniquely faced supports");
         assert!(matches!(
             definition,
-            FeatureDefinition::Operation(FeatureOperation::Thicken {
-                faces: FaceSelection::Resolved { faces, .. },
-                side: Some(ThickenSide::Reverse),
+            Definition::Thicken {
+                faces: FaceOperand::Resolved { faces, .. },
+                side: Some(ThickenSide::Inside),
                 ..
-            }) if faces.len() == 2
+            } if faces.len() == 2
         ));
 
         ir.geometry
@@ -969,11 +926,11 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
             .expect("mixed support senses preserve thicken semantics");
         assert!(matches!(
             definition,
-            FeatureDefinition::Operation(FeatureOperation::Thicken {
-                faces: FaceSelection::Resolved { .. },
+            Definition::Thicken {
+                faces: FaceOperand::Resolved { .. },
                 side: None,
                 ..
-            })
+            }
         ));
 
         let (unowned, procedural) = make_offset(99, 40.0);
@@ -995,15 +952,12 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
 
 #[test]
 fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
-    use cadmpeg_ir::features::direct_edit::ThickenSide;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::geometry::ProceduralSurface;
     use cadmpeg_ir::ids::{BodyId, ProceduralSurfaceId, SurfaceId};
 
     ({
         let project_thicken = |ir: &cadmpeg_ir::document::CadIr, outputs: &[BodyId]| {
-            thicken_feature_definition(
+            thicken_definition(
                 &FeatureProjectionIndex::new(ProjectionArenas::of(ir)),
                 outputs,
             )
@@ -1024,10 +978,9 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         support,
                         distance,
-                        Some(1),
-                        Some(1),
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
                         },
@@ -1048,10 +1001,10 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
         assert_eq!(supports, std::slice::from_ref(&support));
         assert!(matches!(
             definition,
-            FeatureDefinition::Operation(FeatureOperation::Thicken {
-                faces: FaceSelection::Resolved { faces, .. },
+            Definition::Thicken {
+                faces: FaceOperand::Resolved { faces, .. },
                 thickness: Some(actual_thickness),
-                side: Some(ThickenSide::Both), .. }) if (faces.len() == 1) && actual_thickness.get() == 12.5
+                side: Some(ThickenSide::Both), .. } if (faces.len() == 1) && actual_thickness.get() == 12.5
         ));
 
         let mut mismatched_support = ir.clone();
@@ -1084,10 +1037,7 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
                         cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                             previous.support().clone(),
                             replacement,
-                            *previous.u_sense(),
-                            *previous.v_sense(),
-                            previous.linear_support_extension(),
-                            previous.extension().to_raw(),
+                            previous.asm().expect("stated ASM form").to_raw(),
                         )
                     })
                 }
@@ -1095,42 +1045,6 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
             });
         assert!(project_thicken(&ir, std::slice::from_ref(&output)).is_none());
     });
-}
-
-#[test]
-fn nx_construction_dependency_requires_a_preceding_projected_operation() {
-    use std::collections::BTreeMap;
-
-    use cadmpeg_ir::features::FeatureId;
-
-    let positions = BTreeMap::from([("csys", 1), ("consumer", 2), ("later", 3)]);
-    let features = BTreeMap::from([
-        (
-            "csys",
-            FeatureId::mint("nx:test:feature#csys").expect("identity grammar"),
-        ),
-        (
-            "consumer",
-            FeatureId::mint("nx:test:feature#consumer").expect("identity grammar"),
-        ),
-    ]);
-
-    assert_eq!(
-        preceding_operation_dependency("csys", 2, &positions, &features),
-        Some(&FeatureId::mint("nx:test:feature#csys").expect("identity grammar"))
-    );
-    assert_eq!(
-        preceding_operation_dependency("consumer", 2, &positions, &features),
-        None
-    );
-    assert_eq!(
-        preceding_operation_dependency("later", 2, &positions, &features),
-        None
-    );
-    assert_eq!(
-        preceding_operation_dependency("missing", 2, &positions, &features),
-        None
-    );
 }
 
 #[test]
@@ -1280,7 +1194,6 @@ fn feature_projection_index_matches_the_owned_procedural_scan() {
             id: surface_id(next(30)),
             geometry,
             source_object: None,
-            native_ref: None,
         });
     }
     for ordinal in 0..40 {
@@ -1290,10 +1203,9 @@ fn feature_projection_index_matches_the_owned_procedural_scan() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surface_id(ordinal),
                     1.0,
-                    Some(1),
-                    Some(1),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 1,
+                        v_sense: 1,
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: None,
                     },

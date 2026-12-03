@@ -656,7 +656,6 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
             id: CurveId::mint(format!("test:model:curve#{name}")).expect("identity grammar"),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
             source_object: None,
-            native_ref: None,
         });
         let plan = IgesCodec
             .plan(

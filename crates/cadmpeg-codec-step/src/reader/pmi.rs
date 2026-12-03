@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::num::NonZeroU32;
 
 use super::reference::{first_matching, references};
-use super::{named_parameter, record_values, source_numeric_id, RecordExt, ValueExt};
+use super::{named_parameter, record_values, RecordExt, ValueExt};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -14,20 +14,21 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{Deviations, FitDeviations, Tolerance};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::PmiId;
+use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
 use cadmpeg_ir::pmi::{
-    DatumReference, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
-    GeometricToleranceKind, LimitsAndFits, PmiDefinition, PmiDimension, PmiDimensionKind,
-    PmiQuantity, PmiTarget, PmiValue,
+    DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits, Movable,
+    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
+use crate::pmi_words;
 
 use super::decode_text;
 use super::geometry::GeometryData;
@@ -35,9 +36,19 @@ use super::topology::TopologyData;
 use super::StageOutcome;
 
 mod annotations;
+mod aspects;
+mod datum_targets;
+pub(crate) mod dimensions;
+mod frames;
+mod presentations;
 mod zones;
 
-use annotations::{AnnotationDraft, AnnotationIndex, Annotations};
+use annotations::{AnnotationDraft, Annotations};
+use aspects::{unresolved, Aspects};
+use dimensions::Sides;
+pub(super) use frames::place_on_drawings;
+pub(super) use presentations::settle_strokes;
+pub(super) use presentations::{drawn_item, is_callout_name, occurrence_item, Outcome};
 
 struct MeasureContext<'a> {
     length_scale: f64,
@@ -66,30 +77,24 @@ pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
     topology: &TopologyData,
+    products: &BTreeMap<u64, ProductDefinitionId>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
-) -> Result<StageOutcome<()>, CodecError> {
+) -> Result<StageOutcome<Outcome>, CodecError> {
     if !exchange.has_entity_matching(is_pmi_entity_name) {
         return Ok(StageOutcome {
-            value: (),
+            value: Outcome::default(),
             claims: HashSet::new(),
             losses: Vec::new(),
             notes: Vec::new(),
         });
     }
-    let base_aspects = exchange
-        .entities_any(&["SHAPE_ASPECT", "DATUM_FEATURE", "DATUM"])
-        .map(|(id, _)| id)
-        .collect::<std::collections::BTreeSet<_>>();
-    let shape_aspects = exchange
-        .matching_entity_ids(is_shape_aspect_name)
-        .collect::<std::collections::BTreeSet<_>>();
     let mut typed = HashSet::new();
     let mut losses = Vec::new();
     let mut annotations = Annotations::default();
-    let hidden_presentation_annotations = hidden_presentation_annotation_ids(exchange, ctx)?;
-
-    let mut presentation_semantics = BTreeMap::<u64, Vec<u64>>::new();
+    let mut parameters =
+        datum_targets::parameters(exchange, geometry, &mut typed, &mut losses, ctx)?;
+    let mut aspects = Aspects::new(exchange, topology, ir, ctx)?;
     let characteristic_values =
         characteristic_values(exchange, geometry, &mut typed, &mut losses, ctx)?;
     for (id, record) in exchange.entities("DATUM") {
@@ -104,7 +109,7 @@ pub(super) fn decode(
                     StepLossCode::MetadataStringInvalid,
                 )
             })
-            .unwrap_or_else(|| format!("#{id}"));
+            .and_then(NonBlankString::new);
         annotations.push(
             ir,
             id,
@@ -119,7 +124,7 @@ pub(super) fn decode(
                         StepLossCode::MetadataStringInvalid,
                     )
                 }),
-                targets: targets([Ok(id)])?,
+                targets: aspects.members_of_datum(id, ctx)?,
                 visible: None,
                 definition: PmiDefinition::Datum { identification },
             },
@@ -131,6 +136,7 @@ pub(super) fn decode(
         let Some(record) = exchange.records().get(&id) else {
             continue;
         };
+        let parameters = parameters.entry(id).or_default();
         let form = shape_aspect_parameter(record, 1)
             .and_then(|value| {
                 decode_text(
@@ -142,7 +148,8 @@ pub(super) fn decode(
                     StepLossCode::MetadataStringInvalid,
                 )
             })
-            .unwrap_or_default();
+            .and_then(|value| parameters.form(&value));
+        parameters.charge_unplaced(id, &mut losses);
         let identification = datum_target_identification_parameter(record)
             .and_then(|value| {
                 decode_text(
@@ -154,7 +161,12 @@ pub(super) fn decode(
                     StepLossCode::MetadataStringInvalid,
                 )
             })
-            .unwrap_or_else(|| format!("#{id}"));
+            .and_then(NonBlankString::new);
+        let datum = aspects
+            .datum_of_target(id)
+            .filter(|datum| annotations.get(*datum).is_some());
+        let region = aspects.region(id);
+        let targets = aspects.target_feature(id, ctx)?;
         annotations.push(
             ir,
             id,
@@ -169,17 +181,30 @@ pub(super) fn decode(
                         StepLossCode::MetadataStringInvalid,
                     )
                 }),
-                targets: targets([Ok(id)])?,
+                targets,
                 visible: None,
                 definition: PmiDefinition::DatumTarget {
-                    form: datum_target_form(&form),
+                    form,
                     identification,
-                    basis: Vec::new(),
+                    datum: datum.map(pmi_id),
+                    placement: None,
+                    movable: parameters.movable.then(Movable::default),
+                    basis: region,
                 },
             },
         );
         typed.insert(id);
     }
+
+    datum_targets::state_coordinates(
+        parameters,
+        products,
+        ir,
+        &annotations,
+        exchange,
+        &mut typed,
+        &mut losses,
+    );
 
     for (id, record) in exchange.entities("DATUM_SYSTEM") {
         let constituents = record
@@ -191,11 +216,12 @@ pub(super) fn decode(
         let mut datum_records = HashSet::new();
         let mut measurements = measure_context(geometry, id, &mut losses);
         let mut datum_references = Vec::new();
+        let mut incomplete = None;
         for (index, constituent) in constituents.iter().enumerate() {
             let Some(precedence) = u32::try_from(index + 1).ok().and_then(NonZeroU32::new) else {
                 continue;
             };
-            for reference in datum_references_for_compartment(
+            match datum_references_for_compartment(
                 constituent,
                 precedence,
                 exchange,
@@ -204,20 +230,20 @@ pub(super) fn decode(
                 &mut measurements,
                 ctx,
             )? {
-                datum_references.push(reference);
+                Ok(references) => datum_references.extend(references),
+                Err(why) => {
+                    incomplete.get_or_insert(why);
+                }
             }
         }
-        let datum_references = match datum_references.try_into() {
-            Ok(references) => references,
-            Err(error) => {
-                exchange.lost().give_up(
-                    id,
-                    Cause::Undecoded,
-                    format!("DATUM_SYSTEM #{id} omitted: {error}"),
-                );
-                continue;
-            }
-        };
+        if let Some(why) = incomplete {
+            exchange.lost().give_up(
+                id,
+                Cause::Undecoded,
+                format!("DATUM_SYSTEM #{id} omitted: {why}"),
+            );
+            continue;
+        }
         annotations.push(
             ir,
             id,
@@ -232,16 +258,7 @@ pub(super) fn decode(
                         StepLossCode::MetadataStringInvalid,
                     )
                 }),
-                targets: targets(
-                    record
-                        .parameters()
-                        .iter()
-                        .flat_map(|value| references(value, ctx))
-                        .filter(|id| match id {
-                            Ok(id) => base_aspects.contains(id),
-                            Err(_) => true,
-                        }),
-                )?,
+                targets: Vec::new(),
                 visible: None,
                 definition: PmiDefinition::DatumSystem {
                     references: datum_references,
@@ -252,6 +269,13 @@ pub(super) fn decode(
         typed.extend(datum_records);
     }
 
+    let statements = dimensions::StatementReader {
+        exchange,
+        geometry,
+        typed: &mut typed,
+        losses: &mut losses,
+    }
+    .read();
     for id in exchange.matching_entity_ids(is_dimension_name) {
         let Some(record) = exchange.records().get(&id) else {
             continue;
@@ -277,6 +301,7 @@ pub(super) fn decode(
                 break;
             }
         }
+        let mut name_is_kind = false;
         if matches!(kind, PmiDimensionKind::Size) {
             let category = if dimension_name.starts_with("DIMENSIONAL_SIZE_WITH_DATUM_FEATURE") {
                 let mut category = None;
@@ -303,51 +328,68 @@ pub(super) fn decode(
             } else {
                 None
             };
-            let category = category.as_deref().or(name.as_deref());
-            kind = if category.is_some_and(|value| value.eq_ignore_ascii_case("diameter")) {
-                PmiDimensionKind::Diameter
-            } else if category.is_some_and(|value| value.eq_ignore_ascii_case("radius")) {
-                PmiDimensionKind::Radius
-            } else if category.is_some_and(|value| value.eq_ignore_ascii_case("spherical diameter"))
-            {
-                PmiDimensionKind::SphericalDiameter
-            } else if category.is_some_and(|value| value.eq_ignore_ascii_case("spherical radius")) {
-                PmiDimensionKind::SphericalRadius
-            } else {
-                kind
-            };
+            let named = category.as_deref().or(name.as_deref());
+            if let Some(named) = named.and_then(dimensions::named_size) {
+                kind = named;
+                name_is_kind = category.is_none();
+            }
         }
         let values = characteristic_values.get(&id);
         let limits = values.and_then(|values| values.limits);
-        let dimension = |kind: &PmiDimensionKind, limits: Option<(PmiValue, PmiValue)>| {
-            admit_dimension(
-                kind,
-                values.and_then(|values| values.nominal),
-                limits,
-                values.map_or(&[][..], |values| values.modifiers.as_slice()),
-            )
+        let dimension =
+            |kind: &PmiDimensionKind, limits: Option<(PmiValue, PmiValue)>, omit_nominal: bool| {
+                admit_dimension(
+                    kind,
+                    if omit_nominal {
+                        None
+                    } else {
+                        values.and_then(|values| values.nominal)
+                    },
+                    limits,
+                    values.map_or(&[][..], |values| values.modifiers.as_slice()),
+                )
+            };
+        let Some(entity_kind) =
+            pmi_words::native(&dimension_name.to_ascii_lowercase()).map(PmiDimensionKind::Native)
+        else {
+            continue;
         };
-        let entity_kind = PmiDimensionKind::Other(dimension_name.to_ascii_lowercase());
-        let replaceable = !matches!(kind, PmiDimensionKind::Other(_));
+        // The entity of an angular kind is that kind's own name.
+        let replaceable = !matches!(
+            kind,
+            PmiDimensionKind::AngularSize
+                | PmiDimensionKind::AngularLocation
+                | PmiDimensionKind::Native(_)
+        );
         let attempts = [
-            (&kind, limits, false, false),
-            (&entity_kind, limits, true, false),
-            (&kind, None, false, true),
-            (&entity_kind, None, true, true),
+            (&kind, limits, false, false, false),
+            (&entity_kind, limits, true, false, false),
+            (&kind, None, false, true, false),
+            (&entity_kind, None, true, true, false),
+            (&kind, limits, false, false, true),
+            (&kind, None, false, true, true),
         ];
         let mut first_error = None;
         let mut definition = None;
-        for (attempt_kind, attempt_limits, replaces_kind, omits_limits) in attempts {
-            if (replaces_kind && !replaceable) || (omits_limits && limits.is_none()) {
+        for (attempt_kind, attempt_limits, replaces_kind, omits_limits, omits_nominal) in attempts {
+            if (replaces_kind && !replaceable)
+                || (omits_limits && limits.is_none())
+                || (omits_nominal && values.and_then(|values| values.nominal).is_none())
+            {
                 continue;
             }
-            match dimension(attempt_kind, attempt_limits) {
+            match dimension(attempt_kind, attempt_limits, omits_nominal) {
                 Ok(built) => {
                     let error = first_error.take().unwrap_or_default();
                     if replaces_kind {
                         losses.push(StepLossCode::PmiDimensionKindQuantityMismatch.note(format!(
                             "dimension #{id}: {error}; the dimension keeps the kind {} in place of {kind:?}",
                             dimension_name.to_ascii_lowercase()
+                        )));
+                    }
+                    if omits_nominal {
+                        losses.push(StepLossCode::PmiDimensionKindQuantityMismatch.note(format!(
+                            "dimension #{id}: {error}; the dimension keeps {kind:?} and no nominal"
                         )));
                     }
                     if omits_limits {
@@ -364,7 +406,7 @@ pub(super) fn decode(
             }
         }
         let Some(AdmittedDimension {
-            dimension: definition,
+            dimension: mut definition,
             native_options,
             source_settings,
         }) = definition
@@ -374,26 +416,69 @@ pub(super) fn decode(
                 first_error.unwrap_or_default()
             )));
         };
-        let aspect_ids = record
-            .partials
-            .iter()
-            .flat_map(|partial| &partial.parameters)
-            .flat_map(|value| references(value, ctx))
-            .filter(|reference| match reference {
-                Ok(id) => shape_aspects.contains(id),
-                Err(_) => true,
-            });
+        if name_is_kind && definition.dimension == kind {
+            name = None;
+        }
+        let dimension_targets = dimension_targets(id, record, &mut aspects, ctx)?;
+        definition.first_side = dimension_targets.first_side;
+        if matches!(definition.dimension, PmiDimensionKind::CurveLength { .. }) {
+            let path = match dimensions::path(record) {
+                Some(path) => aspects.resolve(path, ctx)?,
+                None => Vec::new(),
+            };
+            definition.dimension = PmiDimensionKind::CurveLength { path };
+        } else if let Some(path) = dimensions::path(record) {
+            losses.push(StepLossCode::PmiDimensionPathOmitted.note(format!(
+                "dimension #{id} follows the path #{path}, and its kind {:?} has no path",
+                definition.dimension
+            )));
+        }
+        if let Some(why) = dimension_targets.unstated {
+            losses.push(
+                StepLossCode::PmiLocationSidesUnstated
+                    .note(format!("dimension #{id} {dimension_name} {}", why.text())),
+            );
+        }
+        if definition.first_side.is_some() && !definition.dimension.admits_first_side() {
+            losses.push(StepLossCode::PmiLocationSidesUnstated.note(format!(
+                "dimension #{id} has a kind without sides, so its targets keep no division"
+            )));
+            definition.first_side = None;
+        }
+        match dimensions::angle_selection(record) {
+            Ok(None) => {}
+            Ok(selection)
+                if matches!(
+                    definition.dimension,
+                    PmiDimensionKind::AngularSize | PmiDimensionKind::AngularLocation
+                ) =>
+            {
+                definition.angle_selection = selection;
+            }
+            Ok(_) => losses.push(StepLossCode::PmiAngleSelectionUnparsed.note(format!(
+                "dimension #{id} states an angle selection and is no angular dimension"
+            ))),
+            Err(why) => losses.push(
+                StepLossCode::PmiAngleSelectionUnparsed.note(format!("dimension #{id} {why}")),
+            ),
+        }
+        if let Some(statements) = statements.get(&id) {
+            statements.apply_direction(id, &mut definition, &mut losses);
+        }
         let index = annotations.push(
             ir,
             id,
             AnnotationDraft {
                 name,
-                targets: targets(aspect_ids)?,
+                targets: dimension_targets.targets,
                 visible: None,
                 definition: PmiDefinition::Dimension(definition),
             },
         );
         let annotation = &mut ir.model.pmi[index.get()];
+        if dimension_targets.unstated == Some(SidesUnstated::NoAspect) {
+            annotation.unstated = Some(Unstated::Members);
+        }
         annotation.native_options = native_options;
         annotation.source_settings = source_settings;
         typed.insert(id);
@@ -402,12 +487,14 @@ pub(super) fn decode(
     // The dimensions that a PLUS_MINUS_TOLERANCE tolerances. ISO 10303-47
     // states `plus_minus_tolerance` UR1: one tolerance for each dimension.
     let mut toleranced = BTreeSet::new();
+    let mut stated = BTreeSet::new();
     for (id, record) in exchange.entities("PLUS_MINUS_TOLERANCE") {
         let refs = collect_pmi_references(record.parameters(), ctx)?;
         let dimension_id = refs
             .iter()
             .copied()
             .find(|reference| annotations.get(*reference).is_some());
+        stated.extend(dimension_id);
         let dimension = dimension_id.and_then(|reference| annotations.get(reference));
         let additional = || {
             let dimension = dimension_id.unwrap_or_default();
@@ -487,8 +574,7 @@ pub(super) fn decode(
                 .transpose()?
                 .flatten();
             if let (Some(lower), Some(upper)) = (lower, upper) {
-                let upper_first = lower.value.get() > upper.value.get();
-                let (lower, upper) = if upper_first {
+                let (lower, upper) = if lower.value.get() > upper.value.get() {
                     (upper, lower)
                 } else {
                     (lower, upper)
@@ -500,14 +586,6 @@ pub(super) fn decode(
                 .map_err(|error| {
                     CodecError::malformed(format_args!("PLUS_MINUS_TOLERANCE #{id}: {error}"))
                 })? {
-                    if upper_first {
-                        ir.model.pmi[index.get()].source_settings.insert(
-                            cadmpeg_ir::codec_name!("step:tol_order"),
-                            NativeOption::Text(Dimension::Literal(
-                                cadmpeg_core::nonblank_literal!("upper_lower"),
-                            )),
-                        );
-                    }
                     typed.insert(id);
                     typed.extend(refs);
                     toleranced.extend(dimension_id);
@@ -531,7 +609,7 @@ pub(super) fn decode(
                 id,
                 Cause::Undecoded,
                 &StepLossCode::DecodeWarning.note(format!(
-                    "LIMITS_AND_FITS #{fit_id} names no hole or shaft letter; the designation is not transferred"
+                    "LIMITS_AND_FITS #{fit_id} has no usable letter and grade; the designation is not transferred"
                 )),
             );
         } else if let (Some(index), Some((fit_id, Some(fit), zone_variance))) = (dimension, fit) {
@@ -542,8 +620,12 @@ pub(super) fn decode(
             .map_err(|error| {
                 CodecError::malformed(format_args!("PLUS_MINUS_TOLERANCE #{id}: {error}"))
             })? {
+                let annotation = &mut ir.model.pmi[index.get()];
+                annotation
+                    .source_settings
+                    .remove(&cadmpeg_ir::codec_name!("step:tolerance_display"));
                 if let Some(zone_variance) = NonBlankString::new(zone_variance) {
-                    ir.model.pmi[index.get()].native_options.insert(
+                    annotation.native_options.insert(
                         cadmpeg_ir::codec_name!("step:zone_variance"),
                         NativeOption::Text(Dimension::Literal(zone_variance)),
                     );
@@ -564,6 +646,34 @@ pub(super) fn decode(
                     "PLUS_MINUS_TOLERANCE #{id} has no resolvable dimension and limits"
                 )),
             );
+        }
+    }
+
+    let mut theoretical = BTreeMap::<u64, &str>::new();
+    for (&id, values) in &characteristic_values {
+        let mut notes = values.modifiers.iter();
+        if let Some(note) = notes.find(|note| pmi_words::is_theoretical(note)) {
+            theoretical.insert(id, note);
+        }
+        if values.limited {
+            stated.insert(id);
+        }
+    }
+    for (&id, statements) in &statements {
+        if let Some(index) = annotations.get(id) {
+            statements.apply_qualifiers(id, &mut ir.model.pmi[index.get()], &mut losses);
+        }
+        if let Some(qualifier) = statements.theoretical() {
+            theoretical.entry(id).or_insert(qualifier);
+        }
+        if statements.states_limit() {
+            stated.insert(id);
+        }
+    }
+    for (id, text) in theoretical {
+        if let Some(index) = annotations.get(id) {
+            let annotation = &mut ir.model.pmi[index.get()];
+            state_theoretical(annotation, text, stated.contains(&id));
         }
     }
 
@@ -595,31 +705,12 @@ pub(super) fn decode(
             .map_or(record.parameters(), |partial| partial.parameters.as_slice());
         let refs = collect_pmi_references(reference_values, ctx)?;
         let mut measurements = measure_context(geometry, id, &mut losses);
-        let magnitude = first_measure(
-            record
-                .partials
-                .iter()
-                .find(|partial| partial.name == "GEOMETRIC_TOLERANCE")
-                .into_iter()
-                .flat_map(|partial| partial.parameters.iter()),
-            exchange,
-            &mut measurements,
-            ctx,
-        )?;
-        let magnitude = match magnitude {
-            Some(magnitude) => Some(magnitude),
-            None => first_measure(
-                record
-                    .partials
-                    .iter()
-                    .filter(|partial| partial.name != "GEOMETRIC_TOLERANCE")
-                    .flat_map(|partial| partial.parameters.iter()),
-                exchange,
-                &mut measurements,
-                ctx,
-            )?,
-        };
-        let Some(magnitude) = magnitude.and_then(cadmpeg_ir::pmi::PmiMagnitude::new) else {
+        let magnitude = first_measure(reference_values, exchange, &mut measurements, ctx)?;
+        let magnitude = magnitude.and_then(cadmpeg_ir::pmi::PmiMagnitude::new);
+        let stated = reference_values
+            .get(2)
+            .is_some_and(|value| !matches!(value, Value::Omitted));
+        if magnitude.is_none() && stated {
             let display_name = record
                 .partials
                 .iter()
@@ -627,14 +718,12 @@ pub(super) fn decode(
                 .map(std::string::ToString::to_string)
                 .collect::<Vec<_>>()
                 .join("+");
-            let message = format!("{display_name} #{id} has no numeric magnitude");
-            exchange.lost().give_up_for(
-                id,
-                Cause::Undecoded,
-                &StepLossCode::DecodeWarning.note(message),
-            );
-            continue;
-        };
+            measurements
+                .losses
+                .push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
+                    "{display_name} #{id}: its magnitude is not a measure of at least 0 and is not transferred"
+                )));
+        }
         let defined_unit = record
             .partials
             .iter()
@@ -652,7 +741,7 @@ pub(super) fn decode(
                 .parameters
                 .first()
                 .and_then(ValueExt::enumeration)
-                .map(str::to_ascii_lowercase);
+                .and_then(pmi_words::area_unit);
             let second = partial
                 .parameters
                 .get(1)
@@ -678,6 +767,15 @@ pub(super) fn decode(
                 .map(|index| &ir.model.pmi[index.get()].id)
         })
         .cloned();
+        let targets = tolerance_targets(
+            id,
+            record,
+            products,
+            &annotations,
+            &mut aspects,
+            &mut losses,
+            ctx,
+        )?;
         annotations.push(
             ir,
             id,
@@ -694,12 +792,7 @@ pub(super) fn decode(
                             StepLossCode::MetadataStringInvalid,
                         )
                     }),
-                targets: targets(
-                    tolerance_target(record)
-                        .filter(|id| shape_aspects.contains(id))
-                        .into_iter()
-                        .map(Ok),
-                )?,
+                targets,
                 visible: None,
                 definition: PmiDefinition::GeometricTolerance {
                     tolerance,
@@ -711,6 +804,7 @@ pub(super) fn decode(
                     modifiers: tolerance_modifiers(record, exchange, ctx)?,
                     displacement: zone_limits.displacement,
                     maximum_upper: zone_limits.maximum_upper,
+                    composite_of: None,
                     zones: Vec::new(),
                 },
             },
@@ -740,164 +834,46 @@ pub(super) fn decode(
         }
     }
 
-    zones::attach(
+    attach_segments(exchange, ir, &annotations, &mut typed, &mut losses);
+    losses.extend(zones::attach(
         exchange,
         geometry,
         ir,
         &annotations,
+        &mut aspects,
+        &mut typed,
+        ctx,
+    )?);
+    let hidden = hidden_presentation_annotation_ids(exchange, ctx)?;
+    let presentations = presentations::read(
+        presentations::Source {
+            exchange,
+            geometry,
+            products,
+            hidden: &hidden,
+        },
+        ir,
+        &mut annotations,
+        &mut aspects,
         &mut typed,
         &mut losses,
         ctx,
     )?;
-
-    for (id, record) in exchange.entities("DRAUGHTING_MODEL_ITEM_ASSOCIATION") {
-        let Some(definition) = named_parameter(record, "DRAUGHTING_MODEL_ITEM_ASSOCIATION", 2)
-            .and_then(ValueExt::reference)
-        else {
-            continue;
-        };
-        if annotations.get(definition).is_some() {
-            if let Some(items) = named_parameter(record, "DRAUGHTING_MODEL_ITEM_ASSOCIATION", 4) {
-                for item in references(items, ctx) {
-                    let item = item?;
-                    presentation_semantics
-                        .entry(item)
-                        .or_default()
-                        .push(definition);
-                }
-            }
-            typed.insert(id);
-        }
+    for (id, statements) in &statements {
+        statements.apply_format(*id, ir, &mut typed, &mut losses);
     }
-
-    for id in exchange.matching_entity_ids(is_presentation_annotation) {
-        let Some(record) = exchange.records().get(&id) else {
-            continue;
-        };
-        let Some(name) = presentation_annotation_name(record) else {
-            continue;
-        };
-        let mut text_records = BTreeSet::new();
-        let text = find_annotation_text(
-            id,
-            exchange,
-            &mut BTreeSet::new(),
-            &mut text_records,
-            &mut losses,
-            ctx,
-        )?;
-        // Placement identity is the carrier key; the transform value cannot
-        // make two source carriers one semantic carrier.
-        let mut placement_candidates = BTreeMap::new();
-        let mut placement_visited = BTreeMap::new();
-        for parameter in record_values(record) {
-            for reference in references(parameter, ctx) {
-                let reference = reference?;
-                collect_placement_candidates(
-                    reference,
-                    exchange,
-                    geometry,
-                    &mut placement_visited,
-                    &mut placement_candidates,
-                    0,
-                    ctx,
-                )?;
-            }
-        }
-        let placement = match placement_candidates.len() {
-            0 => None,
-            1 => placement_candidates.values().next().copied(),
-            count => {
-                losses.push(StepLossCode::PresentationAnnotationPlacementAmbiguous.note(
-                    format!(
-                        "presentation annotation #{id} has {count} reachable placement carriers with no unique placement"
-                    ),
-                ));
-                None
-            }
-        };
-        let mut semantics = Vec::new();
-        for parameter in record_values(record) {
-            for reference in references(parameter, ctx) {
-                let reference = reference?;
-                if annotations.get(reference).is_some() {
-                    semantics.push(pmi_id(reference));
-                }
-            }
-        }
-        for semantic in presentation_semantics.get(&id).into_iter().flatten() {
-            semantics.push(pmi_id(*semantic));
-        }
-        annotations.push(
-            ir,
-            id,
-            AnnotationDraft {
-                name: named_parameter(record, name, 0)
-                    .or_else(|| named_parameter(record, "REPRESENTATION_ITEM", 0))
-                    .or_else(|| record.parameter(0))
-                    .and_then(|value| {
-                        decode_text(
-                            exchange,
-                            value,
-                            &mut losses,
-                            id,
-                            "presentation annotation name",
-                            StepLossCode::MetadataStringInvalid,
-                        )
-                    }),
-                targets: Vec::new(),
-                visible: hidden_presentation_annotations
-                    .contains(&id)
-                    .then_some(false),
-                definition: PmiDefinition::Presentation {
-                    text,
-                    placement,
-                    semantics,
-                },
-            },
-        );
-        typed.insert(id);
-        typed.extend(text_records);
-    }
-    for (id, _) in
-        exchange.entities_any(&["DRAUGHTING_MODEL", "ANNOTATION_PLANE", "DRAUGHTING_CALLOUT"])
-    {
-        typed.insert(id);
-    }
-
-    resolve_feature_for_datum_target_relationships(exchange, &annotations, ir, &mut typed, ctx)?;
-    let points_by_source = point_sources(ir);
-    let curves_by_source = curve_sources(ir);
-    let geometry_sources = GeometrySources {
-        points: &points_by_source,
-        curves: &curves_by_source,
-    };
-    resolve_geometric_item_usages(
-        exchange,
-        topology,
-        geometry_sources,
-        (&shape_aspects, &annotations),
-        ir,
-        &mut typed,
-        ctx,
-    )?;
-
-    let targeted_aspects = ir
-        .model
-        .pmi
-        .iter()
-        .flat_map(|annotation| &annotation.targets)
-        .filter_map(|target| match &target.entity {
-            PmiTarget::ShapeAspect { source_id } => {
-                source_id.as_str().strip_prefix('#')?.parse().ok()
-            }
-            _ => None,
-        })
-        .collect::<std::collections::BTreeSet<_>>();
-    typed.extend(shape_aspects.intersection(&targeted_aspects).copied());
+    let (claims, aspect_losses) = aspects.finish();
+    typed.extend(claims);
+    losses.extend(aspect_losses);
     mark_characteristic_representations(exchange, &annotations, &mut typed, ctx)?;
+    // Two passes can read one string.
+    let mut strings = BTreeSet::new();
+    losses.retain(|loss| {
+        loss.code != StepLossCode::MetadataStringInvalid.kind()
+            || strings.insert(loss.message.clone())
+    });
     Ok(StageOutcome {
-        value: (),
+        value: presentations,
         claims: typed,
         losses,
         notes: Vec::new(),
@@ -976,7 +952,7 @@ fn unchecked_deviations(deviations: Deviations) -> Option<FitDeviations> {
 }
 
 /// The zone a `LIMITS_AND_FITS` zone variance names, where it names one.
-fn named_zone(zone_variance: &str) -> Option<FitZone> {
+pub(crate) fn named_zone(zone_variance: &str) -> Option<FitZone> {
     let zone = zone_variance.trim();
     if zone.eq_ignore_ascii_case("hole") {
         Some(FitZone::Hole)
@@ -1018,25 +994,11 @@ fn step_fit(
         return None;
     };
     Some(LimitsAndFits {
-        form_variance: letters.to_ascii_uppercase(),
+        form_variance: NonBlankString::new(letters.to_ascii_uppercase())?,
         zone,
-        grade: grade.to_owned(),
-        source: fit_standard(source),
+        grade: NonBlankString::new(grade)?,
+        source: pmi_words::fit_standard(source),
     })
-}
-
-fn fit_standard(source: &str) -> Option<FitStandard> {
-    let compact = source
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect::<String>()
-        .to_ascii_lowercase();
-    match compact.as_str() {
-        "" => None,
-        "iso286" => Some(FitStandard::Iso286),
-        "ansib41" => Some(FitStandard::AnsiB41),
-        _ => NonBlankString::new(source.trim()).map(FitStandard::Native),
-    }
 }
 
 /// A dimension admitted from its characteristic values, with the native
@@ -1047,13 +1009,22 @@ struct AdmittedDimension {
     source_settings: cadmpeg_ir::design::options::NativeOptions,
 }
 
+/// The deviation of `limit` from `nominal`: the shortest decimal that gives
+/// `limit`, or their difference.
+fn deviation(nominal: f64, limit: f64) -> Option<cadmpeg_ir::scalar::FiniteReal> {
+    let difference = limit - nominal;
+    let shortest = (0..17)
+        .filter_map(|digits| format!("{difference:.digits$e}").parse::<f64>().ok())
+        .find(|deviation| (nominal + deviation).to_bits() == limit.to_bits());
+    cadmpeg_ir::scalar::FiniteReal::new(shortest.unwrap_or(difference))
+}
+
 /// Admit a dimension of `kind` with its nominal, its limits, and its
 /// dimensional notes, refusing quantities that disagree with the kind.
 ///
 /// Limits about a nominal are its deviations, displayed as limits
 /// (`step:tolerance_display`); limits with no nominal state no deviations and
-/// stay native. The `theoretical` note on a stated nominal is a basic
-/// dimension.
+/// stay native. [`state_theoretical`] states the `theoretical` note.
 fn admit_dimension(
     kind: &PmiDimensionKind,
     nominal: Option<PmiValue>,
@@ -1078,7 +1049,10 @@ fn admit_dimension(
             return Err("dimension lower limit exceeds its upper limit".into());
         }
         if let Some(deviations) = nominal.and_then(|nominal| {
-            Deviations::from_limits(nominal.value.get(), lower.value.get(), upper.value.get())
+            Some(Deviations {
+                lower: deviation(nominal.value.get(), lower.value.get())?,
+                upper: deviation(nominal.value.get(), upper.value.get())?,
+            })
         }) {
             tolerance = Some(Tolerance::Deviations(deviations));
             source_settings.insert(
@@ -1096,23 +1070,11 @@ fn admit_dimension(
             }
         }
     }
-    let mut modifiers = std::collections::BTreeSet::new();
-    for note in notes {
-        let modifier = match note.to_ascii_lowercase().as_str() {
-            "auxiliary" | "reference" => DimensionModifier::Reference,
-            "statistical" => DimensionModifier::Statistical,
-            "controlled radius" => DimensionModifier::ControlledRadius,
-            "theoretical" if tolerance.is_none() && nominal.is_some() => {
-                tolerance = Some(Tolerance::Basic);
-                continue;
-            }
-            _ => match cadmpeg_core::text::NonBlankString::new(note.as_str()) {
-                Some(text) => DimensionModifier::Other(text),
-                None => continue,
-            },
-        };
-        modifiers.insert(modifier);
-    }
+    let modifiers = notes
+        .iter()
+        .filter(|note| !pmi_words::is_theoretical(note))
+        .filter_map(|note| pmi_words::dimension_modifier(note))
+        .collect();
     let mut dimension = PmiDimension::new(kind.clone());
     dimension.nominal = nominal.map(Dimension::Literal);
     dimension.tolerance = tolerance;
@@ -1124,6 +1086,27 @@ fn admit_dimension(
     })
 }
 
+/// States the `theoretical` note or qualifier `text` on a dimension that holds
+/// its other tolerances. A dimension whose source states none is basic. Where
+/// the source states one that the dimension does not hold, the text stays native.
+fn state_theoretical(annotation: &mut PmiAnnotation, text: &str, stated: bool) {
+    let PmiDefinition::Dimension(dimension) = &mut annotation.definition else {
+        return;
+    };
+    match dimension.tolerance {
+        Some(Tolerance::Basic) => {}
+        Some(_) => {
+            dimension
+                .modifiers
+                .insert(DimensionModifier::TheoreticallyExact);
+        }
+        None if stated => dimension
+            .modifiers
+            .extend(pmi_words::native(text).map(DimensionModifier::Native)),
+        None => dimension.tolerance = Some(Tolerance::Basic),
+    }
+}
+
 fn measure_option(value: PmiValue) -> NativeOption {
     match value.quantity {
         PmiQuantity::Length => NativeOption::Length(Dimension::Literal(
@@ -1132,7 +1115,9 @@ fn measure_option(value: PmiValue) -> NativeOption {
         PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
             cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
         )),
-        PmiQuantity::Ratio => NativeOption::Real(Dimension::Literal(value.value)),
+        PmiQuantity::Ratio | PmiQuantity::Area => {
+            NativeOption::Real(Dimension::Literal(value.value))
+        }
     }
 }
 
@@ -1182,276 +1167,231 @@ fn mark_characteristic_representations(
     Ok(())
 }
 
-fn resolve_feature_for_datum_target_relationships(
-    exchange: &Exchange,
-    annotations: &Annotations,
-    ir: &mut CadIr,
-    typed: &mut HashSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    for (id, record) in exchange.entities("FEATURE_FOR_DATUM_TARGET_RELATIONSHIP") {
-        let Some((relating, related)) = relationship_endpoints(record, ctx)? else {
-            continue;
-        };
-        let Some(annotation_index) = annotations.get(related) else {
-            continue;
-        };
-        let annotation = &mut ir.model.pmi[annotation_index.get()];
-        let PmiDefinition::DatumTarget { basis, .. } = &mut annotation.definition else {
-            continue;
-        };
-        push_target(
-            basis,
-            PmiTarget::ShapeAspect {
-                source_id: super::step_source_id(relating),
-            },
-        );
-        typed.extend([id, relating]);
-    }
-    Ok(())
+/// The targets of a dimension and the sides they divide into.
+struct DimensionTargets {
+    targets: Vec<InstanceTarget<PmiTarget>>,
+    first_side: Option<NonZeroU32>,
+    /// Why `targets` do not divide into the sides that the source states.
+    unstated: Option<SidesUnstated>,
 }
 
-fn resolve_geometric_item_usages(
-    exchange: &Exchange,
-    topology: &TopologyData,
-    geometry_sources: GeometrySources<'_>,
-    (shape_aspects, annotations): (&BTreeSet<u64>, &Annotations),
-    ir: &mut CadIr,
-    typed: &mut HashSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let mut aspect_annotations = BTreeMap::<u64, BTreeSet<AnnotationIndex>>::new();
-    for (&annotation_id, record) in exchange.records() {
-        let Some(annotation_index) = annotations.get(annotation_id) else {
-            continue;
-        };
-        if shape_aspects.contains(&annotation_id) {
-            aspect_annotations
-                .entry(annotation_id)
-                .or_default()
-                .insert(annotation_index);
-        }
-        for parameter in record_values(record) {
-            for reference in references(parameter, ctx) {
-                let reference = reference?;
-                if shape_aspects.contains(&reference) {
-                    aspect_annotations
-                        .entry(reference)
-                        .or_default()
-                        .insert(annotation_index);
-                }
-            }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SidesUnstated {
+    /// One aspect is both sides, which `dimensional_location` WR1 excludes.
+    OneAspect,
+    /// An attribute is no reference.
+    NoReference,
+    /// An attribute names a record that is no decoded aspect.
+    NoAspect,
+}
+
+impl SidesUnstated {
+    fn text(self) -> &'static str {
+        match self {
+            Self::OneAspect => "names one aspect as both of its sides",
+            Self::NoReference => "does not name its aspects",
+            Self::NoAspect => "names a record that is no shape aspect",
         }
     }
+}
 
-    let mut relationship_aspects = BTreeMap::<u64, BTreeSet<u64>>::new();
-    let mut composite_parents = BTreeMap::<u64, BTreeSet<u64>>::new();
-    for record in exchange.records().values() {
-        let Some((relating, related)) = relationship_endpoints(record, ctx)? else {
-            continue;
-        };
-        if !shape_aspects.contains(&relating) || !shape_aspects.contains(&related) {
-            continue;
+/// The targets of the relating aspect before those of the related aspect. An
+/// attribute that names no aspect leaves the sides unstated.
+fn dimension_targets(
+    id: u64,
+    record: &RawRecord,
+    aspects: &mut Aspects<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<DimensionTargets, CodecError> {
+    let stated = dimensions::sides(record);
+    let unaspected = match &stated {
+        Some(_) => SidesUnstated::NoAspect,
+        None => SidesUnstated::NoReference,
+    };
+    let sides = stated.filter(|sides| match sides {
+        Sides::Size(aspect) => *aspect == id || aspects.is_aspect(*aspect),
+        Sides::Location(relating, related) => {
+            aspects.is_aspect(*relating) && aspects.is_aspect(*related)
         }
-        relationship_aspects
-            .entry(relating)
-            .or_default()
-            .insert(related);
-        relationship_aspects
-            .entry(related)
-            .or_default()
-            .insert(relating);
-        if exchange.records().get(&relating).is_some_and(|record| {
-            record.partials.iter().any(|partial| {
-                matches!(
-                    partial.name.as_str(),
-                    "COMPOSITE_SHAPE_ASPECT"
-                        | "CONTINUOUS_SHAPE_ASPECT"
-                        | "ALL_AROUND_SHAPE_ASPECT"
-                        | "BETWEEN_SHAPE_ASPECT"
-                        | "COMPOSITE_GROUP_SHAPE_ASPECT"
-                        | "COMPOSITE_UNIT_SHAPE_ASPECT"
-                        | "COMMON_DATUM"
+    });
+    match sides {
+        Some(Sides::Size(aspect)) => Ok(DimensionTargets {
+            targets: aspects.resolve(aspect, ctx)?,
+            first_side: None,
+            unstated: None,
+        }),
+        Some(Sides::Location(relating, related)) if relating == related => Ok(DimensionTargets {
+            targets: aspects.resolve(relating, ctx)?,
+            first_side: None,
+            unstated: Some(SidesUnstated::OneAspect),
+        }),
+        Some(Sides::Location(relating, related)) => {
+            let mut targets = aspects.resolve(relating, ctx)?;
+            let first = targets.len();
+            for target in aspects.resolve(related, ctx)? {
+                if !targets[first..].contains(&target) {
+                    targets.push(target);
+                }
+            }
+            let first_side = u32::try_from(first)
+                .ok()
+                .and_then(NonZeroU32::new)
+                .filter(|_| first < targets.len());
+            Ok(DimensionTargets {
+                targets,
+                first_side,
+                unstated: None,
+            })
+        }
+        None => {
+            let mut targets = Vec::new();
+            for value in record_values(record) {
+                for reference in references(value, ctx) {
+                    let reference = reference?;
+                    if aspects.is_aspect(reference) {
+                        targets.extend(aspects.resolve(reference, ctx)?);
+                    }
+                }
+            }
+            Ok(DimensionTargets {
+                targets,
+                first_side: None,
+                unstated: Some(unaspected),
+            })
+        }
+    }
+}
+
+/// The targets that `toleranced_shape_aspect` names.
+fn tolerance_targets(
+    id: u64,
+    record: &RawRecord,
+    products: &BTreeMap<u64, ProductDefinitionId>,
+    annotations: &Annotations,
+    aspects: &mut Aspects<'_>,
+    losses: &mut Vec<LossNote>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Vec<InstanceTarget<PmiTarget>>, CodecError> {
+    let Some(target) = tolerance_target(record) else {
+        return Ok(Vec::new());
+    };
+    if let Some(product) = products.get(&target) {
+        return Ok(vec![InstanceTarget::new(PmiTarget::Product {
+            product: product.clone(),
+        })]);
+    }
+    let named = aspects.exchange.records().get(&target);
+    let is = |matches: fn(&str) -> bool| {
+        named.is_some_and(|record| record.partials.iter().any(|partial| matches(&partial.name)))
+    };
+    if is(is_dimension_name) {
+        if !is(is_shape_aspect_name) {
+            if annotations.get(target).is_some() {
+                return Ok(vec![InstanceTarget::new(PmiTarget::Annotation {
+                    annotation: pmi_id(target),
+                })]);
+            }
+            losses.push(StepLossCode::PmiToleranceOnDimension.note(format!(
+                "geometric tolerance #{id} tolerances dimension #{target}, which is no annotation; it keeps the targets of the dimension"
+            )));
+        }
+        return Ok(match named {
+            Some(dimension) => dimension_targets(target, dimension, aspects, ctx)?.targets,
+            None => Vec::new(),
+        });
+    }
+    if is(is_shape_aspect_name) {
+        return aspects.resolve(target, ctx);
+    }
+    losses.push(StepLossCode::PmiProductTargetUnresolved.note(format!(
+        "geometric tolerance #{id} names #{target}, which is no shape aspect and no decoded product"
+    )));
+    Ok(vec![InstanceTarget::new(unresolved(target))])
+}
+
+/// Joins each lower segment of a composite tolerance to its upper segment. The
+/// relating tolerance is the upper segment.
+fn attach_segments(
+    exchange: &Exchange,
+    ir: &mut CadIr,
+    annotations: &Annotations,
+    typed: &mut HashSet<u64>,
+    losses: &mut Vec<LossNote>,
+) {
+    let mut uppers = BTreeMap::<u64, u64>::new();
+    for (id, record) in exchange.entities("GEOMETRIC_TOLERANCE_RELATIONSHIP") {
+        let parameter = |index| named_parameter(record, "GEOMETRIC_TOLERANCE_RELATIONSHIP", index);
+        let name = parameter(0).and_then(|name| {
+            decode_text(
+                exchange,
+                name,
+                losses,
+                id,
+                "geometric tolerance relationship name",
+                StepLossCode::MetadataStringInvalid,
+            )
+        });
+        let ends = parameter(2)
+            .and_then(ValueExt::reference)
+            .zip(parameter(3).and_then(ValueExt::reference));
+        let joined = name
+            .as_deref()
+            .filter(|name| matches!(name.trim(), "composite" | "composite tolerance"))
+            .ok_or_else(|| {
+                format!(
+                    "has the name {:?}, which states no composite tolerance",
+                    name.as_deref().unwrap_or_default()
                 )
             })
-        }) {
-            composite_parents
-                .entry(related)
-                .or_default()
-                .insert(relating);
-        }
-    }
-
-    for (&id, record) in exchange.records() {
-        let Some(partial) = record
-            .partials
-            .iter()
-            .find(|partial| partial.name == "GEOMETRIC_ITEM_SPECIFIC_USAGE")
-        else {
-            continue;
-        };
-        let Some(definition) = first_matching(partial.parameters.get(2), ctx, |_| true)? else {
-            continue;
-        };
-        let Some(identified_item) = first_matching(partial.parameters.get(4), ctx, |_| true)?
-        else {
-            continue;
-        };
-        let mut annotation_indices = BTreeSet::new();
-        for &index in aspect_annotations.get(&definition).into_iter().flatten() {
-            annotation_indices.insert(index);
-        }
-        if let Some(aspects) = relationship_aspects.get(&definition) {
-            for aspect in aspects {
-                for &index in aspect_annotations.get(aspect).into_iter().flatten() {
-                    annotation_indices.insert(index);
+            .and_then(|_| {
+                let (upper, lower) = ends.ok_or("does not name two tolerances")?;
+                let definition = |id| {
+                    let index = annotations.get(id)?;
+                    match &ir.model.pmi[index.get()].definition {
+                        PmiDefinition::GeometricTolerance { tolerance, .. } => Some(tolerance),
+                        _ => None,
+                    }
+                };
+                let (Some(first), Some(second)) = (definition(upper), definition(lower)) else {
+                    return Err("names a tolerance that is not transferred".to_owned());
+                };
+                if first != second {
+                    return Err("joins tolerances of two characteristics".to_owned());
+                }
+                if uppers.contains_key(&lower) {
+                    return Err(format!("gives tolerance #{lower} a second upper segment"));
+                }
+                let mut above = Some(upper);
+                while let Some(segment) = above {
+                    if segment == lower {
+                        return Err(format!("makes tolerance #{lower} its own upper segment"));
+                    }
+                    above = uppers.get(&segment).copied();
+                }
+                Ok((upper, lower))
+            });
+        match joined {
+            Ok((upper, lower)) => {
+                uppers.insert(lower, upper);
+                if let Some(index) = annotations.get(lower) {
+                    if let PmiDefinition::GeometricTolerance { composite_of, .. } =
+                        &mut ir.model.pmi[index.get()].definition
+                    {
+                        *composite_of = Some(pmi_id(upper));
+                        typed.insert(id);
+                    }
                 }
             }
+            Err(why) => losses.push(
+                StepLossCode::PmiToleranceRelationshipUnmapped
+                    .note(format!("GEOMETRIC_TOLERANCE_RELATIONSHIP #{id} {why}")),
+            ),
         }
-        collect_composite_annotations(
-            definition,
-            &composite_parents,
-            &aspect_annotations,
-            &mut BTreeSet::new(),
-            &mut annotation_indices,
-            ctx,
-        )?;
-        if annotation_indices.is_empty() {
-            continue;
-        }
-        let targets = topology_targets(identified_item, topology, geometry_sources);
-        if targets.is_empty() {
-            continue;
-        }
-        for annotation_index in annotation_indices {
-            let annotation = &mut ir.model.pmi[annotation_index.get()];
-            for target in &targets {
-                push_target(&mut annotation.targets, copy_pmi_target(target)?);
-            }
-        }
-        typed.insert(id);
-    }
-    Ok(())
-}
-
-fn collect_composite_annotations(
-    aspect: u64,
-    parents: &BTreeMap<u64, BTreeSet<u64>>,
-    annotations: &BTreeMap<u64, BTreeSet<AnnotationIndex>>,
-    visited: &mut BTreeSet<u64>,
-    output: &mut BTreeSet<AnnotationIndex>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    if !visited.insert(aspect) {
-        return Ok(());
-    }
-    let _depth = ctx.enter_nested("step_pmi_composite_aspect_walk")?;
-    output.extend(annotations.get(&aspect).into_iter().flatten().copied());
-    for parent in parents.get(&aspect).into_iter().flatten() {
-        collect_composite_annotations(*parent, parents, annotations, visited, output, ctx)?;
-    }
-    Ok(())
-}
-
-#[derive(Clone, Copy)]
-struct GeometrySources<'a> {
-    points: &'a BTreeMap<u64, Vec<cadmpeg_ir::ids::PointId>>,
-    curves: &'a BTreeMap<u64, Vec<cadmpeg_ir::ids::CurveId>>,
-}
-
-fn topology_targets(
-    id: u64,
-    topology: &TopologyData,
-    geometry_sources: GeometrySources<'_>,
-) -> std::vec::Vec<cadmpeg_ir::PmiTarget> {
-    let mut targets = Vec::new();
-    for body in topology.body_by_root.get(&id).into_iter().flatten() {
-        let body = body.clone();
-        push_unique(&mut targets, PmiTarget::Body { body });
-    }
-    for face in topology.faces_by_source.get(&id).into_iter().flatten() {
-        let face = face.clone();
-        push_unique(&mut targets, PmiTarget::Face { face });
-    }
-    for edge in topology.edges_by_source.get(&id).into_iter().flatten() {
-        let edge = edge.clone();
-        push_unique(&mut targets, PmiTarget::Edge { edge });
-    }
-    for vertex in topology.vertices_by_source.get(&id).into_iter().flatten() {
-        let vertex = vertex.clone();
-        push_unique(&mut targets, PmiTarget::Vertex { vertex });
-    }
-    for point in geometry_sources.points.get(&id).into_iter().flatten() {
-        let point = point.clone();
-        push_unique(&mut targets, PmiTarget::Point { point });
-    }
-    for curve in geometry_sources.curves.get(&id).into_iter().flatten() {
-        let curve = curve.clone();
-        push_unique(&mut targets, PmiTarget::Curve { curve });
-    }
-    targets
-}
-
-fn push_target(targets: &mut Vec<InstanceTarget<PmiTarget>>, target: PmiTarget) {
-    push_unique(targets, InstanceTarget::new(target));
-}
-
-fn push_unique<T: PartialEq>(items: &mut Vec<T>, item: T) {
-    if !items.contains(&item) {
-        items.push(item);
     }
 }
 
-fn relationship_endpoints(
-    record: &RawRecord,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<(u64, u64)>, CodecError> {
-    let Some(parameters) = record.partials.iter().find_map(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "SHAPE_ASPECT_RELATIONSHIP" | "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"
-        )
-        .then_some(partial.parameters.as_slice())
-    }) else {
-        return Ok(None);
-    };
-    let Some(relating) = first_matching(parameters.get(2), ctx, |_| true)? else {
-        return Ok(None);
-    };
-    let Some(related) = first_matching(parameters.get(3), ctx, |_| true)? else {
-        return Ok(None);
-    };
-    Ok(Some((relating, related)))
-}
-
-fn point_sources(
-    ir: &CadIr,
-) -> std::collections::BTreeMap<u64, std::vec::Vec<cadmpeg_ir::ids::PointId>> {
-    let mut points = BTreeMap::<u64, Vec<_>>::new();
-    for point in &ir.geometry.points {
-        let Some(source) = source_numeric_id(point.id.as_str(), "point") else {
-            continue;
-        };
-        let id = point.id.clone();
-        points.entry(source).or_default().push(id);
-    }
-    points
-}
-
-fn curve_sources(
-    ir: &CadIr,
-) -> std::collections::BTreeMap<u64, std::vec::Vec<cadmpeg_ir::ids::CurveId>> {
-    let mut curves = BTreeMap::<u64, Vec<_>>::new();
-    for curve in &ir.geometry.curves {
-        let Some(source) = source_numeric_id(curve.id.as_str(), "curve") else {
-            continue;
-        };
-        let id = curve.id.clone();
-        curves.entry(source).or_default().push(id);
-    }
-    curves
-}
-
+/// The references of one compartment, or why they are not all of those that
+/// it states as one datum.
 fn datum_references_for_compartment(
     value: &Value,
     precedence: NonZeroU32,
@@ -1460,17 +1400,17 @@ fn datum_references_for_compartment(
     typed: &mut HashSet<u64>,
     measurements: &mut MeasureContext<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Vec<DatumReference>, CodecError> {
+) -> Result<Result<Vec<DatumReference>, String>, CodecError> {
     let Some(compartment_id) = value.reference() else {
-        return Ok(Vec::new());
+        return Ok(Ok(Vec::new()));
     };
     let Some(compartment) = exchange.records().get(&compartment_id) else {
-        return Ok(Vec::new());
+        return Ok(Ok(Vec::new()));
     };
     if compartment.partial("DATUM_REFERENCE_COMPARTMENT").is_none()
         && compartment.partial("DATUM_REFERENCE_ELEMENT").is_none()
     {
-        return Ok(Vec::new());
+        return Ok(Ok(Vec::new()));
     }
     typed.insert(compartment_id);
     let mut compartment_modifiers = Vec::new();
@@ -1479,19 +1419,17 @@ fn datum_references_for_compartment(
         .into_iter()
         .flatten()
     {
-        if let Some(text) = modifier_text(modifier, exchange, typed, measurements, ctx)? {
-            compartment_modifiers.push(text);
+        if let Some(modifier) = datum_modifier(modifier, exchange, typed, measurements, ctx)? {
+            compartment_modifiers.push(modifier);
         }
     }
     let base = datum_base(compartment);
     let mut output = Vec::new();
     if is_common_datum_list(base) {
         let Some(Value::Typed(_, members)) = base else {
-            return Ok(output);
+            return Ok(Ok(output));
         };
         let members = members.list().unwrap_or_default();
-        let common_group = (members.iter().filter_map(ValueExt::reference).count() >= 2)
-            .then_some(precedence.get());
         for element_id in members.iter().filter_map(ValueExt::reference) {
             let Some(element) = exchange.records().get(&element_id) else {
                 continue;
@@ -1514,19 +1452,25 @@ fn datum_references_for_compartment(
                 .into_iter()
                 .flatten()
             {
-                if let Some(text) = modifier_text(modifier, exchange, typed, measurements, ctx)? {
-                    modifiers.push(text);
+                if let Some(modifier) =
+                    datum_modifier(modifier, exchange, typed, measurements, ctx)?
+                {
+                    modifiers.push(modifier);
                 }
             }
             typed.extend([element_id, datum]);
             output.push(DatumReference {
                 datum: pmi_id(datum),
                 precedence,
-                common_group,
                 modifiers,
             });
         }
-        return Ok(output);
+        if members.len() >= 2 && output.len() != members.len() {
+            return Ok(Err(format!(
+                "a member of the common datum #{compartment_id} is not transferred"
+            )));
+        }
+        return Ok(Ok(output));
     }
     if let Some(base) = base {
         visit_datum_ids(base, ctx, &mut |datum| {
@@ -1537,13 +1481,17 @@ fn datum_references_for_compartment(
             output.push(DatumReference {
                 datum: pmi_id(datum),
                 precedence,
-                common_group: None,
                 modifiers: compartment_modifiers.clone(),
             });
             Ok(())
         })?;
     }
-    Ok(output)
+    if output.len() > 1 {
+        return Ok(Err(format!(
+            "#{compartment_id} names several datums that are not a common datum"
+        )));
+    }
+    Ok(Ok(output))
 }
 
 fn datum_base(record: &RawRecord) -> Option<&Value> {
@@ -1586,51 +1534,52 @@ fn visit_datum_ids(
     Ok(())
 }
 
-fn modifier_text(
+fn datum_modifier(
     value: &Value,
     exchange: &Exchange,
     typed: &mut HashSet<u64>,
     measurements: &mut MeasureContext<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<String>, CodecError> {
+) -> Result<Option<DatumModifier>, CodecError> {
     let _nested = ctx.enter_nested("step_pmi_datum_modifier_walk")?;
     match value {
-        Value::Enumeration(value) => {
-            let mut text = value.to_owned();
-            text.make_ascii_lowercase();
-            Ok(Some(text))
-        }
-        Value::Typed(_, value) => modifier_text(value, exchange, typed, measurements, ctx),
+        Value::Enumeration(word) => Ok(pmi_words::datum_modifier(word)),
+        Value::Typed(_, value) => datum_modifier(value, exchange, typed, measurements, ctx),
         Value::Reference(id) => {
-            let Some(record) = exchange.records().get(id) else {
-                return Ok(None);
-            };
-            let Some(parameters) = record
-                .partials
-                .iter()
-                .find(|partial| partial.name == "DATUM_REFERENCE_MODIFIER_WITH_VALUE")
+            let record = exchange.records().get(id);
+            let Some(partial) =
+                record.and_then(|record| record.partial("DATUM_REFERENCE_MODIFIER_WITH_VALUE"))
             else {
+                measurements.losses.push(StepLossCode::PmiDatumModifierUnread.note(format!(
+                    "a datum reference names the modifier #{id}, which is no DATUM_REFERENCE_MODIFIER_WITH_VALUE"
+                )));
                 return Ok(None);
             };
-            let parameters = parameters.parameters.as_slice();
-            typed.insert(*id);
-            let Some(kind) = parameters.first().and_then(ValueExt::enumeration) else {
-                return Ok(None);
+            let word = partial.parameters.first().and_then(ValueExt::enumeration);
+            let measure_id = partial.parameters.get(1).and_then(ValueExt::reference);
+            let value = match measure_id {
+                Some(id) => measure(&Value::Reference(id), exchange, measurements, ctx)?,
+                None => None,
             };
-            let Some(measure_id) = parameters.get(1).and_then(ValueExt::reference) else {
-                return Ok(None);
-            };
-            let Some(value) = measure(&Value::Reference(measure_id), exchange, measurements, ctx)?
-            else {
-                return Ok(None);
-            };
-            let value = value.value.get();
-            typed.insert(measure_id);
-            let mut text = format!("{kind}:{value}");
-            text.make_ascii_lowercase();
-            Ok(Some(text))
+            let modifier = word.and_then(|word| pmi_words::valued_datum_modifier(word, value));
+            if matches!(modifier, None | Some(DatumModifier::Native(_))) {
+                measurements.losses.push(StepLossCode::PmiDatumModifierUnread.note(format!(
+                    "DATUM_REFERENCE_MODIFIER_WITH_VALUE #{id} has no value that its modifier takes, or a modifier of no AP242 name"
+                )));
+            } else {
+                typed.insert(*id);
+                typed.extend(measure_id);
+            }
+            Ok(modifier)
         }
-        _ => Ok(None),
+        _ => {
+            measurements
+                .losses
+                .push(StepLossCode::PmiDatumModifierUnread.note(
+                    "a modifier of a datum reference is no enumerator and no DATUM_REFERENCE_MODIFIER_WITH_VALUE",
+                ));
+            Ok(None)
+        }
     }
 }
 
@@ -1646,14 +1595,11 @@ pub(super) fn is_presentation_annotation(name: &str) -> bool {
         )
 }
 
-fn presentation_annotation_name(record: &RawRecord) -> Option<&str> {
-    record.partials.iter().find_map(|partial| {
-        is_presentation_annotation(&partial.name).then_some(partial.name.as_str())
-    })
-}
-
 pub(super) fn is_supported_invisibility_target(record: &RawRecord) -> bool {
-    presentation_annotation_name(record).is_some()
+    record
+        .partials
+        .iter()
+        .any(|partial| is_presentation_annotation(&partial.name) || is_callout_name(&partial.name))
 }
 
 fn hidden_presentation_annotation_ids(
@@ -1684,222 +1630,23 @@ fn hidden_presentation_annotation_ids(
     Ok(hidden)
 }
 
-fn collect_typed_placement_candidates(
-    record: &RawRecord,
-    geometry: &GeometryData,
-    candidates: &mut BTreeMap<u64, Transform>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let has_annotation_text = record.partials.iter().any(|partial| {
-        partial.name == "ANNOTATION_TEXT"
-            || partial.name == "ANNOTATION_TEXT_CHARACTER"
-            || partial.name.starts_with("ANNOTATION_TEXT_WITH_")
-    });
-    for partial in &record.partials {
-        let is_carrier = match partial.name.as_str() {
-            "DEFINED_CHARACTER_GLYPH"
-            | "SYMBOL_TARGET"
-            | "TEXT_LITERAL"
-            | "DRAUGHTING_TEXT_LITERAL_WITH_DELINEATION" => true,
-            name if name.starts_with("TEXT_LITERAL_WITH_") => true,
-            "MAPPED_ITEM" | "ANNOTATION_TEXT" | "ANNOTATION_TEXT_CHARACTER" => has_annotation_text,
-            name if has_annotation_text && name.starts_with("ANNOTATION_TEXT_WITH_") => true,
-            _ => false,
-        };
-        if !is_carrier {
-            continue;
-        }
-        for reference in partial
-            .parameters
-            .iter()
-            .flat_map(|value| references(value, ctx))
-        {
-            let reference = reference?;
-            if let Some(&(origin, z_axis, x_axis)) = geometry.placements.get(&reference) {
-                if let Some(transform) =
-                    super::geometry::placement_transform((origin, z_axis, x_axis))
-                {
-                    candidates.insert(reference, transform);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn find_annotation_text(
-    id: u64,
-    exchange: &Exchange,
-    visited: &mut BTreeSet<u64>,
-    used: &mut BTreeSet<u64>,
-    losses: &mut Vec<LossNote>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<String>, CodecError> {
-    let mut candidates = BTreeMap::new();
-    collect_annotation_text(id, exchange, visited, &mut candidates, losses, ctx)?;
-    let Some((text_id, text)) = candidates.pop_first() else {
-        return Ok(None);
-    };
-    if candidates.is_empty() {
-        used.insert(text_id);
-        Ok(Some(text))
+/// The attribute that `entity` introduces at `index`, after the `inherited`
+/// attributes of a simple instance.
+fn introduced<'a>(
+    record: &'a RawRecord,
+    entity: &str,
+    inherited: usize,
+    index: usize,
+) -> Option<&'a Value> {
+    if record.simple_name() == Some(entity) {
+        record.parameter(inherited + index)
     } else {
-        let count = candidates.len() + 1;
-        losses.push(StepLossCode::PresentationAnnotationTextUnordered.note(format!(
-                    "presentation annotation #{id} has {count} reachable text carriers with no ordered composition"
-                )));
-        Ok(None)
+        named_parameter(record, entity, index)
     }
-}
-
-fn collect_annotation_text(
-    id: u64,
-    exchange: &Exchange,
-    visited: &mut BTreeSet<u64>,
-    candidates: &mut BTreeMap<u64, String>,
-    losses: &mut Vec<LossNote>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    if visited.contains(&id) {
-        return Ok(());
-    }
-    let _depth_guard = ctx.enter_nested("step_pmi_annotation_text_walk")?;
-    visited.insert(id);
-    let Some(record) = exchange.records().get(&id) else {
-        return Ok(());
-    };
-    if let Some(value) = named_parameter(record, "TEXT_LITERAL", 0)
-        .or_else(|| named_parameter(record, "TEXT_LITERAL_WITH_ASSOCIATED_CURVES", 0))
-    {
-        if let Some(text) = decode_text(
-            exchange,
-            value,
-            losses,
-            id,
-            "PMI annotation text",
-            StepLossCode::MetadataStringInvalid,
-        ) {
-            candidates.insert(id, text);
-        }
-    }
-    for reference in record_values(record).flat_map(|value| references(value, ctx)) {
-        let reference = reference?;
-        collect_annotation_text(reference, exchange, visited, candidates, losses, ctx)?;
-    }
-    Ok(())
-}
-
-fn collect_placement_candidates(
-    id: u64,
-    exchange: &Exchange,
-    geometry: &GeometryData,
-    visited: &mut BTreeMap<u64, usize>,
-    candidates: &mut BTreeMap<u64, Transform>,
-    depth: usize,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    // Retain the shortest depth so the traversal is independent of aggregate
-    // member order when a graph has alternate paths.
-    if visited
-        .get(&id)
-        .is_some_and(|visited_depth| *visited_depth <= depth)
-    {
-        return Ok(());
-    }
-    let _nested = ctx.enter_nested("step_pmi_placement_walk")?;
-    visited.insert(id, depth);
-    if let Some(record) = exchange.records().get(&id) {
-        collect_typed_placement_candidates(record, geometry, candidates, ctx)?;
-    }
-    let Some(record) = exchange.records().get(&id) else {
-        return Ok(());
-    };
-    for reference in record_values(record).flat_map(|value| references(value, ctx)) {
-        let reference = reference?;
-        collect_placement_candidates(
-            reference,
-            exchange,
-            geometry,
-            visited,
-            candidates,
-            depth + 1,
-            ctx,
-        )?;
-    }
-    Ok(())
-}
-
-fn targets(
-    ids: impl IntoIterator<Item = Result<u64, CodecError>>,
-) -> Result<Vec<PmiTarget>, CodecError> {
-    let mut seen = BTreeSet::new();
-    let mut targets = Vec::new();
-    for id in ids {
-        let id = id?;
-        if seen.contains(&id) {
-            continue;
-        }
-        seen.insert(id);
-
-        targets.push(PmiTarget::ShapeAspect {
-            source_id: super::step_source_id(id),
-        });
-    }
-    Ok(targets)
 }
 
 fn pmi_id(id: u64) -> PmiId {
     PmiId::from(ids::presentation(kind!("pmi"), id))
-}
-
-fn copy_pmi_target(target: &PmiTarget) -> Result<PmiTarget, CodecError> {
-    Ok(match target {
-        PmiTarget::Body { body } => PmiTarget::Body { body: body.clone() },
-        PmiTarget::Face { face } => PmiTarget::Face { face: face.clone() },
-        PmiTarget::Edge { edge } => PmiTarget::Edge { edge: edge.clone() },
-        PmiTarget::Vertex { vertex } => PmiTarget::Vertex {
-            vertex: vertex.clone(),
-        },
-        PmiTarget::Point { point } => PmiTarget::Point {
-            point: point.clone(),
-        },
-        PmiTarget::Curve { curve } => PmiTarget::Curve {
-            curve: curve.clone(),
-        },
-        PmiTarget::Product { product } => PmiTarget::Product {
-            product: product.clone(),
-        },
-        PmiTarget::Occurrence { occurrence } => PmiTarget::Occurrence {
-            occurrence: occurrence.clone(),
-        },
-        PmiTarget::ShapeAspect { source_id } => {
-            let copy = source_id.as_str().to_owned();
-            let source_id = cadmpeg_core::text::NonBlankString::new(copy)
-                .ok_or_else(|| CodecError::malformed("STEP PMI target has a blank source ID"))?;
-            PmiTarget::ShapeAspect { source_id }
-        }
-    })
-}
-
-fn datum_target_form(value: &str) -> cadmpeg_ir::DatumTargetForm {
-    let form = value.trim();
-    if form.eq_ignore_ascii_case("point") {
-        DatumTargetForm::Point
-    } else if form.eq_ignore_ascii_case("line") {
-        DatumTargetForm::Line
-    } else if form.eq_ignore_ascii_case("rectangle") {
-        DatumTargetForm::Rectangle
-    } else if form.eq_ignore_ascii_case("circle") {
-        DatumTargetForm::Circle
-    } else if form.eq_ignore_ascii_case("circular curve") {
-        DatumTargetForm::CircularCurve
-    } else if form.eq_ignore_ascii_case("area") {
-        DatumTargetForm::Area
-    } else if form.eq_ignore_ascii_case("curve") {
-        DatumTargetForm::Curve
-    } else {
-        DatumTargetForm::Other(value.to_owned())
-    }
 }
 
 fn datum_identification_parameter(record: &RawRecord) -> Option<&Value> {
@@ -1953,16 +1700,17 @@ fn is_pmi_entity_name(name: &str) -> bool {
             | "DATUM_SYSTEM"
             | "PLUS_MINUS_TOLERANCE"
             | "DRAUGHTING_MODEL_ITEM_ASSOCIATION"
+            | "DRAUGHTING_MODEL_ITEM_ASSOCIATION_WITH_PLACEHOLDER"
             | "DIMENSIONAL_CHARACTERISTIC_REPRESENTATION"
             | "DRAUGHTING_MODEL"
             | "ANNOTATION_PLANE"
-            | "DRAUGHTING_CALLOUT"
             | "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"
             | "GEOMETRIC_ITEM_SPECIFIC_USAGE"
     ) || is_dimension_name(name)
         || tolerance_kind(Some(name)).is_some()
         || is_datum_target_name(name)
         || is_presentation_annotation(name)
+        || is_callout_name(name)
 }
 
 // Simple STEP instances contain only their most-derived entity name. The
@@ -2103,6 +1851,9 @@ fn is_dimension_name(name: &str) -> bool {
 
 fn dimension_kind(name: &str) -> Option<PmiDimensionKind> {
     match name {
+        "DIMENSIONAL_SIZE_WITH_PATH" | "DIMENSIONAL_LOCATION_WITH_PATH" => {
+            Some(PmiDimensionKind::CurveLength { path: Vec::new() })
+        }
         name if name == "DIMENSIONAL_SIZE" || name.starts_with("DIMENSIONAL_SIZE_") => {
             Some(PmiDimensionKind::Size)
         }
@@ -2110,12 +1861,11 @@ fn dimension_kind(name: &str) -> Option<PmiDimensionKind> {
             Some(PmiDimensionKind::Location)
         }
         "DIRECTED_DIMENSIONAL_LOCATION" => Some(PmiDimensionKind::DirectedLocation),
-        name if name == "ANGULAR_SIZE"
-            || name.starts_with("ANGULAR_SIZE_")
-            || name == "ANGULAR_LOCATION"
-            || name.starts_with("ANGULAR_LOCATION_") =>
-        {
-            Some(PmiDimensionKind::Angular)
+        name if name == "ANGULAR_SIZE" || name.starts_with("ANGULAR_SIZE_") => {
+            Some(PmiDimensionKind::AngularSize)
+        }
+        name if name == "ANGULAR_LOCATION" || name.starts_with("ANGULAR_LOCATION_") => {
+            Some(PmiDimensionKind::AngularLocation)
         }
         "DIAMETER_SIZE" => Some(PmiDimensionKind::Diameter),
         "RADIUS_SIZE" => Some(PmiDimensionKind::Radius),
@@ -2123,13 +1873,20 @@ fn dimension_kind(name: &str) -> Option<PmiDimensionKind> {
     }
 }
 
+/// The partial that names the dimension and its kind. A size or a location
+/// partial beside a more specific one is its supertype.
 fn dimension_descriptor(record: &RawRecord) -> Option<(&str, PmiDimensionKind)> {
+    let mut descriptor = None;
     for partial in &record.partials {
-        if let Some(kind) = dimension_kind(partial.name.as_str()) {
-            return Some((partial.name.as_str(), kind));
+        let Some(kind) = dimension_kind(&partial.name) else {
+            continue;
+        };
+        let specific = !matches!(kind, PmiDimensionKind::Size | PmiDimensionKind::Location);
+        if descriptor.is_none() || specific {
+            descriptor = Some((partial.name.as_str(), kind));
         }
     }
-    None
+    descriptor
 }
 
 fn tolerance_kind(name: Option<&str>) -> Option<GeometricToleranceKind> {
@@ -2158,7 +1915,7 @@ fn tolerance_modifiers(
     record: &RawRecord,
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
-) -> Result<Vec<String>, CodecError> {
+) -> Result<Vec<ToleranceModifier>, CodecError> {
     let mut modifiers = Vec::new();
     if let Some(partial) = record
         .partials
@@ -2172,9 +1929,9 @@ fn tolerance_modifiers(
     if tolerance_target(record)
         .and_then(|target| exchange.records().get(&target))
         .is_some_and(|target| target.partial("ALL_AROUND_SHAPE_ASPECT").is_some())
-        && !modifiers.iter().any(|modifier| modifier == "all_around")
+        && !modifiers.contains(&ToleranceModifier::AllAround)
     {
-        modifiers.push("all_around".into());
+        modifiers.push(ToleranceModifier::AllAround);
     }
     Ok(modifiers)
 }
@@ -2188,16 +1945,16 @@ fn tolerance_target(record: &RawRecord) -> Option<u64> {
 
 fn modifier_values(
     value: &Value,
-    output: &mut Vec<String>,
+    output: &mut Vec<ToleranceModifier>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     let _nested = ctx.enter_nested("step_pmi_modifier_walk")?;
     match value {
-        Value::Enumeration(value) => {
-            let mut text = value.to_owned();
-            text.make_ascii_lowercase();
-            output.push(text);
+        // AP242 has no such enumerator; writers state the scope of the aspect by it.
+        Value::Enumeration(word) if word.eq_ignore_ascii_case("all_around") => {
+            output.push(ToleranceModifier::AllAround);
         }
+        Value::Enumeration(word) => output.extend(pmi_words::tolerance_modifier(word)),
         Value::List(values) => {
             for value in values {
                 modifier_values(value, output, ctx)?;
@@ -2212,6 +1969,8 @@ fn modifier_values(
 struct CharacteristicValues {
     nominal: Option<PmiValue>,
     limits: Option<(PmiValue, PmiValue)>,
+    /// The source states a limit, which `limits` may not hold.
+    limited: bool,
     modifiers: Vec<String>,
 }
 
@@ -2263,8 +2022,13 @@ fn characteristic_values(
         let mut lower_limits = Vec::new();
         let mut upper_limits = Vec::new();
         let mut others = Vec::new();
-        for (name, value) in values {
+        let mut limited = false;
+        for NamedMeasure { name, value } in values {
             let role = name.as_deref().map(str::to_ascii_lowercase);
+            limited |= matches!(role.as_deref(), Some("lower limit" | "upper limit"));
+            let Some(value) = value else {
+                continue;
+            };
             match role.as_deref() {
                 Some("nominal value") => nominals.push(value),
                 Some("lower limit") => lower_limits.push(value),
@@ -2316,14 +2080,16 @@ fn characteristic_values(
             )
         })?;
         let modifiers: Vec<String> = modifiers.into_iter().collect();
-        if nominal.is_some() || limits.is_some() || !modifiers.is_empty() {
+        if nominal.is_some() || limited || !modifiers.is_empty() {
             let previous = result
                 .entry(characteristic)
                 .or_insert_with(|| CharacteristicValues {
                     nominal: None,
                     limits: None,
+                    limited: false,
                     modifiers: Vec::new(),
                 });
+            previous.limited |= limited;
             if !conflicting_nominals.contains(&characteristic) {
                 match (previous.nominal, nominal) {
                     (Some(old), Some(new)) if old != new => {
@@ -2483,12 +2249,18 @@ impl MeasureParameters<'_> {
     }
 }
 
+/// A measure item. `value` is absent where the item does not read.
+struct NamedMeasure {
+    name: Option<String>,
+    value: Option<PmiValue>,
+}
+
 fn characteristic_measure_values(
     parameters: &MeasureParameters<'_>,
     exchange: &Exchange,
     measurements: &mut MeasureContext<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Vec<(Option<String>, PmiValue)>, CodecError> {
+) -> Result<Vec<NamedMeasure>, CodecError> {
     let mut measure_ids = BTreeSet::new();
     let mut visited = BTreeSet::new();
     parameters.visit(|parameter| {
@@ -2496,19 +2268,20 @@ fn characteristic_measure_values(
     })?;
     let mut values = Vec::new();
     for id in measure_ids {
-        if let Some(value) = measure(&Value::Reference(id), exchange, measurements, ctx)? {
-            let name = exchange
-                .records()
-                .get(&id)
-                .and_then(|record| measure_item_name(id, record, exchange, measurements.losses));
-
-            values.push((name, value));
-        }
+        let value = measure(&Value::Reference(id), exchange, measurements, ctx)?;
+        let name = exchange
+            .records()
+            .get(&id)
+            .and_then(|record| measure_item_name(id, record, exchange, measurements.losses));
+        values.push(NamedMeasure { name, value });
     }
-    if values.is_empty() {
+    if values.iter().all(|item| item.value.is_none()) {
         parameters.visit(|parameter| {
             if let Some(value) = measure(parameter, exchange, measurements, ctx)? {
-                values.push((None, value));
+                values.push(NamedMeasure {
+                    name: None,
+                    value: Some(value),
+                });
             }
             Ok(())
         })?;
@@ -2743,7 +2516,7 @@ fn measure_inner(
                         measurements.angle_scale
                     }
                 }
-                PmiQuantity::Ratio => 1.0,
+                PmiQuantity::Ratio | PmiQuantity::Area => 1.0,
             };
             let mut result = None;
             for parameter in record

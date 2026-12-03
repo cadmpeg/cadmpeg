@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-history reference, projection, and write-prepare tests.
 
-use crate::records::Configuration;
 use crate::records::Feature;
-use crate::records::FeatureHistory;
 use crate::records::FeatureSource;
 use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
-use cadmpeg_ir::features::parameters::DesignConfiguration;
-use cadmpeg_ir::features::ConfigurationId;
 use std::collections::BTreeMap;
 
 #[test]
@@ -77,72 +73,6 @@ pub(in crate::history) fn feature_input_lane(
         generated_surface_identities: Vec::new(),
         references: Vec::new(),
         sketch_entities: Vec::new(),
-    }
-}
-
-pub(in crate::history) fn design_configuration(
-    id: &str,
-    ordinal: u32,
-    source_index: Option<u32>,
-    native_ref: Option<&str>,
-) -> DesignConfiguration {
-    DesignConfiguration {
-        id: ConfigurationId::mint(format!("synthetic:test:id#{id}")).expect("identity grammar"),
-        ordinal,
-        active: false,
-        source_index,
-        name: Some(id.to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: native_ref.map(str::to_string),
-    }
-}
-
-pub(in crate::history) fn native_configuration(
-    id: &str,
-    ordinal: u32,
-    source_index: Option<u32>,
-) -> Configuration {
-    Configuration {
-        id: id.into(),
-        parent: "history".into(),
-        ordinal,
-        source_index,
-        name: id.to_string(),
-        material: None,
-        properties: BTreeMap::new(),
-    }
-}
-
-pub(in crate::history) fn with_configuration_id(
-    mut configuration: DesignConfiguration,
-    id: u32,
-) -> DesignConfiguration {
-    configuration
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("id"), id.to_string());
-    configuration
-}
-
-pub(in crate::history) fn native_with_configuration_lanes(
-    configurations: Vec<Configuration>,
-    lanes: Vec<crate::records::FeatureInputLane>,
-) -> crate::native::SldprtNative {
-    crate::native::SldprtNative {
-        feature_histories: vec![FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations,
-            features: Vec::new(),
-        }],
-        feature_input_lanes: lanes,
-        ..crate::native::SldprtNative::default()
     }
 }
 

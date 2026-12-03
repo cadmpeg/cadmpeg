@@ -13,10 +13,17 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::assert_no_design_findings;
-use super::sketch_and_extrude_from;
-use super::state_zero::{entity, project, set_profiles};
+use super::state_zero::{entity, project_read, read_fixture, set_read_profiles};
+use super::{assert_no_design_findings, noted};
+use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
+use crate::design_read::sketches::{
+    SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry, SketchPlacement,
+};
+use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::{Angle, Length};
+use std::ops::{Deref, DerefMut};
 
 const DIAMETER: &str = "sldprt:model:sketch-constraint#test:4";
 /// The fixture's native relation without a value.
@@ -27,78 +34,107 @@ const NATIVE_DISTANCE: &str = "sldprt:model:sketch-constraint#test:2";
 /// The fixture's rectangle and circle as the stored profile, and a circle
 /// `built` from a dimension record at `center` with `radius`, which the
 /// fixture's diameter dimension names and measures.
-fn with_dimension_circle(center: [f64; 2], radius: f64) -> CadIr {
-    let keywords = format!(
-        r#"<Keywords Name="Block">
-            <Feature Name="Front" id="2"/>
-            <Feature Name="Top" id="3"/>
-            <Feature Name="Right" id="4"/>
-            <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
-            <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
-                <Dimension Name="D1">50</Dimension>
-                <Dimension Name="D2">30</Dimension>
-                <Dimension Name="D3">&lt;MOD-DIAM&gt;{}</Dimension>
-            </Sketch>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7">
-                <Dimension Name="D1">10</Dimension>
-            </Extrusion>
-        </Keywords>"#,
-        2.0 * radius
-    );
-    let (mut ir, _) = sketch_and_extrude_from(keywords.as_bytes());
-    push_built(&mut ir, "built", 2, center, radius);
-    let diameter = ir
-        .model
+struct Fixture {
+    ir: CadIr,
+    read: DesignRead,
+}
+
+impl Deref for Fixture {
+    type Target = CadIr;
+    fn deref(&self) -> &CadIr {
+        &self.ir
+    }
+}
+impl DerefMut for Fixture {
+    fn deref_mut(&mut self) -> &mut CadIr {
+        &mut self.ir
+    }
+}
+
+fn project(
+    fixture: &mut Fixture,
+    outside: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
+) -> (
+    cadmpeg_ir::design::ops::swept::Extrude,
+    super::super::typed::Typed<'static>,
+) {
+    project_read(&mut fixture.ir, &fixture.read, outside)
+}
+
+fn with_dimension_circle(center: [f64; 2], radius: f64) -> Fixture {
+    let (ir, read) = read_fixture(2.0 * radius);
+    let mut fixture = Fixture { ir, read };
+    push_built(&mut fixture, "built", 2, center, radius);
+    let diameter = fixture
+        .read
         .sketch_constraints
         .iter_mut()
         .find(|constraint| constraint.id.as_str() == DIAMETER)
         .unwrap();
-    let mut value = json::to_value(&*diameter).unwrap();
-    value["definition"]["entity"] = cadmpeg_core::json!(entity("built").as_str());
-    *diameter = json::from_value(value).unwrap();
-    set_profiles(
-        &mut ir,
+    let Kind::Diameter { parameter, .. } = diameter.definition.kind().clone() else {
+        panic!("expected diameter")
+    };
+    diameter.definition = Kind::Diameter {
+        entity: entity("built"),
+        parameter,
+    }
+    .try_into()
+    .unwrap();
+    set_read_profiles(
+        &mut fixture.read,
         &[
             &[("l0", false), ("l1", false), ("l2", false), ("l3", false)],
             &[("hole", false)],
         ],
     );
-    ir
+    fixture
 }
 
-/// Adds the circle `key` the decoder built from the relation record
-/// `relation` of the fixture's sketch.
-fn push_built(ir: &mut CadIr, key: &str, relation: u32, center: [f64; 2], radius: f64) {
-    push(
-        ir,
-        cadmpeg_core::json!({
-            "id": entity(key).as_str(), "construction": false,
-            "geometry_ref": format!("sldprt:feature-input:relation-instance#test:{relation}"),
-            "endpoint_refs": [],
-            "geometry": {"kind": "circle", "center": {"u": center[0], "v": center[1]},
-                "radius": radius}}),
+fn push_geometry(
+    fixture: &mut Fixture,
+    key: &str,
+    construction: bool,
+    geometry: Geometry,
+    geometry_ref: Option<String>,
+) {
+    let item = SketchEntity::new(
+        entity(key),
+        fixture.read.sketches[0].id.clone(),
+        SketchGeometry::try_from(geometry).unwrap(),
+    )
+    .with_construction(construction)
+    .with_geometry_ref(geometry_ref);
+    fixture.read.sketch_entities.push(item);
+}
+
+fn push_built(fixture: &mut Fixture, key: &str, relation: u32, center: [f64; 2], radius: f64) {
+    push_geometry(
+        fixture,
+        key,
+        false,
+        Geometry::Circle {
+            center: Point2::new(center[0], center[1]),
+            radius: Length::new(radius).unwrap(),
+        },
+        Some(format!(
+            "sldprt:feature-input:relation-instance#test:{relation}"
+        )),
     );
 }
 
-/// Adds the entity `value` to the fixture's sketch.
-fn push(ir: &mut CadIr, mut value: serde_json::Value) {
-    value["sketch"] = cadmpeg_core::json!(ir.model.sketches[0].id.as_str());
-    ir.model
-        .sketch_entities
-        .push(json::from_value(value).unwrap());
-}
-
-/// Makes the fixture's native relation `constraint` name `key`.
-fn name_by_native(ir: &mut CadIr, constraint: &str, key: &str) {
-    let native = ir
-        .model
+fn name_by_native(fixture: &mut Fixture, constraint: &str, key: &str) {
+    let native = fixture
+        .read
         .sketch_constraints
         .iter_mut()
         .find(|candidate| candidate.id.as_str() == constraint)
         .unwrap();
-    let mut value = json::to_value(&*native).unwrap();
-    value["definition"]["entities"] = cadmpeg_core::json!([entity(key).as_str()]);
-    *native = json::from_value(value).unwrap();
+    let mut kind = native.definition.kind().clone();
+    let Kind::Native { entities, .. } = &mut kind else {
+        panic!("expected native relation")
+    };
+    *entities = vec![entity(key)];
+    native.definition = kind.try_into().unwrap();
 }
 
 fn construction(ir: &CadIr, key: &str) -> Option<bool> {
@@ -147,7 +183,7 @@ fn entry(key: &str, text: &str) -> String {
     format!("{} ({text})", entity(key).as_str())
 }
 
-fn note(typed: &super::super::typed::Typed) -> String {
+fn note(typed: &super::super::typed::Typed<'_>) -> String {
     let note = typed
         .dimension_circles
         .as_ref()
@@ -174,7 +210,6 @@ fn cylinder(key: &str, origin: [f64; 3], axis: [f64; 3], radius: f64) -> Surface
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     }
 }
 
@@ -199,11 +234,11 @@ fn a_dimension_circle_on_a_stored_circle_is_left_out_for_it() {
         )),
         "{message}"
     );
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
-    );
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
     assert_no_design_findings(&ir);
 }
 
@@ -231,13 +266,18 @@ fn a_dimension_circle_centered_on_a_stored_circle_is_left_out_for_it() {
 }
 
 /// A stored quarter arc of radius 3 about (10, 10), from angle 0 to 90°.
-fn push_arc(ir: &mut CadIr) {
-    push(
+fn push_arc(ir: &mut Fixture) {
+    push_geometry(
         ir,
-        cadmpeg_core::json!({
-            "id": entity("arc").as_str(), "construction": true, "endpoint_refs": [],
-            "geometry": {"kind": "arc", "center": {"u": 10.0, "v": 10.0}, "radius": 3.0,
-                "start_angle": 0.0, "end_angle": std::f64::consts::FRAC_PI_2}}),
+        "arc",
+        true,
+        Geometry::Arc {
+            center: Point2::new(10.0, 10.0),
+            radius: Length::new(3.0).unwrap(),
+            start_angle: Angle::new(0.0).unwrap(),
+            end_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        },
+        None,
     );
 }
 
@@ -276,11 +316,15 @@ fn a_dimension_circle_at_an_arc_end_names_the_arc_and_one_off_the_arc_stays() {
 #[test]
 fn a_dimension_circle_on_two_carriers_stays_construction() {
     let mut ir = with_dimension_circle([30.0, 15.0], 5.0);
-    push(
+    push_geometry(
         &mut ir,
-        cadmpeg_core::json!({
-            "id": entity("ring").as_str(), "construction": true, "endpoint_refs": [],
-            "geometry": {"kind": "circle", "center": {"u": 35.0, "v": 15.0}, "radius": 5.0}}),
+        "ring",
+        true,
+        Geometry::Circle {
+            center: Point2::new(35.0, 15.0),
+            radius: Length::new(5.0).unwrap(),
+        },
+        None,
     );
     let (_, typed) = project(&mut ir, &HashSet::new());
     assert_eq!(construction(&ir, "built"), Some(true));
@@ -318,11 +362,11 @@ fn a_dimension_circle_no_face_lies_on_is_construction_and_its_unnamed_twin_is_le
     ] {
         assert!(message.contains(&expected), "{message}");
     }
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
-    );
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
     assert_no_design_findings(&ir);
 }
 
@@ -489,13 +533,17 @@ fn a_cylinder_keeps_a_circle_centered_on_a_stored_curve_but_not_a_repeat() {
 fn a_dimension_circle_repeating_two_arcs_names_the_first() {
     let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
     push_arc(&mut ir);
-    push(
+    push_geometry(
         &mut ir,
-        cadmpeg_core::json!({
-            "id": entity("arc2").as_str(), "construction": true, "endpoint_refs": [],
-            "geometry": {"kind": "arc", "center": {"u": 10.0, "v": 10.0}, "radius": 3.0,
-                "start_angle": std::f64::consts::PI,
-                "end_angle": 1.5 * std::f64::consts::PI}}),
+        "arc2",
+        true,
+        Geometry::Arc {
+            center: Point2::new(10.0, 10.0),
+            radius: Length::new(3.0).unwrap(),
+            start_angle: Angle::new(std::f64::consts::PI).unwrap(),
+            end_angle: Angle::new(1.5 * std::f64::consts::PI).unwrap(),
+        },
+        None,
     );
     let (_, typed) = project(&mut ir, &HashSet::new());
     assert!(!in_design(&ir, "built"));
@@ -520,7 +568,7 @@ fn a_dimension_circle_repeating_two_arcs_names_the_first() {
 fn a_construction_dimension_circle_is_not_reported() {
     let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
     let built = ir
-        .model
+        .read
         .sketch_entities
         .iter_mut()
         .find(|candidate| candidate.id() == &entity("built"))
@@ -540,8 +588,7 @@ fn a_construction_dimension_circle_is_not_reported() {
 #[test]
 fn a_dimension_circle_in_an_unplaced_sketch_is_construction() {
     let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
-    ir.model.sketches[0].placement =
-        json::from_value(cadmpeg_core::json!({"kind": "unresolved"})).unwrap();
+    ir.read.sketches[0].placement = SketchPlacement::Unresolved {};
     let (_, typed) = project(&mut ir, &HashSet::new());
     assert_eq!(construction(&ir, "built"), Some(true));
     assert!(note(&typed).contains(&entry(
@@ -556,15 +603,18 @@ fn a_dimension_circle_in_an_unplaced_sketch_is_construction() {
 fn a_dimension_arc_stays_as_decoded() {
     let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
     let built = ir
-        .model
+        .read
         .sketch_entities
         .iter_mut()
         .find(|candidate| candidate.id() == &entity("built"))
         .unwrap();
-    let mut value = json::to_value(&*built).unwrap();
-    value["geometry"] = cadmpeg_core::json!({"kind": "arc", "center": {"u": 10.0, "v": 10.0},
-        "radius": 3.0, "start_angle": 0.0, "end_angle": std::f64::consts::PI});
-    *built = json::from_value(value).unwrap();
+    built.geometry = SketchGeometry::try_from(Geometry::Arc {
+        center: Point2::new(10.0, 10.0),
+        radius: Length::new(3.0).unwrap(),
+        start_angle: Angle::new(0.0).unwrap(),
+        end_angle: Angle::new(std::f64::consts::PI).unwrap(),
+    })
+    .unwrap();
     let (_, typed) = project(&mut ir, &HashSet::new());
     assert_eq!(construction(&ir, "built"), None);
     assert!(
@@ -592,12 +642,14 @@ fn a_dimension_circle_on_a_coaxial_cylinder_stays() {
         "{:?}",
         typed.dimension_circles
     );
-    let note = typed
-        .profile_differs
-        .expect("the hole the stored profile leaves out is reported");
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers,
+    )
+    .expect("the hole the stored profile leaves out is reported");
     assert!(
         note.message
-            .contains("missing region, a loop inside the stored profile is a hole"),
+            .contains("missing region, the pick leaves out a region of the stored profile"),
         "{}",
         note.message
     );
@@ -627,12 +679,15 @@ fn a_cylinder_off_the_dimension_circle_witnesses_nothing() {
 #[test]
 fn a_construction_dimension_circle_closes_no_state_zero_loop() {
     let mut ir = with_dimension_circle([10.0, 25.0], 3.0);
-    push(
+    push_geometry(
         &mut ir,
-        cadmpeg_core::json!({
-            "id": entity("chord").as_str(), "construction": false, "endpoint_refs": [],
-            "geometry": {"kind": "line", "start": {"u": 0.0, "v": 25.0},
-                "end": {"u": 50.0, "v": 25.0}}}),
+        "chord",
+        false,
+        Geometry::Line {
+            start: Point2::new(0.0, 25.0),
+            end: Point2::new(50.0, 25.0),
+        },
+        None,
     );
     let outside = ["l0", "l1", "l2", "l3"]
         .into_iter()

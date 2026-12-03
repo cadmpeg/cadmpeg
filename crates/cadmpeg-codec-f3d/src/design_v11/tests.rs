@@ -7,21 +7,22 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::units::UnitSymbol;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureContent, FeatureDefinition as LegacyDefinition, FeatureId,
-    FeatureOperation as LegacyOperation, UnresolvedFamily,
-};
+use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 
+use crate::design::configurations::{Configuration, ParameterCell};
+use crate::design::parameters::{Driven, Owner, Parameter, Value};
 use crate::records::entity_header::{
     BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, SegmentType, SegmentTypeData,
 };
-use crate::records::feature::scope::DesignScopeTailFlags;
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
+};
 use crate::records::identity::{Located, ReferenceRun};
 
 mod history_states;
@@ -65,26 +66,35 @@ fn record_type(guid: &str, entities: Vec<u64>) -> SegmentType {
     .unwrap()
 }
 
-fn legacy(
-    key: &str,
-    ordinal: u64,
-    suppressed: Option<bool>,
-    operation: LegacyOperation,
-) -> LegacyFeature {
-    LegacyFeature {
-        product_definition: None,
-        id: FeatureId::mint(format!("f3d:model:feature#{key}")).unwrap(),
-        ordinal,
-        name: Some(key.to_owned()),
-        suppressed,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(LegacyDefinition::Operation(operation)),
-        native_ref: Some(format!("{STREAM}:design-parameter-scope#{ordinal}")),
-    }
+fn scope(stream: &str, kind: DesignFeatureKind, record: u32) -> DesignParameterScope {
+    DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#{record}"),
+        kind,
+        record,
+    )
+}
+
+/// The documents that `scopes` and `timelines` state, with the losses charged.
+fn documents(
+    scopes: &[DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+    types: &[SegmentType],
+) -> (
+    BTreeMap<String, super::timeline::Projected>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let mut losses = Vec::new();
+    let stored = crate::design::features::read(
+        scopes,
+        &crate::design::features::ordinals(scopes, timelines),
+        &[],
+        &mut Vec::new(),
+    );
+    let documents = crate::test_support::with_decode_context(|ctx| {
+        super::timeline::project(ctx, &stored, scopes, timelines, types, &mut losses)
+    })
+    .unwrap();
+    (documents, losses)
 }
 
 fn members(container: &Container) -> &[Member] {
@@ -111,34 +121,21 @@ fn tail_flags(suppression: [bool; 2], no_result: bool, rolled_back: bool) -> Des
 /// `items`, whose scope tails carry the rolled-back flags in `flags`.
 fn rollback_of(
     items: &[u64],
-    flags: &[(u64, bool)],
+    flags: &[(u32, bool)],
 ) -> (
     Rollback,
     Vec<Member>,
     Vec<cadmpeg_ir::report::loss::LossKind>,
 ) {
-    let flags: super::timeline::TailFlags<'_> = flags
+    let scopes = flags
         .iter()
         .map(|&(record, rolled_back)| {
-            ((STREAM, record), tail_flags([false; 2], false, rolled_back))
+            let mut scope = scope(STREAM, DesignFeatureKind::Extrude, record);
+            scope.tail_flags = Some(tail_flags([false; 2], false, rolled_back));
+            scope
         })
-        .collect();
-    let mut losses = Vec::new();
-    let mut documents = crate::test_support::with_decode_context(|ctx| {
-        super::timeline::project(
-            ctx,
-            &[],
-            &[timeline(STREAM, 0, items)],
-            &[],
-            &super::timeline::ScopeInputs {
-                records: &[],
-                tail_flags: &flags,
-            },
-            &BTreeSet::new(),
-            &mut losses,
-        )
-    })
-    .unwrap();
+        .collect::<Vec<_>>();
+    let (mut documents, losses) = documents(&scopes, &[timeline(STREAM, 0, items)], &[]);
     let Container::Ordered {
         members, rollback, ..
     } = documents.remove("").unwrap().containers.remove(0)
@@ -155,13 +152,13 @@ fn rollback_of(
 #[test]
 fn a_referenced_design_is_a_document_of_its_own() {
     const XREF: &str = "role-1/reference-0/occurrence-0@";
-    assert_eq!(super::timeline::document_prefix(STREAM), "");
+    assert_eq!(crate::ids::document_prefix(STREAM), "");
     let nested = format!("f3d:{XREF}FusionAssetName[Active]/Design1/BulkStream.dat");
-    assert_eq!(super::timeline::document_prefix(&nested), XREF);
+    assert_eq!(crate::ids::document_prefix(&nested), XREF);
     let deeper =
         "f3d:role-1/reference-0/occurrence-0/xref/role-2/reference-1/occurrence-3@Design1/BulkStream.dat";
     assert_eq!(
-        super::timeline::document_prefix(deeper),
+        crate::ids::document_prefix(deeper),
         "role-1/reference-0/occurrence-0/xref/role-2/reference-1/occurrence-3@"
     );
 }
@@ -221,14 +218,6 @@ fn a_definition_and_its_bodies_belong_to_the_scope_that_spans_it() {
         ),
     ]);
     let spans = super::span(&definitions, &super::Placers::new(&definitions), &scopes);
-    let spanned = spans
-        .iter()
-        .map(|(prefix, span)| (prefix.clone(), span.definitions.len()))
-        .collect::<BTreeMap<_, _>>();
-    assert_eq!(
-        spanned,
-        BTreeMap::from([(String::new(), 2), (XREF.to_owned(), 2)])
-    );
     let bodies = spans
         .into_iter()
         .map(|(prefix, span)| {
@@ -262,6 +251,436 @@ fn a_definition_and_its_bodies_belong_to_the_scope_that_spans_it() {
     );
 }
 
+/// A scope over the file-stored definition `scope`, holding one feature per
+/// `(key, owner)`, each naming its owner as its component.
+fn component_document(
+    scope: &str,
+    definitions: Vec<ProductDefinition>,
+    features: &[(&str, &str)],
+) -> (
+    cadmpeg_ir::CadIr,
+    BTreeSet<FeatureId>,
+    HashMap<FeatureId, ProductDefinitionId>,
+) {
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.product_definitions = definitions;
+    ir.design
+        .scopes
+        .push(cadmpeg_ir::design::scope::DesignScope {
+            definition: ProductDefinitionId::mint(scope).unwrap(),
+            roots: vec![ContainerId::mint("f3d:design:container#timeline").unwrap()],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::default(),
+            unstated: None,
+        });
+    let mut ids = BTreeSet::new();
+    let mut owners = HashMap::new();
+    let mut members = Vec::new();
+    for (key, owner) in features {
+        let id = FeatureId::mint(format!("f3d:design:feature#{key}")).unwrap();
+        let owner = ProductDefinitionId::mint(*owner).unwrap();
+        members.push(Member::Feature(id.clone()));
+        ir.design.features.push(Feature {
+            id: id.clone(),
+            name: None,
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: Some(owner.clone()),
+            driven_by: None,
+            native_ref: Some(
+                cadmpeg_ir::ids::Identity::new(format!("{STREAM}:design-parameter-scope#{key}"))
+                    .unwrap(),
+            ),
+            unstated: None,
+        });
+        ids.insert(id.clone());
+        owners.insert(id, owner);
+    }
+    ir.design.containers.push(Container::Ordered {
+        name: None,
+        id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
+        kind: OrderedKind::Timeline,
+        members,
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    (ir, ids, owners)
+}
+
+fn file_definition(id: &str) -> ProductDefinition {
+    ProductDefinition::new(
+        ProductDefinitionId::mint(id).unwrap(),
+        Storage::File {
+            document: ExternalDocument::path("part.f3d"),
+            source: Some(cadmpeg_ir::SourceMeta::classified(
+                cadmpeg_core::dialect::DialectLayers::of(
+                    cadmpeg_core::dialect::DialectMatch::admitted(
+                        cadmpeg_core::dialect::DialectId::parse("f3d:manifest-3-2-0-0").unwrap(),
+                    ),
+                ),
+                BTreeMap::new(),
+            )),
+        },
+    )
+}
+
+#[test]
+fn member_stream_owners_are_withheld_and_root_stream_owners_are_retained() {
+    let scope = "f3d:archive:product-definition#0";
+    let owner = "f3d:member.f3d@model:component#child";
+    let member_stream = "f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
+    for (stream, owned) in [(member_stream, false), (STREAM, true)] {
+        let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#child").unwrap();
+        let mut root = file_definition(scope);
+        root.occurrences.push(occurrence.clone());
+        let (mut ir, ids, owners) = component_document(
+            scope,
+            vec![root, definition(owner, Storage::Embedded, &[])],
+            &[("own", scope), ("child", owner)],
+        );
+        ir.model
+            .occurrences
+            .push(cadmpeg_ir::products::Occurrence::new(
+                occurrence,
+                ProductDefinitionId::mint(owner).unwrap(),
+                None,
+            ));
+        for (index, feature) in ir.design.features.iter_mut().enumerate() {
+            feature.native_ref = Some(
+                cadmpeg_ir::ids::Identity::new(format!("{stream}:design-parameter-scope#{index}"))
+                    .unwrap(),
+            );
+            if owned {
+                feature.component = None;
+            }
+        }
+        let mut losses = Vec::new();
+        super::settle_components(
+            &mut ir,
+            &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
+            &owners,
+            &BTreeSet::new(),
+            &mut losses,
+        );
+        for (feature, expected) in ir.design.features.iter().zip([scope, owner]) {
+            assert_eq!(
+                feature.component.as_ref().map(ProductDefinitionId::as_str),
+                owned.then_some(expected),
+                "{stream}"
+            );
+        }
+        if owned {
+            assert!(losses.is_empty());
+        } else {
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                crate::loss::F3dLossCode::HistoryMemberComponentUnstated.kind()
+            );
+            assert!(losses[0].message.contains(owner));
+        }
+    }
+}
+
+#[test]
+fn projected_components_are_settled_before_operation_projection() {
+    let scope = "f3d:archive:product-definition#0";
+    let owner = "f3d:model:component#part";
+    let (mut ir, _, owners) = component_document(
+        scope,
+        vec![
+            file_definition(scope),
+            definition(owner, Storage::Embedded, &[]),
+        ],
+        &[("feature", owner)],
+    );
+    let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#part").unwrap();
+    ir.model.product_definitions[0]
+        .occurrences
+        .push(occurrence.clone());
+    ir.model
+        .occurrences
+        .push(cadmpeg_ir::products::Occurrence::new(
+            occurrence,
+            ProductDefinitionId::mint(owner).unwrap(),
+            None,
+        ));
+    let mut projected = crate::design_v11::timeline::Projected {
+        features: std::mem::take(&mut ir.design.features),
+        containers: std::mem::take(&mut ir.design.containers),
+        ..Default::default()
+    };
+    for feature in &mut projected.features {
+        feature.component = None;
+    }
+    ir.design.scopes.clear();
+    let mut scopes = BTreeMap::from([(
+        String::new(),
+        (ProductDefinitionId::mint(scope).unwrap(), projected),
+    )]);
+    super::settle_projected_components(
+        &mut ir,
+        &mut scopes,
+        &owners,
+        &BTreeSet::new(),
+        &mut Vec::new(),
+    );
+    assert!(ir.design.scopes.is_empty());
+    assert!(ir.design.features.is_empty());
+    assert!(ir.design.containers.is_empty());
+    assert_eq!(scopes[""].1.features.len(), 1);
+    assert_eq!(scopes[""].1.containers.len(), 1);
+    assert_eq!(
+        scopes[""].1.features[0]
+            .component
+            .as_ref()
+            .map(ProductDefinitionId::as_str),
+        Some(owner)
+    );
+}
+
+#[test]
+fn a_feature_names_a_component_the_scope_reaches_through_an_occurrence() {
+    const XREF: &str = "f3d:xref/role-1/reference-0/occurrence-0/";
+    let scope = format!("{XREF}archive:product-definition#0");
+    let placed = format!("{XREF}model:component#placed");
+    let unplaced = format!("{XREF}model:component#unplaced");
+    let mut member = file_definition(&scope);
+    member.occurrences =
+        vec![cadmpeg_ir::ids::OccurrenceId::mint(format!("{XREF}model:occurrence#0")).unwrap()];
+    let (mut ir, ids, owners) = component_document(
+        &scope,
+        vec![
+            member,
+            definition(&placed, Storage::Embedded, &[]),
+            definition(&unplaced, Storage::Embedded, &[]),
+        ],
+        &[("a", &scope), ("b", &placed), ("c", &unplaced)],
+    );
+    ir.model
+        .occurrences
+        .push(cadmpeg_ir::products::Occurrence::new(
+            cadmpeg_ir::ids::OccurrenceId::mint(format!("{XREF}model:occurrence#0")).unwrap(),
+            ProductDefinitionId::mint(&placed).unwrap(),
+            None,
+        ));
+    super::settle_components(
+        &mut ir,
+        &[(ProductDefinitionId::mint(&scope).unwrap(), ids)],
+        &owners,
+        &BTreeSet::new(),
+        &mut Vec::new(),
+    );
+    let components = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        components,
+        [Some(scope.as_str()), Some(placed.as_str()), None]
+    );
+}
+
+#[test]
+fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let scope = "f3d:xref/role-1/reference-0/occurrence-0/archive:product-definition#0";
+    let owner = "f3d:xref/role-1/reference-0/occurrence-0/model:component#embedded";
+    let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#embedded").unwrap();
+    let mut member = file_definition(scope);
+    member.occurrences.push(occurrence.clone());
+    let (mut ir, ids, owners) = component_document(
+        scope,
+        vec![member, definition(owner, Storage::Embedded, &[])],
+        &[
+            ("base", owner),
+            ("cut", owner),
+            ("insert", owner),
+            ("extrude", owner),
+        ],
+    );
+    ir.model
+        .occurrences
+        .push(cadmpeg_ir::products::Occurrence::new(
+            occurrence,
+            ProductDefinitionId::mint(owner).unwrap(),
+            None,
+        ));
+    let records = ["Base Feature", "CutPaste", "Component Insert", "Extrude"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, kind)| {
+            let id = format!("{STREAM}:design-parameter-scope#{}", 100 + index);
+            ir.design.features[index].native_ref =
+                Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
+            DesignParameterScope::empty(
+                &id,
+                DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
+                100 + u32::try_from(index).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut losses = Vec::new();
+    super::settle_components(
+        &mut ir,
+        &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
+        &owners,
+        &super::unstated_components(&records),
+        &mut losses,
+    );
+    assert!(ir.design.features[..3]
+        .iter()
+        .all(|feature| feature.component.is_none()));
+    assert_eq!(
+        ir.design.features[3]
+            .component
+            .as_ref()
+            .map(ProductDefinitionId::as_str),
+        Some(owner)
+    );
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::HistoryMemberComponentUnstated.kind()
+    );
+    assert!(loss.message.contains(owner));
+    for key in ["base", "cut", "insert"] {
+        assert!(loss.message.contains(&format!("f3d:design:feature#{key}")));
+    }
+}
+
+#[test]
+fn a_component_named_in_one_round_widens_the_span_of_the_next() {
+    const XREF: &str = "f3d:xref/role-1/reference-0/occurrence-0/";
+    let scope = format!("{XREF}archive:product-definition#0");
+    let embedded = format!("{XREF}model:component#embedded");
+    let child = format!("{XREF}archive:product-definition#1");
+    let occurrence = |key: &str| {
+        cadmpeg_ir::ids::OccurrenceId::mint(format!("{XREF}model:occurrence#{key}")).unwrap()
+    };
+    let mut member = file_definition(&scope);
+    member.occurrences = vec![occurrence("embedded"), occurrence("child")];
+    let (mut ir, ids, owners) = component_document(
+        &scope,
+        vec![
+            member,
+            definition(&embedded, Storage::Embedded, &[]),
+            file_definition(&child),
+        ],
+        &[("a", &scope), ("b", &embedded), ("c", &child)],
+    );
+    for (key, prototype) in [("embedded", &embedded), ("child", &child)] {
+        ir.model
+            .occurrences
+            .push(cadmpeg_ir::products::Occurrence::new(
+                occurrence(key),
+                ProductDefinitionId::mint(prototype).unwrap(),
+                None,
+            ));
+    }
+    for feature in &mut ir.design.features {
+        feature.component = None;
+    }
+    super::settle_components(
+        &mut ir,
+        &[(ProductDefinitionId::mint(&scope).unwrap(), ids)],
+        &owners,
+        &BTreeSet::new(),
+        &mut Vec::new(),
+    );
+    let components = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        components,
+        [
+            Some(scope.as_str()),
+            Some(embedded.as_str()),
+            Some(child.as_str())
+        ]
+    );
+}
+
+#[test]
+fn a_hosted_owner_outside_the_span_charges_one_loss_for_its_features() {
+    const XREF: &str = "f3d:xref/role-1/reference-0/occurrence-0/";
+    let scope = format!("{XREF}archive:product-definition#0");
+    let unplaced = "f3d:hosted@model:component#unplaced".to_owned();
+    let (mut ir, ids, owners) = component_document(
+        &scope,
+        vec![
+            file_definition(&scope),
+            definition(&unplaced, Storage::Embedded, &[]),
+        ],
+        &[("a", &scope), ("b", &unplaced), ("c", &unplaced)],
+    );
+    let mut losses = Vec::new();
+    super::settle_components(
+        &mut ir,
+        &[(ProductDefinitionId::mint(&scope).unwrap(), ids)],
+        &owners,
+        &BTreeSet::new(),
+        &mut losses,
+    );
+    assert!(ir
+        .design
+        .features
+        .iter()
+        .all(|feature| feature.component.is_none()));
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::HistoryMemberComponentUnstated.kind()
+    );
+    assert!(loss.message.contains(&unplaced));
+    assert!(loss.message.contains("f3d:design:feature#b"));
+    assert!(loss.message.contains("f3d:design:feature#c"));
+}
+
+#[test]
+fn the_scope_owner_needs_no_component_loss() {
+    let scope = "f3d:archive:product-definition#0";
+    let (mut ir, ids, owners) = component_document(
+        scope,
+        vec![file_definition(scope)],
+        &[("a", scope), ("b", scope)],
+    );
+    let mut losses = Vec::new();
+    super::settle_components(
+        &mut ir,
+        &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
+        &owners,
+        &BTreeSet::new(),
+        &mut losses,
+    );
+    assert!(ir
+        .design
+        .features
+        .iter()
+        .all(|feature| feature.component.is_none()));
+    assert!(losses.is_empty());
+}
+
 #[test]
 fn the_root_scope_is_the_root_component_where_its_record_stands_for_the_root() {
     let root = "f3d:model:component#root";
@@ -285,13 +704,6 @@ fn the_root_scope_is_the_root_component_where_its_record_stands_for_the_root() {
         .remove("")
         .unwrap();
     assert_eq!(
-        span.definitions
-            .iter()
-            .map(ProductDefinitionId::as_str)
-            .collect::<Vec<_>>(),
-        ["f3d:model:component#a", root]
-    );
-    assert_eq!(
         span.bodies.iter().map(BodyId::as_str).collect::<Vec<_>>(),
         ["f3d:brep:entity#1", "f3d:brep:entity#2"]
     );
@@ -306,100 +718,37 @@ fn the_root_scope_is_the_root_component_where_its_record_stands_for_the_root() {
     );
 }
 
-#[test]
-fn a_base_feature_whose_bodies_are_current_is_stored_geometry() {
-    let body = BodyId::mint("f3d:brep:entity#1").unwrap();
-    let base = |bodies: Vec<BodyId>| {
-        legacy(
-            "base:10",
-            0,
-            Some(false),
-            LegacyOperation::BaseFeature {
-                bodies: cadmpeg_ir::features::selections::BodySelection::Bodies(
-                    bodies.into_iter().collect(),
-                ),
-            },
-        )
-    };
-    let project = |feature: LegacyFeature, current: &[&str]| {
-        let current = current.iter().copied().collect::<BTreeSet<_>>();
-        let timelines = [timeline(STREAM, 0, &[10])];
-        crate::test_support::with_decode_context(|ctx| {
-            super::timeline::project(
-                ctx,
-                &[feature],
-                &timelines,
-                &[],
-                &super::timeline::ScopeInputs {
-                    records: &[],
-                    tail_flags: &super::timeline::TailFlags::new(),
-                },
-                &current,
-                &mut Vec::new(),
-            )
-        })
-        .unwrap()
-        .remove("")
-        .unwrap()
-        .features
-        .remove(0)
-        .definition
-        .operation
-    };
-    assert_eq!(
-        project(base(vec![body.clone()]), &[body.as_str()]),
-        FeatureOperation::Stored {
-            bodies: Some(vec![body.clone()]),
-            tessellations: Vec::new(),
-            origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
-        }
-    );
-    for (bodies, current) in [
-        (vec![body.clone()], &[][..]),
-        (Vec::new(), &[body.as_str()][..]),
-    ] {
-        assert!(matches!(
-            project(base(bodies), current),
-            FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:base_feature"
-        ));
-    }
+pub(super) fn parameter_id(key: &str) -> ParameterId {
+    ParameterId::mint(format!("f3d:model:parameter#{key}")).unwrap()
 }
 
+/// A parameter that stores `value` in database units, or in no unit where
+/// `unit` is empty.
 pub(super) fn parameter(
     key: &str,
     owner: Option<&str>,
     expression: &str,
-    value: Option<cadmpeg_ir::features::parameters::ParameterValue>,
-    dependencies: &[&str],
-    properties: &[(&str, &str)],
-) -> cadmpeg_ir::features::parameters::DesignParameter {
-    cadmpeg_ir::features::parameters::DesignParameter {
-        product_definition: None,
-        id: cadmpeg_ir::features::ParameterId::mint(format!("f3d:model:parameter#{key}")).unwrap(),
-        owner: owner.map(|owner| FeatureId::mint(owner).unwrap()),
+    unit: &str,
+    value: f64,
+) -> Parameter {
+    Parameter {
+        id: parameter_id(key),
+        record: format!("{STREAM}:design-parameter#{key}"),
+        owner: owner.map_or(Owner::Document, |owner| {
+            Owner::Feature(FeatureId::mint(owner).unwrap())
+        }),
         ordinal: 0,
         name: key.to_owned(),
         expression: expression.to_owned(),
+        value: Value::Number {
+            value: cadmpeg_ir::scalar::FiniteReal::new(value).unwrap(),
+            unit: (!unit.is_empty()).then(|| unit.to_owned()),
+        },
         display: None,
-        value,
-        dependencies: dependencies
-            .iter()
-            .map(|key| {
-                cadmpeg_ir::features::ParameterId::mint(format!("f3d:model:parameter#{key}"))
-                    .unwrap()
-            })
-            .collect(),
-        properties: properties
-            .iter()
-            .map(|(key, value)| {
-                (
-                    cadmpeg_core::text::NonBlankString::new((*key).to_owned()).unwrap(),
-                    (*value).to_owned(),
-                )
-            })
-            .collect(),
-        pmi: None,
-        native_ref: Some(format!("{STREAM}:design-parameter#{key}")),
+        dependencies: Vec::new(),
+        role: None,
+        comment: None,
+        driven: None,
     }
 }
 
@@ -422,41 +771,12 @@ fn number(value: f64, unit: Option<cadmpeg_ir::design::units::UnitSymbol>) -> Ex
 fn parameters_keep_declared_units_and_stored_values() {
     use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
-    use cadmpeg_ir::scalar::{FiniteReal, Length};
+    use cadmpeg_ir::scalar::FiniteReal;
     let legacy = [
-        parameter(
-            "inch",
-            None,
-            "1 in",
-            Some(V10::Length(Length::new(25.4).unwrap())),
-            &[],
-            &[("unit", "in")],
-        ),
-        parameter(
-            "area",
-            None,
-            "2 mm^2",
-            None,
-            &[],
-            &[("unit", "mm^2"), ("evaluated_scalar", "0.02")],
-        ),
-        parameter(
-            "mass",
-            None,
-            "3 kg",
-            None,
-            &[],
-            &[("unit", "kg"), ("evaluated_scalar", "3")],
-        ),
-        parameter(
-            "unknown",
-            None,
-            "4 custom",
-            None,
-            &[],
-            &[("unit", "custom"), ("evaluated_scalar", "4")],
-        ),
+        parameter("inch", None, "1 in", "in", 2.54),
+        parameter("area", None, "2 mm^2", "mm^2", 0.02),
+        parameter("mass", None, "3 kg", "kg", 3.0),
+        parameter("unknown", None, "4 custom", "custom", 4.0),
     ];
     let projected = super::parameters::project(
         &legacy,
@@ -474,7 +794,7 @@ fn parameters_keep_declared_units_and_stored_values() {
         projected[0].value,
         Some(ParameterValue::Number(FiniteReal::new(25.4).unwrap()))
     );
-    assert_eq!(projected[1].kind, ValueKind::Quantity(Quantity::AREA));
+    assert_eq!(projected[1].kind, Some(ValueKind::Quantity(Quantity::AREA)));
     assert!(matches!(
         &projected[1].definition,
         ParameterDefinition::Expression(Expression::Neutral(_))
@@ -485,7 +805,7 @@ fn parameters_keep_declared_units_and_stored_values() {
     );
     assert_eq!(
         projected[2].kind,
-        ValueKind::Quantity(Quantity::of(0, 1, 0, 0))
+        Some(ValueKind::Quantity(Quantity::of(0, 1, 0, 0)))
     );
     assert!(matches!(
         &projected[2].definition,
@@ -495,7 +815,7 @@ fn parameters_keep_declared_units_and_stored_values() {
         projected[2].value,
         Some(ParameterValue::Number(FiniteReal::new(3.0).unwrap()))
     );
-    assert!(matches!(projected[3].kind, ValueKind::Native(_)));
+    assert!(matches!(projected[3].kind, Some(ValueKind::Native(_))));
     assert_eq!(
         projected[3].value,
         Some(ParameterValue::Number(FiniteReal::new(4.0).unwrap()))
@@ -507,91 +827,46 @@ fn source(tokens: Vec<ExpressionToken<ParameterRef>>) -> Expression {
     Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
 #[test]
 fn parameters_state_literals_and_source_text_in_their_scope() {
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
-    use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+    use cadmpeg_ir::scalar::FiniteReal;
     const OWNER: &str = "f3d:model:feature#extrude:20";
     const XREF: &str = "role-1/reference-0/occurrence-0@";
-    let mut shared = parameter(
-        "shared",
-        Some(format!("f3d:{XREF}model:document-parameters#0").as_str()),
-        "2 mm",
-        Some(V10::Length(Length::new(2.0).unwrap())),
-        &[],
-        &[],
-    );
-    shared.native_ref = Some(format!(
-        "f3d:{XREF}FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#shared"
-    ));
+    let mut shared = parameter("shared", None, "2 mm", "mm", 0.2);
+    shared.record =
+        format!("f3d:{XREF}FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#shared");
     let legacy = [
-        parameter(
-            "d1",
-            Some(OWNER),
-            "10 mm",
-            Some(V10::Length(Length::new(10.0).unwrap())),
-            &[],
-            &[("source_kind", "Linear Dimension-1"), ("comment", "depth")],
-        ),
-        parameter(
-            "d2",
-            Some(OWNER),
-            "d1 * 2",
-            Some(V10::Length(Length::new(20.0).unwrap())),
-            &["d1"],
-            &[],
-        ),
-        parameter(
-            "turn",
-            None,
-            "45 deg",
-            Some(V10::Angle(Angle::new(std::f64::consts::FRAC_PI_4).unwrap())),
-            &[],
-            &[],
-        ),
-        parameter(
-            "alias",
-            None,
-            "d1",
-            Some(V10::Length(Length::new(10.0).unwrap())),
-            &["d1"],
-            &[],
-        ),
-        parameter(
-            "count",
-            None,
-            "3",
-            Some(V10::Real(FiniteReal::new(3.0).unwrap())),
-            &[],
-            &[],
-        ),
-        parameter(
-            "bare",
-            None,
-            "3",
-            Some(V10::Length(Length::new(3.0).unwrap())),
-            &[],
-            &[],
-        ),
-        parameter(
-            "lost",
-            None,
-            "1 mm",
-            None,
-            &[],
-            &[("owner_record_index", "77")],
-        ),
+        Parameter {
+            role: Some("Linear Dimension-1".to_owned()),
+            comment: Some("depth".to_owned()),
+            ..parameter("d1", Some(OWNER), "10 mm", "mm", 1.0)
+        },
+        Parameter {
+            dependencies: vec![parameter_id("d1")],
+            ..parameter("d2", Some(OWNER), "d1 * 2", "mm", 2.0)
+        },
+        parameter("turn", None, "45 deg", "deg", std::f64::consts::FRAC_PI_4),
+        Parameter {
+            dependencies: vec![parameter_id("d1")],
+            ..parameter("alias", None, "d1", "mm", 1.0)
+        },
+        parameter("count", None, "3", "", 3.0),
+        parameter("bare", None, "3", "mm", 0.3),
+        Parameter {
+            owner: Owner::Unresolved(77),
+            ..parameter("lost", None, "1 mm", "mm", 0.1)
+        },
         shared,
         parameter(
             "other",
             Some("f3d:model:feature#other:9"),
             "1 mm",
-            None,
-            &[],
-            &[],
+            "mm",
+            0.1,
         ),
     ];
     let root = crate::tree::file_root_id();
@@ -712,38 +987,25 @@ fn the_parameter_of_a_driven_dimension_is_driven() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
-    use cadmpeg_ir::scalar::{FiniteReal, Length};
+    use cadmpeg_ir::scalar::FiniteReal;
     const OWNER: &str = "f3d:model:feature#sketch:20";
     let legacy = [
-        parameter(
-            "reference",
-            Some(OWNER),
-            "12.5 mm",
-            Some(V10::Length(Length::new(12.5).unwrap())),
-            &[],
-            &[
-                ("source_kind", "Linear Dimension-2"),
-                ("driven", "true"),
-                ("measured_value", "12.25"),
-            ],
-        ),
-        parameter(
-            "unmeasured",
-            Some(OWNER),
-            "3 mm",
-            Some(V10::Length(Length::new(3.0).unwrap())),
-            &[],
-            &[("source_kind", "Linear Dimension-4"), ("driven", "true")],
-        ),
-        parameter(
-            "driving",
-            Some(OWNER),
-            "4 mm",
-            Some(V10::Length(Length::new(4.0).unwrap())),
-            &[],
-            &[("source_kind", "Linear Dimension-3")],
-        ),
+        Parameter {
+            role: Some("Linear Dimension-2".to_owned()),
+            driven: Some(Driven {
+                measured: Some(12.25),
+            }),
+            ..parameter("reference", Some(OWNER), "12.5 mm", "mm", 1.25)
+        },
+        Parameter {
+            role: Some("Linear Dimension-4".to_owned()),
+            driven: Some(Driven { measured: None }),
+            ..parameter("unmeasured", Some(OWNER), "3 mm", "mm", 0.3)
+        },
+        Parameter {
+            role: Some("Linear Dimension-3".to_owned()),
+            ..parameter("driving", Some(OWNER), "4 mm", "mm", 0.4)
+        },
     ];
     let scopes = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
     let mut losses = Vec::new();
@@ -803,55 +1065,24 @@ fn the_parameter_of_a_driven_dimension_is_driven() {
 
 #[test]
 fn a_hosted_referenced_designs_user_parameters_stay_off_the_scope_that_hosts_it() {
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
-    use cadmpeg_ir::scalar::Length;
     const FIRST: &str = "role-1/reference-0/occurrence-0@";
     const SECOND: &str = "role-1/reference-1/occurrence-0@";
     const UNLISTED: &str = "role-1/reference-2/occurrence-0@";
     const OWNER: &str = "f3d:role-1/reference-0/occurrence-0@model:feature#extrude:5";
-    let in_document = |prefix: &str, key: &str, name: &str, owner: &str| {
-        let mut parameter = parameter(
-            key,
-            Some(owner),
-            "4 mm",
-            Some(V10::Length(Length::new(4.0).unwrap())),
-            &[],
-            &[],
-        );
+    let in_document = |prefix: &str, key: &str, name: &str, owner: Option<&str>| {
+        let mut parameter = parameter(key, owner, "4 mm", "mm", 0.4);
         parameter.name = name.to_owned();
-        parameter.native_ref = Some(format!(
+        parameter.record = format!(
             "f3d:{prefix}FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#{key}"
-        ));
+        );
         parameter
     };
     let legacy = [
-        in_document(
-            FIRST,
-            "first_width",
-            "width",
-            format!("f3d:{FIRST}model:document-parameters#0").as_str(),
-        ),
-        in_document(
-            SECOND,
-            "second_width",
-            "width",
-            format!("f3d:{SECOND}model:document-parameters#0").as_str(),
-        ),
-        in_document(
-            UNLISTED,
-            "unlisted_height",
-            "height",
-            format!("f3d:{UNLISTED}model:document-parameters#0").as_str(),
-        ),
-        in_document(FIRST, "depth", "depth", OWNER),
-        parameter(
-            "length",
-            None,
-            "8 mm",
-            Some(V10::Length(Length::new(8.0).unwrap())),
-            &[],
-            &[],
-        ),
+        in_document(FIRST, "first_width", "width", None),
+        in_document(SECOND, "second_width", "width", None),
+        in_document(UNLISTED, "unlisted_height", "height", None),
+        in_document(FIRST, "depth", "depth", Some(OWNER)),
+        parameter("length", None, "8 mm", "mm", 0.8),
     ];
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([
@@ -910,22 +1141,18 @@ fn each_class_of_parameter_the_design_omits_charges_one_loss_naming_them() {
     use crate::loss::F3dLossCode;
     const OWNER: &str = "f3d:model:feature#extrude:20";
     const OUTSIDE: &str = "f3d:model:feature#unlisted:9";
-    let mut blank = parameter("blank", None, "1 mm", None, &[], &[]);
+    let mut blank = parameter("blank", None, "1 mm", "mm", 0.1);
     blank.name = "  ".to_owned();
-    let mut loose = parameter("loose", None, "1 mm", None, &[], &[]);
-    loose.native_ref = None;
+    let mut loose = parameter("loose", None, "1 mm", "mm", 0.1);
+    loose.record = "loose".to_owned();
     let legacy = [
-        parameter("kept", Some(OWNER), "1 mm", None, &[], &[]),
-        parameter("first", Some(OUTSIDE), "1 mm", None, &[], &[]),
-        parameter("second", Some(OUTSIDE), "1 mm", None, &[], &[]),
-        parameter(
-            "unowned",
-            None,
-            "1 mm",
-            None,
-            &[],
-            &[("owner_record_index", "77")],
-        ),
+        parameter("kept", Some(OWNER), "1 mm", "mm", 0.1),
+        parameter("first", Some(OUTSIDE), "1 mm", "mm", 0.1),
+        parameter("second", Some(OUTSIDE), "1 mm", "mm", 0.1),
+        Parameter {
+            owner: Owner::Unresolved(77),
+            ..parameter("unowned", None, "1 mm", "mm", 0.1)
+        },
         loose,
         blank,
     ];
@@ -963,27 +1190,45 @@ fn each_class_of_parameter_the_design_omits_charges_one_loss_naming_them() {
     }
 }
 
+/// The row `key` of the configuration table of the document with `prefix`.
+fn configuration(
+    prefix: &str,
+    key: &str,
+    active: bool,
+    properties: &[(&str, &str)],
+) -> Configuration {
+    Configuration {
+        id: cadmpeg_ir::features::ConfigurationId::mint(format!(
+            "f3d:{prefix}configuration:variant#{key}"
+        ))
+        .unwrap(),
+        document: format!("f3d:{prefix}configuration:entry#table"),
+        ordinal: 0,
+        active,
+        name: Some(key.to_owned()),
+        properties: properties
+            .iter()
+            .map(|(key, value)| {
+                (
+                    cadmpeg_core::text::NonBlankString::new((*key).to_owned()).unwrap(),
+                    (*value).to_owned(),
+                )
+            })
+            .collect(),
+        parameters: BTreeMap::new(),
+        features: BTreeMap::new(),
+    }
+}
+
 #[test]
 fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
-    use cadmpeg_ir::features::parameters::{
-        ConfigurationEvaluation, ConfigurationFeatureState,
-        DesignConfiguration as LegacyConfiguration, ParameterValue as V10,
-    };
-    use cadmpeg_ir::features::ConfigurationId;
-    use cadmpeg_ir::scalar::Length;
+    use crate::design::configurations::CellValue;
     const OWNER: &str = "f3d:model:feature#extrude:20";
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root.clone())]);
     let features = BTreeSet::from([OWNER]);
     let parameters = super::parameters::project(
-        &[parameter(
-            "d1",
-            Some(OWNER),
-            "10 mm",
-            Some(V10::Length(Length::new(10.0).unwrap())),
-            &[],
-            &[],
-        )],
+        &[parameter("d1", Some(OWNER), "10 mm", "mm", 1.0)],
         &HashMap::new(),
         &scopes,
         &BTreeSet::new(),
@@ -991,34 +1236,24 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
         &mut Vec::new(),
     );
     let d1 = parameters[0].id.clone();
-    let row = |key: &str, active: bool| LegacyConfiguration {
-        id: ConfigurationId::mint(format!("f3d:configuration:variant#{key}")).unwrap(),
-        ordinal: 0,
-        active,
-        source_index: None,
-        name: Some(key.to_owned()),
-        material: None,
-        properties: BTreeMap::new(),
-        parameter_overrides: BTreeMap::from([(d1.clone(), "12 mm".to_owned())]),
-        bodies: None,
-        parameter_values: BTreeMap::from([(d1.clone(), V10::Length(Length::new(12.0).unwrap()))]),
-        feature_states: BTreeMap::from([(
-            FeatureId::mint(OWNER).unwrap(),
-            ConfigurationFeatureState {
-                evaluation: ConfigurationEvaluation::Suppressed {},
-                dependencies: DistinctMembers::default(),
-                definition: LegacyDefinition::Operation(LegacyOperation::Unresolved {
-                    family: UnresolvedFamily::Extrude,
-                }),
+    let row = |key: &str, active: bool| Configuration {
+        parameters: BTreeMap::from([(
+            d1.clone(),
+            ParameterCell {
+                expression: "12 mm".to_owned(),
+                value: Some(CellValue::Length(
+                    cadmpeg_ir::scalar::Length::new(12.0).unwrap(),
+                )),
             },
         )]),
-        native_ref: Some("f3d:configuration:entry#FusionAssetName[Active]/table".to_owned()),
+        features: BTreeMap::from([(FeatureId::mint(OWNER).unwrap(), false)]),
+        ..configuration("", key, active, &[])
     };
     let mut losses = Vec::new();
     let projected = super::configurations::project(
         &[
             row("wide", true),
-            LegacyConfiguration {
+            Configuration {
                 ordinal: 1,
                 ..row("narrow", false)
             },
@@ -1037,7 +1272,7 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
     let [wide, narrow] = projected.records.as_slice() else {
         panic!("two configurations")
     };
-    assert_eq!(wide.name, "wide");
+    assert!(wide.name.as_ref().is_some_and(|name| name == "wide"));
     assert_eq!((wide.position, narrow.position), (Some(0), Some(1)));
     assert_eq!(
         wide.overrides,
@@ -1064,11 +1299,7 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
 #[test]
 fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
     use crate::loss::F3dLossCode;
-    use cadmpeg_ir::features::parameters::{
-        ConfigurationEvaluation, ConfigurationFeatureState,
-        DesignConfiguration as LegacyConfiguration,
-    };
-    use cadmpeg_ir::features::{ConfigurationId, ParameterId};
+    use cadmpeg_ir::features::ParameterId;
     const OWNER: &str = "f3d:model:feature#extrude:20";
     const UNLISTED: &str = "f3d:model:feature#unlisted:9";
     const HOSTED: &str = "role-1/reference-0/occurrence-0@";
@@ -1086,7 +1317,7 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
     let hosted = BTreeSet::from([HOSTED.to_owned()]);
     let features = BTreeSet::from([OWNER]);
     let parameters = super::parameters::project(
-        &[parameter("d1", Some(OWNER), "10 mm", None, &[], &[])],
+        &[parameter("d1", Some(OWNER), "10 mm", "mm", 0.1)],
         &HashMap::new(),
         &scopes,
         &hosted,
@@ -1095,34 +1326,16 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
     );
     let d1 = parameters[0].id.clone();
     let ghost = ParameterId::mint("f3d:model:parameter#ghost").unwrap();
-    let suppressed = |id: &str| {
-        (
-            FeatureId::mint(id).unwrap(),
-            ConfigurationFeatureState {
-                evaluation: ConfigurationEvaluation::Suppressed {},
-                dependencies: DistinctMembers::default(),
-                definition: LegacyDefinition::Operation(LegacyOperation::Unresolved {
-                    family: UnresolvedFamily::Extrude,
-                }),
-            },
-        )
+    let cell = |expression: &str| ParameterCell {
+        expression: expression.to_owned(),
+        value: None,
     };
-    let row = |prefix: &str, key: &str, active: bool| LegacyConfiguration {
-        id: ConfigurationId::mint(format!("f3d:{prefix}configuration:variant#{key}")).unwrap(),
-        ordinal: 0,
-        active,
-        source_index: None,
-        name: Some(key.to_owned()),
-        material: None,
-        properties: BTreeMap::new(),
-        parameter_overrides: BTreeMap::from([
-            (d1.clone(), "12 mm".to_owned()),
-            (ghost.clone(), "3 mm".to_owned()),
-        ]),
-        bodies: None,
-        parameter_values: BTreeMap::new(),
-        feature_states: BTreeMap::from([suppressed(OWNER), suppressed(UNLISTED)]),
-        native_ref: Some(format!("f3d:{prefix}configuration:entry#table")),
+    let row = |prefix: &str, key: &str, active: bool| Configuration {
+        parameters: BTreeMap::from([(d1.clone(), cell("12 mm")), (ghost.clone(), cell("3 mm"))]),
+        features: [OWNER, UNLISTED]
+            .map(|id| (FeatureId::mint(id).unwrap(), false))
+            .into(),
+        ..configuration(prefix, key, active, &[])
     };
     let legacy = [
         row("", "base", true),
@@ -1209,31 +1422,10 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
 #[test]
 fn configuration_properties_are_named_by_a_loss() {
     use crate::loss::F3dLossCode;
-    use cadmpeg_ir::features::parameters::DesignConfiguration as LegacyConfiguration;
-    use cadmpeg_ir::features::ConfigurationId;
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root)]);
-    let row = |key: &str, active: bool, properties: &[(&str, &str)]| LegacyConfiguration {
-        id: ConfigurationId::mint(format!("f3d:configuration:variant#{key}")).unwrap(),
-        ordinal: 0,
-        active,
-        source_index: None,
-        name: Some(key.to_owned()),
-        material: None,
-        properties: properties
-            .iter()
-            .map(|(key, value)| {
-                (
-                    cadmpeg_core::text::NonBlankString::new((*key).to_owned()).unwrap(),
-                    (*value).to_owned(),
-                )
-            })
-            .collect(),
-        parameter_overrides: BTreeMap::new(),
-        bodies: None,
-        parameter_values: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: Some("f3d:configuration:entry#table".to_owned()),
+    let row = |key: &str, active: bool, properties: &[(&str, &str)]| {
+        configuration("", key, active, properties)
     };
     let legacy = [
         row("wide", true, &[("property:Part Number", "W-1")]),
@@ -1298,31 +1490,10 @@ fn configuration_properties_are_named_by_a_loss() {
 fn part_number_and_description_cells_of_other_rows_override_the_scope_definition() {
     use crate::loss::F3dLossCode;
     use cadmpeg_ir::design::configuration::{DefinitionOverride, PartNumber};
-    use cadmpeg_ir::features::parameters::DesignConfiguration as LegacyConfiguration;
-    use cadmpeg_ir::features::ConfigurationId;
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root.clone())]);
-    let row = |key: &str, active: bool, properties: &[(&str, &str)]| LegacyConfiguration {
-        id: ConfigurationId::mint(format!("f3d:configuration:variant#{key}")).unwrap(),
-        ordinal: 0,
-        active,
-        source_index: None,
-        name: Some(key.to_owned()),
-        material: None,
-        properties: properties
-            .iter()
-            .map(|(key, value)| {
-                (
-                    cadmpeg_core::text::NonBlankString::new((*key).to_owned()).unwrap(),
-                    (*value).to_owned(),
-                )
-            })
-            .collect(),
-        parameter_overrides: BTreeMap::new(),
-        bodies: None,
-        parameter_values: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: Some("f3d:configuration:entry#table".to_owned()),
+    let row = |key: &str, active: bool, properties: &[(&str, &str)]| {
+        configuration("", key, active, properties)
     };
     let legacy = [
         row(
@@ -1417,10 +1588,10 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
     const OWNER: &str = "f3d:model:feature#extrude:20";
     const SHARED: &str = "f3d:model:feature#fillet:30";
     let legacy = [
-        parameter("d1", Some(OWNER), "10 mm", None, &[], &[]),
-        parameter("d2", Some(OWNER), "20 mm", None, &[], &[]),
-        parameter("r1", Some(SHARED), "1 mm", None, &[], &[]),
-        parameter("r2", Some(SHARED), "2 mm", None, &[], &[]),
+        parameter("d1", Some(OWNER), "10 mm", "mm", 0.1),
+        parameter("d2", Some(OWNER), "20 mm", "mm", 0.1),
+        parameter("r1", Some(SHARED), "1 mm", "mm", 0.1),
+        parameter("r2", Some(SHARED), "2 mm", "mm", 0.1),
     ];
     let place = |key: &str, ordinal: u32| {
         (
@@ -1461,31 +1632,6 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
         positions,
         BTreeMap::from([("d1", Some(1)), ("d2", Some(0)), ("r1", None), ("r2", None)])
     );
-}
-
-/// The fields a CADIR write of `ir` names for the model parameter `id`:
-/// none where it carries the parameter whole.
-fn parameter_charge(ir: &cadmpeg_ir::document::CadIr, id: &str) -> Vec<String> {
-    use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
-
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, None))
-        .expect("the CADIR writer drops what it cannot write");
-    let Some(loss) = plan.report().losses.iter().find(|loss| {
-        loss.code.local_code() == "arena.omitted"
-            && loss.message.contains("model arena `parameters`")
-    }) else {
-        return Vec::new();
-    };
-    let (omitted, part) = loss
-        .message
-        .split_once(" stated in part: ")
-        .unwrap_or((loss.message.as_str(), ""));
-    assert!(!omitted.contains(id), "{}", loss.message);
-    part.split_once(&format!("{id} ("))
-        .and_then(|(_, fields)| fields.split_once(')'))
-        .map(|(fields, _)| fields.split(", ").map(str::to_owned).collect())
-        .unwrap_or_default()
 }
 
 mod member_component;

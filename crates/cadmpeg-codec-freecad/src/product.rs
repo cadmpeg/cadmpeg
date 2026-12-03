@@ -7,6 +7,7 @@ use crate::native::joint::JointRecord;
 use crate::placement::{placement_components, placement_matrix};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
@@ -1245,13 +1246,23 @@ fn project(
                     "unresolved",
                 ))
                 .map_err(CodecError::malformed)?;
-                externals.insert(
-                    unresolved.as_str().to_owned(),
-                    ProductDefinition::new(
-                        unresolved.clone(),
-                        Storage::External(ExternalDocument::default()),
-                    ),
+                let mut definition = ProductDefinition::new(
+                    unresolved.clone(),
+                    if record.prototype().is_some() {
+                        Storage::Embedded
+                    } else {
+                        Storage::External(ExternalDocument::default())
+                    },
                 );
+                if let Some(prototype) = record.prototype() {
+                    definition.source_name = object_by_id
+                        .get(prototype)
+                        .map(|object| object.name().to_owned());
+                    definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                } else if nodes.unknown_prototypes.contains(&record.object) {
+                    definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
+                externals.insert(unresolved.as_str().to_owned(), definition);
                 unresolved
             };
             for (position, &container) in listing.iter().enumerate() {
@@ -1268,7 +1279,7 @@ fn project(
                 }
                 let mut occurrence = Occurrence::new(id, prototype.clone(), transform);
                 occurrence.name = Some(record.object.clone());
-                occurrence.native_ref = Some(record.object.clone());
+                occurrence.native_ref = native_record_id(record.object.clone());
                 if is_array && record.element_visibility().get(index) == Some(&false) {
                     occurrence.visible = Some(false);
                 }
@@ -1325,13 +1336,20 @@ fn project(
             description: metadata_string(ctx, owned, "Description")?,
             part_number: metadata_string(ctx, owned, part_number_carrier)?
                 .filter(|value| !value.is_empty()),
+            title: None,
             bom_properties,
             bodies: definition_bodies,
-            native_ref: Some((*object).to_owned()),
+            native_ref: native_record_id((*object).to_owned()),
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
+            default_representation: None,
             units: None,
+            general_tolerance: None,
+            unstated: None,
+            active: None,
+            generated_from: None,
         });
     }
 
@@ -1353,7 +1371,7 @@ fn project(
     for prototype in link_prototypes {
         let has_geometry = mesh_owners.contains(prototype)
             || definitions.iter().any(|definition| {
-                definition.native_ref.as_deref() == Some(prototype)
+                definition.native_ref.as_ref().map(Identity::as_str) == Some(prototype)
                     && !(definition.bodies.is_empty() && definition.instance_bodies.is_empty())
             });
         if has_geometry
@@ -1393,7 +1411,7 @@ fn project(
             }
             let mut occurrence = Occurrence::new(id, definition_id(object)?, local_transform);
             occurrence.name = Some((*object).to_owned());
-            occurrence.native_ref = Some((*object).to_owned());
+            occurrence.native_ref = native_record_id((*object).to_owned());
             occurrences.push(occurrence);
             containers.push(container);
         }
@@ -1401,7 +1419,7 @@ fn project(
     let ordinals = {
         let mut by_source = HashMap::<&str, Vec<usize>>::new();
         for (index, occurrence) in occurrences.iter().enumerate() {
-            if let Some(source) = occurrence.native_ref.as_deref() {
+            if let Some(source) = occurrence.native_ref.as_ref().map(Identity::as_str) {
                 by_source.entry(source).or_default().push(index);
             }
         }
@@ -1987,20 +2005,23 @@ fn parse_placement_list(
     Ok(placements)
 }
 
-fn parse_vector_list(
+pub(crate) fn parse_vector_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<cadmpeg_ir::units::FiniteVector<3>>, CodecError> {
     let Some(view) = side_bytes(property, "App::PropertyVectorList", "VectorList", entries)? else {
         return Ok(Vec::new());
     };
-    let positions = list_layout::<3>(view, "ScaleList")?;
+    let positions = list_layout::<3>(view, &property.name)?;
     let mut vectors = Vec::new();
     for positions in positions {
         let [x, y, z] = positions.map(read_real);
         vectors.push(
             cadmpeg_ir::units::FiniteVector::new([x?, y?, z?]).ok_or_else(|| {
-                malformed("element_scales: scale vector components must be finite")
+                CodecError::malformed(format_args!(
+                    "{}: vector components must be finite",
+                    property.name
+                ))
             })?,
         );
     }

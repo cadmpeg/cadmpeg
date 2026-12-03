@@ -663,13 +663,38 @@ pub(crate) fn expression_places(
         .collect())
 }
 
-pub(crate) fn canonical_expression_value(unit: &str, value: f64) -> Option<f64> {
-    match unit {
-        "millimeter" => Some(value),
-        "inch" => Some(value * INCH_TO_MILLIMETERS),
-        "degree" => Some(value.to_radians()),
-        _ => None,
-    }
+/// One expression record in the form the design layer states.
+pub(crate) struct StatedExpression {
+    /// Expression-record identity, the parameter's `native_ref`.
+    pub(crate) id: String,
+    /// Record the expression names as its owner, when the source bounds one.
+    pub(crate) owner_record: Option<String>,
+    /// NX parameter name.
+    pub(crate) name: String,
+    /// Unit token the expression header stores (`property_name`).
+    pub(crate) unit: String,
+    /// Exact formula text.
+    pub(crate) text: String,
+    /// Expression table that holds the record.
+    pub(crate) table: String,
+}
+
+/// The expression records of `namespace`, in arena order.
+pub(crate) fn stated_expressions(
+    namespace: &cadmpeg_ir::native::NativeNamespace,
+) -> Result<Vec<StatedExpression>, cadmpeg_ir::native::NativeConvertError> {
+    Ok(namespace
+        .arena_as::<ParameterFormula>("expressions")?
+        .into_iter()
+        .map(|expression| StatedExpression {
+            id: expression.id,
+            owner_record: expression.owner.map(|owner| owner.record),
+            name: expression.name.as_str().to_owned(),
+            unit: expression.unit.property_name(),
+            text: expression.expression,
+            table: expression.source_table.as_str().to_owned(),
+        })
+        .collect())
 }
 
 /// Named parameter declaration in a bounded NX expression object record.
@@ -967,24 +992,6 @@ impl TryFrom<ExpressionWire> for ParameterFormula {
             source_offset: wire.source_offset,
         })
     }
-}
-
-/// Iterate exact `p<decimal>[_qualifier]` references in formula occurrence order.
-pub(crate) fn expression_parameter_names(expression: &str) -> impl Iterator<Item = &str> + '_ {
-    let bytes = expression.as_bytes();
-    let mut at = 0usize;
-    std::iter::from_fn(move || {
-        while at < bytes.len() {
-            let Some(end) = expression_parameter_reference_end(bytes, at) else {
-                at += 1;
-                continue;
-            };
-            let name = &expression[at..end];
-            at = end;
-            return Some(name);
-        }
-        None
-    })
 }
 
 pub(crate) fn evaluate_parameterized_expression(

@@ -2,7 +2,6 @@
 use super::*;
 use crate::feature::PmDcFeaturePropertyKind as Kind;
 use crate::test_support::sheet_metal::{feature, list, property, reference};
-use cadmpeg_core::serde_erase::json;
 
 fn fixture() -> (PmDcFeature, PmDcFeature, Vec<PmDcFeatureProperty>) {
     let mut plate_slots = [0; 17];
@@ -147,12 +146,6 @@ fn corner_retains_exact_lengths_control_domains_and_selector_order() {
     assert!(values.option);
     assert_eq!(values.raw_value, 321);
     assert_eq!(values.selection_sources, [31, 32]);
-    let parameters = values.parameters().expect("synthetic corner operands");
-    assert_eq!(parameters.get("gap_mm").map(String::as_str), Some("2.5"));
-    assert_eq!(
-        parameters.get("secondary_form").map(String::as_str),
-        Some("304:11")
-    );
 }
 
 #[test]
@@ -250,23 +243,18 @@ fn unchanged_corner_requires_one_edge_complete_names_and_the_exact_control_branc
 
 #[test]
 fn unplaced_suppressed_and_flat_pattern_features_cannot_supply_an_unchanged_proof() {
-    let mut feature: Feature = json::from_value(cadmpeg_core::json!({
-        "id":"test:model:feature#corner", "ordinal":3,
-        "suppressed":false, "definition":{"kind": "operation", "value": {"kind": "native", "value": {"kind":"SheetMetalCorner", "parameters": {}}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-    .expect("synthetic history feature");
-    assert!(active_main(&feature));
-    feature.suppressed = None;
-    assert!(!active_main(&feature));
-    feature.suppressed = Some(true);
-    assert!(!active_main(&feature));
-    feature.suppressed = Some(false);
-    insert(
-        &mut feature.source_properties,
-        "history",
-        "flat_pattern".into(),
-    )
-    .expect("history key");
-    assert!(!active_main(&feature));
+    let (source, ..) = fixture();
+    let mut node = Node::feature(&source.identity, source.id(), 0, None).expect("node");
+    node.placed = true;
+    assert!(active_main(&node));
+    node.placed = false;
+    assert!(!active_main(&node));
+    node.placed = true;
+    node.suppressed = Some(true);
+    assert!(!active_main(&node));
+    node.suppressed = Some(false);
+    node.flat_pattern = true;
+    assert!(!active_main(&node));
 }
 
 #[test]
@@ -287,36 +275,175 @@ fn independent_result_collections_retain_operands_but_do_not_supply_the_shared_r
 
 #[test]
 fn an_unchanged_corner_bend_selects_one_generated_or_stored_edge() {
-    use cadmpeg_ir::features::selections::{GeneratedEdgeRef, SelectionReference};
+    use crate::feature::operation::operands::{GeneratedEdge, InputEdge};
+    use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::features::FeatureId;
-    use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId, IdentityKey};
-    let named = |name: &str| GeneratedEdgeRef {
+    use cadmpeg_ir::ids::{HistoricalEdgeId, IdentityKey};
+    let native = "inventor:pmdc:feature-property#fixture-10".to_owned();
+    let named = |name: &str| GeneratedEdge {
         feature: FeatureId::compose(
             &cadmpeg_ir::identity_namespace!("test", "design", "feature"),
             IdentityKey::try_new("base").expect("key"),
         ),
-        local_id: SelectionReference::new(name.to_owned()).expect("name"),
+        local_id: NonBlankString::new(name).expect("name"),
     };
-    let stored = |source: u32| {
-        HistoricalEdgeId::mint(format!("inventor:input-edge#fixture-{source}")).expect("edge")
+    let generated = |edges| EdgeRead::Generated {
+        edges,
+        native: native.clone(),
     };
-    let state = FeatureInputTopologyId::compose(
-        &cadmpeg_ir::identity_namespace!("test", "design", "feature-input"),
-        IdentityKey::try_new("bend").expect("key"),
+    let stored = |selector: u32| InputEdge {
+        id: HistoricalEdgeId::mint(format!("inventor:input-edge#fixture-{selector}"))
+            .expect("edge"),
+        selector,
+        sample: crate::test_support::records::sample(),
+    };
+    let historical = |edges| EdgeRead::Historical {
+        edges,
+        native: native.clone(),
+    };
+    assert!(single_edge(&generated(vec![named("a")])));
+    assert!(!single_edge(&generated(vec![named("a"), named("b")])));
+    assert!(single_edge(&historical(vec![stored(61)])));
+    assert!(!single_edge(&historical(vec![stored(61), stored(62)])));
+    assert!(!single_edge(&EdgeRead::Native(native.clone())));
+}
+
+/// The feature ids of native corners at `records`, and what their projection
+/// adds and charges. Each corner has its own flange over one plate and bend.
+fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossNote>) {
+    use super::projection::tests::{flange_of, label};
+    use crate::feature::{node::Node, PLATE_CLASS_ID};
+    use cadmpeg_ir::features::parameters::ParameterValue;
+
+    let (corner, plate, properties) = fixture();
+    let slots = |source: &PmDcFeature| {
+        let references = source.properties.references();
+        references.iter().map(|r| r.index()).collect::<Vec<_>>()
+    };
+    let corners: Vec<_> = records
+        .iter()
+        .map(|record| feature(*record, &slots(&corner)))
+        .collect();
+    let mut features = vec![feature(100, &slots(&plate)), feature(200, &[])];
+    features.extend(corners.iter().cloned());
+    let mut labels = vec![
+        label(501, 100, PLATE_CLASS_ID, &[]),
+        label(502, 200, super::super::BEND_CLASS, &[]),
+    ];
+    let mut flanges = Vec::new();
+    for &record in records {
+        let flange = record + 100;
+        labels.push(label(
+            record + 300,
+            flange,
+            PLATE_CLASS_ID,
+            &[51, 101, 201, record + 1],
+        ));
+        labels.push(label(record + 400, record, super::super::CORNER_CLASS, &[]));
+        flanges.push(flange_of(flange, [100, 200, record]));
+    }
+    let parameters = [20, 21, 22].map(|index| {
+        crate::feature::fillet::tests::parameter(
+            index - 1,
+            ParameterValue::Length(Length::new(2.5).expect("length")),
+        )
+    });
+    let index = ProjectionIndex {
+        sketches: [(("fixture", 50), None)].into_iter().collect(),
+        properties: properties
+            .iter()
+            .map(|property| {
+                (
+                    ("fixture", property.identity.record_ordinal),
+                    Some(property),
+                )
+            })
+            .collect(),
+        parameters: parameters
+            .iter()
+            .map(|(raw, _)| (("fixture", raw.identity.record_ordinal), Some(raw)))
+            .collect(),
+        parameter_values: parameters
+            .iter()
+            .map(|(_, value)| {
+                (
+                    value.native_ref.as_deref().expect("ref"),
+                    crate::test_support::records::value(value).expect("value"),
+                )
+            })
+            .collect(),
+        ..ProjectionIndex::default()
+    };
+    let inventory = FeatureInventory {
+        features,
+        labels,
+        sheet_metal_flanges: flanges,
+        ..FeatureInventory::default()
+    };
+    let mut items: Vec<_> = corners
+        .iter()
+        .map(|corner| HistoryItem {
+            record: corner.identity.record_ordinal,
+            node: Node::feature(&corner.identity, corner.id(), 0, None).expect("node"),
+            label: None,
+            result: None,
+            neutral: false,
+        })
+        .collect();
+    let mut losses = Vec::new();
+    let mut operations = Operations::new();
+    let mut options = BTreeMap::new();
+    let added = project(
+        &mut items,
+        &mut operations,
+        &index,
+        &inventory,
+        &mut losses,
+        &mut options,
+    )
+    .expect("projection");
+    assert_eq!(options.len(), records.len());
+    for facts in options.values() {
+        assert!(facts.contains_key(&cadmpeg_ir::codec_name!("inventor:corner_owning_flange")));
+        assert!(facts.contains_key(&cadmpeg_ir::codec_name!("inventor:corner_gap_mm")));
+        let encoded = cadmpeg_core::serde_erase::json::to_value(facts).expect("options");
+        assert_eq!(encoded["inventor:corner_gap_mm"]["value"]["value"], "2.5");
+        assert_eq!(
+            encoded["inventor:corner_relief_form"]["value"]["value"],
+            "501:7"
+        );
+        assert!(facts.contains_key(&cadmpeg_ir::codec_name!("inventor:corner_bend")));
+    }
+    let ids = items
+        .iter()
+        .map(|item| item.node.id.as_str().to_owned())
+        .collect();
+    (ids, added, operations, losses)
+}
+
+/// The read controls of a corner that stays native have no statement, so the
+/// projection reports them.
+#[test]
+fn a_native_corner_reports_its_read_controls() {
+    let (ids, added, operations, losses) = project_native(&[300]);
+    assert_eq!(added, 0);
+    assert!(operations.is_empty());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.design-operation-native"
     );
-    let native = "inventor:pmdc:feature-property#fixture-10".to_owned();
-    assert!(single_edge(
-        &EdgeSelection::generated(vec![named("a")], native.clone()).expect("one")
-    ));
-    assert!(!single_edge(
-        &EdgeSelection::generated(vec![named("a"), named("b")], native.clone()).expect("two")
-    ));
-    assert!(single_edge(
-        &EdgeSelection::historical(state.clone(), vec![stored(61)], native.clone()).expect("one")
-    ));
-    assert!(!single_edge(
-        &EdgeSelection::historical(state, vec![stored(61), stored(62)], native.clone())
-            .expect("two")
-    ));
-    assert!(!single_edge(&EdgeSelection::Native(native)));
+    assert!(losses[0].message.contains(&ids[0]));
+}
+
+#[test]
+fn native_corners_report_in_record_order() {
+    let records: Vec<_> = (300..308).collect();
+    let (ids, _, _, losses) = project_native(&records);
+    let expected: Vec<_> = ids
+        .iter()
+        .map(|id| format!("Feature {id} has unstated native operation parameters."))
+        .collect();
+    let reported: Vec<_> = losses.into_iter().map(|loss| loss.message).collect();
+    assert_eq!(reported, expected);
 }

@@ -7,8 +7,6 @@ use crate::records::identity::Located;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::edge_recipe::{DesignEdgeRecipeStructure, DesignTopologyRecipeSide};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::FeatureId;
 
 const DELETED: [i64; 6] = [10, 11, 12, 13, 20, 21];
 
@@ -127,10 +125,9 @@ fn treatment_group_charges_the_first_side_pair_assumption() {
                 .collect(),
         )
         .unwrap();
-    let feature = FeatureId::mint("f3d:model:feature#first-side-pairs").unwrap();
     let mut losses = Vec::new();
     let selection = crate::test_support::with_decode_context(|ctx| {
-        crate::design::edge_resolve::resolved_edge_treatment_group_with_corners(
+        crate::design::edge_resolve::treatment_group(
             &selection_group,
             EdgeTreatmentInputs {
                 groups: std::slice::from_ref(&selection_group),
@@ -139,27 +136,15 @@ fn treatment_group_charges_the_first_side_pair_assumption() {
                 vertex_operands: &[],
                 histories: &[],
                 previous_state_id: Some(7),
-                feature_id: &feature,
                 treatment_radius: None,
             },
+            None,
             ctx,
             &mut losses,
         )
     })
     .unwrap();
-    let prefix = crate::ids::feature_input_prefix(&feature, 7);
-    assert_eq!(
-        selection,
-        EdgeSelection::historical(
-            crate::ids::feature_input_topology_id(&feature, 7),
-            [10, 11, 12]
-                .into_iter()
-                .map(|edge| crate::ids::history_input_edge_id(&prefix, edge))
-                .collect(),
-            selection_group.id.clone(),
-        )
-        .unwrap()
-    );
+    assert_eq!(selection.complete(), Some((7, &[10, 11, 12][..])));
     assert_eq!(
         losses,
         vec![crate::loss::F3dLossCode::HistoricalEdgeSelectionFirstSidePairAssumed.note(

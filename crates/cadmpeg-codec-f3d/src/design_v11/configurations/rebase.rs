@@ -8,26 +8,22 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::design::configuration::ParameterOverride;
-use cadmpeg_ir::design::dimension::RefTarget;
-use cadmpeg_ir::design::expr::{Expression, ExpressionToken, Neutral, Node};
+use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::{
-    DesignParameter as LegacyParameter, ParameterValue as LegacyValue,
-};
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{ConfigurationId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 
-use super::{agree, chain, legacy_value, resolved, spelled, Values};
+use super::{agree, chain, resolved, spelled, Values};
+use crate::design::configurations::{CellValue, OwnParameter};
 
 /// A document whose parameters hold, as their own, the values that the
 /// active configuration of their scope resolves.
 pub(crate) struct Rebased {
     pub(crate) ir: CadIr,
-    /// The v10 form of each parameter that takes the active configuration's
-    /// value.
+    /// The text and the value of each parameter that takes the active
+    /// configuration's.
     pub(crate) parameters: BTreeMap<ParameterId, Own>,
     pub(crate) losses: Vec<LossNote>,
 }
@@ -35,28 +31,23 @@ pub(crate) struct Rebased {
 /// A parameter's own Fusion text, where it changes, and its own value.
 #[derive(Debug, Clone)]
 pub(crate) struct Own {
-    expression: Option<(String, DistinctMembers<ParameterId>)>,
-    value: Option<LegacyValue>,
+    expression: Option<String>,
+    value: Option<CellValue>,
 }
 
 impl Rebased {
     /// Write each rebased parameter's own expression and value into
-    /// `parameters`, v10 parameters.
-    pub(crate) fn apply(&self, parameters: &mut [LegacyParameter]) {
-        apply(&self.parameters, parameters);
-    }
-}
-
-fn apply(rebased: &BTreeMap<ParameterId, Own>, parameters: &mut [LegacyParameter]) {
-    for parameter in parameters {
-        let Some(own) = rebased.get(&parameter.id) else {
-            continue;
-        };
-        if let Some((text, dependencies)) = &own.expression {
-            parameter.expression.clone_from(text);
-            parameter.dependencies.clone_from(dependencies);
+    /// `parameters`.
+    pub(crate) fn apply(&self, parameters: &mut BTreeMap<ParameterId, OwnParameter>) {
+        for (id, own) in &self.parameters {
+            let Some(parameter) = parameters.get_mut(id) else {
+                continue;
+            };
+            if let Some(text) = &own.expression {
+                parameter.cell.expression.clone_from(text);
+            }
+            parameter.cell.value.clone_from(&own.value);
         }
-        parameter.value.clone_from(&own.value);
     }
 }
 
@@ -92,7 +83,7 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
         .collect::<BTreeMap<_, _>>();
     let mut definitions =
         BTreeMap::<&ParameterId, (Option<Expression>, Option<ParameterValue>)>::new();
-    let mut legacy = BTreeMap::new();
+    let mut owned = BTreeMap::new();
     let mut removed = BTreeSet::<(&ConfigurationId, &ParameterId)>::new();
     let mut added = Vec::<(&ConfigurationId, &ParameterId, ParameterOverride)>::new();
     let mut uncarried = BTreeSet::new();
@@ -172,7 +163,7 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
             if active.overrides.parameters.contains_key(taken.id) {
                 removed.insert((&active.id, taken.id));
             }
-            legacy.insert(taken.id.clone(), taken.own);
+            owned.insert(taken.id.clone(), taken.own);
             definitions.insert(taken.id, (taken.expression, taken.value));
         }
     }
@@ -189,7 +180,6 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
         }
         parameter.value.clone_from(value);
     }
-    apply(&legacy, &mut out.model.parameters);
     for record in &mut out.design.configurations {
         record
             .overrides
@@ -211,7 +201,7 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
     .collect();
     Some(Rebased {
         ir: out,
-        parameters: legacy,
+        parameters: owned,
         losses,
     })
 }
@@ -238,7 +228,7 @@ fn taken<'a>(
         let typed = |value: &Option<ParameterValue>| {
             value
                 .as_ref()
-                .map(|value| legacy_value(value, &parameter.kind))
+                .map(|value| CellValue::stated(value, parameter.kind.as_ref()))
         };
         match (typed(value), typed(&parameter.value)) {
             (Some(Some(now)), Some(Some(then))) => !agree(&now, &then, tolerances),
@@ -265,17 +255,17 @@ fn taken<'a>(
         let text = match &expression {
             Some(expression) => {
                 let Some(text) = spelled(expression, &names).filter(|text| {
-                    &super::expression(text, &parameter.kind, &vocabulary) == expression
+                    &super::expression(text, parameter.kind.as_ref(), &vocabulary) == expression
                 }) else {
                     continue;
                 };
-                Some((text, references(expression)))
+                Some(text)
             }
             None => None,
         };
-        let legacy = match &value {
-            Some(value) => match legacy_value(value, &parameter.kind) {
-                Some(legacy) => Some(legacy),
+        let own = match &value {
+            Some(value) => match CellValue::stated(value, parameter.kind.as_ref()) {
+                Some(own) => Some(own),
                 None => continue,
             },
             None => None,
@@ -286,7 +276,7 @@ fn taken<'a>(
             value,
             own: Own {
                 expression: text,
-                value: legacy,
+                value: own,
             },
         });
     }
@@ -306,13 +296,13 @@ fn taken<'a>(
         let (Some(now), Some(then)) = (after.evaluation(id), before.evaluation(id)) else {
             continue;
         };
-        let (Some(legacy), Some(previous)) = (
-            legacy_value(&now, &parameter.kind),
-            legacy_value(&then, &parameter.kind),
+        let (Some(own), Some(previous)) = (
+            CellValue::stated(&now, parameter.kind.as_ref()),
+            CellValue::stated(&then, parameter.kind.as_ref()),
         ) else {
             continue;
         };
-        if agree(&legacy, &previous, tolerances) {
+        if agree(&own, &previous, tolerances) {
             continue;
         }
         taken.push(Taken {
@@ -321,33 +311,9 @@ fn taken<'a>(
             value: Some(now),
             own: Own {
                 expression: None,
-                value: Some(legacy),
+                value: Some(own),
             },
         });
     }
     taken
-}
-
-/// The parameters `expression` reads, in order, each once.
-fn references(expression: &Expression) -> DistinctMembers<ParameterId> {
-    let mut read = Vec::new();
-    let mut push = |target: &RefTarget| {
-        if let RefTarget::Parameter(id) = target {
-            if !read.contains(id) {
-                read.push(id.clone());
-            }
-        }
-    };
-    match expression {
-        Expression::Neutral(Neutral(Node::Reference(reference))) => push(&reference.target),
-        Expression::Neutral(_) => {}
-        Expression::Source { tokens, .. } => {
-            for token in tokens {
-                if let ExpressionToken::Reference(reference) = token {
-                    push(&reference.target);
-                }
-            }
-        }
-    }
-    DistinctMembers::try_from(read).unwrap_or_default()
 }

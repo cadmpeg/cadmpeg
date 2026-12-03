@@ -31,6 +31,14 @@ pub enum Container {
     Ordered {
         /// The container's identity.
         id: ContainerId,
+        /// The user-visible name the source stores, `None` where the source
+        /// stores none or the decoder reads none.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_name"
+        )]
+        name: Option<String>,
         /// What the ordered container is.
         kind: OrderedKind,
         /// The members, in order.
@@ -60,9 +68,27 @@ pub enum Container {
     Unordered {
         /// The container's identity.
         id: ContainerId,
+        /// The user-visible name the source stores, `None` where the source
+        /// stores none or the decoder reads none.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_name"
+        )]
+        name: Option<String>,
         /// What the unordered container is.
         kind: UnorderedKind,
         /// The members.
+        #[serde(with = "cadmpeg_core::distinct_keys::set")]
+        #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<Member>"))]
+        members: BTreeSet<Member>,
+    },
+    /// A container whose kind, order, and state are not stated, and which
+    /// holds at least these members.
+    Unstated {
+        /// The container's identity.
+        id: ContainerId,
+        /// The members the document states.
         #[serde(with = "cadmpeg_core::distinct_keys::set")]
         #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<Member>"))]
         members: BTreeSet<Member>,
@@ -74,7 +100,7 @@ impl Container {
     #[must_use]
     pub const fn id(&self) -> &ContainerId {
         match self {
-            Self::Ordered { id, .. } | Self::Unordered { id, .. } => id,
+            Self::Ordered { id, .. } | Self::Unordered { id, .. } | Self::Unstated { id, .. } => id,
         }
     }
 }

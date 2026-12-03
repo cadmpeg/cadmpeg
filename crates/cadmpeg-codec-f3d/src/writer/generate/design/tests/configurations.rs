@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration cells and their actual timeline record bindings.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
@@ -25,91 +25,19 @@ use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 
 const TOLERANCE: f64 = 1e-9;
 
-fn native_parameters() -> (
-    CadIr,
-    Vec<cadmpeg_ir::features::parameters::DesignParameter>,
-) {
-    let mut legacy = Vec::new();
-    for (stream, name) in [
-        ("f3d:Design1/BulkStream.dat", "RootLength"),
-        ("f3d:part@Design1/BulkStream.dat", "MemberLength"),
-    ] {
-        let native = crate::test_support::configuration_table::parameter(9, name);
-        let mut parameter = crate::test_support::configuration_table::neutral_parameter(&native);
-        parameter.id = crate::ids::neutral_parameter_id_parts(stream, 9);
-        parameter.native_ref = Some(format!("{stream}:design-parameter#9"));
-        parameter.value = Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(10.0).unwrap(),
-        ));
-        legacy.push(parameter);
-    }
-    let scopes = BTreeMap::from([
-        (String::new(), root()),
-        (
-            "part@".to_owned(),
-            cadmpeg_ir::ids::ProductDefinitionId::mint("test:design:product#part").unwrap(),
-        ),
-    ]);
-    let mut ir = CadIr::empty();
-    ir.model.parameters = legacy.clone();
-    ir.design.parameters = crate::design_v11::parameters::project(
-        &legacy,
-        &HashMap::default(),
-        &scopes,
-        &BTreeSet::new(),
-        &BTreeSet::new(),
-        &mut Vec::new(),
-    );
-    (ir, legacy)
-}
-
-#[test]
-fn unchanged_native_parameters_keep_their_document_scopes() {
-    let (ir, projected) = native_parameters();
-    assert!(matches!(
-        super::super::parameters::native_or_neutral(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &ir,
-            &crate::native::F3dNative::default(),
-            &ir.model.parameters,
-            &projected
-        )
-        .unwrap(),
-        super::super::parameters::ParameterSource::Native(_)
-    ));
-}
-
-#[test]
-fn a_v11_only_parameter_value_edit_selects_the_neutral_writer() {
-    let (mut ir, projected) = native_parameters();
-    ir.design.parameters[0].value = Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
-        crate::test_support::real(9.0),
-    ));
-    assert!(matches!(
-        super::super::parameters::native_or_neutral(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &ir,
-            &crate::native::F3dNative::default(),
-            &ir.model.parameters,
-            &projected
-        )
-        .unwrap(),
-        super::super::parameters::ParameterSource::Neutral(_)
-    ));
-}
-
-fn configuration(name: &str) -> DesignConfiguration {
+pub(super) fn configuration(name: &str) -> DesignConfiguration {
     DesignConfiguration {
         id: ConfigurationId::mint(format!("test:design:configuration#{name}")).unwrap(),
         scope: root(),
         position: None,
-        name: name.to_owned(),
+        name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
         parent: None,
         comment: None,
         overrides: Overrides::default(),
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -215,10 +143,15 @@ fn assert_no_parameter_value_loss(
 ) {
     let source = parameter_id(key);
     let read = &decoded
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.name == name)
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|value| value.as_str() == name)
+        })
         .expect("the written parameter")
         .id;
     assert!(
@@ -232,7 +165,13 @@ fn assert_no_parameter_value_loss(
 
 #[test]
 fn a_source_less_timeline_writes_active_parameter_cells_and_test_rows() {
-    let (report, decoded, _) = write_bytes(&configured_width());
+    let ir = configured_width();
+    let saved =
+        CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read CADIR JSON");
+    let (report, decoded, bytes) = write_bytes(&ir);
+    let (saved_report, _, saved_bytes) = write_bytes(&saved);
+    assert!(bytes == saved_bytes, "direct and CADIR JSON output differ");
+    assert_eq!(report.losses, saved_report.losses);
     assert_length(&decoded, "Width", "9 mm", 9.0);
     assert_cell(&decoded, "Width", "A", "9 mm", 0.9);
     assert_cell(&decoded, "Width", "B", "7 mm", 0.7);
@@ -241,15 +180,21 @@ fn a_source_less_timeline_writes_active_parameter_cells_and_test_rows() {
     let test = test_row(&decoded, &entry, &column);
     assert_eq!(test["Expression"], "9 mm");
     assert!((test["Value"].as_f64().unwrap() - 0.9).abs() < TOLERANCE);
+    let active = decoded.design.scopes[0]
+        .active_configuration
+        .as_ref()
+        .expect("active configuration");
+    let row = decoded
+        .design
+        .configurations
+        .iter()
+        .find(|row| &row.id == active)
+        .expect("active row");
     assert_eq!(
-        decoded
-            .model
-            .configurations
-            .iter()
-            .filter(|row| row.active)
-            .map(|row| row.name.as_deref())
-            .collect::<Vec<_>>(),
-        [Some("A")]
+        row.name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("A")
     );
     assert!(
         loss(
@@ -299,19 +244,13 @@ fn a_timeline_parameter_reference_remains_an_expression_in_design_and_cells() {
     let (report, decoded) = write(&ir);
     assert_length(&decoded, "Copy", "Width", 9.0);
     assert_cell(&decoded, "Copy", "A", "Width", 0.9);
-    let width = decoded
-        .model
-        .parameters
+    let native = f3d_native(&decoded);
+    let copy = native
+        .design_parameters
         .iter()
-        .find(|parameter| parameter.name == "Width")
+        .find(|parameter| parameter.name() == "Copy")
         .unwrap();
-    let copy = decoded
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "Copy")
-        .unwrap();
-    assert!(copy.dependencies.contains(&width.id), "{copy:#?}");
+    assert_eq!(copy.expression(), "Width");
     assert_no_parameter_value_loss(&report, &decoded, "width", "Width");
     assert_no_parameter_value_loss(&report, &decoded, "copy", "Copy");
 }
@@ -407,7 +346,7 @@ fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
             definition: None,
         },
     );
-    let (_, decoded) = write(&ir);
+    let (_, mut decoded) = write(&ir);
     let native = f3d_native(&decoded);
     let sketch = native
         .design_parameter_scopes
@@ -424,7 +363,7 @@ fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
         .design
         .configurations
         .iter()
-        .find(|row| row.name == "B")
+        .find(|row| row.name.as_ref().is_some_and(|name| name == "B"))
         .unwrap();
     assert_eq!(
         b.overrides
@@ -433,6 +372,18 @@ fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
             .and_then(|state| state.suppressed),
         Some(true)
     );
+    decoded.source = None;
+    let (_, rewritten) = write(&decoded);
+    assert!(rewritten
+        .design
+        .configurations
+        .iter()
+        .find(|row| row.name.as_ref().is_some_and(|name| name == "B"))
+        .is_some_and(|row| row
+            .overrides
+            .features
+            .values()
+            .any(|state| state.suppressed == Some(true))));
 }
 
 #[test]

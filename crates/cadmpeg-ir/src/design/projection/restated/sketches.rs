@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::design::dimension::Dimension;
+use crate::design::feature::FeatureOperation;
 use crate::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch,
     SketchConstraint, SketchEntity, SketchPlane,
@@ -14,9 +15,11 @@ use crate::design::options::NativeOption;
 use crate::design::parameter::ParameterDefinition;
 use crate::design::selection::PrincipalEntity;
 use crate::document::CadIr;
+use crate::ids::Identity;
+use crate::native::native_record_id;
 use crate::sketches::{
     Sketch as ModelSketch, SketchConstraint as ModelConstraint, SketchEntity as ModelEntity,
-    SketchGeometryDefinition, SketchLocus, SketchNativeOperand,
+    SketchGeometryDefinition, SketchLocus,
 };
 use crate::units::UnitVector3;
 
@@ -53,10 +56,22 @@ pub(super) fn sketch_cuts<'ir>(
                 .push(entity);
         }
     }
+    let features = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| (&feature.id, feature))
+        .collect::<HashMap<_, _>>();
+    let owner_name = |sketch: &Sketch| {
+        let owner = features.get(&sketch.owner)?;
+        matches!(owner.definition.operation, FeatureOperation::Sketch(_))
+            .then_some(owner.name.as_ref())
+            .flatten()
+    };
     let sketch_cuts = ir.model.sketches.iter().filter_map(|model| {
         let id = model.id.as_str();
         let design = sketches.get(id).filter(|_| compared(id))?;
-        Some((id, sketch_cut(model, design)))
+        Some((id, sketch_cut(model, design, owner_name(design))))
     });
     let entity_cuts = ir.model.sketch_entities.iter().filter_map(|model| {
         let id = model.id().as_str();
@@ -66,8 +81,13 @@ pub(super) fn sketch_cuts<'ir>(
     sketch_cuts.chain(entity_cuts).collect()
 }
 
-/// The fields `design` leaves out of `model`.
-fn sketch_cut(model: &ModelSketch, design: &Sketch) -> BTreeSet<&'static str> {
+/// The fields `design` leaves out of `model`. `owner` is the name of the
+/// sketch feature that owns the sketch.
+fn sketch_cut(
+    model: &ModelSketch,
+    design: &Sketch,
+    owner: Option<&String>,
+) -> BTreeSet<&'static str> {
     let mut cut = BTreeSet::new();
     let mut leave = |field: ModelSketchField, carried: bool| {
         if !carried {
@@ -76,7 +96,7 @@ fn sketch_cut(model: &ModelSketch, design: &Sketch) -> BTreeSet<&'static str> {
     };
     leave(
         ModelSketchField::Name,
-        model.name.is_none() || model.name == design.name,
+        model.name.is_none() || model.name.as_ref() == design.name.as_ref().or(owner),
     );
     leave(
         ModelSketchField::Configuration,
@@ -90,7 +110,8 @@ fn sketch_cut(model: &ModelSketch, design: &Sketch) -> BTreeSet<&'static str> {
     leave(ModelSketchField::Profiles, model.profiles.is_empty());
     leave(
         ModelSketchField::NativeRef,
-        model.native_ref.is_none() || model.native_ref == design.native_ref,
+        model.native_ref.is_none()
+            || model.native_ref.as_deref() == design.native_ref.as_ref().map(Identity::as_str),
     );
     cut
 }
@@ -134,7 +155,8 @@ fn entity_cut(
     );
     leave(
         ModelSketchEntityField::NativeRef,
-        model.native_ref.is_none() || model.native_ref == design.native_ref,
+        !model.native_ref.as_deref().is_some_and(names_record)
+            || model.native_ref.as_deref() == design.native_ref.as_ref().map(Identity::as_str),
     );
     leave(
         ModelSketchEntityField::GeometryRef,
@@ -155,6 +177,12 @@ fn entity_cut(
     cut
 }
 
+/// Whether `native` is the id of a record. Text that is no id names no
+/// record, so the design states nothing of it.
+fn names_record(native: &str) -> bool {
+    native_record_id(native).is_some()
+}
+
 /// Whether the design states the two endpoint records of `model`: each is
 /// the native record of a design entity of its sketch that is the start, or
 /// the end, of `model`.
@@ -168,16 +196,17 @@ fn endpoints_carried(
         [start, end] => [(start, DefiningRole::Start), (end, DefiningRole::End)]
             .into_iter()
             .all(|(native, role)| {
-                points
-                    .get(&(design.sketch.as_str(), native.as_str()))
-                    .is_some_and(|candidates| {
-                        candidates.iter().any(|point| {
-                            point
-                                .roles
-                                .iter()
-                                .any(|held| held.of == design.id && held.role == role)
+                !names_record(native)
+                    || points
+                        .get(&(design.sketch.as_str(), native.as_str()))
+                        .is_some_and(|candidates| {
+                            candidates.iter().any(|point| {
+                                point
+                                    .roles
+                                    .iter()
+                                    .any(|held| held.of == design.id && held.role == role)
+                            })
                         })
-                    })
             }),
         _ => false,
     }
@@ -191,16 +220,17 @@ fn center_carried(
     points: &HashMap<(&str, &str), Vec<&SketchEntity<Planar>>>,
 ) -> bool {
     model.center_ref.as_ref().is_none_or(|native| {
-        points
-            .get(&(design.sketch.as_str(), native.as_str()))
-            .is_some_and(|candidates| {
-                candidates.iter().any(|point| {
-                    point
-                        .roles
-                        .iter()
-                        .any(|held| held.of == design.id && held.role == DefiningRole::Center)
+        !names_record(native)
+            || points
+                .get(&(design.sketch.as_str(), native.as_str()))
+                .is_some_and(|candidates| {
+                    candidates.iter().any(|point| {
+                        point
+                            .roles
+                            .iter()
+                            .any(|held| held.of == design.id && held.role == DefiningRole::Center)
+                    })
                 })
-            })
     })
 }
 
@@ -301,18 +331,14 @@ fn constraint_cut(
     };
     let kind = model.definition.kind();
     let geometric = super::super::sketch::geometric(kind, &loci);
-    let dimensional = super::super::sketch::dimension_parameter(kind, |_, _| None)
-        .and_then(|(parameter, quantity)| {
-            ir.design
-                .parameters
-                .iter()
-                .any(|p| {
-                    &p.id == parameter
-                        && p.kind == crate::design::units::ValueKind::Quantity(quantity)
-                })
-                .then(|| super::super::sketch::DimensionValue::Parameter(parameter.clone()))
+    let dimensional = super::super::sketch::dimension_parameter(kind)
+        .filter(|(parameter, quantity)| {
+            ir.design.parameters.iter().any(|p| {
+                &p.id == *parameter
+                    && p.kind == Some(crate::design::units::ValueKind::Quantity(*quantity))
+            })
         })
-        .and_then(|value| super::super::sketch::dimension(kind, &value, &loci));
+        .and_then(|(parameter, _)| super::super::sketch::dimension(kind, parameter, &loci));
     if geometric
         .or(dimensional)
         .is_some_and(|relation| relation == design.relation)
@@ -431,9 +457,6 @@ impl super::super::sketch::Loci for ConstraintLoci<'_> {
             PlanarCurve::Point(point) => Some([point.u, point.v]),
             _ => None,
         }
-    }
-    fn record(&self, _: &SketchNativeOperand) -> Option<Operand<Planar>> {
-        None
     }
     fn entity(&self, id: &crate::sketches::SketchEntityId) -> Operand<Planar> {
         if self.is_fusion_origin(id) {

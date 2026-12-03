@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact hole and circular-sweep geometry.
 
+use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
 use crate::vecmath::normalize;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::ProfileRef;
-use cadmpeg_ir::features::{
-    FeatureDefinition as IrFeatureDefinition, FeatureOperation as IrFeatureOperation,
-};
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::NonZeroLength;
 
 use crate::container::ContainerScan;
 
@@ -223,9 +219,7 @@ pub(in crate::decode) fn compact_simple_hole_geometry<'a>(
     Some(SimpleHoleGeometry {
         entry_surface_id: None,
         cylinder_rows,
-        extent: LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::from(length),
-        },
+        extent: NonZeroLength::from(length),
         geometry: CylinderSurface::new(
             frame.frame().finite_origin(),
             frame.frame().orthonormal_frame(),
@@ -368,32 +362,18 @@ pub(in crate::decode) fn single_cap_circular_sweep_geometry<'a>(
     })
 }
 
-pub(in crate::decode) fn circular_sweep_feature_definition(
-    profile: ProfileRef,
+pub(in crate::decode) fn circular_sweep_operation(
+    profile: Profile,
     sweep: &CircularSweepGeometry<'_>,
-    op: BooleanOp,
+    effect: Effect,
     solid: Option<bool>,
-) -> IrFeatureDefinition {
-    IrFeatureDefinition::Operation(IrFeatureOperation::Extrude {
+) -> Operation {
+    Operation::Extrude(Extrude {
         profile,
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::from(
-            sweep.direction,
-        ))
-        .map_or(
-            cadmpeg_ir::features::extents::ExtrudeDirection::Unresolved {},
-            |vector| cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector,
-                source: None,
-            },
-        ),
-        start: cadmpeg_ir::features::extents::ExtrudeStart::default(),
-        extent: sweep.extent.clone(),
-        op,
+        travel: Travel::new(sweep.direction),
+        extent: Some(sweep.extent),
+        effect,
         solid,
-        face_maker: None,
-        inner_wire_taper: None,
-        length_along_profile_normal: None,
-        allow_multi_profile_faces: None,
     })
 }
 
@@ -469,12 +449,7 @@ pub(in crate::decode) fn two_cap_circular_sweep_geometry<'a>(
                         && row.kind == crate::surface::SurfaceKind::Cylinder
                 })?;
         let (_, direction, termination) = hole_placement([first, second])?;
-        let extent = ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination,
-                draft: None,
-            },
-        };
+        let extent = ExtrudeExtent::OneSided(termination);
         let geometry = circular_sweep_cylinder_from_cap_outlines(
             [first, second],
             [cap(first), cap(second)].into_iter().flatten(),
@@ -578,9 +553,7 @@ pub(in crate::decode) fn extrusion_extent_and_direction(
             span.upper()
         };
         return Some((
-            ExtrudeExtent::OneSided {
-                side: blind_extrude_side(signed_length.abs())?,
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(signed_length.abs())?),
             direction.map(|value| value * signed_length.signum()),
         ));
     }
@@ -588,25 +561,14 @@ pub(in crate::decode) fn extrusion_extent_and_direction(
     let second = -span.lower();
     let scale = first.max(second).max(1.0);
     let extent = if (first - second).abs() <= EPS_EXTENT_AGREEMENT * scale {
-        ExtrudeExtent::Symmetric {
-            side: blind_extrude_side(first + second)?,
-        }
+        ExtrudeExtent::Symmetric(NonZeroLength::new(first + second)?)
     } else {
         ExtrudeExtent::TwoSided {
-            first: blind_extrude_side(first)?,
-            second: blind_extrude_side(second)?,
+            first: NonZeroLength::new(first)?,
+            second: NonZeroLength::new(second)?,
         }
     };
     Some((extent, direction))
-}
-
-pub(in crate::decode) fn blind_extrude_side(length: f64) -> Option<ExtrudeSide> {
-    Some(ExtrudeSide {
-        termination: LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(length)?,
-        },
-        draft: None,
-    })
 }
 
 #[cfg(test)]

@@ -23,7 +23,7 @@ use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 
-use super::extrude::profile::ProfileLoop;
+use super::extrude::profile::{ProfileLoop, ProfileRegion};
 use super::extrude::{self, add, distance_to_axis, dot, point, scale, sub, unique, vector};
 use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
@@ -52,6 +52,8 @@ pub(super) struct RevolvePlan<'a> {
     pub(super) preceding: usize,
     /// The loops of the profile region in stored order.
     pub(super) profile: Vec<ProfileLoop>,
+    /// Whether a curve that bounds nothing runs inside the profile region.
+    pub(super) open_curve: bool,
     /// The axis line, by its position in [`PlannedSketch::curves`].
     pub(super) axis: usize,
     /// The profile curves that lie on the axis line: their loop entries take
@@ -105,7 +107,7 @@ pub(super) fn plan<'a>(
         planned,
         after,
         preceding,
-        loops,
+        region: ProfileRegion { loops, open_curve },
         linear,
     } = rows.profiled(&revolve.profile)?;
     if revolve.loops.is_some() || revolve.fit.is_some() {
@@ -149,6 +151,7 @@ pub(super) fn plan<'a>(
         after,
         preceding,
         profile: loops,
+        open_curve,
         axis,
         on_axis,
         angle,

@@ -4,7 +4,8 @@
     "fragment": false,
     "scope": {
       "model": true,
-      "design": true
+      "design": true,
+      "process": false
     },
     "source": {
       "identity": {
@@ -263,7 +264,6 @@
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -293,10 +293,25 @@
       "parameters": [],
       "spreadsheets": [],
       "sheet_metal_rules": [],
+      "programs": [],
       "configurations": [],
       "arrangements": [],
+      "publications": [],
       "evaluations": [],
       "names": []
+    },
+    "process": {
+      "setups": [],
+      "operations": [],
+      "features": [],
+      "groups": [],
+      "tools": [],
+      "presets": [],
+      "machines": [],
+      "programs": [],
+      "parameters": [],
+      "toolpaths": [],
+      "states": []
     },
     "native": {
       "f3d": {
@@ -909,7 +924,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},
@@ -931,24 +946,12 @@
           "kind": "namespaced",
           "value": {
             "namespace": "f3d",
-            "code": "configuration.parameter-override-unbound",
-            "kind": "metadata_not_transferred"
+            "code": "configuration.referenced-design-unscoped",
+            "kind": "feature_history_retained"
           }
         },
         "severity": "warning",
-        "message": "2 Design configuration parameter override(s) were retained without an unambiguous neutral parameter identity."
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "namespace": "f3d",
-            "code": "configuration.feature-suppression-unbound",
-            "kind": "metadata_not_transferred"
-          }
-        },
-        "severity": "warning",
-        "message": "2 Design configuration feature state(s) were retained without an unambiguous neutral feature identity."
+        "message": "2 configuration row(s) have no design scope: f3d:configuration:variant#59:FusionAssetName[Active]/DesignConfigurationTable.123.dsgcfg4:wide f3d:configuration:variant#59:FusionAssetName[Active]/DesignConfigurationTable.123.dsgcfg6:narrow"
       }
     ],
     "notes": [

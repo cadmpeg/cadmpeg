@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-use super::{admission, definition_matches, native_losses, NativeReason, CLASS_ID};
+use super::{admission, native_losses, NativeReason, CLASS_ID};
+use crate::feature::node::{Node, Nodes};
+use crate::feature::operation::NO_OPERATIONS;
 use crate::feature::tests::{test_feature, test_label, test_property};
 use crate::feature::{
-    native_feature, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
@@ -132,27 +132,22 @@ fn coil_refusals_pin_the_loss_code_and_first_unresolved_operand() {
         (source, properties(), NativeReason::Polarity),
     ] {
         assert_eq!(reason(&source, &properties), expected);
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
         let label = test_label(0, 1, CLASS_ID, &[]);
-        let feature = native_feature(&ctx, &source.identity, Some(&label), source.id())
-            .expect("native feature");
-        assert!(definition_matches(
-            &feature,
-            &source,
-            false,
-            std::slice::from_ref(&label),
-            &properties
-        ));
+        let feature = Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("node");
         let inventory = FeatureInventory {
             features: vec![source],
             properties,
             labels: vec![label],
             ..Default::default()
         };
-        assert!(native_losses(&inventory, &[]).is_empty());
-        let losses = native_losses(&inventory, &[feature]);
+        assert!(native_losses(&inventory, Nodes::EMPTY).is_empty());
+        let losses = native_losses(
+            &inventory,
+            Nodes {
+                nodes: std::slice::from_ref(&feature),
+                operations: &NO_OPERATIONS,
+            },
+        );
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.namespace(), "inventor");
         assert_eq!(losses[0].code.local_code(), "feature.coil-operands-native");
@@ -260,11 +255,7 @@ fn coil_prefix_checks_record_identity_type_version_and_controls() {
 fn coil_loss_uses_class_owner_segment_and_placed_native_record() {
     let source = source();
     let label = test_label(0, 1, CLASS_ID, &[]);
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let feature =
-        native_feature(&ctx, &source.identity, Some(&label), source.id()).expect("native feature");
+    let feature = Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("node");
     let mut inventory = FeatureInventory {
         features: vec![source],
         properties: properties(),
@@ -282,11 +273,28 @@ fn coil_loss_uses_class_owner_segment_and_placed_native_record() {
                 label
             }
         };
-        assert!(native_losses(&inventory, std::slice::from_ref(&feature)).is_empty());
+        assert!(native_losses(
+            &inventory,
+            Nodes {
+                nodes: std::slice::from_ref(&feature),
+                operations: &NO_OPERATIONS
+            }
+        )
+        .is_empty());
         inventory.labels[0] = original;
     }
     inventory.labels.push(inventory.labels[0].clone());
-    assert_eq!(native_losses(&inventory, &[feature]).len(), 1);
+    assert_eq!(
+        native_losses(
+            &inventory,
+            Nodes {
+                nodes: std::slice::from_ref(&feature),
+                operations: &NO_OPERATIONS
+            }
+        )
+        .len(),
+        1
+    );
 }
 
 #[test]

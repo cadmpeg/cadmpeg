@@ -67,37 +67,30 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, id, 0),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(radius).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
     let mut sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
-            entities
-                .iter()
-                .map(|entity| {
-                    vec![SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
+        profiles: entities
+            .iter()
+            .map(|entity| {
+                vec![SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                }]
+            })
+            .collect::<Vec<_>>(),
         native_ref: None,
     }];
     let mut first = selection(10, 0, 11, true);
@@ -116,8 +109,8 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
     };
     assert_eq!(
         resolve(&sketches, &selections),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id.clone(),
                 vec![
                     SketchProfileRegion::loops(0, vec![1]).unwrap(),
@@ -136,8 +129,8 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
     repeated[1].identity_end_offset = repeated[0].identity_end_offset;
     assert_eq!(
         resolve(&sketches, &repeated),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id.clone(),
                 vec![SketchProfileRegion::loops(0, vec![1]).unwrap()],
             )
@@ -147,9 +140,9 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
     selections[0].groups[0].region[1].entries[0].primary_id = 11;
     assert!(resolve(&sketches, &selections).is_none());
     selections[0].groups[0].region[1].entries[0].primary_id = 12;
-    let mut profiles = sketches[0].profiles.iter().cloned().collect::<Vec<_>>();
+    let mut profiles = sketches[0].profiles.clone();
     profiles.push(profiles[0].clone());
-    sketches[0].profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap();
+    sketches[0].profiles = profiles;
     assert!(resolve(&sketches, &selections).is_none());
 }
 
@@ -170,37 +163,30 @@ fn typed_profile_without_a_scope_placement_joins_the_container_its_scope_record_
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, id, 0),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(radius).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
-            entities
-                .iter()
-                .map(|entity| {
-                    vec![SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
+        profiles: entities
+            .iter()
+            .map(|entity| {
+                vec![SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                }]
+            })
+            .collect::<Vec<_>>(),
         native_ref: None,
     }];
     let resolve = |placements: &[DesignSketchPlacement], containers: Vec<u32>| {
@@ -213,8 +199,8 @@ fn typed_profile_without_a_scope_placement_joins_the_container_its_scope_record_
         resolution.profile_curves = &selections;
         resolve_entity_selection_profile(&group, &resolution)
     };
-    let expected = Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+    let expected = Some(crate::design::profiles::ProfileRef::Planar(
+        crate::design::profiles::PlanarProfileRef::sketch_regions(
             sketch_id,
             vec![
                 SketchProfileRegion::loops(0, vec![]).unwrap(),
@@ -254,37 +240,30 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, id, 0),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(radius).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
-            entities
-                .iter()
-                .map(|entity| {
-                    vec![SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
+        profiles: entities
+            .iter()
+            .map(|entity| {
+                vec![SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                }]
+            })
+            .collect::<Vec<_>>(),
         native_ref: None,
     }];
 
@@ -300,11 +279,16 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
         resolution.profile_curves = selections;
         super::super::compact_profile_loop_selection(&group, &resolution)
     };
-    let expected = |indices| {
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_profiles(
+    let expected = |indices: Vec<u32>| {
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id.clone(),
-                indices,
+                indices
+                    .into_iter()
+                    .map(|index| {
+                        crate::design::profiles::SketchProfileRegion::loops(index, vec![]).unwrap()
+                    })
+                    .collect(),
             )
             .unwrap(),
         ))
@@ -357,8 +341,8 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     holed[1].identity_end_offset = holed[1].lists_end().unwrap();
     assert_eq!(
         resolve(&holed),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id.clone(),
                 vec![
                     SketchProfileRegion::loops(2, vec![]).unwrap(),
@@ -411,37 +395,30 @@ fn two_circle_profile_fixture() -> (
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, id, 0),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(x * 10.0, 0.0),
-                    radius: Length::new(1.0).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(x * 10.0, 0.0), Length::new(1.0).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
-            entities
-                .iter()
-                .map(|entity| {
-                    vec![SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
+        profiles: entities
+            .iter()
+            .map(|entity| {
+                vec![SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                }]
+            })
+            .collect::<Vec<_>>(),
         native_ref: None,
     }];
     (group, placements, sketch_id, curves, entities, sketches)
@@ -475,8 +452,8 @@ fn typed_profile_regions_omit_members_whose_profile_reference_is_lost() {
     );
     assert_eq!(
         resolve(&live.group, &live.profile_curves),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id.clone(),
                 vec![SketchProfileRegion::loops(0, vec![]).unwrap()],
             )
@@ -493,8 +470,8 @@ fn typed_profile_regions_omit_members_whose_profile_reference_is_lost() {
     assert_eq!(live.profile_curves[0].group_member_ordinal, 0);
     assert_eq!(
         resolve(&live.group, &live.profile_curves),
-        Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
+        Some(crate::design::profiles::ProfileRef::Planar(
+            crate::design::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id,
                 vec![SketchProfileRegion::loops(1, vec![]).unwrap()],
             )

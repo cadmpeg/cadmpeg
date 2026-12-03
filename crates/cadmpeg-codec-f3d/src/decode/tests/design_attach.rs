@@ -4,7 +4,6 @@
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json as json_wire;
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::CadIr;
 
@@ -14,9 +13,7 @@ use crate::records::configuration::{
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::recipes::DesignComponentNamingSpace;
-use crate::test_support::configuration_table::{
-    bool_cell, neutral_feature, object_target, table_document,
-};
+use crate::test_support::configuration_table::{bool_cell, object_target, table_document};
 
 fn space(record: u64, uuid: &str) -> DesignComponentNamingSpace {
     DesignComponentNamingSpace {
@@ -72,11 +69,15 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let native = crate::native::F3dNative {
+    scope.output_bodies = vec![BodyId::mint("test:model:body#unowned").unwrap()];
+    let mut native = crate::native::F3dNative {
         design_component_naming_spaces: vec![
             space(10, "11111111-1111-1111-1111-111111111111"),
             space(30, "22222222-2222-2222-2222-222222222222"),
         ],
+        design_feature_timelines: crate::design::test_support::synthetic_feature_timelines(
+            std::slice::from_ref(&scope),
+        ),
         design_parameter_scopes: vec![scope.clone()],
         design_configurations: vec![table],
         ..crate::native::F3dNative::default()
@@ -92,13 +93,6 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
             .unwrap(),
         );
     }
-    let mut feature = neutral_feature(&scope, "f3d:model:feature#origin");
-    feature.ordinal = 40;
-    feature.native_ref = Some(scope.id.clone());
-    feature.evaluation.set_outputs(
-        DistinctMembers::try_from(vec![BodyId::mint("test:model:body#unowned").unwrap()]).unwrap(),
-    );
-    ir.model.features.push(feature);
     let mut losses = Vec::new();
     let archive = crate::test_support::zip_fixture::f3d_with_configurations(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
@@ -106,7 +100,15 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
     );
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
-            crate::decode::attach_design(ctx, scan, &native, &mut ir, &mut losses)
+            crate::decode::attach_design(
+                ctx,
+                scan,
+                &mut native,
+                &crate::design::sketches::Sketches::default(),
+                &[],
+                &mut ir,
+                &mut losses,
+            )
         })
     })
     .unwrap();
@@ -117,14 +119,8 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
             .any(|loss| loss.code == F3dLossCode::ScopeOutputOwnerMismatch.kind()),
         "{losses:#?}"
     );
-    let attached = &ir.model.features[0];
-    assert!(attached.evaluation.outputs().is_empty());
-    assert_eq!(attached.suppressed, Some(false));
-    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
-    assert!(
-        report.findings.iter().any(|finding| finding.rule.as_str()
-            == "topology.active-configuration-suppression-disagrees-current-feature"),
-        "{:#?}",
-        report.findings
-    );
+    let attached = &native.design_parameter_scopes[0];
+    assert!(attached.output_bodies.is_empty());
+    assert!(attached.configured_suppression.is_none());
+    assert!(ir.model.features.is_empty());
 }

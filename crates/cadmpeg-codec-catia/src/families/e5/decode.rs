@@ -122,10 +122,10 @@ pub(in crate::families) fn try_decode_e5(
             }
             vertices.len()
         };
-        let points = {
+        let (points, points_derived) = {
             let roster = crate::families::e5::records::e5_vertices(&scan.data, vertex_count);
             if roster.len() == vertex_count {
-                roster
+                (roster, false)
             } else {
                 match topology.as_ref() {
                     Some(topology) => match derive_e5_vertices(ctx, topology, &surfaces, refusal) {
@@ -137,12 +137,12 @@ pub(in crate::families) fn try_decode_e5(
                                 let point = FinitePoint3::new(point)?;
                                 points.push(point);
                             }
-                            points
+                            (points, true)
                         }
-                        Ok(None) => Vec::new(),
+                        Ok(None) => (Vec::new(), false),
                         Err(error) => return Some(Err(error)),
                     },
-                    None => Vec::new(),
+                    None => (Vec::new(), false),
                 }
             }
         };
@@ -174,7 +174,9 @@ pub(in crate::families) fn try_decode_e5(
         };
         for (index, point) in points.iter().enumerate() {
             let point_id = admitted!(crate::resource::compose_index_id(&cadmpeg_ir::identity_namespace!("catia", "e5", "pt"), index, PointId::mint));
-            admitted!(annotate(&mut annotations, &point_id, "e5_0d_03", 0, "vertex_05_08_01", Exactness::ByteExact));
+            if points_derived {
+                annotations.exactness(&point_id, Exactness::Derived);
+            }
             if let Err(error) = admission.charge() {
                 return Some(Err(error));
             }
@@ -182,7 +184,6 @@ pub(in crate::families) fn try_decode_e5(
                 .points
                 .push(Point::new(point_id.clone(), *point, None));
             let vertex_id = admitted!(crate::resource::compose_index_id(&cadmpeg_ir::identity_namespace!("catia", "e5", "v"), index, VertexId::mint));
-            admitted!(annotate(&mut annotations, &vertex_id, "MainDataStream+SurfacicReps", 0, "vertex_05_08_01", Exactness::ByteExact));
             admitted!(annotations.derived(&vertex_id, "point").map(|_| ()).map_err(cadmpeg_core::CodecError::from));
             if let Err(error) = admission.charge() {
                 return Some(Err(error));
@@ -191,7 +192,6 @@ pub(in crate::families) fn try_decode_e5(
                 id: vertex_id,
                 point: point_id,
                 tolerance: None,
-                native_ref: None,
             });
         }
         for (index, circle) in circles.iter().enumerate() {
@@ -205,7 +205,6 @@ parameter_range: None,
                 id,
                 geometry: circle.geometry.clone(),
                 source_object: None,
-                native_ref: None,
             });
         }
         for (index, surface) in surfaces.iter().enumerate() {
@@ -225,7 +224,6 @@ parameter_range: None,
                 id,
                 geometry: surface.geometry.clone(),
                 source_object: None,
-                native_ref: None,
             });
         }
         for (index, jet) in rolling_ball_jets.iter().enumerate() {
@@ -255,7 +253,6 @@ parameter_range: None,
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             admitted!(annotate(&mut annotations, &procedural_id, "e5_0d_03", u64_from_index(jet.pos), "rolling_ball_jet_definition", Exactness::ByteExact));
             admitted!(annotations.derived(&procedural_id, "definition").map(|_| ()).map_err(cadmpeg_core::CodecError::from));
@@ -368,7 +365,7 @@ refusal,
         Some(Ok(FamilyOutput {
             ir,
             report: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true),
                 coverage: cadmpeg_ir::report::decode::Coverage::default(),
                 losses,
                 notes: Vec::new(),
@@ -1067,7 +1064,7 @@ fn attach_e5_free_vertices(
             annotations,
             &key,
             "e5_0d_03",
-            0,
+            None,
             "unbound_point_owner",
             Exactness::Inferred,
         )?;
@@ -1087,7 +1084,6 @@ fn attach_e5_free_vertices(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     admission.charge()?;
@@ -1669,12 +1665,9 @@ fn plan_e5_boundary<'a>(
                 DirectedParameterRange::new(side.pcurve_range).ok(),
             )),
         });
-        let Some(context) = IntcurveSupportContext::try_new(
-            sides,
-            left.curve_range,
-            std::array::from_fn(|_| Vec::new()),
-        )
-        .ok() else {
+        let Some(context) =
+            IntcurveSupportContext::without_discontinuities(sides, left.curve_range).ok()
+        else {
             return Ok(None);
         };
         intersections.insert(edge_ref, context);
@@ -1961,7 +1954,7 @@ fn emit_e5_curves_and_edges(
             annotations,
             &id,
             "e5_0d_03",
-            0,
+            None,
             "lifted_boundary_curve",
             Exactness::Derived,
         )?;
@@ -1972,7 +1965,6 @@ fn emit_e5_curves_and_edges(
             id,
             geometry: (geometry).clone(),
             source_object: None,
-            native_ref: None,
         });
     }
     for (&record_id, context) in intersections {
@@ -1986,7 +1978,7 @@ fn emit_e5_curves_and_edges(
             annotations,
             &id,
             "e5_0d_03",
-            0,
+            None,
             "c1_surface_intersection",
             Exactness::Derived,
         )?;
@@ -1998,7 +1990,7 @@ fn emit_e5_curves_and_edges(
                 id,
                 ProceduralCurveDefinition::Intersection {
                     context: context.clone(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -2018,7 +2010,7 @@ fn emit_e5_curves_and_edges(
             annotations,
             &id,
             "e5_0d_03",
-            0,
+            None,
             "parametric_surface_curve",
             Exactness::Derived,
         )?;
@@ -2030,7 +2022,7 @@ fn emit_e5_curves_and_edges(
                 id,
                 ProceduralCurveDefinition::SurfaceCurve {
                     family: SurfaceCurveFamily::Parametric {
-                        context: IntcurveSupportContext::try_new(
+                        context: IntcurveSupportContext::without_discontinuities(
                             [
                                 IntcurveSupportSide {
                                     surface: Some(surface.clone()),
@@ -2042,11 +2034,12 @@ fn emit_e5_curves_and_edges(
                                 },
                             ],
                             *range,
-                            std::array::from_fn(|_| Vec::new()),
                         )
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                         tail: None,
                     },
+
+                    fit_tolerance: None,
                 },
             ),
         );
@@ -2057,7 +2050,7 @@ fn emit_e5_curves_and_edges(
             annotations,
             &id,
             "e5_0d_03",
-            0,
+            None,
             "ff_edge_use",
             Exactness::ByteExact,
         )?;
@@ -2081,7 +2074,6 @@ fn emit_e5_curves_and_edges(
                 vertex_for_ref[&edge.end_vertex].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     Ok(())
@@ -2104,7 +2096,7 @@ fn emit_e5_pcurves(
             annotations,
             &id,
             "e5_0d_03",
-            0,
+            None,
             "surface_parameter_curve",
             Exactness::ByteExact,
         )?;
@@ -2124,7 +2116,6 @@ fn emit_e5_pcurves(
                 ),
                 None,
             ),
-            native_ref: None,
         });
     }
     Ok(())
@@ -2152,7 +2143,7 @@ fn emit_e5_bodies(
             annotations,
             &body_id,
             "e5_0d_03",
-            0,
+            None,
             "01_body",
             Exactness::ByteExact,
         )?;
@@ -2165,7 +2156,6 @@ fn emit_e5_bodies(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         for (component, component_faces) in plan.components.iter().enumerate() {
@@ -2176,7 +2166,7 @@ fn emit_e5_bodies(
                 annotations,
                 &region_id,
                 "e5_0d_03",
-                0,
+                None,
                 "derived_region",
                 Exactness::Inferred,
             )?;
@@ -2191,7 +2181,7 @@ fn emit_e5_bodies(
                 annotations,
                 &shell_id,
                 "e5_0d_03",
-                0,
+                None,
                 "derived_shell",
                 Exactness::Inferred,
             )?;
@@ -2300,7 +2290,7 @@ fn emit_e5_faces_loops_coedges(
             annotations,
             &face_id,
             "e5_0d_03",
-            0,
+            None,
             "00_advanced_face",
             Exactness::ByteExact,
         )?;
@@ -2328,7 +2318,6 @@ fn emit_e5_faces_loops_coedges(
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
 
         for loop_plan in &face_plan.loops {
@@ -2366,7 +2355,7 @@ fn emit_e5_faces_loops_coedges(
                 annotations,
                 &loop_id,
                 "e5_0d_03",
-                0,
+                None,
                 "09_loop",
                 Exactness::ByteExact,
             )?;
@@ -2381,7 +2370,6 @@ fn emit_e5_faces_loops_coedges(
                 id: loop_id.clone(),
                 face: face_id.clone(),
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
             for member in members {
                 let index = member.orientation.serialized_index;
@@ -2402,7 +2390,7 @@ fn emit_e5_faces_loops_coedges(
                     annotations,
                     &id,
                     "e5_0d_03",
-                    0,
+                    None,
                     "serialized_loop_member",
                     Exactness::ByteExact,
                 )?;
@@ -2444,7 +2432,6 @@ fn emit_e5_faces_loops_coedges(
                     },
                     pcurves,
                     use_curve: None,
-                    native_ref: None,
                 });
             }
         }
@@ -3004,13 +2991,12 @@ fn e5_occurrence_intersection_context(
     if (left.2[0] - right.2[0]).abs() > tolerance || (left.2[1] - right.2[1]).abs() > tolerance {
         return None;
     }
-    IntcurveSupportContext::try_new(
+    IntcurveSupportContext::without_discontinuities(
         [left, right].map(|side| IntcurveSupportSide {
             surface: Some(side.0.clone()),
             pcurve: Some(SupportPcurve::new(side.1.clone(), None)),
         }),
         left.2,
-        std::array::from_fn(|_| Vec::new()),
     )
     .ok()
 }
@@ -4353,7 +4339,6 @@ mod route_tests {
                 point: PointId::mint("catia:test:point#point-10".to_string())
                     .expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: VertexId::mint("catia:test:vertex#vertex-11".to_string())
@@ -4361,7 +4346,6 @@ mod route_tests {
                 point: PointId::mint("catia:test:point#point-11".to_string())
                     .expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         ir.geometry.points.push(Point::new(
@@ -4375,7 +4359,6 @@ mod route_tests {
             point: PointId::mint("catia:test:point#point-12".to_string())
                 .expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         });
         let surface = crate::families::e5::records::E5Surface {
             pos: 0,
@@ -4788,7 +4771,6 @@ mod route_tests {
                     .expect("valid test plane"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let mut unused = Vec::new();
             super::prune_e5_unused_surfaces(

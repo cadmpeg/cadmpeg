@@ -125,7 +125,7 @@ fn sketch_fixture() -> CadIr {
         visible: None,
         placement,
         profiles: SketchProfiles::default(),
-        native_ref: Some("test:native#sketch".to_owned()),
+        native_ref: Some("test:native:sketch#1".to_owned()),
     });
     let point = |key: &str, native: &str, u: f64, v: f64| {
         ModelEntity::new(
@@ -147,13 +147,13 @@ fn sketch_fixture() -> CadIr {
             }),
         )
         .with_construction(true)
-        .with_native_ref(Some("test:native#line".to_owned()))
+        .with_native_ref(Some("test:native:line#1".to_owned()))
         .with_endpoint_refs(vec![
-            "test:native#start".to_owned(),
-            "test:native#end".to_owned(),
+            "test:native:start#1".to_owned(),
+            "test:native:end#1".to_owned(),
         ]),
-        point(START, "test:native#start", 0.0, 0.0),
-        point(END, "test:native#end", 3.0, 4.0),
+        point(START, "test:native:start#1", 0.0, 0.0),
+        point(END, "test:native:end#1", 3.0, 4.0),
     ]);
     let (origin, normal, u_axis) = placement.resolved().unwrap();
     let z_axis = UnitVector3::normalized_nonzero(normal).unwrap();
@@ -181,7 +181,7 @@ fn sketch_fixture() -> CadIr {
         },
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-        native_ref: Some("test:native#sketch".to_owned()),
+        native_ref: Some(crate::ids::Identity::new("test:native:sketch#1").unwrap()),
     });
     let entities = ir
         .model
@@ -217,7 +217,10 @@ fn sketch_fixture() -> CadIr {
                 native: None,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
-                native_ref: model.native_ref.clone(),
+                native_ref: model
+                    .native_ref
+                    .as_deref()
+                    .and_then(crate::native::native_record_id),
             }
         })
         .collect::<Vec<_>>();
@@ -277,7 +280,7 @@ fn a_projected_entity_states_its_center_record_through_its_center_point() {
         .iter_mut()
         .find(|entity| entity.id().as_str() == LINE)
         .unwrap();
-    line.center_ref = Some("test:native#end".to_owned());
+    line.center_ref = Some("test:native:end#1".to_owned());
     assert_eq!(cuts(&ir)[LINE], fields(["center_ref"]));
     let end_point = ir
         .design
@@ -573,12 +576,13 @@ fn design_parameter(key: &str, name: &str) -> DesignParameter {
         owner: None,
         position: None,
         name: NonBlankString::new(name.to_owned()),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition: ParameterDefinition::Unset,
         value: Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap())),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -724,7 +728,7 @@ fn a_configuration_position_carries_the_same_model_ordinal() {
     ir.design.configurations.push(DesignConfiguration {
         id: id.clone(),
         scope: ProductDefinitionId::mint(SCOPE).unwrap(),
-        name: "Variant".to_owned(),
+        name: cadmpeg_core::text::NonBlankString::new("Variant".to_owned()),
         position: Some(4),
         parent: None,
         comment: None,
@@ -732,6 +736,7 @@ fn a_configuration_position_carries_the_same_model_ordinal() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     assert_eq!(cuts(&ir)[id.as_str()], fields(["active"]));
 
@@ -797,19 +802,19 @@ fn a_parameter_definition_is_carried_by_its_owner_feature_component() {
     let mut design = design_parameter("depth", "depth");
     design.owner = Some(ParameterOwner::Feature(owner.clone()));
     let feature = |component: Option<&str>| Feature {
+        unstated: None,
         id: owner.clone(),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
         },
         placement: None,
         component: component.map(|key| ProductDefinitionId::mint(key).unwrap()),
+        driven_by: None,
         native_ref: None,
     };
     let id = model.id.as_str().to_owned();
@@ -947,6 +952,7 @@ fn a_container_carries_the_model_owner_when_written() {
         [],
     );
     ir.design.containers.push(Container::Unordered {
+        name: None,
         id: container,
         kind: UnorderedKind::Group,
         members: BTreeSet::new(),

@@ -2,7 +2,7 @@
 //! Configuration-local parameter expressions and stored samples.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
@@ -10,11 +10,12 @@ use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::UnitSymbol;
-use cadmpeg_ir::features::parameters::DesignConfiguration as ModelConfiguration;
-use cadmpeg_ir::features::{ConfigurationId, ParameterId};
+use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::Configurations;
+use crate::design_read::parameters::ParameterValue as Stated;
+use crate::design_read::ConfigurationValues;
 use crate::design_v11::equations;
 use crate::design_v11::parameters::{literal_like, same_value, stored_literal, typed_cache};
 use crate::history::configuration::ConfigurationSamples;
@@ -24,25 +25,18 @@ type Tree<'a> = Cow<'a, Node<ParameterRef>>;
 
 pub(in crate::design_v11) fn project(
     configurations: &mut Configurations,
-    decoded: &[ModelConfiguration],
+    decoded: &ConfigurationValues,
     samples: &ConfigurationSamples,
     parameters: &mut [DesignParameter],
     length_unit: Option<UnitSymbol>,
-) -> (HashSet<ConfigurationId>, Vec<LossNote>) {
-    let mut cuts = HashSet::new();
+) -> Vec<LossNote> {
     let mut losses = Vec::new();
-    let by_configuration = decoded
-        .iter()
-        .map(|configuration| (&configuration.id, configuration))
-        .collect::<HashMap<_, _>>();
-    let base = configurations
-        .active
-        .as_ref()
-        .and_then(|id| by_configuration.get(id).copied());
-    let Some(base) = base else {
-        return (cuts, losses);
+    let none = BTreeMap::new();
+    let Some(active) = configurations.active.clone() else {
+        return losses;
     };
-    if let Some(observed) = samples.get(&base.id) {
+    let base = decoded.get(&active).unwrap_or(&none);
+    if let Some(observed) = samples.get(&active) {
         for parameter in parameters.iter_mut() {
             let Some(value) = sample(parameter, base, observed) else {
                 continue;
@@ -62,7 +56,7 @@ pub(in crate::design_v11) fn project(
                     expression,
                     Expression::Neutral(Neutral(Node::Boolean(_) | Node::Text(_)))
                 ) {
-                    stored_literal(&parameter.kind, &value, length_unit)
+                    stored_literal(parameter.kind.as_ref()?, &value, length_unit)
                 } else {
                     None
                 }
@@ -77,39 +71,46 @@ pub(in crate::design_v11) fn project(
     }
     let graph = Graph::new(parameters, length_unit);
     let base_values = samples
-        .get(&base.id)
+        .get(&active)
         .filter(|observed| !observed.is_empty())
         .map(|observed| {
             let mut values = vec![None; parameters.len()];
             for &position in &graph.ordered {
-                values[position] = sample(&parameters[position], base, observed)
-                    .or_else(|| graph.inherited(position, &values));
+                values[position] = sample(&parameters[position], base, observed);
             }
             values
         });
 
+    // Evaluation is used only to compare configuration samples; it is never
+    // installed as a source-stored base cache.
+    let base_evaluated = samples.get(&active).map(|observed| {
+        let mut values = vec![None; parameters.len()];
+        for &position in &graph.ordered {
+            values[position] = sample(&parameters[position], base, observed)
+                .or_else(|| graph.inherited(position, &values));
+        }
+        values
+    });
+
     let empty = HashSet::new();
     for record in &mut configurations.records {
-        if record.id == base.id {
+        if record.id == active {
             continue;
         }
-        let Some(state) = by_configuration.get(&record.id).copied() else {
-            continue;
-        };
+        let state = decoded.get(&record.id).unwrap_or(&none);
         let observed = samples.get(&record.id).unwrap_or(&empty);
-        if state.parameter_values.is_empty() && observed.is_empty() {
+        if state.is_empty() && observed.is_empty() {
             continue;
         }
         let repeats_base = |position: usize, inherited: Option<&ParameterValue>| {
             let parameter = &parameters[position];
-            let base_value = base_values
+            let base_value = base_evaluated
                 .as_ref()
                 .and_then(|values| values[position].as_ref())
                 .or(parameter.value.as_ref());
             state
-                .parameter_values
                 .get(&parameter.id)
-                .is_some_and(|value| base.parameter_values.get(&parameter.id) == Some(value))
+                .is_some_and(|value| base.get(&parameter.id) == Some(value))
                 && inherited
                     .zip(base_value)
                     .is_some_and(|(inherited, base)| same_value(inherited, base))
@@ -147,7 +148,7 @@ pub(in crate::design_v11) fn project(
             };
             let expression = inherited.and_then(|_| {
                 literal_like(expression, &value)
-                    .or_else(|| stored_literal(&parameter.kind, &value, length_unit))
+                    .or_else(|| stored_literal(parameter.kind.as_ref()?, &value, length_unit))
                     .map(|node| Expression::Neutral(Neutral(node)))
             });
             if expression.is_none() {
@@ -162,20 +163,28 @@ pub(in crate::design_v11) fn project(
                 },
             );
         }
-        if state.parameter_values.iter().any(|(id, value)| {
-            if let Some(&position) = graph.by_id.get(id) {
-                let effective = effective[position].as_ref();
-                let matched = match typed_cache(&parameters[position].kind, value.clone()) {
-                    Some(value) => effective.is_some_and(|effective| same_value(&value, effective)),
-                    None => repeats_base(position, effective),
-                };
-                return !matched
-                    && (observed.contains(id) || base.parameter_values.get(id) != Some(value));
+        for (id, value) in state {
+            let Some(&position) = graph.by_id.get(id) else {
+                if base.get(id) != Some(value) {
+                    unread.push(id);
+                }
+                continue;
+            };
+            let effective = effective[position].as_ref();
+            let matched = match parameters[position]
+                .kind
+                .as_ref()
+                .and_then(|kind| typed_cache(kind, value.clone()))
+            {
+                Some(value) => effective.is_some_and(|effective| same_value(&value, effective)),
+                None => repeats_base(position, effective),
+            };
+            if !matched && (observed.contains(id) || base.get(id) != Some(value)) {
+                unread.push(id);
             }
-            base.parameter_values.get(id) != Some(value)
-        }) {
-            cuts.insert(record.id.clone());
         }
+        unread.sort_unstable();
+        unread.dedup();
         if !unread.is_empty() {
             let mut named = NamedCount::default();
             for id in &unread {
@@ -204,21 +213,18 @@ pub(in crate::design_v11) fn project(
             parameter.value = value;
         }
     }
-    (cuts, losses)
+    losses
 }
 
 fn sample(
     parameter: &DesignParameter,
-    state: &ModelConfiguration,
+    state: &BTreeMap<ParameterId, Stated>,
     observed: &HashSet<ParameterId>,
 ) -> Option<ParameterValue> {
     if !observed.contains(&parameter.id) {
         return None;
     }
-    typed_cache(
-        &parameter.kind,
-        state.parameter_values.get(&parameter.id)?.clone(),
-    )
+    typed_cache(parameter.kind.as_ref()?, state.get(&parameter.id)?.clone())
 }
 
 struct Graph<'a> {
@@ -245,8 +251,10 @@ impl<'a> Graph<'a> {
                 ParameterDefinition::Expression(Expression::Source {
                     dialect: ExpressionDialect::SolidWorks,
                     tokens,
+                    ..
                 }) => {
-                    equations::source_tree(tokens, parameters, &parameter.kind, length_unit, &by_id)
+                    let kind = parameter.kind.as_ref();
+                    equations::source_tree(tokens, parameters, kind, length_unit, &by_id)
                         .map(Cow::Owned)
                 }
                 _ => None,
@@ -309,12 +317,12 @@ impl<'a> Graph<'a> {
         let result = evaluate(self.trees[position].as_deref()?, &mut |reference| {
             let &position = self.by_id.get(local(reference)?)?;
             cache_value(
-                &self.parameters[position].kind,
+                self.parameters[position].kind.as_ref()?,
                 effective[position].as_ref()?,
             )
         })
         .ok()?;
-        kind_value(&parameter.kind, result).ok()
+        kind_value(parameter.kind.as_ref()?, result).ok()
     }
 }
 

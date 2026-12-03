@@ -196,14 +196,14 @@ The codec's work and population caps bound repeated requests. The decoder
 admits the bytes and entities of each kept result together. A refusal
 at that admission leaves the session usable.
 
-An F3D or Inventor history nest admits its records and body and face names.
+An Inventor history body admits its records and body and face names.
 An Inventor state view admits the topology, naming attributes and body keys
 that its proofs read. A profile body admits its wires and copied spline
 coefficients. An identity lookup, source key check or Loft body kind probe
 keeps a scalar result and discards the temporary graph.
 
 A resource refusal gives up the affected evidence. The codec reports the
-limit on a bounded history body, Base source body, Loft result or unread
+limit on a bounded Inventor history body, Base source body, Loft result or unread
 profile body. `cadmpeg_asm::brep::inspect_with_header` and
 `inspect_with_table` read framed records and preserve the shell membership
 marks. The Model path copies withheld and passthrough spans and emits
@@ -355,8 +355,7 @@ Current codec routes:
   `retained_bytes_available()`.
 - FreeCAD link-array occurrences are admitted against `max_entities` before
   any is built. Sketch profile chaining has one `WorkBudget` per sketch; a
-  sketch that exhausts it keeps no profiles and reports
-  `sketch.profile-matching-bounded`, and later sketches still chain.
+  sketch that exhausts it keeps no profiles, and later sketches still chain.
 - Creo relation string text is working storage, not retained bytes: native
   record text is charged when it is serialized. Relation evaluation bounds it
   with local text caps that drop the value and report

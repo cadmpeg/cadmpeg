@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Selected-face split operands.
 
-use cadmpeg_ir::features::direct_edit::SplitFaceTool;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::FeatureId;
 
 use crate::{
     feature::{
@@ -19,7 +17,7 @@ pub(super) fn definition<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
     plane: impl Fn(u32) -> Option<FeatureId>,
-) -> Option<FeatureDefinition> {
+) -> Option<super::super::operation::Operation> {
     if source.save_version_major != 19
         || source.properties.marker() != 2
         || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
@@ -124,13 +122,10 @@ pub(super) fn definition<'a>(
     {
         return None;
     }
-    Some(FeatureDefinition::Operation(FeatureOperation::SplitFace {
-        targets: FaceSelection::Native(resolve(faces.index())?.id()),
-        tool: SplitFaceTool::Plane {
-            plane: plane(work_plane.record_ordinal()?)?,
-        },
-        method: cadmpeg_ir::features::surfaces::SplitFaceMethod::default(),
-    }))
+    Some(super::super::operation::Operation::SplitFace {
+        targets: resolve(faces.index())?.id(),
+        plane: plane(work_plane.record_ordinal()?)?,
+    })
 }
 
 #[cfg(test)]

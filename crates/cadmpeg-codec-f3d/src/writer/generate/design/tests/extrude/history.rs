@@ -19,6 +19,7 @@ use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, Picks, Principa
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::topology::Unstated;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::f3d_native;
@@ -46,9 +47,7 @@ pub(super) fn decoded_rollback(decoded: &CadIr) -> (Option<Rollback>, Vec<Member
 pub(super) fn with_fillet(ir: &mut CadIr) -> FeatureId {
     let fillet = feature(
         "fillet",
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Fillet,
-        },
+        FeatureOperation::unresolved(OperationFamily::Fillet),
     );
     let id = fillet.id.clone();
     ir.design.features.push(fillet);
@@ -365,11 +364,19 @@ fn a_rolled_back_extrude_follows_the_marker_with_its_definition() {
     let (rollback, members) = decoded_rollback(&decoded);
     assert_eq!(rollback, Some(Rollback::Before(members[2].clone())));
     assert_eq!(decoded.geometry.bodies.len(), 1);
-    let mut features = decoded.model.features.iter().collect::<Vec<_>>();
-    features.sort_by_key(|feature| feature.ordinal);
-    let names = features
+    let names = members
         .iter()
-        .filter_map(|feature| feature.name.as_deref())
+        .filter_map(|member| {
+            let Member::Feature(id) = member else {
+                return None;
+            };
+            decoded
+                .design
+                .features
+                .iter()
+                .find(|feature| &feature.id == id)
+                .and_then(|feature| feature.name.as_deref())
+        })
         .collect::<Vec<_>>();
     assert_eq!(names, ["Sketch1", "Extrude1", "Extrude2"]);
     let missing = loss(&report, EVALUATION_MISSING);
@@ -787,27 +794,10 @@ fn each_extrude_that_makes_a_new_body_commits_its_own_state() {
                 ),
             ]
         );
-        let mut features = decoded.model.features.iter().collect::<Vec<_>>();
-        features.sort_by_key(|feature| feature.ordinal);
-        let outputs = features
-            .iter()
-            .filter(|feature| {
-                matches!(
-                    feature.evaluation.definition(),
-                    cadmpeg_ir::features::FeatureDefinition::Operation(
-                        cadmpeg_ir::features::FeatureOperation::Extrude { .. }
-                    )
-                )
-            })
-            .map(|feature| feature.evaluation.outputs().clone())
-            .collect::<Vec<_>>();
-        let bodies = decoded
-            .geometry
-            .bodies
-            .iter()
-            .map(|body| vec![body.id.clone()])
-            .collect::<Vec<_>>();
-        assert_eq!(outputs, bodies);
+        // Both result bodies are in the current design state; the ordered
+        // history-chain assertion below checks the two stored transitions.
+        assert_eq!(decoded.design.scopes[0].current[0].bodies.len(), 2);
+        assert_eq!(built_extrudes(&decoded).len(), 1);
         assert_eq!(
             history_chain(&bytes),
             [
@@ -930,7 +920,8 @@ fn built_extrudes(decoded: &CadIr) -> Vec<FeatureId> {
                 feature.definition.operation,
                 FeatureOperation::Extrude(_)
                     | FeatureOperation::Unresolved {
-                        family: OperationFamily::Extrude
+                        family: OperationFamily::Extrude,
+                        ..
                     }
             )
             .then(|| id.clone())
@@ -993,9 +984,20 @@ fn a_history_true_write_decodes_each_stored_state_and_a_base_feature_rewrite_cha
         .iter()
         .all(|body| content.delta.removed.contains(body)));
 
-    let (again, _, _) = write_bytes_as(&decoded, MissingStateForm::HistoryTrue);
+    let (_, again, _) = write_bytes_as(&decoded, MissingStateForm::HistoryTrue);
+    assert_eq!(kinds(&again), kinds(&decoded));
+    assert_eq!(again.design.evaluations.len(), evaluations.len());
+
+    let mut partial = decoded.clone();
+    partial
+        .design
+        .features
+        .iter_mut()
+        .filter(|feature| extrudes.contains(&feature.id))
+        .for_each(|feature| feature.unstated = Some(Unstated::Members));
+    let (base, _, _) = write_bytes_as(&partial, MissingStateForm::HistoryTrue);
     let omitted = loss(
-        &again,
+        &base,
         &F3dLossCode::WriterDesignRecordOmitted.kind().to_string(),
     )
     .join("\n");
@@ -1141,7 +1143,7 @@ fn a_patched_write_keeps_the_stored_states_and_charges_no_evaluation() {
 fn an_extrude_that_changes_an_earlier_body_stays_in_the_base_feature() {
     let (ir, second) = with_a_second_extrude(Boolean::Apply {
         op: BooleanOp::Join,
-        targets: None,
+        targets: Some(cadmpeg_ir::design::options::Targets::All),
     });
     let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::GeometryTrue);
     assert_eq!(
@@ -1171,7 +1173,7 @@ fn an_extrude_that_changes_an_earlier_body_stays_in_the_base_feature() {
 fn joined_after_the_cube(held: bool) -> (CadIr, FeatureId) {
     let (mut ir, second) = with_a_second_extrude(Boolean::Apply {
         op: BooleanOp::Join,
-        targets: None,
+        targets: Some(cadmpeg_ir::design::options::Targets::All),
     });
     if held {
         let cube = cube_evaluation(&ir);
@@ -1443,17 +1445,10 @@ fn dimensioned_second_extrude() -> (CadIr, FeatureId, String) {
 /// Whether `decoded` holds a distance dimension bound to the parameter
 /// `Gap`.
 fn has_gap(decoded: &CadIr) -> bool {
-    use cadmpeg_ir::sketches::SketchConstraintDefinitionInput as Kind;
-    decoded.model.sketch_constraints.iter().any(|constraint| {
-        matches!(
-            constraint.definition.kind(),
-            Kind::Distance { parameter, .. }
-                if decoded
-                    .model
-                    .parameters
-                    .iter()
-                    .any(|row| &row.id == parameter && row.name == "Gap")
-        )
+    decoded.design.sketch_constraints.iter().any(|constraint| {
+        matches!(&constraint.relation,
+            cadmpeg_ir::design::ops::sketch::SketchRelation::Distance { value: Dimension::Parameter(parameter), .. }
+            if decoded.design.parameters.iter().any(|row| &row.id == parameter && row.name.as_ref().is_some_and(|name| name.as_str() == "Gap")))
     })
 }
 

@@ -3,18 +3,10 @@
 
 const EPS_SCALAR_ROUND_TRIP: f64 = 1.0e-12;
 
-use crate::design::tests::{definition, extrusion_definition};
 use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
 use crate::FcstdCodec;
-use cadmpeg_ir::features::extents::AngularTermination;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::revolve::RevolveExtent;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
-
-const EPS_REVOLUTION_HALF_TURN: f64 = 1.0e-12;
-const EPS_REVOLUTION_TWO_SIDED_ANGLES: f64 = 1.0e-12;
 
 #[test]
 fn indexed_edges_resolve_only_one_topology_identity() {
@@ -31,7 +23,7 @@ fn indexed_edges_resolve_only_one_topology_identity() {
         occurrence("base", 2, "second"),
         occurrence("other", 1, "other"),
     ];
-    let index = super::super::index_occurrences(&occurrences);
+    let index = super::super::resolve::index_occurrences(&occurrences);
     assert_eq!(
         index.get(&("base", "Edge", 1)).copied().flatten(),
         Some("first")
@@ -42,15 +34,17 @@ fn indexed_edges_resolve_only_one_topology_identity() {
     );
     assert_eq!(index.get(&("base", "Edge", 3)).copied().flatten(), None);
     occurrences.push(occurrence("base", 1, "ambiguous"));
-    let index = super::super::index_occurrences(&occurrences);
+    let index = super::super::resolve::index_occurrences(&occurrences);
     assert_eq!(index.get(&("base", "Edge", 1)).copied().flatten(), None);
 }
 
 #[test]
 fn part_fillet_uses_the_stored_edge_index() {
     use crate::test_support::test_archive::{rewrite_entry, CORE_OPERATIONS};
-    use cadmpeg_ir::features::selections::EdgeSelection;
-
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::design::selection::Picks;
     let selected = |indices: &[i32]| {
         let archive = rewrite_entry(CORE_OPERATIONS, "Edges", |_| {
             let mut bytes = Vec::new();
@@ -65,30 +59,43 @@ fn part_fillet_uses_the_stored_edge_index() {
         let decoded = FcstdCodec
             .decode(&mut Cursor::new(archive), &DecodeOptions::default())
             .unwrap();
-        let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) =
-            definition(&decoded, "PartFillet")
-        else {
-            panic!("fillet")
+        let feature = decoded
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "PartFillet"))
+            .unwrap();
+        let Operation::Fillet(fillet) = &feature.definition.operation else {
+            return None;
         };
-        groups.as_slice()[0].edges.clone()
+        let [FilletSet::Edges { edges, .. }] = fillet.sets.as_slice() else {
+            panic!("fillet set")
+        };
+        let Picks::Named(picks) = &edges.picks else {
+            return None;
+        };
+        picks
+            .as_slice()
+            .iter()
+            .map(|pick| match pick.resolved.as_deref() {
+                Some([EntityRef::Edge(id)]) => Some(id.as_str().to_owned()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
     };
-    let EdgeSelection::Resolved { edges: first, .. } = selected(&[1]) else {
-        panic!("Edge1")
-    };
-    let EdgeSelection::Resolved { edges: second, .. } = selected(&[2]) else {
-        panic!("Edge2")
-    };
+    let first = selected(&[1]).expect("Edge1");
+    let second = selected(&[2]).expect("Edge2");
     assert_eq!(first.len(), 1);
     assert_eq!(second.len(), 1);
     assert_ne!(first, second);
-    let EdgeSelection::Resolved { edges: both, .. } = selected(&[2, 1]) else {
-        panic!("two edges")
-    };
-    assert_eq!(both, [second[0].clone(), first[0].clone()]);
-    assert!(matches!(selected(&[1, 1]), EdgeSelection::Native(_)));
-    assert!(matches!(selected(&[0]), EdgeSelection::Native(_)));
-    assert!(matches!(selected(&[-1]), EdgeSelection::Native(_)));
-    assert!(matches!(selected(&[i32::MAX]), EdgeSelection::Native(_)));
+    assert_eq!(
+        selected(&[2, 1]),
+        Some(vec![second[0].clone(), first[0].clone()])
+    );
+    for invalid in [&[1, 1][..], &[0], &[-1], &[i32::MAX]] {
+        assert!(selected(invalid).is_none());
+    }
 }
 
 #[test]
@@ -119,6 +126,7 @@ fn part_fillet_and_chamfer_edge_values_admit_positive_lengths_once() {
         bytes
     };
     for (first, second, constructed) in [(2.0, 3.0, true), (-1.0, 3.0, false)] {
+        use cadmpeg_ir::design::feature::FeatureOperation as Operation;
         let fillet = edge_values(first, first);
         let chamfer = edge_values(first, second);
         let result = FcstdCodec
@@ -131,20 +139,23 @@ fn part_fillet_and_chamfer_edge_values_admit_positive_lengths_once() {
                 &DecodeOptions::default(),
             )
             .expect("Part dress-up entries");
-        let fillet = definition(&result, "Fillet");
-        let chamfer = definition(&result, "Chamfer");
+        let operation = |name: &str| {
+            &result
+                .ir()
+                .design
+                .features
+                .iter()
+                .find(|feature| crate::test_support::of_object(feature, name))
+                .unwrap()
+                .definition
+                .operation
+        };
         assert_eq!(
-            matches!(
-                fillet,
-                FeatureDefinition::Operation(FeatureOperation::Fillet { .. })
-            ),
+            matches!(operation("Fillet"), Operation::Fillet(_)),
             constructed
         );
         assert_eq!(
-            matches!(
-                chamfer,
-                FeatureDefinition::Operation(FeatureOperation::Chamfer { .. })
-            ),
+            matches!(operation("Chamfer"), Operation::Chamfer(_)),
             constructed
         );
     }
@@ -152,6 +163,12 @@ fn part_fillet_and_chamfer_edge_values_admit_positive_lengths_once() {
 
 #[test]
 fn transfers_revolution_fillet_and_chamfer_semantics() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp as DesignBoolean};
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="6" Dependencies="1">
  <ObjectDeps Name="Sketch" Count="0"/>
@@ -205,64 +222,66 @@ fn transfers_revolution_fillet_and_chamfer_semantics() {
             &DecodeOptions::default(),
         )
         .expect("core operations");
-    let definition = |name: &str| {
+    let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("feature")
-            .evaluation
-            .definition()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap()
     };
+    let Operation::Revolve(revolution) = &feature("Revolution").definition.operation else {
+        panic!("revolution")
+    };
+    assert!(
+        matches!(&revolution.profile.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id.as_str().ends_with("#Sketch"))))
+    );
+    assert!(
+        matches!(&revolution.span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::Amount(_)))
+    );
     assert!(matches!(
-        definition("Revolution"),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Revolve {
-            construction,
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Join
-        }) if matches!(construction.profile(), Some(cadmpeg_ir::features::profiles::PlanarProfileRef::Sketch(_)))
-            && matches!(construction.extent(), Some(RevolveExtent::OneSided {
-                    termination: AngularTermination::Angle { angle }
-                }) if (angle.get() - std::f64::consts::PI).abs() < EPS_REVOLUTION_HALF_TURN)
-    ));
-    assert!(matches!(
-        definition("Fillet"),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            groups,
-        })
-        if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            edges: cadmpeg_ir::features::selections::EdgeSelection::All,
-            radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Constant { radius: actual_radius },
-            tangency_weight: None,
-        }] if actual_radius.get() == 2.0)
-    ));
-    assert!(matches!(
-        definition("Chamfer"),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Chamfer {
-            groups,
-            flip_direction: true,
-        }) if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-            spec: cadmpeg_ir::features::edge_treatments::ChamferSpec::DistanceAngle { distance: actual_distance, angle }, ..
-        }] if ((angle.get() - std::f64::consts::FRAC_PI_6).abs() < 1.0e-12) && actual_distance.get() == 1.5)
-    ));
-    assert!(matches!(
-        definition("LegacyChamfer"),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Chamfer { groups, .. })
-            if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup {
-                spec: cadmpeg_ir::features::edge_treatments::ChamferSpec::Distance {
-                    distance: actual_distance
-                },
-                ..
-            }] if actual_distance.get() == 0.75)
-    ));
-    assert!(matches!(
-        definition("Profileless"),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction,
+        revolution.output.boolean,
+        Some(Boolean::Apply {
+            op: DesignBoolean::Join,
             ..
-        }) if construction.profile().is_none()
+        })
     ));
+    let Operation::Fillet(fillet) = &feature("Fillet").definition.operation else {
+        panic!("fillet")
+    };
+    let [FilletSet::Edges { edges, section, .. }] = fillet.sets.as_slice() else {
+        panic!("fillet set")
+    };
+    assert!(matches!(edges.picks, Picks::Rule { .. }));
+    assert!(matches!(section.size, Some(FilletSize::Radius(_))));
+    let Operation::Chamfer(chamfer) = &feature("Chamfer").definition.operation else {
+        panic!("chamfer")
+    };
+    let [set] = chamfer.sets.as_slice() else {
+        panic!("chamfer set")
+    };
+    assert!(matches!(set.size, Some(ChamferSize::DistanceAngle { .. })));
+    assert_eq!(set.flip, Some(Dimension::Literal(true)));
+    let Operation::Chamfer(chamfer) = &feature("LegacyChamfer").definition.operation else {
+        panic!("legacy chamfer")
+    };
+    assert!(
+        matches!(chamfer.sets.as_slice(), [set] if matches!(set.size, Some(ChamferSize::Distance(_))))
+    );
+    let Operation::Revolve(revolution) = &feature("Profileless").definition.operation else {
+        panic!("profileless")
+    };
+    assert!(matches!(revolution.profile.picks, Picks::Unread));
+    for (owner, name, expected) in [
+        ("Revolution", "Angle", std::f64::consts::PI),
+        ("Fillet", "Radius", 2.0),
+        ("Chamfer", "Size", 1.5),
+        ("Chamfer", "Angle", std::f64::consts::FRAC_PI_6),
+        ("LegacyChamfer", "Size", 0.75),
+    ] {
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{owner}.{name}");
+    }
 }
 
 #[test]
@@ -306,29 +325,45 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
         )
     }
 
-    fn assert_fillet(definition: &FeatureDefinition, all_edges: bool) {
-        assert!(matches!(
-            definition,
-            FeatureDefinition::Operation(FeatureOperation::Fillet { groups })
-                if matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::FilletGroup { edges, .. }]
-                    if matches!((all_edges, edges),
-                        (true, cadmpeg_ir::features::selections::EdgeSelection::All)
-                            | (false, cadmpeg_ir::features::selections::EdgeSelection::Native(_))))
-        ));
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+    use cadmpeg_ir::design::selection::Picks;
+    fn definition<'a>(result: &'a cadmpeg_ir::codec::DecodeResult, name: &str) -> &'a Operation {
+        &result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap()
+            .definition
+            .operation
     }
-
-    fn assert_chamfer(definition: &FeatureDefinition, all_edges: bool, flip_direction: bool) {
-        assert!(matches!(
-            definition,
-            FeatureDefinition::Operation(FeatureOperation::Chamfer {
-                groups,
-                flip_direction: actual_flip,
-            }) if *actual_flip == flip_direction
-                && matches!(groups.as_slice(), [cadmpeg_ir::features::edge_treatments::ChamferGroup { edges, .. }]
-                    if matches!((all_edges, edges),
-                        (true, cadmpeg_ir::features::selections::EdgeSelection::All)
-                            | (false, cadmpeg_ir::features::selections::EdgeSelection::Native(_))))
-        ));
+    fn assert_fillet(definition: &Operation, all_edges: bool) {
+        let Operation::Fillet(fillet) = definition else {
+            panic!("fillet")
+        };
+        let [FilletSet::Edges { edges, .. }] = fillet.sets.as_slice() else {
+            panic!("fillet set")
+        };
+        assert_eq!(matches!(edges.picks, Picks::Rule { .. }), all_edges);
+        if !all_edges {
+            assert!(matches!(edges.picks, Picks::Named(_)));
+        }
+    }
+    fn assert_chamfer(definition: &Operation, all_edges: bool, flip_direction: bool) {
+        let Operation::Chamfer(chamfer) = definition else {
+            panic!("chamfer")
+        };
+        let [set] = chamfer.sets.as_slice() else {
+            panic!("chamfer set")
+        };
+        assert_eq!(set.flip, Some(Dimension::Literal(flip_direction)));
+        assert_eq!(matches!(set.edges.picks, Picks::Rule { .. }), all_edges);
+        if !all_edges {
+            assert!(matches!(set.edges.picks, Picks::Named(_)));
+        }
     }
 
     let malformed_values = [
@@ -379,21 +414,18 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
                 )
                 .expect("malformed dress-up flag");
             if target == "UseAllEdges" {
-                assert!(matches!(
-                    definition(&result, "Fillet"),
-                    FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::Fillet"
-                ));
-                assert!(matches!(
-                    definition(&result, "Chamfer"),
-                    FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::Chamfer"
-                ));
+                assert!(
+                    matches!(definition(&result, "Fillet"), Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Fillet")
+                );
+                assert!(
+                    matches!(definition(&result, "Chamfer"), Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Chamfer")
+                );
                 assert_eq!(result.report().losses.len(), 2);
             } else {
                 assert_fillet(definition(&result, "Fillet"), true);
-                assert!(matches!(
-                    definition(&result, "Chamfer"),
-                    FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::Chamfer"
-                ));
+                assert!(
+                    matches!(definition(&result, "Chamfer"), Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Chamfer")
+                );
                 assert_eq!(result.report().losses.len(), 1);
             }
             assert_valid_document(result.ir());
@@ -424,21 +456,25 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
     }
 
     fn flip_direction(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
-        let definition = result
+        let feature = result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Chamfer"))
-            .expect("chamfer")
-            .evaluation
-            .definition();
-        match definition {
-            FeatureDefinition::Operation(FeatureOperation::Chamfer { flip_direction, .. }) => {
-                *flip_direction
-            }
-            definition => panic!("unexpected chamfer definition: {definition:?}"),
-        }
+            .find(|feature| crate::test_support::of_object(feature, "Chamfer"))
+            .unwrap();
+        let cadmpeg_ir::design::feature::FeatureOperation::Chamfer(chamfer) =
+            &feature.definition.operation
+        else {
+            panic!("chamfer")
+        };
+        let [set] = chamfer.sets.as_slice() else {
+            panic!("set")
+        };
+        let Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) = set.flip else {
+            panic!("flip")
+        };
+        value
     }
 
     for (program_version, chamfer_type, expected) in [
@@ -468,7 +504,7 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
                 .unwrap();
             assert_eq!(flip_direction(&recovered), expected);
             assert_eq!(recovered.ir().geometry, result.ir().geometry);
-            assert_eq!(recovered.ir().model, result.ir().model);
+            assert_eq!(recovered.ir().design, result.ir().design);
             assert!(recovered.report().losses.iter().any(|loss| loss.code
                 == crate::loss::FreecadLossCode::ProgramVersionNoncanonical
                     .note("")
@@ -479,6 +515,21 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
 
 #[test]
 fn distinguishes_absent_and_malformed_part_extrusion_flags() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::Span;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::design::options::BodyForm;
+    fn operation(result: &cadmpeg_ir::codec::DecodeResult) -> &Operation {
+        &result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Extrusion"))
+            .unwrap()
+            .definition
+            .operation
+    }
     let base_properties = [
         (
             "Solid",
@@ -519,10 +570,9 @@ fn distinguishes_absent_and_malformed_part_extrusion_flags() {
             .expect("extrusion flag document")
     };
     let assert_native = |result: &cadmpeg_ir::codec::DecodeResult| {
-        assert!(matches!(
-            extrusion_definition(result),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "Part::Extrusion"
-        ));
+        assert!(
+            matches!(operation(result), Operation::Native { kind, .. } if kind.as_str() == "fcstd:Part::Extrusion")
+        );
         crate::test_support::assert_native_feature_losses(
             result,
             &["Extrusion"],
@@ -530,34 +580,21 @@ fn distinguishes_absent_and_malformed_part_extrusion_flags() {
             false,
         );
     };
-
     for target in ["Solid", "Reversed", "Symmetric"] {
         let result = decode(&document(target, None));
         assert!(result.report().losses.is_empty(), "{target}");
-        let FeatureDefinition::Operation(FeatureOperation::Extrude {
-            direction,
-            extent,
-            solid,
-            ..
-        }) = extrusion_definition(&result)
-        else {
-            panic!("{target} absent carrier");
+        let Operation::Extrude(extrude) = operation(&result) else {
+            panic!("{target}")
         };
         match target {
-            "Solid" => assert_eq!(*solid, Some(false)),
-            "Reversed" => assert!(matches!(
-                direction,
-                cadmpeg_ir::features::extents::ExtrudeDirection::Explicit { vector, .. }
-                    if vector.z == 1.0
-            )),
-            "Symmetric" => assert!(matches!(
-                extent,
-                cadmpeg_ir::features::extents::ExtrudeExtent::TwoSided { .. }
-            )),
+            "Solid" => assert_eq!(extrude.output.body, Some(BodyForm::Sheet)),
+            "Reversed" => assert!(
+                matches!(&extrude.direction, Some(ExtrudeDirection::Along { direction, .. }) if direction.resolved.as_ref().unwrap().as_raw().z == 1.0)
+            ),
+            "Symmetric" => assert!(matches!(extrude.span, Some(Span::Between { .. }))),
             _ => unreachable!(),
         }
     }
-
     let valid = [
         (
             "Solid",
@@ -575,26 +612,15 @@ fn distinguishes_absent_and_malformed_part_extrusion_flags() {
     for (target, replacement) in valid {
         let result = decode(&document(target, Some(replacement)));
         assert!(result.report().losses.is_empty(), "{target}");
-        let FeatureDefinition::Operation(FeatureOperation::Extrude {
-            direction,
-            extent,
-            solid,
-            ..
-        }) = extrusion_definition(&result)
-        else {
-            panic!("{target} valid carrier");
+        let Operation::Extrude(extrude) = operation(&result) else {
+            panic!("{target}")
         };
         match target {
-            "Solid" => assert_eq!(*solid, Some(true)),
-            "Reversed" => assert!(matches!(
-                direction,
-                cadmpeg_ir::features::extents::ExtrudeDirection::Explicit { vector, .. }
-                    if vector.z == -1.0
-            )),
-            "Symmetric" => assert!(matches!(
-                extent,
-                cadmpeg_ir::features::extents::ExtrudeExtent::Symmetric { .. }
-            )),
+            "Solid" => assert_eq!(extrude.output.body, Some(BodyForm::Solid)),
+            "Reversed" => assert!(
+                matches!(&extrude.direction, Some(ExtrudeDirection::Along { direction, .. }) if direction.resolved.as_ref().unwrap().as_raw().z == -1.0)
+            ),
+            "Symmetric" => assert!(matches!(extrude.span, Some(Span::Symmetric { .. }))),
             _ => unreachable!(),
         }
     }
@@ -626,6 +652,20 @@ fn distinguishes_absent_and_malformed_part_extrusion_flags() {
 
 #[test]
 fn distinguishes_absent_and_malformed_revolution_flags() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::Span;
+    use cadmpeg_ir::design::options::{BodyForm, LoopNesting};
+    fn operation<'a>(result: &'a cadmpeg_ir::codec::DecodeResult, name: &str) -> &'a Operation {
+        &result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap()
+            .definition
+            .operation
+    }
     let part_design_flags = [
         (
             "Midplane",
@@ -696,7 +736,7 @@ fn distinguishes_absent_and_malformed_revolution_flags() {
     };
     let assert_native = |result: &cadmpeg_ir::codec::DecodeResult, name: &str, kind: &str| {
         assert!(
-            matches!(definition(result, name), FeatureDefinition::Operation(FeatureOperation::Native { kind: value, .. }) if value.as_str() == kind)
+            matches!(operation(result, name), Operation::Native { kind: value, .. } if value.as_str() == format!("fcstd:{kind}"))
         );
         crate::test_support::assert_native_feature_losses(
             result,
@@ -705,7 +745,6 @@ fn distinguishes_absent_and_malformed_revolution_flags() {
             false,
         );
     };
-
     for (name, target) in [
         ("PartDesignRevolution", "Midplane"),
         ("PartDesignRevolution", "Reversed"),
@@ -715,46 +754,29 @@ fn distinguishes_absent_and_malformed_revolution_flags() {
     ] {
         let result = decode(&document(name, target, None));
         assert!(result.report().losses.is_empty(), "{name}.{target}");
-        match (name, target) {
-            ("PartDesignRevolution", "Midplane") => assert!(matches!(
-                definition(&result, name),
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction,
-                    ..
-                }) if matches!(construction.extent(), Some(RevolveExtent::OneSided { .. }))
-            )),
-            ("PartDesignRevolution", "Reversed") => assert!(matches!(
-                definition(&result, name),
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction,
-                    ..
-                }) if construction.axis().is_some_and(|axis| axis.direction.y == 1.0)
-            )),
-            ("PartDesignRevolution", "AllowMultiFace") => assert!(matches!(
-                definition(&result, name),
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction,
-                    ..
-                }) if construction.allow_multi_profile_faces() == Some(false)
-            )),
-            ("StandaloneRevolution", "Symmetric") => assert!(matches!(
-                definition(&result, name),
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction,
-                    ..
-                }) if matches!(construction.extent(), Some(RevolveExtent::OneSided { .. }))
-            )),
-            ("StandaloneRevolution", "Solid") => assert!(matches!(
-                definition(&result, name),
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction,
-                    ..
-                }) if construction.solid() == Some(false)
-            )),
+        let Operation::Revolve(revolve) = operation(&result, name) else {
+            panic!("{name}")
+        };
+        match target {
+            "Midplane" | "Symmetric" => assert!(matches!(revolve.span, Some(Span::Between { .. }))),
+            "Reversed" => assert_eq!(
+                revolve
+                    .axis
+                    .as_ref()
+                    .unwrap()
+                    .resolved
+                    .as_ref()
+                    .unwrap()
+                    .direction
+                    .as_raw()
+                    .y,
+                1.0
+            ),
+            "AllowMultiFace" => assert_eq!(revolve.loops, None),
+            "Solid" => assert_eq!(revolve.output.body, Some(BodyForm::Sheet)),
             _ => unreachable!(),
         }
     }
-
     let valid = [
         (
             "PartDesignRevolution",
@@ -785,42 +807,28 @@ fn distinguishes_absent_and_malformed_revolution_flags() {
     for (name, target, replacement) in valid {
         let result = decode(&document(name, target, Some(replacement)));
         assert!(result.report().losses.is_empty(), "{name}.{target}");
-        match (name, target) {
-            ("PartDesignRevolution", "Midplane") => assert!(matches!(
-                definition(&result, name),
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction,
-                    ..
-                }) if matches!(construction.extent(), Some(RevolveExtent::Symmetric { .. }))
-            )),
-            ("PartDesignRevolution", "Reversed") => assert!(matches!(
-                definition(&result, name),
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction,
-                    ..
-                }) if construction.axis().is_some_and(|axis| axis.direction.y == -1.0)
-            )),
-            ("PartDesignRevolution", "AllowMultiFace") => assert!(matches!(
-                definition(&result, name),
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction,
-                    ..
-                }) if construction.allow_multi_profile_faces() == Some(false)
-            )),
-            ("StandaloneRevolution", "Symmetric") => assert!(matches!(
-                definition(&result, name),
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction,
-                    ..
-                }) if matches!(construction.extent(), Some(RevolveExtent::Symmetric { .. }))
-            )),
-            ("StandaloneRevolution", "Solid") => assert!(matches!(
-                definition(&result, name),
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction,
-                    ..
-                }) if construction.solid() == Some(true)
-            )),
+        let Operation::Revolve(revolve) = operation(&result, name) else {
+            panic!("{name}")
+        };
+        match target {
+            "Midplane" | "Symmetric" => {
+                assert!(matches!(revolve.span, Some(Span::Symmetric { .. })));
+            }
+            "Reversed" => assert_eq!(
+                revolve
+                    .axis
+                    .as_ref()
+                    .unwrap()
+                    .resolved
+                    .as_ref()
+                    .unwrap()
+                    .direction
+                    .as_raw()
+                    .y,
+                -1.0
+            ),
+            "AllowMultiFace" => assert_eq!(revolve.loops, Some(LoopNesting::OneLevel)),
+            "Solid" => assert_eq!(revolve.output.body, Some(BodyForm::Solid)),
             _ => unreachable!(),
         }
     }
@@ -866,6 +874,13 @@ fn distinguishes_absent_and_malformed_revolution_flags() {
 
 #[test]
 fn transfers_non_default_revolution_branches() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::options::{
+        BodyForm, Boolean, BooleanOp as DesignBoolean, LoopNesting, NativeOption,
+    };
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="7">
  <Object type="Sketcher::SketchObject" name="Sketch" id="1"/>
@@ -934,77 +949,110 @@ fn transfers_non_default_revolution_branches() {
             &DecodeOptions::default(),
         )
         .expect("revolution branches");
-    let definition = |name: &str| {
+    let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
-            .evaluation
-            .definition()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap()
     };
+    let revolve = |name: &str| {
+        let Operation::Revolve(revolve) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        revolve
+    };
+    let first = revolve("ToFirst");
+    let axis = first.axis.as_ref().unwrap().resolved.as_ref().unwrap();
+    assert_eq!(
+        axis.origin.get(),
+        cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
+    );
+    assert_eq!(axis.direction.as_raw().y, 1.0);
+    assert!(
+        matches!(&first.span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::Next))
+    );
+    assert!(
+        matches!(&revolve("ToFace").span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::ToGeometry { .. }))
+    );
+    assert!(
+        matches!(&revolve("TwoAngles").span, Some(Span::Between { start, end }) if matches!(start.as_ref(), Limit::Amount(_)) && matches!(end.as_ref(), Limit::Amount(_)))
+    );
+    let mid = revolve("Midplane");
+    let axis = mid.axis.as_ref().unwrap();
+    assert_eq!(axis.resolved.as_ref().unwrap().direction.as_raw().y, -1.0);
+    assert!(!axis.inputs.is_empty());
+    assert!(matches!(mid.span, Some(Span::Symmetric { .. })));
     assert!(matches!(
-        definition("ToFirst"),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction,
+        mid.native_options.get("fcstd:FuseOrder"),
+        Some(NativeOption::Integer(Dimension::Literal(1)))
+    ));
+    assert_eq!(mid.output.body, Some(BodyForm::Solid));
+    assert_eq!(mid.loops, Some(LoopNesting::OneLevel));
+    let through = revolve("ThroughAll");
+    assert!(
+        matches!(&through.span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::ThroughAll))
+    );
+    assert!(matches!(
+        through.output.boolean,
+        Some(Boolean::Apply {
+            op: DesignBoolean::Cut,
             ..
-        }) if construction.axis().is_some_and(|axis| axis.direction.y == 1.0
-            && axis.origin == cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
-            && matches!(construction.extent(), Some(RevolveExtent::OneSided {
-                    termination: AngularTermination::ToFirst {}
-                }))
+        })
     ));
-    assert!(matches!(
-        definition("ToFace"),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction,
-            ..
-        }) if matches!(construction.extent(), Some(RevolveExtent::OneSided {
-            termination: AngularTermination::ToFace { .. }
-        }))
-    ));
-    assert!(matches!(
-        definition("TwoAngles"),
-        FeatureDefinition::Operation(FeatureOperation::Revolve { construction, .. })
-            if matches!(construction.extent(), Some(RevolveExtent::TwoSided { first: AngularTermination::Angle { angle: first }, second: AngularTermination::Angle { angle: second } })
-                if (first.get() - 120_f64.to_radians()).abs() < EPS_REVOLUTION_TWO_SIDED_ANGLES
-                    && (second.get() - 30_f64.to_radians()).abs() < EPS_REVOLUTION_TWO_SIDED_ANGLES)
-    ));
-    assert!(matches!(
-        definition("Midplane"),
-        FeatureDefinition::Operation(FeatureOperation::Revolve { construction, .. })
-            if construction.axis().is_some_and(|axis| axis.direction.y == -1.0
-                && matches!(&axis.reference, Some(cadmpeg_ir::features::profiles::PathRef::Native(reference)) if reference.ends_with(":ReferenceAxis")))
-                && matches!(construction.extent(), Some(RevolveExtent::Symmetric { termination: AngularTermination::Angle { .. } }))
-                && construction.fuse_order() == Some(cadmpeg_ir::features::revolve::RevolutionFuseOrder::FeatureFirst)
-                && construction.solid() == Some(true)
-                && construction.allow_multi_profile_faces() == Some(false)
-    ));
-    assert!(matches!(
-        definition("ThroughAll"),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction,
-            op: BooleanOp::Cut
-        }) if matches!(construction.extent(), Some(RevolveExtent::OneSided {
-            termination: AngularTermination::ThroughAll {}
-        }))
-    ));
-    assert!(matches!(
-        definition("Standalone"),
-        FeatureDefinition::Operation(FeatureOperation::Revolve { construction, op: BooleanOp::NewBody })
-            if matches!(construction.profile(), Some(cadmpeg_ir::features::profiles::PlanarProfileRef::Sketch(_)))
-                && construction.axis().is_some_and(|axis| axis.direction.z == 1.0
-                    && matches!(&axis.reference, Some(cadmpeg_ir::features::profiles::PathRef::Native(reference)) if reference.ends_with(":AxisLink")))
-                && matches!(construction.extent(), Some(RevolveExtent::Symmetric { termination: AngularTermination::Angle { .. } }))
-                && construction.solid() == Some(true)
-                && construction.face_maker() == Some(&cadmpeg_ir::features::sweeps::FaceMaker::Unified)
-    ));
+    let standalone = revolve("Standalone");
+    assert!(
+        matches!(&standalone.profile.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id.as_str().ends_with("#Sketch"))))
+    );
+    let axis = standalone.axis.as_ref().unwrap();
+    assert_eq!(axis.resolved.as_ref().unwrap().direction.as_raw().z, 1.0);
+    assert!(!axis.inputs.is_empty());
+    assert!(matches!(standalone.span, Some(Span::Symmetric { .. })));
+    assert_eq!(standalone.output.body, Some(BodyForm::Solid));
+    assert!(matches!(standalone.output.boolean, Some(Boolean::NewBody)));
+    for (name, expected) in [
+        ("Angle", 120_f64.to_radians()),
+        ("Angle2", 30_f64.to_radians()),
+    ] {
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature("TwoAngles").id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{name}");
+    }
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    for (owner, name, selector) in [
+        ("ToFace", "UpToFace", "Face1"),
+        ("Midplane", "ReferenceAxis", "H_Axis"),
+        ("Standalone", "AxisLink", "Edge1"),
+    ] {
+        let property = properties
+            .iter()
+            .find(|property| {
+                property.owner.ends_with(&format!("#{owner}")) && property.name == name
+            })
+            .unwrap();
+        assert_eq!(
+            property.links()[0].as_ref().unwrap().subelements(),
+            [selector]
+        );
+    }
+    assert!(properties
+        .iter()
+        .any(|property| property.owner.ends_with("#Standalone")
+            && property.name == "FaceMakerClass"
+            && property.xml.text().contains("Part::FaceMakerUnified")));
 }
 
 #[test]
 pub(crate) fn transfers_part_and_partdesign_analytic_primitives() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::swept::PrimitiveShape;
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="3" Dependencies="1">
  <ObjectDeps Name="Box" Count="0"/>
@@ -1042,36 +1090,47 @@ pub(crate) fn transfers_part_and_partdesign_analytic_primitives() {
     let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("primitive")
-            .evaluation
-            .definition()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap()
     };
-    assert!(matches!(
-        feature("Box"),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Primitive {
-            solid, placement: None, op: cadmpeg_ir::features::operation_settings::BooleanOp::NewBody }) if matches!(solid.kind(), cadmpeg_ir::features::primitives::PrimitiveSolidKind::Box {
-                length: actual_length,
-                width: actual_width,
-                height: actual_height,
-            } if actual_length.get() == 10.0 && actual_width.get() == 20.0 && actual_height.get() == 30.0)
-    ));
-    assert!(matches!(
-        feature("AddCylinder"),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Primitive {
-            solid, placement: None, op: cadmpeg_ir::features::operation_settings::BooleanOp::Join }) if matches!(solid.kind(), cadmpeg_ir::features::primitives::PrimitiveSolidKind::Cylinder {
-                angle,
-                ..
-            } if (angle.get() - std::f64::consts::PI).abs() < 1.0e-12)
-    ));
-    assert!(matches!(
-        feature("CutCone"),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Primitive {
-            solid, placement: None, op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut }) if matches!(solid.kind(), cadmpeg_ir::features::primitives::PrimitiveSolidKind::Cone { .. })
-    ));
+    for (name, boolean) in [
+        ("Box", None),
+        ("AddCylinder", Some(BooleanOp::Join)),
+        ("CutCone", Some(BooleanOp::Cut)),
+    ] {
+        let Operation::Primitive(primitive) = &feature(name).definition.operation else {
+            panic!("{name}")
+        };
+        assert!(matches!(
+            (name, &primitive.shape),
+            ("Box", PrimitiveShape::Box { .. })
+                | ("AddCylinder", PrimitiveShape::Cylinder { .. })
+                | ("CutCone", PrimitiveShape::Cone { .. })
+        ));
+        match boolean {
+            None => assert!(matches!(primitive.output.boolean, Some(Boolean::NewBody))),
+            Some(expected) => assert!(
+                matches!(&primitive.output.boolean, Some(Boolean::Apply { op, .. }) if *op == expected)
+            ),
+        }
+    }
+    for (owner, name, expected) in [
+        ("Box", "Length", 10.0),
+        ("Box", "Width", 20.0),
+        ("Box", "Height", 30.0),
+        ("AddCylinder", "Radius", 4.0),
+        ("AddCylinder", "Height", 8.0),
+        ("AddCylinder", "Angle", std::f64::consts::PI),
+        ("CutCone", "Radius1", 3.0),
+        ("CutCone", "Radius2", 0.0),
+        ("CutCone", "Height", 6.0),
+        ("CutCone", "Angle", std::f64::consts::TAU),
+    ] {
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|value| value.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{owner}.{name}");
+    }
     assert_eq!(result.report().losses.len(), 3);
     assert!(result
         .report()
@@ -1118,11 +1177,16 @@ fn retains_vendor_qualified_primitive_like_types_as_native_objects() {
     assert!(objects
         .iter()
         .any(|object| object.type_name == "Part::VendorBox" && object.data.is_some()));
-    assert!(result.ir().model.features.is_empty());
+    assert!(result.ir().design.features.is_empty());
 }
 
 #[test]
 fn transfers_parametric_part_helix_and_spiral_construction() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::surface::CurveDefinition;
+    use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, SpiralLaw};
+    use cadmpeg_ir::design::options::{Hand, NativeOption};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
  <Object type="Part::Helix" name="Helix" id="1"/>
@@ -1151,51 +1215,108 @@ fn transfers_parametric_part_helix_and_spiral_construction() {
             &DecodeOptions::default(),
         )
         .expect("parametric curves");
-    let definition = |name: &str| {
+    let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"))
-            .evaluation
-            .definition()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap()
+    };
+    let Operation::Curve(curve) = &feature("Helix").definition.operation else {
+        panic!("helix")
+    };
+    let CurveDefinition::Helix(helix) = &curve.definition else {
+        panic!("helix definition")
     };
     assert!(matches!(
-        definition("Helix"),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Helix {
-            radius: actual_radius,
-            shape: cadmpeg_ir::features::sweeps::HelixShape::Conical {
-                pitch,
-                cone_angle: angle,
-            },
-            revolutions,
-            clockwise: true,
-            segment_turns: Some(segment_turns),
-            construction_style: Some(cadmpeg_ir::features::sweeps::HelixConstructionStyle::Corrected),
+        helix.shape,
+        HelixShape::Helix {
+            law: Some(HelixLaw::PitchHeight { .. }),
+            taper: Some(_),
             ..
-        }) if segment_turns.get() == 0.5 && revolutions.get() == 5.0 && ((pitch.get() - 4.0).abs() < EPS_SCALAR_ROUND_TRIP
-            && (angle.get() - 12_f64.to_radians()).abs() < 1.0e-12) && actual_radius.get() == 3.0
+        }
     ));
+    assert_eq!(helix.hand, Some(Dimension::Literal(Hand::Left)));
     assert!(matches!(
-        definition("Spiral"),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Helix {
-            radius: actual_radius,
-            shape: cadmpeg_ir::features::sweeps::HelixShape::Spiral {
-                radial_growth: actual_radial_growth,
-            },
-            revolutions,
-            segment_turns: Some(segment_turns),
-            construction_style: None,
-            ..
-        }) if segment_turns.get() == 0.25 && revolutions.get() == 3.5 && actual_radius.get() == 5.0 && actual_radial_growth.get() == 2.0
+        curve.native_options.get("fcstd:Style"),
+        Some(NativeOption::Integer(Dimension::Literal(1)))
     ));
+    assert!(curve.native_options.contains_key("fcstd:SegmentLength"));
+    let Operation::Curve(curve) = &feature("Spiral").definition.operation else {
+        panic!("spiral")
+    };
+    let CurveDefinition::Helix(spiral) = &curve.definition else {
+        panic!("spiral definition")
+    };
+    assert!(matches!(
+        spiral.shape,
+        HelixShape::Spiral {
+            law: Some(SpiralLaw::PitchTurns { .. })
+        }
+    ));
+    assert!(curve.native_options.contains_key("fcstd:SegmentLength"));
+    let Operation::Curve(curve) = &feature("Helix").definition.operation else {
+        unreachable!()
+    };
+    let CurveDefinition::Helix(helix) = &curve.definition else {
+        unreachable!()
+    };
+    assert!(
+        matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchHeight { pitch: Some(Dimension::Literal(pitch)), height: Some(Dimension::Literal(height)) }), taper: Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(Dimension::Parameter(_))) } if pitch.get() == 4.0 && height.get() == 20.0)
+    );
+    assert!(matches!(
+        &helix.start,
+        Some(cadmpeg_ir::design::ops::swept::HelixStart::Radius {
+            radius: Some(cadmpeg_ir::design::ops::shared::RadialDimension::Radius(
+                Dimension::Parameter(_)
+            )),
+            ..
+        })
+    ));
+    assert!(
+        matches!(&spiral.shape, HelixShape::Spiral { law: Some(SpiralLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }) } if pitch.get() == 2.0 && turns.get() == 3.5)
+    );
+    assert!(matches!(
+        &spiral.start,
+        Some(cadmpeg_ir::design::ops::swept::HelixStart::Radius {
+            radius: Some(cadmpeg_ir::design::ops::shared::RadialDimension::Radius(
+                Dimension::Parameter(_)
+            )),
+            ..
+        })
+    ));
+    for (owner, name, expected) in [
+        ("Helix", "Angle", 12_f64.to_radians()),
+        ("Helix", "Radius", 3.0),
+        ("Spiral", "Radius", 5.0),
+    ] {
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_SCALAR_ROUND_TRIP)), "{owner}.{name}");
+    }
+    let properties = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .unwrap();
+    for (owner, value) in [("Helix", "0.5"), ("Spiral", "0.25")] {
+        assert!(properties
+            .iter()
+            .any(|property| property.owner.ends_with(&format!("#{owner}"))
+                && property.name == "SegmentLength"
+                && property.xml.text().contains(value)));
+    }
     assert!(result.report().losses.is_empty());
 }
 
 #[test]
 fn transfers_complete_additive_and_outside_subtractive_helices() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, SpiralLaw};
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp, Hand, NativeOption};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="3">
  <Object type="Sketcher::SketchObject" name="Profile" id="1"/>
@@ -1240,42 +1361,107 @@ fn transfers_complete_additive_and_outside_subtractive_helices() {
             &DecodeOptions::default(),
         )
         .expect("helical sweeps");
-    let definition = |name: &str| {
+    let feature = |name: &str| {
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("feature")
-            .evaluation
-            .definition()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap()
     };
+    let Operation::HelicalSweep(spring) = &feature("Spring").definition.operation else {
+        panic!("spring")
+    };
+    assert!(matches!(
+        spring.helix.shape,
+        HelixShape::Helix {
+            law: Some(HelixLaw::PitchTurns { .. }),
+            ..
+        }
+    ));
+    assert_eq!(
+        spring
+            .helix
+            .placement
+            .resolved
+            .as_ref()
+            .unwrap()
+            .origin
+            .get(),
+        cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
+    );
+    assert_eq!(spring.helix.hand, Some(Dimension::Literal(Hand::Left)));
+    assert!(!spring.helix.placement.after.is_empty());
+    assert!(matches!(
+        spring.output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Join,
+            ..
+        })
+    ));
+    assert!(spring.source_settings.contains_key("fcstd:Tolerance"));
+    assert!(matches!(
+        spring.native_options.get("fcstd:AllowMultiFace"),
+        Some(NativeOption::Bool(Dimension::Literal(false)))
+    ));
+    let Operation::HelicalSweep(cut) = &feature("OutsideCut").definition.operation else {
+        panic!("cut")
+    };
+    assert!(matches!(
+        cut.helix.shape,
+        HelixShape::Spiral {
+            law: Some(SpiralLaw::PitchTurns { .. })
+        }
+    ));
+    assert_eq!(
+        cut.helix
+            .placement
+            .resolved
+            .as_ref()
+            .unwrap()
+            .z_axis
+            .as_raw()
+            .z,
+        1.0
+    );
+    assert!(matches!(
+        cut.output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Intersect,
+            ..
+        })
+    ));
     assert!(
-        matches!(definition("Spring"), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::HelicalSweep {
-        construction,
-        op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-    }) if construction.law == cadmpeg_ir::features::sweeps::HelicalSweepLaw::PitchTurnsAngle
-        && construction.axis_origin == cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
-        && construction.left_handed && construction.reversed
-        && construction.turns.get() == 2.5 && construction.tolerance.map(cadmpeg_ir::scalar::PositiveReal::get) == Some(0.25)
-        && construction.allow_multi_profile_faces == Some(false))
+        matches!(&spring.helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }), .. } if pitch.get() == 4.0 && turns.get() == 2.5)
     );
     assert!(
-        matches!(definition("OutsideCut"), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::HelicalSweep {
-        construction,
-        op: cadmpeg_ir::features::operation_settings::BooleanOp::Intersect,
-    }) if construction.law == cadmpeg_ir::features::sweeps::HelicalSweepLaw::HeightTurnsGrowth
-        && construction.pitch.get() == 0.0 && construction.travel.radial_growth().get() == 2.0
-        && *construction.axis_direction.as_raw() == cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
-        && construction.tolerance.map(cadmpeg_ir::scalar::PositiveReal::get) == Some(0.1)
-        && construction.allow_multi_profile_faces == Some(false))
+        matches!(spring.source_settings.get("fcstd:Tolerance"), Some(NativeOption::Real(Dimension::Literal(value))) if value.get() == 0.25)
+    );
+    assert!(
+        matches!(&cut.helix.shape, HelixShape::Spiral { law: Some(SpiralLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }) } if pitch.get() == 2.0 && turns.get() == 3.0)
     );
     assert!(result.report().losses.is_empty());
 }
 
 #[test]
 fn distinguishes_absent_and_malformed_helix_carriers() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::surface::CurveDefinition;
+    use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape};
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp, Hand};
+    fn operation<'a>(result: &'a cadmpeg_ir::codec::DecodeResult, name: &str) -> &'a Operation {
+        &result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap()
+            .definition
+            .operation
+    }
     fn document(mutation: Option<(&str, &str, &str)>) -> String {
         let choose = |object: &str, name: &str, default: &str| {
             mutation
@@ -1508,10 +1694,8 @@ fn distinguishes_absent_and_malformed_helix_carriers() {
             .expect("helix carrier document")
     };
     let assert_native = |result: &cadmpeg_ir::codec::DecodeResult, name: &str, kind: &str| {
-        let actual = definition(result, name);
         assert!(
-            matches!(actual, FeatureDefinition::Operation(FeatureOperation::Native { kind: value, .. }) if value.as_str() == kind),
-            "{name} expected native {kind}, got {actual:?}"
+            matches!(operation(result, name), Operation::Native { kind: value, .. } if value.as_str() == format!("fcstd:{kind}"))
         );
         crate::test_support::assert_native_feature_losses(
             result,
@@ -1520,7 +1704,6 @@ fn distinguishes_absent_and_malformed_helix_carriers() {
             false,
         );
     };
-
     for (object, name) in [
         ("PartHelix", "LocalCoord"),
         ("PartHelix", "Style"),
@@ -1536,79 +1719,53 @@ fn distinguishes_absent_and_malformed_helix_carriers() {
     ] {
         let result = decode(&document(Some((object, name, ""))));
         assert!(result.report().losses.is_empty(), "{object}.{name}");
-        match (object, name) {
-            ("PartHelix", "LocalCoord") => assert!(matches!(
-                definition(&result, object),
-                FeatureDefinition::Operation(FeatureOperation::Helix {
-                    clockwise: false,
+        match (object, name, operation(&result, object)) {
+            ("PartHelix", "LocalCoord", Operation::Curve(curve)) => {
+                let CurveDefinition::Helix(helix) = &curve.definition else {
+                    panic!("helix")
+                };
+                assert_eq!(helix.hand, Some(Dimension::Literal(Hand::Right)));
+            }
+            ("PartHelix", "Style", Operation::Curve(curve)) => {
+                assert!(!curve.native_options.contains_key("fcstd:Style"));
+            }
+            ("PartHelix" | "Spiral", "SegmentLength", Operation::Curve(curve)) => {
+                assert!(!curve.native_options.contains_key("fcstd:SegmentLength"));
+            }
+            ("AdditiveHelix", "Mode", Operation::HelicalSweep(sweep)) => assert!(matches!(
+                sweep.helix.shape,
+                HelixShape::Helix {
+                    law: Some(HelixLaw::PitchHeight { .. }),
+                    ..
+                }
+            )),
+            ("AdditiveHelix", "LeftHanded", Operation::HelicalSweep(sweep)) => {
+                assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Right)));
+            }
+            ("AdditiveHelix", "Reversed", Operation::HelicalSweep(sweep)) => {
+                assert!(sweep.helix.placement.after.is_empty());
+            }
+            ("AdditiveHelix", "Outside", Operation::HelicalSweep(sweep)) => assert!(matches!(
+                sweep.output.boolean,
+                Some(Boolean::Apply {
+                    op: BooleanOp::Join,
                     ..
                 })
             )),
-            ("PartHelix", "Style") => assert!(matches!(
-                definition(&result, object),
-                FeatureDefinition::Operation(FeatureOperation::Helix {
-                    construction_style: Some(
-                        cadmpeg_ir::features::sweeps::HelixConstructionStyle::Legacy
-                    ),
+            ("AdditiveHelix", "Tolerance", Operation::HelicalSweep(sweep)) => {
+                assert!(!sweep.source_settings.contains_key("fcstd:Tolerance"));
+            }
+            ("AdditiveHelix", "AllowMultiFace", Operation::HelicalSweep(sweep)) => {
+                assert!(!sweep.native_options.contains_key("fcstd:AllowMultiFace"));
+            }
+            ("SubtractiveHelix", "Outside", Operation::HelicalSweep(sweep)) => assert!(matches!(
+                sweep.output.boolean,
+                Some(Boolean::Apply {
+                    op: BooleanOp::Cut,
                     ..
                 })
             )),
-            ("PartHelix", "SegmentLength") => assert!(matches!(
-                definition(&result, object),
-                FeatureDefinition::Operation(FeatureOperation::Helix {
-                    segment_turns: None,
-                    ..
-                })
-            )),
-            ("Spiral", "SegmentLength") => assert!(matches!(
-                definition(&result, object),
-                FeatureDefinition::Operation(FeatureOperation::Helix {
-                    segment_turns: Some(value),
-                    ..
-                }) if value.get() == 1.0
-            )),
-            ("AdditiveHelix", "Mode") => assert!(matches!(
-                definition(&result, object),
-                FeatureDefinition::Operation(FeatureOperation::HelicalSweep {
-                    construction,
-                    ..
-                }) if construction.law == cadmpeg_ir::features::sweeps::HelicalSweepLaw::PitchHeightAngle
-            )),
-            ("AdditiveHelix", "LeftHanded") => assert!(matches!(
-                definition(&result, object),
-                FeatureDefinition::Operation(FeatureOperation::HelicalSweep { construction, .. })
-                    if !construction.left_handed
-            )),
-            ("AdditiveHelix", "Reversed") => assert!(matches!(
-                definition(&result, object),
-                FeatureDefinition::Operation(FeatureOperation::HelicalSweep { construction, .. })
-                    if !construction.reversed
-            )),
-            ("AdditiveHelix", "Outside") => assert!(matches!(
-                definition(&result, object),
-                FeatureDefinition::Operation(FeatureOperation::HelicalSweep {
-                    op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-                    ..
-                })
-            )),
-            ("AdditiveHelix", "Tolerance") => assert!(matches!(
-                definition(&result, object),
-                FeatureDefinition::Operation(FeatureOperation::HelicalSweep { construction, .. })
-                    if construction.tolerance.map(cadmpeg_ir::scalar::PositiveReal::get) == Some(0.1)
-            )),
-            ("AdditiveHelix", "AllowMultiFace") => assert!(matches!(
-                definition(&result, object),
-                FeatureDefinition::Operation(FeatureOperation::HelicalSweep { construction, .. })
-                    if construction.allow_multi_profile_faces == Some(false)
-            )),
-            ("SubtractiveHelix", "Outside") => assert!(matches!(
-                definition(&result, object),
-                FeatureDefinition::Operation(FeatureOperation::HelicalSweep {
-                    op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut,
-                    ..
-                })
-            )),
-            _ => unreachable!(),
+            _ => panic!("{object}.{name}"),
         }
     }
 
@@ -1732,167 +1889,4 @@ fn distinguishes_absent_and_malformed_helix_carriers() {
     }
 }
 
-#[test]
-fn transfers_remaining_partdesign_analytic_primitives() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="3">
- <Object type="PartDesign::AdditiveEllipsoid" name="Ellipsoid" id="1"/>
- <Object type="PartDesign::SubtractivePrism" name="Prism" id="2"/>
- <Object type="PartDesign::AdditiveWedge" name="Wedge" id="3"/>
-</Objects>
-<ObjectData Count="3">
- <Object name="Ellipsoid"><Properties Count="6">
-  <Property name="Radius1" type="App::PropertyLength"><Float value="3"/></Property><Property name="Radius2" type="App::PropertyLength"><Float value="5"/></Property><Property name="Radius3" type="App::PropertyLength"><Float value="0"/></Property>
-  <Property name="Angle1" type="App::PropertyAngle"><Float value="-45"/></Property><Property name="Angle2" type="App::PropertyAngle"><Float value="60"/></Property><Property name="Angle3" type="App::PropertyAngle"><Float value="270"/></Property>
- </Properties></Object>
- <Object name="Prism"><Properties Count="3"><Property name="Polygon" type="App::PropertyIntegerConstraint"><Integer value="7"/></Property><Property name="Circumradius" type="App::PropertyLength"><Float value="4"/></Property><Property name="Height" type="App::PropertyLength"><Float value="9"/></Property></Properties></Object>
- <Object name="Wedge"><Properties Count="10">
-  <Property name="Xmin" type="App::PropertyDistance"><Float value="-2"/></Property><Property name="Ymin" type="App::PropertyDistance"><Float value="-1"/></Property><Property name="Zmin" type="App::PropertyDistance"><Float value="0"/></Property><Property name="X2min" type="App::PropertyDistance"><Float value="1"/></Property><Property name="Z2min" type="App::PropertyDistance"><Float value="2"/></Property>
-  <Property name="Xmax" type="App::PropertyDistance"><Float value="8"/></Property><Property name="Ymax" type="App::PropertyDistance"><Float value="6"/></Property><Property name="Zmax" type="App::PropertyDistance"><Float value="10"/></Property><Property name="X2max" type="App::PropertyDistance"><Float value="7"/></Property><Property name="Z2max" type="App::PropertyDistance"><Float value="8"/></Property>
- </Properties></Object>
-</ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("remaining primitives");
-    let definition = |name: &str| {
-        result
-            .ir()
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("feature")
-            .evaluation
-            .definition()
-    };
-    assert!(
-        matches!(definition("Ellipsoid"), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Primitive { solid, placement: None, op: cadmpeg_ir::features::operation_settings::BooleanOp::Join }) if matches!(solid.kind(), cadmpeg_ir::features::primitives::PrimitiveSolidKind::Ellipsoid { x_radius, y_radius, z_radius, .. } if x_radius.get() == 5.0 && y_radius.get() == 5.0 && z_radius.get() == 3.0))
-    );
-    assert!(
-        matches!(definition("Prism"), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Primitive { solid, placement: None, op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut }) if matches!(solid.kind(), cadmpeg_ir::features::primitives::PrimitiveSolidKind::Prism { sides: 7, circumradius, height } if circumradius.get() == 4.0 && height.get() == 9.0))
-    );
-    assert!(
-        matches!(definition("Wedge"), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Primitive { solid, placement: None, op: cadmpeg_ir::features::operation_settings::BooleanOp::Join }) if matches!(solid.kind(), cadmpeg_ir::features::primitives::PrimitiveSolidKind::Wedge { xmin, ymax, .. } if xmin.get() == -2.0 && ymax.get() == 6.0))
-    );
-    assert_eq!(result.report().losses.len(), 3);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| loss.code.local_code() == "feature.primitive-placement-unresolved"));
-}
-
-#[test]
-fn rejects_nested_and_duplicate_design_scalar_and_vector_roots() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2">
- <Object type="Part::Box" name="Box" id="1"/>
- <Object type="Part::Revolution" name="Revolution" id="2"/>
-</Objects>
-<ObjectData Count="2">
- <Object name="Box"><Properties Count="3">
-  <Property name="Length" type="App::PropertyLength"><Wrapper><Float value="99"/></Wrapper><Float value="1"/></Property>
-  <Property name="Width" type="App::PropertyLength"><Float value="2"/><Float value="3"/></Property>
-  <Property name="Height" type="App::PropertyLength"><Float value="4"/></Property>
- </Properties></Object>
- <Object name="Revolution"><Properties Count="2">
-  <Property name="Axis" type="App::PropertyVector"><Wrapper><PropertyVector valueX="0" valueY="9" valueZ="0"/></Wrapper><PropertyVector valueX="0" valueY="1" valueZ="0"/></Property>
-  <Property name="Angle" type="App::PropertyAngle"><Float value="90"/></Property>
- </Properties></Object>
-</ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("native fallback for misframed design values");
-    for name in ["Box", "Revolution"] {
-        let feature = result
-            .ir()
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("feature");
-        assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ));
-    }
-}
-
-#[test]
-fn distinguishes_absent_and_malformed_partdesign_revolution_type() {
-    for (type_property, expected_native) in [
-        ("", false),
-        (
-            r#"<Property name="Type" type="App::PropertyEnumeration"><Integer value="bad"/></Property>"#,
-            true,
-        ),
-        (
-            r#"<Property name="Type" type="App::PropertyString"><String value="4"/></Property>"#,
-            true,
-        ),
-        (
-            r#"<Property name="Type" type="App::PropertyEnumeration"><Wrapper><Integer value="0"/></Wrapper></Property>"#,
-            true,
-        ),
-        (
-            r#"<Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/><Integer value="1"/></Property>"#,
-            true,
-        ),
-        (
-            r#"<Property name="Type" type="App::PropertyEnumeration"><Integer value="-1"/></Property>"#,
-            true,
-        ),
-        (
-            r#"<Property name="Type" type="App::PropertyEnumeration"><Integer value="99"/></Property>"#,
-            true,
-        ),
-    ] {
-        let property_count = if type_property.is_empty() { 5 } else { 6 };
-        let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="PartDesign::Revolution" name="Revolution"/></Objects>
-<ObjectData Count="2">
-<Object name="Sketch"><Properties Count="0"/></Object>
-<Object name="Revolution"><Properties Count="{property_count}"><Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property><Property name="Base" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="0"/></Property><Property name="Axis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="1" valueZ="0"/></Property>{type_property}<Property name="Angle" type="App::PropertyAngle"><Float value="90"/></Property><Property name="Angle2" type="App::PropertyAngle"><Float value="30"/></Property></Properties></Object>
-</ObjectData></Document>"#
-        );
-        let result = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(&document)),
-                &DecodeOptions::default(),
-            )
-            .expect("PartDesign revolution selector");
-        let definition = result
-            .ir()
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some("Revolution"))
-            .expect("Revolution feature")
-            .evaluation
-            .definition();
-        if expected_native {
-            assert!(matches!(
-                definition,
-                FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::Revolution"
-            ));
-        } else {
-            assert!(matches!(
-                definition,
-                FeatureDefinition::Operation(FeatureOperation::Revolve {
-                    construction,
-                    ..
-                }) if matches!(construction.extent(), Some(RevolveExtent::OneSided {
-                    termination: AngularTermination::Angle { .. }
-                }))
-            ));
-        }
-        assert_valid_document(result.ir());
-    }
-}
+mod remaining;

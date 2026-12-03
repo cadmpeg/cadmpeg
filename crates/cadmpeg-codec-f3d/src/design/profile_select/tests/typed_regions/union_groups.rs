@@ -17,37 +17,30 @@ fn concentric_sketch(
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, id, 0),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(radius).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
-            entities
-                .iter()
-                .map(|entity| {
-                    vec![SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
+        profiles: entities
+            .iter()
+            .map(|entity| {
+                vec![SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                }]
+            })
+            .collect::<Vec<_>>(),
         native_ref: None,
     }];
     (sketch_id, entities, sketches)
@@ -105,7 +98,7 @@ fn grouped_selection(
 
 fn resolve_groups(
     selections: &[DesignProfileCurveSelection],
-) -> Option<cadmpeg_ir::features::profiles::ProfileRef> {
+) -> Option<crate::design::profiles::ProfileRef> {
     let mut group = group();
     group.operand_role =
         crate::records::topology::construction::DesignConstructionOperandRole::Other(
@@ -120,11 +113,10 @@ fn resolve_groups(
     resolve_entity_selection_profile(&group, &resolution)
 }
 
-fn regions(regions: Vec<SketchProfileRegion>) -> cadmpeg_ir::features::profiles::ProfileRef {
+fn regions(regions: Vec<SketchProfileRegion>) -> crate::design::profiles::ProfileRef {
     let (sketch_id, _, _) = concentric_sketch(&placement());
-    cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(sketch_id, regions)
-            .unwrap(),
+    crate::design::profiles::ProfileRef::Planar(
+        crate::design::profiles::PlanarProfileRef::sketch_regions(sketch_id, regions).unwrap(),
     )
 }
 

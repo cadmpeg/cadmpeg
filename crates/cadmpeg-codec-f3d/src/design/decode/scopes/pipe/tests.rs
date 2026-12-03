@@ -728,3 +728,40 @@ fn pipe_prefix_retains_bounded_fields_when_suffix_is_truncated() {
     assert_eq!(prefix.opaque_post_operation, None);
     assert!(super::exact_pipe_prefix(&compact, 0).is_none());
 }
+
+#[test]
+fn incomplete_pipe_reports_observed_controls_but_complete_pipe_does_not() {
+    use crate::records::feature::scope::DesignFeatureKind;
+    use crate::test_support::pipe::{Config, Fixture, Layout};
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    for incomplete in [false, true] {
+        let fixture = Fixture::new(Config {
+            layout: Layout {
+                extra_reference: incomplete,
+                ..Layout::default()
+            },
+            ..Config::default()
+        });
+        let (native, losses) = fixture.decode_with_losses(&ctx).unwrap();
+        let scope = native
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| scope.kind() == DesignFeatureKind::Pipe)
+            .unwrap();
+        assert_eq!(
+            matches!(scope.payload(), DesignScopePayload::Pipe(None)),
+            incomplete
+        );
+        let note = losses.iter().find(|loss| {
+            loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
+                && loss.message.contains("incomplete Pipe")
+        });
+        assert_eq!(note.is_some(), incomplete);
+        if let Some(note) = note {
+            assert!(note.message.contains("operation control"));
+            assert!(note.message.contains("hollow control"));
+            assert!(!note.message.contains("point constructions"));
+            assert!(!note.message.contains("section frame"));
+        }
+    }
+}

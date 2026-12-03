@@ -1,6 +1,10 @@
 //! Relation link identity tests.
 
 use super::marker;
+use crate::design_read::relations::{
+    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus, SketchNativeOperand,
+};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputScalar,
@@ -15,10 +19,7 @@ use crate::resolved_features::typed_relations::typed_marker_relation_definition;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition_in_sketch;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntity, SketchEntityId,
-    SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus, SketchNativeOperand,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::HashMap;
 
 #[test]
@@ -69,7 +70,6 @@ fn coordinate_curve_links_carry_reverse_constraint_incidence() {
                     "sldprt:marker-constraint-owner"
                 )
                 .expect("source operand kind is nonempty"),
-                field: None,
                 object_index: Some(7),
                 native_ref: Some(owner.id().to_string()),
             },
@@ -78,7 +78,6 @@ fn coordinate_curve_links_carry_reverse_constraint_incidence() {
                     "sldprt:marker-constraint-owner"
                 )
                 .expect("source operand kind is nonempty"),
-                field: None,
                 object_index: Some(8),
                 native_ref: Some(point.id().to_string()),
             },
@@ -204,7 +203,7 @@ fn axis_relation_accepts_two_forward_points_through_identity_collisions() {
         )
         .unwrap(),
         Some(SketchConstraintDefinitionInput::SameCoordinate {
-            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
+            relation: crate::design_read::relations::SketchSameCoordinate::try_new(
                 SketchLocus::Entity(first_entity.id().clone()),
                 SketchLocus::Entity(second_entity.id().clone()),
                 SketchCoordinateAxis::V

@@ -4,18 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use cadmpeg_core::decode::LimitScope;
-use cadmpeg_core::json;
 use cadmpeg_core::CodecError;
-use serde::Serialize;
 use serde_json::Value;
 
-use super::{definition, features, id, rows, text, topology, Mapping, Report, Session};
+use super::history::History;
+use super::operation::Operation;
+use super::refusal::{Cause, Control, Reading, Refusal};
+use super::{features, id, rows, text, topology, Mapping, Report, Session};
 use crate::error::Error;
-
-/// The pinned design-reference payload schema.
-const REFERENCE_SCHEMA: &str = "dutchman.design-reference/2";
-/// Name of a referenced studio whose element row states no name.
-const REFERENCED_STUDIO: &str = "Referenced studio";
 
 /// A derived mapping failure. A local failure keeps the feature native; a fatal
 /// failure is a caller resource refusal and stops the decode.
@@ -88,20 +84,6 @@ pub(super) fn reference(feature: &Value) -> Mapping<(&str, &str, &str)> {
     found.ok_or_else(|| {
         "the derived Part Studio reference is not resolved; fetch a new bundle".into()
     })
-}
-
-/// The wire payload of one captured neutral design. Fields stay in key order.
-/// `ir` is the CADIR wire form, which leaves out the arenas of
-/// `ArenaName::WIRE_OMITTED`; `omitted` states those arenas, feature history
-/// among them, keyed by arena.
-#[derive(Serialize)]
-struct DesignReference<'a> {
-    bodies: Vec<Value>,
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &'a str,
-    omitted: Value,
-    schema: &'static str,
-    step: &'a str,
 }
 
 /// A boolean parameter at the value its feature specification gives as default.
@@ -201,6 +183,21 @@ fn part_query<'a>(parameter: &'a Value, selected: &mut BTreeSet<&'a str>) -> Map
     Ok(())
 }
 
+/// Whether the build function `parameter` names no function.
+pub(super) fn empty_build_function(parameter: &Value) -> bool {
+    let empty = |name| {
+        parameter
+            .get(name)
+            .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
+    };
+    empty("imports")
+        && empty("configuration")
+        && parameter
+            .get("namespace")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+}
+
 /// Validate every parameter of an `importDerived` feature against its feature
 /// specification and return the part identities its `partQuery` selects. A parameter
 /// that is absent has its default. A parameter at a non-default value places or
@@ -225,18 +222,7 @@ fn selected_parts(feature: &Value) -> Mapping<BTreeSet<&str>> {
             "mateConnectorId" => at_default_quantity(parameter, key, 0.0)?,
             "location" | "parts" => empty_query(parameter, key)?,
             "buildFunction" => {
-                let empty = |name| {
-                    parameter
-                        .get(name)
-                        .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
-                };
-                if !empty("imports")
-                    || !empty("configuration")
-                    || parameter
-                        .get("namespace")
-                        .and_then(Value::as_str)
-                        .is_some_and(|namespace| !namespace.is_empty())
-                {
+                if !empty_build_function(parameter) {
                     return Err("derived parameter buildFunction is not at its default".into());
                 }
             }
@@ -251,7 +237,8 @@ fn selected_parts(feature: &Value) -> Mapping<BTreeSet<&str>> {
     Ok(selected)
 }
 
-/// Read the referenced studio of a derived feature and capture it as one payload.
+/// Read the referenced studio of a derived feature. Returns the identities, in
+/// the stored states, of the bodies it inserts.
 pub(super) fn map(
     session: &mut Session<'_, '_>,
     feature: &Value,
@@ -260,7 +247,7 @@ pub(super) fn map(
     folder: &str,
     depth: usize,
     report: &mut Report,
-) -> Result<String, Failure> {
+) -> Result<Vec<String>, Failure> {
     if feature
         .get("namespace")
         .and_then(Value::as_str)
@@ -357,31 +344,16 @@ pub(super) fn map(
             },
         },
     };
-    let element_name = manifest
-        .get("elements")
-        .and_then(Value::as_array)
-        .and_then(|elements| {
-            elements
-                .iter()
-                .find(|element| element.get("id").and_then(Value::as_str) == Some(e))
-        })
-        .and_then(|element| element.get("name"))
-        .and_then(Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or(REFERENCED_STUDIO);
-    let step = source
-        .source_step
-        .as_deref()
-        .ok_or("the derived Part Studio has no solid bodies")?;
+    if source.source_step.is_none() {
+        return Err("the derived Part Studio has no solid bodies".into());
+    }
     if made.len() != source.ir.geometry.bodies.len() {
         return Err(
             "the derived bodies cannot be matched to the whole referenced Part Studio".into(),
         );
     }
     // A STEP export can omit its sole solid's name. The name of the sole solid in the
-    // final rollback state then names the body in `bodies` and in the captured neutral
-    // design, which is authoritative for body names; the STEP text keeps what the export
-    // states.
+    // final rollback state then names the body.
     let sole_name = match source.ir.geometry.bodies.as_slice() {
         [body] if body.name.as_ref().is_none_or(|name| name.trim().is_empty()) => {
             let parts = source_parts.as_ref().map_err(Clone::clone)?;
@@ -412,35 +384,9 @@ pub(super) fn map(
         if !names.insert(name) {
             return Err("referenced body names are not unique".into());
         }
-        bodies.push(json!({"id": id("body", native), "name": name}));
+        bodies.push(id("body", native));
     }
-    let named;
-    let ir = match (sole_name, source.ir.geometry.bodies.as_slice()) {
-        (Some(name), [_]) => {
-            let mut ir = source.ir.clone();
-            if let Some(body) = ir.geometry.bodies.first_mut() {
-                body.name = Some(name.to_owned());
-            }
-            named = ir;
-            &named
-        }
-        _ => &source.ir,
-    };
-    let omitted = ir.model.omitted_arenas_value().map_err(|e| e.to_string())?;
-    let payload = serde_json::to_string(&DesignReference {
-        bodies,
-        ir,
-        name: element_name,
-        omitted,
-        schema: REFERENCE_SCHEMA,
-        step,
-    })
-    .map_err(|e| e.to_string())?;
-    session.ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(payload.len()),
-        "retain Onshape design reference",
-    )?;
-    Ok(payload)
+    Ok(bodies)
 }
 
 pub(super) struct BooleanBody<'a> {
@@ -455,7 +401,18 @@ pub(super) struct BooleanInputs<'a> {
     pub tools: Vec<BooleanBody<'a>>,
 }
 
+/// The operands of the Boolean `feature`.
 pub(super) fn boolean_inputs<'a>(
+    feature: &'a Value,
+    ordinal: usize,
+    inputs: &topology::Inputs<'_>,
+    usage: Option<&super::parameter_usage::ParameterUsage<'_>>,
+) -> Reading<BooleanInputs<'a>> {
+    read_boolean(feature, ordinal, inputs, usage)
+        .map_err(|reason| Refusal::new(Cause::BooleanBodies, reason))
+}
+
+fn read_boolean<'a>(
     feature: &'a Value,
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
@@ -579,48 +536,40 @@ pub(super) fn boolean(
     feature: &Value,
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
-    model: &cadmpeg_ir::document::Model,
-) -> Mapping<Value> {
+    history: &History,
+) -> Reading<Operation> {
     let BooleanInputs {
         operation,
-        keep,
+        keep: _,
         target,
         tools,
     } = boolean_inputs(feature, ordinal, inputs, None)?;
     if target.is_empty() {
-        return Err(format!(
-            "a {operation} Boolean combines its {} tool bodies as peers; the combine form names one target body, so the operands cannot be stated",
-            tools.len()
+        return Err(Refusal::control(
+            Control::PeerCombine,
+            format!(
+                "a {operation} Boolean combines its {} tool bodies as peers; the combine form names one target body, so the operands cannot be stated",
+                tools.len()
+            ),
         ));
     }
-    let generated = |selected: Vec<BooleanBody<'_>>| -> Mapping<Value> {
-        let mut references = Vec::new();
-        for body in selected {
-            let local = id("body", body.native);
-            let owners: Vec<_> = model
-                .feature_result_topologies
-                .iter()
-                .filter(|state| state.bodies().iter().any(|body| body.as_str() == local))
-                .collect();
-            let [owner] = owners.as_slice() else {
-                return Err(
-                    "a Boolean body cannot be tied uniquely to an earlier feature result".into(),
-                );
-            };
-            if owner.output_of.as_str() != body.producer {
-                return Err(
-                    "the Boolean body producer disagrees with its stored rollback transition"
-                        .into(),
-                );
-            }
-            references.push(json!({"feature":owner.output_of,"local_id":local}));
+    for body in target.into_iter().chain(tools) {
+        let local = id("body", body.native);
+        let owners: Vec<_> = history
+            .results
+            .iter()
+            .filter(|result| result.bodies.contains(&local))
+            .collect();
+        let [owner] = owners.as_slice() else {
+            return Err(
+                "a Boolean body cannot be tied uniquely to an earlier feature result".into(),
+            );
+        };
+        if owner.feature != body.producer {
+            return Err(
+                "the Boolean body producer disagrees with its stored rollback transition".into(),
+            );
         }
-        Ok(
-            json!({"kind":"generated","value":{"bodies":references,"native":serde_json::to_string(feature).map_err(|e|e.to_string())?}}),
-        )
-    };
-    Ok(definition(
-        "combine",
-        json!({"operands": {"target": generated(target)?, "tools":generated(tools)?}, "op":"cut", "keep_tools":keep, "destination":"target_component"}),
-    ))
+    }
+    Ok(Operation::Cut)
 }

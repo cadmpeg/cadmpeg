@@ -187,6 +187,7 @@ fn nest(ir: &mut CadIr, inner: Option<Box<Construction<kinds::Frame>>>) {
     };
     members[0] = Member::Container(fixture::id("container", "inner"));
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: fixture::id("container", "inner"),
         kind: OrderedKind::Body,
         members: vec![Member::Feature(fixture::feature("extrude"))],
@@ -260,6 +261,7 @@ fn a_container_of_a_definition_that_an_occurrence_places_reads_the_definition_s_
         ]),
         suppressed: None,
         visible: None,
+        representation: None,
         overrides: Vec::new(),
         name: None,
         native_ref: None,

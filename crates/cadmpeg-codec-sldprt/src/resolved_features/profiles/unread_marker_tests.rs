@@ -2,11 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
 };
+use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::{
     finalize_unread_marker_entities, project_marker_backed_sketches, ChordConflict,
@@ -106,23 +108,15 @@ fn projection(
             content: Vec::new(),
         }],
     }];
-    let mut features = vec![Feature {
-        product_definition: None,
+    let mut nodes = vec![Node {
         id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
         name: Some("generated-profile".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
+        suppressed: false,
+        native_ref: "feature-native".into(),
+        role: Role::Sketch(None),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     }];
     let lanes = vec![FeatureInputLane {
         id: "lane".into(),
@@ -152,7 +146,7 @@ fn projection(
     .expect("marker profile fixture fits service policy");
     project_marker_backed_sketches(
         &ctx,
-        &mut features,
+        &mut nodes,
         &mut sketches,
         MarkerSketchEntities {
             projected: &mut entities,
@@ -991,9 +985,9 @@ fn state_zero_inner_loop_stays_ordinary_and_outside_the_solid_profile() {
     assert!(!point.construction_read());
     let point_id = point.id().clone();
 
-    let (mut ir, _) = crate::design_v11::tests::sketch_and_extrude();
-    ir.model.sketches[0].profiles = std::mem::take(&mut sketches[0].profiles);
-    let expected = ir.model.sketches[0]
+    let (mut ir, mut read) = crate::design_v11::tests::state_zero::read_fixture(10.0);
+    read.sketches[0].profiles = std::mem::take(&mut sketches[0].profiles);
+    let expected = read.sketches[0]
         .profiles
         .iter()
         .next()
@@ -1001,14 +995,17 @@ fn state_zero_inner_loop_stays_ordinary_and_outside_the_solid_profile() {
         .iter()
         .map(|usage| usage.entity.clone())
         .collect::<Vec<_>>();
-    assert_eq!(ir.model.sketches[0].profiles.len(), 1);
+    assert_eq!(read.sketches[0].profiles.len(), 1);
     for entity in &mut entities {
-        entity.sketch = ir.model.sketches[0].id.clone();
+        entity.sketch = read.sketches[0].id.clone();
     }
-    ir.model.sketch_entities = entities;
-    ir.model.sketch_constraints.clear();
-    let extrude =
-        crate::design_v11::tests::state_zero::project_profile(&mut ir, &finalized.outside_profile);
+    read.sketch_entities = entities;
+    read.sketch_constraints.clear();
+    let extrude = crate::design_v11::tests::state_zero::project_extrude(
+        &mut ir,
+        &read,
+        &finalized.outside_profile,
+    );
     let Picks::Named(picks) = &extrude.profile.picks else {
         panic!("a named solid profile")
     };
@@ -1018,7 +1015,7 @@ fn state_zero_inner_loop_stays_ordinary_and_outside_the_solid_profile() {
     let PickTarget::SketchRegion { sketch, region } = &pick.target else {
         panic!("the outer loop is selected")
     };
-    assert_eq!(sketch, &ir.model.sketches[0].id);
+    assert_eq!(sketch, &read.sketches[0].id);
     assert_eq!(
         region
             .outer
@@ -1036,11 +1033,6 @@ fn state_zero_inner_loop_stays_ordinary_and_outside_the_solid_profile() {
             .find(|entity| &entity.id == id)
             .unwrap();
         assert_eq!(entity.construction, Some(false));
-        assert!(
-            !crate::design_v11::tests::restated::charge(&ir, "sketch_entities", id.as_str())
-                .iter()
-                .any(|field| field == "construction")
-        );
     }
     assert_eq!(
         ir.design

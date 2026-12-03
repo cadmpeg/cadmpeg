@@ -1,32 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! SLDPRT target resolution, write dispatch, and the row each write is.
 
-use std::collections::HashSet;
-use std::sync::{Arc, OnceLock};
-
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    carried_source_losses, edit_dropped, edit_dropped_note, edit_unverified,
+    carried_source_losses, edit_dropped, edit_dropped_note,
     target::{ResolvedWrite, WrittenRow},
     EncodeInput, ExportBody, WritePath,
 };
-use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::diff::ArenaKind;
 use cadmpeg_ir::document::{ArenaName, CadIr};
 use cadmpeg_ir::report::export::SynthesisCause;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_ir::source_fidelity::CodecDigests;
-use cadmpeg_ir::Annotations;
 
-use crate::history::write::brep_agreement::{agreement, ShapingEdit, Source};
-use crate::history::write::edits::UnwrittenEdits;
 use crate::loss::SldprtLossCode;
-use crate::writer::{RetainedSource, SourceInput};
+use crate::writer::SourceInput;
 use crate::{
-    source_records, HistoryDropped, ReplaySkipped, RetainedRecords, SemanticFidelity, SemanticPath,
-    SldprtCodec, SldprtWriteSession, Written,
+    source_records, HistoryDropped, ReplaySkipped, SemanticFidelity, SemanticPath, SldprtCodec,
+    Written,
 };
 
 /// Resolve the request against the source, then plan the export it names.
@@ -47,94 +39,19 @@ use crate::{
 /// The catalog default supplies the target only when there is nothing to
 /// inherit: the document has no source, or a source of another format.
 ///
-/// The write compares the codec digests of the sidecar. A part given no
-/// sidecar compares those of the document itself, reads it as unedited, and
-/// charges `export:edit.unverified`.
+/// A part given no sidecar is synthesized.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
-    session: &SldprtWriteSession<'_>,
-) -> Result<
-    (
-        ExportBody,
-        Option<std::sync::Arc<cadmpeg_ir::codec::DecodeResult>>,
-    ),
-    CodecError,
-> {
-    let source = source_input(input);
-    plan_with_source(ctx, input, resolved, session, source.as_ref())
-}
-
-fn source_input(input: EncodeInput<'_>) -> Option<SourceInput<'_>> {
-    input
+) -> Result<ExportBody, CodecError> {
+    let source = input
         .fidelity
         .and_then(|fidelity| fidelity.retained_record(crate::SOURCE_IMAGE_ID))
         .and_then(|record| record.data())
-        .map(SourceInput::new)
-}
-
-type PreparedWrite = (ExportBody, Option<CadIr>, Option<Arc<DecodeResult>>);
-
-pub(crate) fn plan_prepared(
-    ctx: &DecodeContext<'_>,
-    input: EncodeInput<'_>,
-    resolved: &ResolvedWrite<'_>,
-    session: &SldprtWriteSession<'_>,
-) -> Result<PreparedWrite, CodecError> {
-    let source = source_input(input);
-    let (mut notes, mut losses) = (Vec::new(), Vec::new());
-    let restored = super::saved::restore(
-        ctx,
-        input,
-        source.as_ref(),
-        resolved,
-        &mut notes,
-        &mut losses,
-    )?;
-    let effective = restored
-        .as_ref()
-        .map_or(input, |ir| EncodeInput { ir, ..input });
-    let (mut body, read_back) =
-        plan_with_source(ctx, effective, resolved, session, source.as_ref())?;
-    body.notes.append(&mut notes);
-    body.losses.append(&mut losses);
-    Ok((body, restored, read_back))
-}
-
-fn plan_with_source(
-    ctx: &DecodeContext<'_>,
-    input: EncodeInput<'_>,
-    resolved: &ResolvedWrite<'_>,
-    session: &SldprtWriteSession<'_>,
-    source: Option<&SourceInput<'_>>,
-) -> Result<(ExportBody, Option<Arc<DecodeResult>>), CodecError> {
-    let of_document;
-    let (digests, unverified) = match input.fidelity {
-        Some(fidelity) => (&fidelity.codec_digests, false),
-        None if input.ir.source.is_some() && crate::codec_digests::holds_history(input.ir) => {
-            of_document = crate::codec_digests::of_document(ctx, input.ir)?;
-            (&of_document, true)
-        }
-        None => {
-            of_document = CodecDigests::new();
-            (&of_document, false)
-        }
-    };
-    let (mut written, bytes, declined) = write(ctx, input, resolved, digests, session, source)?;
-    let read_back = match &mut written {
-        Written::Semantic { read_back, .. } => read_back.take(),
-        Written::Replayed | Written::Stored { .. } => None,
-    };
-    let mut body = finish(input, declined, &written, bytes, digests);
-    if unverified {
-        body.losses.push(edit_unverified(
-            "the SLDPRT part comes with no decode sidecar, so its edits since decode are not \
-             known; the writer reads it as unedited and writes the records its native lanes \
-             hold, so an edit of a neutral record those lanes state is not written",
-        ));
-    }
-    Ok((body, read_back))
+        .map(SourceInput::new);
+    let (written, bytes, declined) = write(ctx, input, resolved, source.as_ref())?;
+    Ok(finish(input, declined, &written, bytes))
 }
 
 /// Write the file in the first path of §3.4 that writes it: replay, patch,
@@ -154,14 +71,12 @@ fn write(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
-    digests: &CodecDigests,
-    session: &SldprtWriteSession<'_>,
     source: Option<&SourceInput<'_>>,
 ) -> Result<(Written, Vec<u8>, Option<String>), CodecError> {
     let target = resolved.target_id();
     let preserves = resolved.preserves_source();
-    let first = write_first(ctx, input, resolved, digests, session, source)
-        .map(|(written, bytes)| (written, bytes, None));
+    let first =
+        write_first(ctx, input, resolved, source).map(|(written, bytes)| (written, bytes, None));
     let reason = match &first {
         Ok((Written::Semantic { dialect, .. }, _, _)) if preserves && dialect != target => Some(
             format!("lands on dialect {dialect}, not the source's {target}"),
@@ -178,13 +93,7 @@ fn write(
     } else {
         format!("the write with the SolidWorks history {reason}")
     };
-    let decoded = input
-        .fidelity
-        .and_then(|fidelity| session.source_of(fidelity));
-    let held = decoded
-        .and_then(OnceLock::get)
-        .filter(|source| source.limits == ctx.policy().limits);
-    let synthesis = match synthesize(ctx, input, digests, preserves, held, source) {
+    let synthesis = match synthesize(ctx, input, preserves) {
         Ok((Written::Semantic { dialect, .. }, _)) if stored.is_some() && dialect != *target => {
             format!("lands on dialect {dialect}")
         }
@@ -196,32 +105,28 @@ fn write(
         return first;
     };
     let why = format!("{declined}, and the synthesis without the SolidWorks history {synthesis}");
-    let losses = stored_losses(ctx, input.ir, image, held, &why)?;
+    let losses = stored_losses(ctx, input.ir, image, &why)?;
     Ok((Written::Stored { losses }, image.bytes().to_vec(), None))
 }
 
 /// The `export:edit.dropped` losses of `ir` written as its stored part
 /// `image` for the reason `why`: one per arena, naming each record that `ir`
 /// adds, removes or edits against the stored part as a full decode reads it.
-/// That part is `held`, the image as the write already decoded it, else
-/// `image` decoded in `ctx`. Where the image does not decode for any reason
+/// Where the image does not decode for any reason
 /// but a resource ceiling, or no record differs, one loss names the file.
 fn stored_losses(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     image: &SourceInput<'_>,
-    held: Option<&Arc<RetainedSource>>,
     why: &str,
 ) -> Result<Vec<LossNote>, CodecError> {
     let reason = format!(
         "keeps the edits of these records as stored ({}): {why}",
         crate::SOURCE_IMAGE_ID
     );
-    let source = match held {
-        Some(held) => Ok(held),
-        None => image.baseline(ctx),
-    }
-    .and_then(|source| source.comparison(ctx));
+    let source = image
+        .baseline(ctx)
+        .and_then(|source| source.comparison(ctx));
     let losses = match source {
         Ok(source) => cadmpeg_ir::diff::diff(source.ir(), ir)
             .per_arena
@@ -262,35 +167,17 @@ fn stored_losses(
     )])
 }
 
-/// The document synthesized without its `SolidWorks` history: the write
-/// takes no record of the `sldprt` native namespace and no codec digest, so
-/// the history stage drops what it cannot write (§3.4, Content the target
-/// cannot hold). Where the write consumes a sidecar, its path is degraded.
-/// The write declares each arena of the namespace dropped, and the export
-/// wrapper names each record. The report's synthesis cause states why the
-/// patch declined. The configuration of each edit that shapes the solid
-/// against the retained source image takes the stale mark (§3.4, States);
-/// `digests` are the codec digests the decode recorded.
+/// The document synthesized after its patch declined: the write takes no
+/// record of the `sldprt` native namespace and no codec digest. Where the
+/// write consumes a sidecar, its path is degraded. The report's synthesis
+/// cause states why the patch declined.
 fn synthesize(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
-    digests: &CodecDigests,
     preserves: bool,
-    held: Option<&Arc<RetainedSource>>,
-    source: Option<&SourceInput<'_>>,
 ) -> Result<(Written, Vec<u8>), CodecError> {
-    let shaped = shaping_edits(ctx, input, digests, held, source)?;
-    let mut ir = input.ir.clone();
-    ir.native.0.remove("sldprt");
-    let (mut written, bytes) = SldprtCodec::write_semantic(
-        &ir,
-        &Annotations::default(),
-        &CodecDigests::new(),
-        RetainedRecords::default(),
-        &shaped,
-        SemanticFidelity::NotConsumed,
-        ctx,
-    )?;
+    let (mut written, bytes) =
+        SldprtCodec::synthesize(input.ir, SemanticFidelity::NotConsumed, ctx)?;
     if let Written::Semantic {
         history_dropped, ..
     } = &mut written
@@ -302,60 +189,12 @@ fn synthesize(
     Ok((written, bytes))
 }
 
-/// The edits of the document that shape the solid of the retained source
-/// image `source`, compared with the image as `held` holds it decoded, else
-/// decoded again. A document with no such image, or whose native records do
-/// not load for any reason but a resource ceiling, has none.
-fn shaping_edits(
-    ctx: &DecodeContext<'_>,
-    input: EncodeInput<'_>,
-    digests: &CodecDigests,
-    held: Option<&Arc<RetainedSource>>,
-    source: Option<&SourceInput<'_>>,
-) -> Result<Vec<ShapingEdit>, CodecError> {
-    let Some(image) = source else {
-        return Ok(Vec::new());
-    };
-    let native = match input
-        .ir
-        .native
-        .namespace("sldprt")
-        .map(|namespace| {
-            crate::native::SldprtNative::load_in(ctx, namespace, input.ir.tolerances.linear)
-        })
-        .transpose()
-        .map_err(CodecError::from)
-    {
-        Ok(native) => native,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => None,
-    };
-    let Some(native) = native else {
-        return Ok(Vec::new());
-    };
-    let source = held.map_or(Source::Image(image), |held| {
-        Source::Decoded(&held.decoded.ir)
-    });
-    Ok(agreement(
-        input.ir,
-        digests,
-        Some(&native),
-        Some(source),
-        &UnwrittenEdits::default(),
-        &HashSet::new(),
-        ctx,
-    )?
-    .shaped)
-}
-
 /// Run replay when the target equals the source row; otherwise run the
 /// semantic writer and let its emitted envelope state the resulting row.
 fn write_first(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
-    digests: &CodecDigests,
-    session: &SldprtWriteSession<'_>,
     source: Option<&SourceInput<'_>>,
 ) -> Result<(Written, Vec<u8>), CodecError> {
     let replay_eligible = resolved.preserves_source();
@@ -364,32 +203,16 @@ fn write_first(
             let records = source_records(input.ir, value)?;
             let mut bytes = Vec::new();
             let written = SldprtCodec::write_preserved_with_annotations(
-                input.ir, value, &records, source, ctx, session, &mut bytes,
+                input.ir, value, &records, source, ctx, &mut bytes,
             )?;
             Ok((written, bytes))
         }
-        Some(_) => SldprtCodec::write_semantic(
+        None if replay_eligible => SldprtCodec::synthesize(
             input.ir,
-            &Annotations::default(),
-            digests,
-            RetainedRecords::default(),
-            &[],
-            SemanticFidelity::NotConsumed,
+            SemanticFidelity::ReplaySkipped(ReplaySkipped::ImageMissing),
             ctx,
         ),
-        None => SldprtCodec::write_semantic(
-            input.ir,
-            &Annotations::default(),
-            digests,
-            RetainedRecords::default(),
-            &[],
-            if replay_eligible {
-                SemanticFidelity::ReplaySkipped(ReplaySkipped::ImageMissing)
-            } else {
-                SemanticFidelity::NotConsumed
-            },
-            ctx,
-        ),
+        _ => SldprtCodec::synthesize(input.ir, SemanticFidelity::NotConsumed, ctx),
     }
 }
 
@@ -410,7 +233,6 @@ fn finish(
     declined: Option<String>,
     written: &Written,
     bytes: Vec<u8>,
-    digests: &CodecDigests,
 ) -> ExportBody {
     let write_path = written.path();
     let mut losses: Vec<_> = written
@@ -420,33 +242,25 @@ fn finish(
         })
         .map(|_| {
             SldprtLossCode::SourcePreservedImageUnavailable.note(
-                "preserved SLDPRT source image is unavailable; wrote from retained source records with semantic patches",
+                "preserved SLDPRT source image is unavailable; wrote from retained source records with semantic patches, without the edits of design records",
             )
         })
         .into_iter()
         .collect();
     if let Written::Semantic {
         coverage,
-        stale_solid,
-        unwritten_edits,
         unwritten,
         losses: written_losses,
         ..
     } = written
     {
-        losses.extend(stale_solid.iter().cloned());
-        losses.extend(unwritten_edits.iter().cloned());
         losses.extend(written_losses.iter().cloned());
         // An unknown carrier cannot be generated. A successful semantic write
         // with one therefore retained or patched its native partition.
         let regenerated_brep = coverage.pcurves
             != cadmpeg_ir::codec::write::ArenaDisposition::Written
             && !super::requires_native_partition(input.ir);
-        losses.extend(super::accounting::losses(
-            input.ir,
-            digests,
-            regenerated_brep,
-        ));
+        losses.extend(super::accounting::losses(input.ir, regenerated_brep));
         losses.extend(unwritten.notes());
     }
     if let Written::Stored { losses: stored } = written {

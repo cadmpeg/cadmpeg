@@ -36,7 +36,6 @@ fn axial_line_fixture(
                 .expect("valid cylinder fixture"),
             )),
             source_object: None,
-            native_ref: None,
         }],
         curves: vec![Curve {
             parameter_range: None,
@@ -45,7 +44,6 @@ fn axial_line_fixture(
                 LineCurve::try_new(line_origin, line_direction).expect("valid line fixture"),
             )),
             source_object: None,
-            native_ref: None,
         }],
         faces: vec![Face {
             id: face_id.clone(),
@@ -56,7 +54,6 @@ fn axial_line_fixture(
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         }],
         loops: vec![Loop {
             id: loop_id.clone(),
@@ -65,7 +62,6 @@ fn axial_line_fixture(
                 cadmpeg_ir::topology::LoopRing::new(vec![coedge_id.clone()], Vec::new())
                     .expect("valid loop ring"),
             ),
-            native_ref: None,
         }],
         coedges: vec![Coedge {
             id: coedge_id,
@@ -75,7 +71,6 @@ fn axial_line_fixture(
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         }],
         edges: vec![Edge {
             id: edge_id,
@@ -85,20 +80,17 @@ fn axial_line_fixture(
                 end_vertex.clone(),
             )),
             tolerance: None,
-            native_ref: None,
         }],
         vertices: vec![
             Vertex {
                 id: start_vertex,
                 point: start_point.clone(),
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex,
                 point: end_point.clone(),
                 tolerance: None,
-                native_ref: None,
             },
         ],
         points: vec![
@@ -128,9 +120,7 @@ fn derive_axial(brep: &mut Brep) {
     )
     .unwrap();
     let mut annotations = AnnotationBuilder::new();
-    let source_stream =
-        cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test"));
-    derive_cylindrical_pcurves(&ctx, brep, &mut annotations, &source_stream)
+    derive_cylindrical_pcurves(&ctx, brep, &mut annotations)
         .expect("cylindrical pcurve derivation");
 }
 

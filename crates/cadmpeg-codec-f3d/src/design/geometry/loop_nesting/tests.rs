@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 const TOLERANCE: f64 = 1.0e-6;
 
@@ -24,25 +22,15 @@ fn circles(loops: &[(f64, f64)]) -> (Sketch, Vec<SketchEntity>) {
         entities.push(SketchEntity::new(
             id,
             sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(*u, 0.0),
-                radius: Length::new(*radius).unwrap(),
-            })
-            .unwrap(),
+            SketchGeometry::circle(Point2::new(*u, 0.0), Length::new(*radius).unwrap()).unwrap(),
         ));
     }
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
+        frame: crate::design::test_support::sketch_frame(),
+        profiles,
         native_ref: None,
     };
     (sketch, entities)

@@ -57,12 +57,13 @@ fn design(definition: ParameterDefinition) -> DesignParameter {
         owner: None,
         position: None,
         name: NonBlankString::new("depth".to_owned()),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition,
         value: Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap())),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -137,6 +138,7 @@ fn source_tokens_state_the_text_they_spell() {
                 ExpressionToken::Reference(width()),
                 ExpressionToken::Text(text.to_owned()),
             ],
+            unplaced: Vec::new(),
         }))
     };
     assert!(cut(&model("width + 2"), &source(" + 2")).is_empty());
@@ -190,13 +192,13 @@ fn a_parameter_leaves_out_each_field_it_does_not_hold() {
 fn the_driven_flag_agrees_with_the_definition() {
     let mut driven = model("");
     driven.dependencies = DistinctMembers::default();
-    driven.native_ref = Some("native".to_owned());
+    driven.native_ref = Some("test:native:parameter#1".to_owned());
     driven.properties.insert(
         NonBlankString::new("is_driving".to_owned()).unwrap(),
         "0".to_owned(),
     );
     let native = |definition| DesignParameter {
-        native_ref: Some("native".to_owned()),
+        native_ref: Some(crate::ids::Identity::new("test:native:parameter#1").unwrap()),
         ..design(definition)
     };
     assert!(cut(&driven, &native(ParameterDefinition::Driven)).is_empty());
@@ -215,14 +217,18 @@ fn the_same_solidworks_scalar_is_carried_in_canonical_units() {
     let mut design = design(ParameterDefinition::Expression(Expression::Neutral(
         Neutral(parse("12[mm]", NO_REFS, &[]).unwrap()),
     )));
-    design.native_ref = model.native_ref.clone();
+    design.native_ref = model
+        .native_ref
+        .as_deref()
+        .and_then(crate::native::native_record_id);
     assert!(cut(&model, &design).is_empty());
 
     design.value = Some(ParameterValue::Number(FiniteReal::new(0.012).unwrap()));
     assert!(cut(&model, &design).contains("value"));
 
     design.value = Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap()));
-    design.native_ref = Some("sldprt:feature-input:scalar#other".into());
+    design.native_ref =
+        Some(crate::ids::Identity::new("sldprt:feature-input:scalar#other").unwrap());
     assert!(cut(&model, &design).contains("value"));
 }
 

@@ -42,19 +42,21 @@ pub(in crate::validate) fn after(key: &str) -> Position {
     Position::After(Member::Feature(feature(key)))
 }
 
-pub(in crate::validate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
+pub(crate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved { family },
+            operation: FeatureOperation::unresolved(family),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -63,7 +65,7 @@ pub(in crate::validate) fn configuration(key: &str, parent: Option<&str>) -> Des
     DesignConfiguration {
         id: id("configuration", key),
         scope: id("definition", "part"),
-        name: key.to_owned(),
+        name: NonBlankString::new(key.to_owned()),
         position: None,
         parent: parent.map(|parent| id("configuration", parent)),
         comment: None,
@@ -71,6 +73,7 @@ pub(in crate::validate) fn configuration(key: &str, parent: Option<&str>) -> Des
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -114,14 +117,15 @@ pub(in crate::validate) fn arrangement(key: &str, kind: ArrangementKind) -> Arra
     Arrangement {
         id: id("arrangement", key),
         scope: id("definition", "part"),
-        name: NonBlankString::new(key).unwrap(),
-        kind,
+        name: NonBlankString::new(key.to_owned()),
+        kind: Some(kind),
         configuration: None,
         overrides: Overrides::default(),
         appearances: Vec::new(),
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -132,12 +136,13 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
         owner: None,
         position: None,
         name: Some(NonBlankString::new(key).unwrap()),
-        kind,
+        kind: Some(kind),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -174,8 +179,10 @@ pub(crate) fn document() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "timeline"),
         kind: OrderedKind::Timeline,
         members: vec![

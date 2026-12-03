@@ -18,6 +18,12 @@ use crate::SldprtCodec;
 
 #[test]
 fn decode_extracts_parametric_history() {
+    use cadmpeg_ir::design::{
+        dimension::Dimension,
+        feature::FeatureOperation,
+        ops::shared::{Limit, Span},
+        parameter::ParameterValue,
+    };
     let f = sldprt_with_body_and_history(&triangle_body());
     let mut cur = Cursor::new(f);
     let result = SldprtCodec
@@ -27,19 +33,6 @@ fn decode_extracts_parametric_history() {
     let history = &native.feature_histories[0];
     assert_eq!(history.part_name.as_deref(), Some("Bracket"));
     assert_eq!(history.configurations[0].material.as_deref(), Some("Steel"));
-    assert_eq!(result.ir().model.configurations.len(), 1);
-    assert_eq!(
-        result.ir().model.configurations[0].name.as_deref(),
-        Some("Default")
-    );
-    assert_eq!(
-        result.ir().model.configurations[0].material.as_deref(),
-        Some("Steel")
-    );
-    assert_eq!(
-        result.ir().model.configurations[0].native_ref.as_deref(),
-        Some(history.configurations[0].id.as_str())
-    );
     assert_eq!(history.features[0].kind, "BossExtrude");
     assert_eq!(history.features[0].xml_tag, "Extrusion");
     assert_eq!(history.features[0].parameters["Depth"], "12.5mm");
@@ -49,39 +42,37 @@ fn decode_extracts_parametric_history() {
         FeatureSource::from_value(7)
     );
     assert_eq!(history.features[1].xml_tag, "EquationDrivenCurve");
-    assert_eq!(result.ir().model.features.len(), 2);
-    let neutral = &result.ir().model.features[0];
-    assert_eq!(neutral.name.as_deref(), Some("Boss"));
+    let neutral = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap();
     assert_eq!(
-        neutral.native_ref.as_deref(),
+        neutral
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(history.features[0].id.as_str())
     );
-    assert!(matches!(
-        neutral.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Extrude {
-            profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Unresolved(profile)),
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-            start: cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {},
-            extent: cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-                side: cadmpeg_ir::features::extents::ExtrudeSide {
-                    termination: cadmpeg_ir::features::extents::LinearTermination::Blind {
-                        length: actual_length,
-                    },
-                    draft: None,
-                    ..
-                }
-            },
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-            ..
-        }) if (profile == &history.features[0].id) && actual_length.get() == 12.5
-    ));
-    assert_eq!(
-        result
-            .ir()
-            .model
-            .feature_parent(&result.ir().model.features[1].id),
-        Some(&neutral.id)
-    );
+    let FeatureOperation::Extrude(extrude) = &neutral.definition.operation else {
+        panic!("Boss: extrude")
+    };
+    let Some(Span::Between { end, .. }) = &extrude.span else {
+        panic!("Boss: span")
+    };
+    let Limit::Amount(Dimension::Parameter(depth)) = &**end else {
+        panic!("Boss: depth")
+    };
+    let parameter = result
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| &parameter.id == depth)
+        .unwrap();
+    assert!(matches!(parameter.value, Some(ParameterValue::Number(value)) if value.get() == 12.5));
 }
 
 #[test]
@@ -122,13 +113,12 @@ fn decode_prefers_explicit_feature_input_lanes_over_plain_config_streams() {
 
 #[test]
 fn decode_types_non_modeling_feature_tree_nodes() {
-    use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Annotations" Type="Annotations" id="101"/>
             <Feature Name="Ecuaciones" Type="Ecuaciones" id="102"/>
@@ -157,54 +147,36 @@ fn decode_types_non_modeling_feature_tree_nodes() {
         )
         .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let definitions = decoded
+    let native = sldprt_native(decoded.ir());
+    let records = &native.feature_histories[0].features;
+    for (name, class) in [
+        ("Annotations", "moDetailCabinet_c"),
+        ("Ecuaciones", "moEqnFolder_c"),
+        ("Bodies", "moSolidBodyFolder_c"),
+        ("Origen", "moOriginProfileFeature_c"),
+    ] {
+        let record = records.iter().find(|record| record.name == name).unwrap();
+        assert_eq!(record.input_class.as_deref(), Some(class));
+    }
+    let origin = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
-        .map(|feature| feature.evaluation.definition())
-        .collect::<Vec<_>>();
+        .find(|feature| feature.name.as_deref() == Some("Origen"))
+        .unwrap();
     assert!(matches!(
-        definitions[0],
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::Annotations,
-            ..
-        })
+        origin.definition.operation,
+        FeatureOperation::Datum(_)
     ));
-    assert!(matches!(
-        definitions[1],
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::Equations,
-            ..
-        })
-    ));
-    assert!(matches!(
-        definitions[2],
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::SolidBodies,
-            ..
-        })
-    ));
-    assert!(matches!(
-        definitions[3],
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
-    ));
-    assert!(matches!(
-        definitions[4],
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
-    ));
-    assert!(matches!(
-        definitions[5],
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::ModelOrigin,
-            ..
-        })
-    ));
-    assert!(!decoded.ir().model.features.iter().any(|feature| matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch { .. })
-    )));
-    decoded.ir_mut().model.features[0].name = Some("Document annotations".into());
+    decoded
+        .ir_mut()
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Unknown"))
+        .unwrap()
+        .name = Some("Renamed operation".into());
     let mut encoded = Vec::new();
     crate::test_support::plan_fixture_with_native_envelope(
         EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())),
@@ -215,23 +187,28 @@ fn decode_types_non_modeling_feature_tree_nodes() {
     let regenerated = SldprtCodec
         .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
         .unwrap();
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::Annotations,
-            ..
-        })
-    ));
+    let native = sldprt_native(regenerated.ir());
+    assert!(native.feature_histories[0]
+        .features
+        .iter()
+        .any(|record| record.name == "Annotations"
+            && record.input_class.as_deref() == Some("moDetailCabinet_c")));
+    assert!(regenerated
+        .ir()
+        .design
+        .features
+        .iter()
+        .any(|feature| feature.name.as_deref() == Some("Renamed operation")));
 }
 
 #[test]
 fn decode_leaves_position_allocated_tree_nodes_untyped() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Luces y camaras" Type="Localized" id="6"/>
             <Feature Name="Ambiental" Type="Localized" id="12"/>
@@ -245,21 +222,24 @@ fn decode_leaves_position_allocated_tree_nodes_untyped() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert!(decoded.ir().model.features.iter().all(|feature| matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
+    assert_eq!(decoded.ir().design.features.len(), 6);
+    assert!(decoded.ir().design.features.iter().all(|feature| matches!(
+        feature.definition.operation,
+        FeatureOperation::Native { .. }
     )));
 }
 
 #[test]
 fn reserved_tree_node_ids_require_builtin_record_shape() {
-    use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::{
+        feature::FeatureOperation,
+        ops::shared::{Limit, Span},
+    };
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Extrusion Name="Operation" Type="Localized" id="12"/>
             <Feature Name="Attributed" Type="Localized" id="19" State="custom"/>
@@ -269,33 +249,35 @@ fn reserved_tree_node_ids_require_builtin_record_shape() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
+    let operation = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| f.name.as_deref() == Some("Operation"))
+        .unwrap();
+    assert!(matches!(&operation.definition.operation,
+        FeatureOperation::Extrude(extrude) if matches!(&extrude.span,
+            Some(Span::Between { end, .. }) if matches!(&**end, Limit::Unread))));
+    let attributed = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| f.name.as_deref() == Some("Attributed"))
+        .unwrap();
     assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Unresolved {},
-                    ..
-                }
-            },
-            ..
-        })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
+        attributed.definition.operation,
+        FeatureOperation::Native { .. }
     ));
 }
 
 #[test]
 fn decode_binds_duplicate_feature_names_by_native_object_id() {
-    use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Folder" Type="Custom" id="41"/>
             <Feature Name="Folder" Type="Custom" id="42"/>
@@ -313,20 +295,15 @@ fn decode_binds_duplicate_feature_names_by_native_object_id() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::Equations,
-            ..
-        })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::SolidBodies,
-            ..
-        })
-    ));
+    let native = sldprt_native(decoded.ir());
+    let features = &native.feature_histories[0].features;
+    assert_eq!(features[0].source_id, FeatureSource::from_value(41));
+    assert_eq!(features[0].input_class.as_deref(), Some("moEqnFolder_c"));
+    assert_eq!(features[1].source_id, FeatureSource::from_value(42));
+    assert_eq!(
+        features[1].input_class.as_deref(),
+        Some("moSolidBodyFolder_c")
+    );
 }
 
 #[test]
@@ -334,7 +311,7 @@ fn decode_propagates_unique_object_class_by_serialized_type_token() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Redondeo1" Type="Redondeo" id="41"/>
             <Feature Name="Redondeo2" Type="Redondeo" id="42"/>
@@ -361,7 +338,7 @@ fn decode_binds_repeated_instances_by_class_token() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Seed" Type="LocalizedFillet" id="41"/>
             <Feature Name="TokenSeed" Type="LocalizedFillet" id="42"/>
@@ -406,7 +383,7 @@ fn decode_does_not_propagate_ambiguous_object_class_by_type_token() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="First" Type="Custom" id="41"/>
             <Feature Name="Second" Type="Custom" id="42"/>
@@ -434,7 +411,7 @@ fn decode_does_not_bind_ambiguous_repeated_class_token() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="FilletSeed" Type="FilletType" id="41"/>
             <Feature Name="PlaneSeed" Type="PlaneType" id="42"/>
@@ -478,12 +455,12 @@ fn decode_does_not_bind_ambiguous_repeated_class_token() {
 
 #[test]
 fn decode_does_not_bind_object_class_by_display_name() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Plane" Type="Custom" id="41"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -496,8 +473,8 @@ fn decode_does_not_bind_object_class_by_display_name() {
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
     assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
+        decoded.ir().design.features[0].definition.operation,
+        FeatureOperation::Native { .. }
     ));
     assert_eq!(
         sldprt_native(decoded.ir()).feature_histories[0].features[0].input_class,
@@ -510,7 +487,7 @@ fn keywords_root_id_does_not_create_feature_parentage() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords id="document"><Feature Name="Root" Type="Folder" id="1"><Feature Name="Nested" Type="Custom" id="2"/></Feature></Keywords>"#,
     ));
     let decoded = SldprtCodec

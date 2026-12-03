@@ -1,18 +1,17 @@
 use super::super::{reconcile_direct_circle_dimension_carriers, MarkerCircleInputs};
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+    SketchPlacement,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
 };
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement,
-};
-use cadmpeg_ir::{
-    features::{Feature, FeatureDefinition, FeatureId, FeatureOperation},
-    scalar::Length,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::{features::FeatureId, scalar::Length};
 
 fn lane(feature: &str, marker: &str, relation: &str) -> FeatureInputLane {
     FeatureInputLane {
@@ -69,27 +68,17 @@ fn lane(feature: &str, marker: &str, relation: &str) -> FeatureInputLane {
     }
 }
 
-fn feature(feature_ref: &str, sketch: &SketchId) -> Feature {
-    let mut feature = Feature {
-        product_definition: None,
+fn feature(feature_ref: &str, sketch: &SketchId) -> Node {
+    Node {
         id: FeatureId::mint("synthetic:test:id#neutral-feature").expect("identity grammar"),
-        ordinal: 0,
         name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: None,
-    };
-    feature.native_ref = Some(feature_ref.into());
-    feature
+        suppressed: false,
+        native_ref: feature_ref.into(),
+        role: Role::Sketch(Some(sketch.clone())),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    }
 }
 
 fn sketch(sketch: &SketchId, profiles: Vec<Vec<SketchEntityUse>>) -> Sketch {
@@ -97,9 +86,8 @@ fn sketch(sketch: &SketchId, profiles: Vec<Vec<SketchEntityUse>>) -> Sketch {
         id: sketch.clone(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
+        profiles: crate::design_read::sketches::SketchProfiles::try_from(profiles).unwrap(),
         native_ref: Some("lane".into()),
     }
 }
@@ -119,7 +107,7 @@ fn native_entity(sketch: &SketchId, id: &str, native_ref: &str) -> SketchEntity 
 struct DirectCircleFixture {
     sketch_id: SketchId,
     typed_id: SketchEntityId,
-    feature: Feature,
+    feature: Node,
     lane: FeatureInputLane,
     entities: Vec<SketchEntity>,
     sketches: Vec<Sketch>,
@@ -194,7 +182,7 @@ fn exact_direct_circle_dimension_replaces_only_its_native_carrier() {
         &mut entities,
         sketches.first_mut(),
         &sketch_id,
-        feature.native_ref.as_deref().expect("feature reference"),
+        feature.native_ref.as_str(),
         &MarkerCircleInputs::new(&[], std::slice::from_ref(&lane)),
     );
 
@@ -231,7 +219,7 @@ fn direct_circle_dimension_without_typed_replacement_keeps_native_carrier() {
         &mut entities,
         sketches.first_mut(),
         &sketch_id,
-        feature.native_ref.as_deref().expect("feature reference"),
+        feature.native_ref.as_str(),
         &MarkerCircleInputs::new(&[], std::slice::from_ref(&lane)),
     );
 
@@ -248,11 +236,7 @@ fn repeated_direct_circle_carriers_keep_the_native_carrier() {
     let reconcile = |change: &dyn Fn(&mut DirectCircleFixture)| {
         let mut fixture = direct_circle_fixture();
         change(&mut fixture);
-        let feature = fixture
-            .feature
-            .native_ref
-            .clone()
-            .expect("feature reference");
+        let feature = fixture.feature.native_ref.clone();
         reconcile_direct_circle_dimension_carriers(
             &mut fixture.entities,
             fixture.sketches.first_mut(),

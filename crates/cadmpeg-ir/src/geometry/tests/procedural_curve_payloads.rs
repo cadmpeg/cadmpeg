@@ -180,7 +180,7 @@ fn intersection_context_mutation_keeps_checked_ranges_and_cache_tolerance() {
                 std::array::from_fn(|_| Vec::new()),
             )
             .unwrap(),
-            discontinuity_flag: false,
+            asm: None,
             cache: Some(crate::geometry::legacy_cache::LegacyCache::try_new(0.5).unwrap()),
         },
     );
@@ -190,7 +190,9 @@ fn intersection_context_mutation_keeps_checked_ranges_and_cache_tolerance() {
     assert!(edit::replace(context, |previous| {
         let sides = previous.sides().clone();
         let mut range = previous.parameter_range().endpoints();
-        let discontinuities = crate::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+        let discontinuities = crate::scalar::FiniteReal::raw_lanes(
+            previous.discontinuities().expect("stated discontinuities"),
+        );
         {
             let range: &mut [f64; 2] = &mut range;
             *range = [1.0, 0.0];
@@ -213,6 +215,43 @@ fn intersection_context_mutation_keeps_checked_ranges_and_cache_tolerance() {
     assert!(ProceduralCurve::new(id(), subset([0.0, 1.0]))
         .intersection_context_mut()
         .is_none());
+}
+
+#[test]
+fn an_intersection_without_an_asm_record_omits_that_record() {
+    use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use crate::geometry::procedural_curves::IntersectionAsm;
+
+    let context = IntcurveSupportContext::without_discontinuities(
+        std::array::from_fn(|_| IntcurveSupportSide {
+            surface: None,
+            pcurve: None,
+        }),
+        [0.0, 1.0],
+    )
+    .unwrap();
+    let unstated = ProceduralCurveDefinition::Intersection {
+        context: context.clone(),
+        asm: None,
+        cache: None,
+    };
+    let wire = json::to_value(&unstated).unwrap();
+    assert!(wire.get("asm").is_none());
+    assert!(wire["context"].get("discontinuities").is_none());
+    let stated = ProceduralCurveDefinition::Intersection {
+        context,
+        asm: Some(IntersectionAsm {
+            discontinuity_flag: false,
+        }),
+        cache: None,
+    };
+    let mut stated_wire = json::to_value(&stated).unwrap();
+    assert_eq!(stated_wire["asm"]["discontinuity_flag"], false);
+    stated_wire["asm"] = cadmpeg_core::json!(null);
+    let error = json::from_value::<ProceduralCurveDefinition>(stated_wire)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("asm"), "{error}");
 }
 
 #[test]

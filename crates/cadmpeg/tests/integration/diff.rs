@@ -68,9 +68,11 @@ fn diff_reports_a_scope_change_and_notes_the_sub_full_scope() {
         .args(["diff", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .code(1)
-        .stdout(predicate::str::contains("scope: model, design → model"))
+        .stdout(predicate::str::contains(
+            "scope: model, design, process → model",
+        ))
         .stderr(predicate::str::contains(format!(
-            "note: {}: the document's scope excludes design",
+            "note: {}: the document's scope excludes design, process",
             b.display()
         )));
     Command::cargo_bin("cadmpeg")

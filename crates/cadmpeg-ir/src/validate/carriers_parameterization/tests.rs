@@ -281,7 +281,6 @@ fn cube_with_one_coedge_pcurve(
         id: id.clone(),
         geometry,
         metadata: crate::geometry::pcurve::PcurveMetadata::default(),
-        native_ref: None,
     });
     let coedge = ir
         .geometry
@@ -557,7 +556,6 @@ fn carrier_reachability_preserves_orphan_arena_order() {
         id: "test:model:pcurve#orphan".try_into().unwrap(),
         geometry: line_pcurve_leaf(),
         metadata: crate::geometry::pcurve::PcurveMetadata::default(),
-        native_ref: None,
     });
     let mut point = ir.geometry.points[0].clone();
     point.id = "test:model:point#orphan".try_into().unwrap();
@@ -603,7 +601,6 @@ fn subset_edge_domain_findings(range: [f64; 2], cache: Option<SolvedCurveGeometr
         )),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     let edge = ir.geometry.edges[0].clone();
     let curve = edge.curve().unwrap().clone();
