@@ -185,6 +185,7 @@ fn feature(id: FeatureId, native: &str, name: &str, role: Role) -> Node {
 struct Decoded {
     features: Vec<Node>,
     sketches: Vec<Sketch>,
+    entities: Vec<SketchEntity>,
     losses: Vec<LossNote>,
     /// The sketch a second marker pass binds the sketch feature to, from
     /// the feature's first binding and the first pass's sketches, as the
@@ -331,6 +332,7 @@ fn decode_on(
     Decoded {
         features,
         sketches: read.sketches,
+        entities: read.sketch_entities,
         losses,
         rebound,
     }
@@ -412,20 +414,51 @@ fn the_stream_box_a_signature_binding_left_unbound_is_a_second_reading() {
     assert!(decoded.sketches.iter().any(|sketch| sketch.id == circle_id));
 }
 
-/// A bound stream sketch that is no lone circle keeps the binding, also
-/// where the marker records draw the same box, and the marker pass adds no
-/// sketch.
+/// The profile comparison keeps the stream box bound and retains the
+/// points and lines of the feature's own records beside it.
 #[test]
 fn a_bound_stream_box_keeps_the_binding_beside_the_marker_box() {
     let box_id = stream_id(0);
     let sides = rectangle(&box_id);
     let decoded = decode(vec![stream_sketch(&box_id, None, &[&sides])], &box_id);
     assert_eq!(bound_sketch(&decoded.features), Some(&box_id));
-    assert!(decoded
-        .sketches
-        .iter()
-        .all(|sketch| sketch.id != marker_sketch_id()));
+    assert_eq!(decoded.rebound.as_ref(), Some(&box_id));
+    assert_marker_box_retained(&decoded);
+    assert_eq!(
+        notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).len(),
+        1
+    );
     assert!(second_readings(&decoded.losses).is_empty());
+}
+
+fn assert_marker_box_retained(decoded: &Decoded) {
+    let entities = decoded
+        .entities
+        .iter()
+        .filter(|entity| entity.sketch == marker_sketch_id())
+        .collect::<Vec<_>>();
+    assert_eq!(entities.len(), 8);
+    assert!(entities.iter().all(|entity| entity.native_ref.is_some()));
+    assert_eq!(
+        entities
+            .iter()
+            .filter(|entity| matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Point { .. }
+            ))
+            .count(),
+        4
+    );
+    assert_eq!(
+        entities
+            .iter()
+            .filter(|entity| matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Line { .. }
+            ))
+            .count(),
+        4
+    );
 }
 
 /// A marker sketch with an entity that has no planar geometry does not take
@@ -524,9 +557,8 @@ fn a_marker_sketch_off_the_stream_plane_is_an_unbound_reading() {
     assert!(second_readings(&decoded.losses).is_empty());
 }
 
-/// A stream sketch that closes more loops than the feature's marker records
-/// and repeats none of them keeps the binding, and the marker pass adds no
-/// sketch.
+/// A stream with an additional hole keeps its binding. The drawn records
+/// remain available as a separate sketch.
 #[test]
 fn a_stream_sketch_with_more_loops_than_the_marker_records_keeps_the_binding() {
     let stream = stream_id(0);
@@ -537,11 +569,46 @@ fn a_stream_sketch_with_more_loops_than_the_marker_records_keeps_the_binding() {
         &stream,
     );
     assert_eq!(bound_sketch(&decoded.features), Some(&stream));
-    assert!(decoded
-        .sketches
-        .iter()
-        .all(|sketch| sketch.id != marker_sketch_id()));
+    assert_eq!(decoded.rebound.as_ref(), Some(&stream));
+    assert_marker_box_retained(&decoded);
+    assert_eq!(
+        notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).len(),
+        1
+    );
     assert!(second_readings(&decoded.losses).is_empty());
+}
+
+#[test]
+fn an_open_drawn_line_is_retained_beside_a_bound_stream_profile() {
+    let stream = stream_id(0);
+    for sides in [rectangle(&stream), vec![circle(&stream, "circle", 40.0)]] {
+        let (mut markers, mut payload) = box_markers();
+        payload.truncate(usize::try_from(markers[5].offset()).unwrap());
+        markers.truncate(5);
+        let decoded = decode_markers(
+            vec![stream_sketch(&stream, Some(NAME), &[&sides])],
+            &stream,
+            (markers, payload),
+            true,
+        );
+        assert_eq!(bound_sketch(&decoded.features), Some(&stream));
+        assert_eq!(decoded.rebound.as_ref(), Some(&stream));
+        let marker = decoded
+            .sketches
+            .iter()
+            .find(|sketch| sketch.id == marker_sketch_id())
+            .expect("drawn sketch");
+        assert!(marker.profiles.is_empty());
+        assert!(decoded
+            .entities
+            .iter()
+            .any(|entity| entity.sketch == marker.id
+                && entity.native_ref.as_deref() == Some("edge0")));
+        assert_eq!(
+            notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).len(),
+            1
+        );
+    }
 }
 
 /// A pass that meets the marker sketch already read, as the pass over

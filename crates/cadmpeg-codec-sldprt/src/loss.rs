@@ -153,7 +153,7 @@ pub(crate) enum SldprtLossCode {
     /// loops of the marker sketch that a sketch feature binds.
     SketchSecondReading,
     /// The marker sketch of a sketch feature stays unbound beside the
-    /// profile-stream circle bound to the feature.
+    /// profile-stream sketch bound to the feature.
     SketchMarkerReadingUnbound,
     /// A relation point marker whose record form reads a coordinate pair
     /// that holds a nonzero subnormal value gives no relation point.

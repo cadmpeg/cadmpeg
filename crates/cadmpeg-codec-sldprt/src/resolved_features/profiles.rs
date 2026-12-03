@@ -52,7 +52,7 @@ use super::sketch_lists::{
 use super::sketch_projection::is_profile_stream_sketch;
 use super::stream_readings::{
     is_revolve_profile, marker_reading, EntityIndex, MarkerReading, SolidEdges,
-    UnboundMarkerReading,
+    UnboundMarkerReading, UnboundReason,
 };
 use super::transforms::{
     component_sketch_marker_transform, record_component_marker_coordinates,
@@ -1847,10 +1847,12 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     );
                     let revolve_profile =
                         is_revolve_profile(nodes, &nodes[feature_index], &stream.id);
-                    if !matches!(
-                        marker_reading(read, stream, &entities, planar, revolve_profile, solid),
-                        MarkerReading::Binds(_)
-                    ) {
+                    if read.profiles.is_empty()
+                        || !matches!(
+                            marker_reading(read, stream, &entities, planar, revolve_profile, solid),
+                            MarkerReading::Binds(_)
+                        )
+                    {
                         continue;
                     }
                 }
@@ -3044,7 +3046,11 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 continue;
             };
             sketch.profiles = profiles;
-            if projected.is_empty() || (bound_sketch.is_some() && sketch.profiles.is_empty()) {
+            if projected.is_empty()
+                || (bound_sketch.is_some()
+                    && stream_reading.is_none()
+                    && sketch.profiles.is_empty())
+            {
                 continue;
             }
             let mut unbound = None;
@@ -3061,14 +3067,19 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         listed_elsewhere.iter().any(|(listed, _)| listed == marker)
                     });
                     let revolve_profile = is_revolve_profile(nodes, &nodes[feature_index], stream);
-                    match marker_reading(
-                        &sketch,
-                        stream_sketch,
-                        &entities,
-                        planar,
-                        revolve_profile,
-                        solid,
-                    ) {
+                    let reading = if sketch.profiles.is_empty() {
+                        MarkerReading::Stays
+                    } else {
+                        marker_reading(
+                            &sketch,
+                            stream_sketch,
+                            &entities,
+                            planar,
+                            revolve_profile,
+                            solid,
+                        )
+                    };
+                    match reading {
                         MarkerReading::Binds(placement) => sketch.placement = placement,
                         MarkerReading::Unbound(reason) => {
                             unbound = Some(UnboundMarkerReading {
@@ -3076,6 +3087,14 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                 stream: stream.clone(),
                                 feature: nodes[feature_index].id.clone(),
                                 reason,
+                            });
+                        }
+                        MarkerReading::Stays if planar => {
+                            unbound = Some(UnboundMarkerReading {
+                                marker: sketch_id.clone(),
+                                stream: stream.clone(),
+                                feature: nodes[feature_index].id.clone(),
+                                reason: UnboundReason::StreamBinding,
                             });
                         }
                         MarkerReading::Stays => continue,

@@ -45,13 +45,15 @@ pub(super) enum MarkerReading {
     /// The stream sketch stays bound, and the marker sketch joins the model
     /// unbound for this reason.
     Unbound(UnboundReason),
-    /// The stream sketch stays bound, and the marker sketch adds nothing.
+    /// The profile comparison keeps the stream sketch bound.
     Stays,
 }
 
-/// Why a feature's marker sketch stays unbound beside its stream circle.
+/// Why a feature's marker sketch stays unbound beside its profile stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnboundReason {
+    /// The profile comparison keeps the stream binding.
+    StreamBinding,
     /// Its normal is not parallel to the stream sketch's.
     OtherPlane,
     /// Its placement or the stream sketch's is unresolved.
@@ -64,6 +66,7 @@ pub(crate) enum UnboundReason {
 impl UnboundReason {
     fn text(self) -> &'static str {
         match self {
+            Self::StreamBinding => "the profile comparison keeps the stream binding",
             Self::OtherPlane => "its normal is not parallel to that sketch's normal",
             Self::PlacementUnresolved => {
                 "its placement or that sketch's is unresolved, so their planes cannot be compared"
@@ -75,7 +78,7 @@ impl UnboundReason {
     }
 }
 
-/// A feature's marker sketch that stays unbound beside the stream circle
+/// A feature's marker sketch that stays unbound beside the profile stream
 /// bound to the feature.
 #[derive(Debug, Clone)]
 pub(crate) struct UnboundMarkerReading {
@@ -382,7 +385,7 @@ pub(crate) fn note_stream_readings(
         .filter(|reading| !referenced.contains(&reading.marker))
     {
         losses.push(SldprtLossCode::SketchMarkerReadingUnbound.note(format!(
-            "sketch {}: the marker records of feature {} give this sketch, and the feature stays bound to profile-stream sketch {} of one circle: {}",
+            "sketch {}: the marker records of feature {} give this sketch, and the feature stays bound to profile-stream sketch {}: {}",
             reading.marker,
             reading.feature,
             reading.stream,
