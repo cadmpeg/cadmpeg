@@ -1548,3 +1548,11 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The addressed face-reference prefix contains a duplicated identity, a nonzero address, a component selector, and a component path. A bounded plane frame between the first two wrappers carries bounds, origin, and normal. Incomplete operands retain the named `design.operand-unread` loss.
 
 **Need.** Save neutral-plane, parting-line, and step drafts with the same face selections. Change each mode independently and compare wrapper roles and plane frames.
+
+### EV-146. Draft component paths without surface identity hops
+
+**Question.** Which identity records bind a Draft component path to a face when no surface selection with the same path supplies a face-identity hop?
+
+**Known.** The addressed neutral-plane form stores separate neutral and drafted component paths. Each component stores an instance, a twelve-byte type signature, and a local identifier. A surface selection with the same complete path supplies a face-identity hop. Conflicting hops leave the path native.
+
+**Need.** Save a neutral-plane Draft on each face of a rectangular extrusion. Change the neutral face and drafted face separately. Compare the component paths, surface selections, and face identity records before and after each change.
