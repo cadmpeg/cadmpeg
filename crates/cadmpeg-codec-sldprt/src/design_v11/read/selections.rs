@@ -197,16 +197,14 @@ impl Read<'_> {
                         .iter()
                         .any(|face| face.components == *path)
                 });
-                let hops = lane
-                    .map(|lane| {
-                        matching_path_hops(
-                            path,
-                            lane.surface_selections.iter().map(|face| {
-                                (face.components.as_slice(), self.hops(&face.id))
-                            }),
-                        )
-                    })
-                    .unwrap_or(&[]);
+                let hops = lane.map_or(&[][..], |lane| {
+                    matching_path_hops(
+                        path,
+                        lane.surface_selections
+                            .iter()
+                            .map(|face| (face.components.as_slice(), self.hops(&face.id))),
+                    )
+                });
                 Stored {
                     hops,
                     path: compact_surface_selection_value(path),
