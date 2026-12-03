@@ -57,7 +57,12 @@ pub(crate) fn stateless_history(
         .iter()
         .map(|node| node.id.clone())
         .collect::<BTreeSet<_>>();
-    for sketch in &reads.sketches.sketches {
+    for sketch in reads
+        .sketches
+        .sketches
+        .iter()
+        .chain(&reads.sketches.partial_sketches)
+    {
         if !named.insert(sketch.owner.clone()) {
             continue;
         }
@@ -347,6 +352,7 @@ mod tests {
                 profiles: Vec::new(),
                 native_ref: Some("inventor:pmdc:sketch#profile".into()),
             }],
+            partial_sketches: Vec::new(),
             entities: vec![curve],
             constraints: vec![constraint],
         };

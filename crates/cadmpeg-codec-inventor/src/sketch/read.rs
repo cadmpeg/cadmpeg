@@ -141,6 +141,7 @@ pub(crate) struct ReadConstraint {
 /// The curves, sketches, and constraints read from one inventory.
 pub(crate) struct SketchReads {
     pub(crate) sketches: Vec<ReadSketch>,
+    pub(crate) partial_sketches: Vec<ReadSketch>,
     pub(crate) entities: Vec<ReadEntity>,
     pub(crate) constraints: Vec<ReadConstraint>,
 }
@@ -148,6 +149,7 @@ pub(crate) struct SketchReads {
 impl SketchReads {
     pub(crate) const EMPTY: Self = Self {
         sketches: Vec::new(),
+        partial_sketches: Vec::new(),
         entities: Vec::new(),
         constraints: Vec::new(),
     };

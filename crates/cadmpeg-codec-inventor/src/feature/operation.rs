@@ -484,20 +484,6 @@ impl Operation {
         })
     }
 
-    /// Drop the draft or neutral factor a partial statement retries without.
-    /// Returns whether the record held one.
-    pub(crate) fn clear_partial(&mut self) -> bool {
-        match self {
-            Self::Extrude { extent, .. } => {
-                let had = extent_has_draft(extent);
-                clear_extent_draft(extent);
-                had
-            }
-            Self::Contour { neutral, .. } => neutral.take().is_some(),
-            _ => false,
-        }
-    }
-
     /// An operand the record holds that this decoder does not read.
     pub(crate) fn marks_unstated(&self) -> bool {
         matches!(
@@ -635,20 +621,3 @@ pub(crate) type Operations = std::collections::BTreeMap<String, Operation>;
 
 /// No operation records. Design tests that build none pass this.
 pub(crate) const NO_OPERATIONS: Operations = Operations::new();
-
-fn extent_has_draft(extent: &Extent) -> bool {
-    match extent {
-        Extent::One(side) | Extent::Symmetric(side) => side.draft.is_some(),
-        Extent::Two { first, second } => first.draft.is_some() || second.draft.is_some(),
-    }
-}
-
-fn clear_extent_draft(extent: &mut Extent) {
-    match extent {
-        Extent::One(side) | Extent::Symmetric(side) => side.draft = None,
-        Extent::Two { first, second } => {
-            first.draft = None;
-            second.draft = None;
-        }
-    }
-}

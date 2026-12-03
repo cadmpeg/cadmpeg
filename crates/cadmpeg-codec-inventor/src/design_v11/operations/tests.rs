@@ -87,7 +87,11 @@ fn extrude_record() -> operation::Operation {
 
 fn admit(operation: &operation::Operation) -> FeatureOperation {
     let (stated, reason, partial) = recorded::stated(operation, selections::SketchData::default());
-    assert!(reason.is_none(), "{}", reason.unwrap_or("reason"));
+    assert!(
+        reason.is_none(),
+        "{}",
+        reason.as_deref().unwrap_or("reason")
+    );
     assert!(!partial);
     let wire = json::to_value(&stated).expect("v11 wire");
     let decoded: FeatureOperation = json::from_value(wire).expect("admitted v11 operation");
@@ -143,7 +147,7 @@ fn faces() -> operands::FaceRead {
 }
 
 /// The statement of a record that leaves an operand out.
-fn marked(operation: &operation::Operation) -> (FeatureOperation, Option<&'static str>) {
+fn marked(operation: &operation::Operation) -> (FeatureOperation, Option<String>) {
     let (stated, reason, partial) = recorded::stated(operation, selections::SketchData::default());
     assert!(partial);
     let wire = json::to_value(&stated).expect("v11 wire");
@@ -175,6 +179,7 @@ fn project_sketched(
     let key = ir.node.record.clone();
     let sketches = crate::sketch::read::SketchReads {
         sketches,
+        partial_sketches: Vec::new(),
         entities: Vec::new(),
         constraints: Vec::new(),
     };
@@ -1274,7 +1279,7 @@ fn a_hole_to_the_next_material_exit_keeps_its_bore_and_marks_the_extent() {
 }
 
 #[test]
-fn next_material_exit_stays_native_when_v11_has_a_first_face_limit() {
+fn next_material_exit_keeps_the_extrusion_and_marks_its_unstated_span() {
     let mut recorded = extrude_record();
     let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude");
@@ -1285,13 +1290,17 @@ fn next_material_exit_stays_native_when_v11_has_a_first_face_limit() {
     });
     let mut ir = part(&extrude_record());
     assert_eq!(project_noted(&mut ir, recorded).len(), 1);
-    assert!(matches!(
-        ir.design.features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
-            ..
-        }
-    ));
+    let feature = &ir.design.features[0];
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("extrude");
+    };
+    assert!(extrude.direction.is_some());
+    assert!(extrude.origin.is_some());
+    assert!(extrude.span.is_none());
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
 }
 
 #[test]
@@ -1393,7 +1402,11 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
             arrangements: None,
         },
     );
-    assert!(reason.is_none(), "{}", reason.unwrap_or("reason"));
+    assert!(
+        reason.is_none(),
+        "{}",
+        reason.as_deref().unwrap_or("reason")
+    );
     assert!(!partial);
     let FeatureOperation::Extrude(value) = value else {
         panic!("extrude");
@@ -1418,7 +1431,7 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
 }
 
 #[test]
-fn trimmed_profile_intervals_keep_native_operation_and_loss() {
+fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
     let sketch =
         cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
     let boundary = cadmpeg_ir::features::profiles::SketchProfileBoundaryUse {
@@ -1447,13 +1460,39 @@ fn trimmed_profile_intervals_keep_native_operation_and_loss() {
     };
     let (ir, losses) = projected(&recorded);
     assert_eq!(losses.len(), 1);
+    let feature = &ir.design.features[0];
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("extrude");
+    };
     assert!(matches!(
-        ir.design.features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
-            ..
-        }
+        extrude.profile.picks,
+        cadmpeg_ir::design::selection::Picks::Unread
     ));
+    assert!(extrude.direction.is_some());
+    assert!(extrude.span.is_some());
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    **extent = operation::Extent::One(operation::Side {
+        termination: operation::Termination::ThroughNext,
+        draft: None,
+    });
+    let (ir, losses) = projected(&recorded);
+    let FeatureOperation::Extrude(extrude) = &ir.design.features[0].definition.operation else {
+        panic!("extrude");
+    };
+    assert!(extrude.span.is_none());
+    assert!(matches!(
+        extrude.profile.picks,
+        cadmpeg_ir::design::selection::Picks::Unread
+    ));
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains("next-material exit"));
+    assert!(losses[0].message.contains("sketch"));
 }
 
 fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read::ReadSketch) {

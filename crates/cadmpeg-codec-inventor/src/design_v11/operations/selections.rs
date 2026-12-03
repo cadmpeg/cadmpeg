@@ -184,7 +184,7 @@ pub(super) fn edges(value: &EdgeRead) -> Projected<OrderedSelection> {
     }
 }
 
-fn absent() -> OrderedSelection {
+pub(super) fn absent() -> OrderedSelection {
     Selection {
         at: Anchor::Input,
         picks: Picks::Unread,

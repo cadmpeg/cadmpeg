@@ -772,7 +772,13 @@ fn decode_container<'a>(
             .iter()
             .map(|node| node.id.clone())
             .collect::<std::collections::BTreeSet<_>>();
-        for sketch in &projected.sketches.reads.sketches {
+        for sketch in projected
+            .sketches
+            .reads
+            .sketches
+            .iter()
+            .chain(&projected.sketches.reads.partial_sketches)
+        {
             if !named.insert(sketch.owner.clone()) {
                 continue;
             }
