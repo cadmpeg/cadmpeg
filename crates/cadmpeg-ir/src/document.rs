@@ -143,8 +143,7 @@ pub(crate) use classified_arena_registry;
 /// token, without its class token.
 ///
 /// The records of the `design` and `process` homes have no identity rewrite,
-/// and a design record shares the id of the `model` record it restates, so
-/// identity indexes, drafts, and validators read only these.
+/// so identity indexes, drafts, and validators read only these.
 macro_rules! arena_registry {
     ($macro:ident) => {
         $crate::document::classified_arena_registry! {
@@ -980,8 +979,8 @@ macro_rules! declare_design {
         /// publications, and evaluations, and the names of the current
         /// geometry.
         ///
-        /// A record here keeps the id of the `model` record it restates, so
-        /// the design arenas are a namespace of their own.
+        /// A scope shares the id of its product definition; the design arenas
+        /// are a namespace of their own.
         #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(JsonSchema))]
         #[serde(deny_unknown_fields)]
@@ -3168,13 +3167,8 @@ impl CadIr {
         })
     }
 
-    /// Parse canonical JSON and reject any unsupported `ir_version`, any
-    /// spelling or value [`CadIr::read`] repairs or gives up, or a document
-    /// that nests deeper than a CADIR document's bound. Every float zero,
-    /// `-0` and `-0.0` included, reads as 0 (§2.5).
-    ///
-    /// Version is probed first (`ir_version` only) so the full document is
-    /// materialized once after the version gate.
+    /// Strict parser for tests that refuses any addition to the document.
+    #[doc(hidden)]
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         /// Every member but `ir_version` is skipped.
         #[derive(Deserialize)]

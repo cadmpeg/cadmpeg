@@ -190,11 +190,12 @@ stores at most 65535 members and 32-bit offsets: a section past these limits,
 or with a name the envelope cannot encode, is not written, and an
 `export:value.unwritable` loss names it.
 
-A part read from CADIR JSON with its decode sidecar is written as the document
-in memory is: the writer reads the edits from `design`, and the records the
-CADIR does not hold from the decode of the retained source. Where the retained
-source does not decode, the output is the stored part, and an
-`export:edit.dropped` loss names it.
+For a part read from CADIR JSON with its decode sidecar, the writer compares
+`design` with the decode of the retained source and patches the edits it can
+state. It reports `export:edit.dropped` for other edits. Where the patch
+declines the document, including when the retained source does not decode,
+the writer synthesizes the part without SolidWorks history. If synthesis also
+fails, it writes the stored part and reports `export:edit.dropped`.
 
 Semantic regeneration accepts solid bodies with at most five regions and at
 most six shells per solid region. Sheet regions require exactly one shell. It
