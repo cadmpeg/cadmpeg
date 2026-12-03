@@ -1484,7 +1484,7 @@ fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
     ));
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.contains("next-material exit"));
-    assert!(losses[0].message.contains("sketch"));
+    assert!(losses[0].message.contains("profile"));
 }
 
 fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read::ReadSketch) {

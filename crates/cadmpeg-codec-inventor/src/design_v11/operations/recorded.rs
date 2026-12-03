@@ -41,7 +41,7 @@ pub(super) fn stated(
 ) -> (FeatureOperation, Option<String>, bool) {
     let reason = match project(operation, sketches) {
         Ok((stated, mut reasons)) => {
-            reasons.extend(missing(operation));
+            reasons.extend(missing(operation).map(str::to_owned));
             let partial = !reasons.is_empty() || operation.marks_unstated();
             return (
                 stated,
@@ -58,7 +58,7 @@ pub(super) fn stated(
                 return (unresolved(operation), Some(reason.to_owned()), false);
             }
             if let Ok((stated, mut reasons)) = project(&retry, sketches) {
-                reasons.push(reason);
+                reasons.push(reason.to_owned());
                 return (stated, Some(reasons.join("; ")), true);
             }
         }
@@ -124,7 +124,7 @@ fn missing(operation: &Operation) -> Option<&'static str> {
 fn project(
     operation: &Operation,
     sketches: SketchData<'_>,
-) -> Projected<(FeatureOperation, Vec<&'static str>)> {
+) -> Projected<(FeatureOperation, Vec<String>)> {
     let value = match operation {
         Operation::Combine {
             target,
@@ -388,7 +388,7 @@ fn extrude(
     op: BodyBoolean,
     solid: bool,
     sketches: SketchData<'_>,
-) -> Projected<(FeatureOperation, Vec<&'static str>)> {
+) -> Projected<(FeatureOperation, Vec<String>)> {
     let mut reasons = Vec::new();
     let travel = Some(new::ExtrudeDirection::Along {
         direction: Box::new(swept::direction(FeatureDirection3::from(direction))?),
@@ -399,19 +399,19 @@ fn extrude(
         ExtrudeOrigin::Plane(target) => new::ExtrudeOrigin::Plane(plane_of(target)?),
     });
     if drafted(extent) {
-        reasons.push(DRAFT);
+        reasons.push(format!("draft: {DRAFT}"));
     }
     let span = match extrude_span(extent) {
         Ok(span) => Some(span),
         Err(reason) => {
-            reasons.push(reason);
+            reasons.push(format!("extent: {reason}"));
             None
         }
     };
     let profile = match selections::state_profile(Some(profile), sketches) {
         Ok(profile) => profile,
         Err(reason) => {
-            reasons.push(reason);
+            reasons.push(format!("profile: {reason}"));
             selections::absent()
         }
     };
