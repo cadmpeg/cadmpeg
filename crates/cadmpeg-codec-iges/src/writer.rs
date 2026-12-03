@@ -155,6 +155,7 @@ mod rational_support;
 mod source_global;
 pub(crate) mod target;
 mod turn_cut;
+mod unbounded_uses;
 mod unjoined;
 
 fn body(
@@ -662,7 +663,12 @@ fn synthesize(
     let stated = exact::state_pcurves(ctx, ranged.as_ref(), admitted)?;
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
-    let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
+    let (bounded, unbounded_losses) = if brep {
+        unbounded_uses::omit_unbounded_uses(restated.as_ref())
+    } else {
+        (Cow::Borrowed(restated.as_ref()), Vec::new())
+    };
+    let (placed, placement_losses) = placement::placed_bodies(ctx, bounded.as_ref())?;
     let forward = exact::forward_normals(placed.as_ref());
     let oriented = if brep {
         Cow::Borrowed(forward.as_ref())
@@ -677,6 +683,7 @@ fn synthesize(
     let mut losses = partial_losses;
     losses.extend(range_losses);
     losses.extend(omitted_pcurves);
+    losses.extend(unbounded_losses);
     losses.extend(placement_losses);
     losses.extend(unbounded_analytic);
     losses.extend(procedural_reduction_losses(ir)?);
