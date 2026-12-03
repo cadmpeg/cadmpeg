@@ -41,6 +41,7 @@ use crate::reader::topology::InputState;
 
 mod dressup;
 pub(in crate::reader::design) mod picks;
+mod sheet_metal;
 
 use picks::{pick, selection};
 
@@ -124,6 +125,7 @@ fn family(kind: &str) -> Option<OperationFamily> {
         "replaceFace" => OperationFamily::ReplaceFaces,
         "fill" => OperationFamily::BoundaryFill,
         "helix" => OperationFamily::Curve,
+        kind if kind.starts_with("sheetMetal") => OperationFamily::SheetMetal,
         _ => return None,
     })
 }
@@ -195,6 +197,14 @@ pub(super) fn project(
                 .map_err(|reason| unresolved(source, Refusal::new(Cause::Parameters, reason)))?;
         }
         let typed = match kind {
+            Some(kind) if kind.starts_with("sheetMetal") => {
+                return sheet_metal::project(source, context)
+                    .map(|operation| (operation, None))
+                    .map_err(|refusal| Fallback {
+                        operation: native(source, source.stored()),
+                        refusal: Some(Box::new((refusal, OnshapeLossCode::SheetMetalNative))),
+                    });
+            }
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => Some(dressup::fillet(source, context)),

@@ -309,6 +309,23 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("holeDepth", "Depth", Length),
             ("tipAngle", "TipAngle", Angle),
         ],
+        Some("sheetMetalStart") => &[
+            ("thickness", "Thickness", Length),
+            ("radius", "Radius", Length),
+            ("kFactor", "KFactor", Scalar),
+            ("minimalClearance", "MinimalClearance", Length),
+        ],
+        Some("sheetMetalFlange") => &[
+            ("distance", "Distance", Length),
+            ("bendAngle", "Angle", Angle),
+            ("bendRadius", "Radius", Length),
+        ],
+        Some("sheetMetalHem") => &[
+            ("length", "Length", Length),
+            ("innerRadius", "Radius", Length),
+            ("tipGap", "Gap", Length),
+            ("angle", "Angle", Angle),
+        ],
         Some("shell") => &[("thickness", "Thickness", Length)],
         Some("sweep") => &[
             ("angle", "TwistAngle", Angle),
