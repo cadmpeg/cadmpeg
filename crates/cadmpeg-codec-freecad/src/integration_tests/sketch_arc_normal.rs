@@ -36,14 +36,28 @@ fn negative_z_arc_keeps_right_semicircle_and_connected_sketch() {
         .expect("negative Z arc sketch");
     let design = &decoded.ir().design;
     assert_eq!(design.sketches.len(), 1);
-    assert_eq!(design.sketch_entities.len(), 4);
+    let curves: Vec<_> = design
+        .sketch_entities
+        .iter()
+        .filter_map(|entity| {
+            if let EntityDefinition::Free(curve) = &entity.definition {
+                (!matches!(curve, PlanarCurve::Point(_))).then_some(curve)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(curves.len(), 4);
     assert_eq!(design.sketch_constraints.len(), 4);
-    let EntityDefinition::Free(PlanarCurve::Arc {
+    let Some(PlanarCurve::Arc {
         center,
         radius,
         start,
         end,
-    }) = &design.sketch_entities[1].definition
+    }) = curves
+        .iter()
+        .find(|curve| matches!(curve, PlanarCurve::Arc { .. }))
+        .copied()
     else {
         panic!("circular arc")
     };
@@ -51,7 +65,7 @@ fn negative_z_arc_keeps_right_semicircle_and_connected_sketch() {
     assert!((end.get() - std::f64::consts::FRAC_PI_2).abs() < POINT_TOLERANCE);
     for (angle, expected) in [
         (start.get(), [40.0, 0.0]),
-        ((start.get() + end.get()) / 2.0, [50.0, 10.0]),
+        (f64::midpoint(start.get(), end.get()), [50.0, 10.0]),
         (end.get(), [40.0, 20.0]),
     ] {
         assert!(
