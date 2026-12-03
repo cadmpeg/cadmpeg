@@ -567,7 +567,7 @@ pub(crate) fn project_component_instances(
             }
         }
         let mut occurrence = Occurrence::new(id, prototype, Some(transform));
-        occurrence.native_ref = Some(source.id.clone());
+        occurrence.native_ref = native_record_id(source.id.clone());
         occurrences.push(occurrence);
     }
     let built = occurrences
