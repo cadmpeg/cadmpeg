@@ -573,6 +573,7 @@ fn revolution_line_reference_inputs(
 
     let search_end = super::DeclaredEnd::of(object_end, payload.len())?;
     let search_end = search_end.get();
+    let payload = &payload[..search_end];
     let scalar = |offset: usize| {
         let value = View::f64_le_at(payload, offset)?;
         (value.is_finite() && value.abs() <= 1.0e6).then_some(value)
@@ -798,7 +799,7 @@ fn revolution_line_reference_inputs(
                     continue;
                 }
                 let frame = handles_end + 8 + frame_gap;
-                for scalar_count in [7usize, 8, 9] {
+                for scalar_count in [7usize, 8, 9, 10] {
                     let record_end = frame + scalar_count * 8;
                     let Some(next_record) = (record_end..=record_end + 24).find(|offset| {
                         payload.get(*offset..*offset + 4) == Some(CLASS_MARKER)

@@ -165,6 +165,43 @@ fn write_source_cell(payload: &mut [u8], source: usize, identity: u32, token: u1
 }
 
 #[test]
+fn ten_scalar_axis_reference_binds_the_profile_and_axis() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let values = [0.0, 0.0, 0.0, 0.025, 0.01, -0.02, 0.03, 0.0, 0.0, -1.0];
+    for handles in [2, 3] {
+        for padding in [0, 4, 8] {
+            for declared in [false, true] {
+                let payload =
+                    revolution_axis_reference(SOURCE, handles, padding, &values, declared);
+                assert_eq!(
+                    revolution_line_reference_inputs(
+                        &payload,
+                        0,
+                        payload.len(),
+                        &HashSet::from([SOURCE])
+                    ),
+                    Some((
+                        SOURCE,
+                        Point3::new(10.0, -20.0, 30.0),
+                        Vector3::new(0.0, 0.0, -1.0)
+                    ))
+                );
+                assert_eq!(
+                    revolution_line_reference_inputs(&payload, 0, payload.len(), &HashSet::new()),
+                    None
+                );
+                let end = 64 + handles * 4 + 8 + padding + values.len() * 8;
+                assert_eq!(
+                    revolution_line_reference_inputs(&payload, 0, end, &HashSet::from([SOURCE])),
+                    None
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
     let mut payload = vec![0; 240];
     let handles = 96;
