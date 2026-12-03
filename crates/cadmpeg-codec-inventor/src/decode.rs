@@ -98,6 +98,7 @@ fn decode_container<'a>(
     let mut properties = Vec::new();
     let mut property_set_issues = Vec::new();
     let mut malformed_property_set_count = 0;
+    let mut assumed_property_code_pages = 0;
     for descriptor in &container.property_sets {
         match &descriptor.state {
             PropertySetState::Unread => {
@@ -133,6 +134,7 @@ fn decode_container<'a>(
                 });
                 for (section_ordinal, section) in property_set.sections.iter().enumerate() {
                     let Some(section) = section else { continue };
+                    assumed_property_code_pages += usize::from(section.code_page_assumed);
                     let set_name = property_set_name(section);
                     let identity_matches = set_name
                         .as_deref()
@@ -1413,6 +1415,11 @@ fn decode_container<'a>(
                 InventorLossCode::PropertySetStreamMalformed
                     .note(format!("{kept} OLE property-set stream(s) are malformed.")),
             );
+        }
+        if assumed_property_code_pages != 0 {
+            losses.push(InventorLossCode::PropertySetCodePageAssumed.note(format!(
+                "Decoded text in {assumed_property_code_pages} OLE property section(s) as Windows-1252 because the code-page property is absent."
+            )));
         }
         if metadata.unmapped != 0 {
             losses.push(InventorLossCode::MetadataPropertyUnmapped.note(format!(

@@ -6153,3 +6153,61 @@ name = "weights"
 type = "array"
 source = "spec"
 anchor = "`weight_count` f64 values"
+
+[[record]]
+name = "ole_typed_property_header"
+kind = "byte"
+section = "6"
+anchor = "A typed-property header"
+size = 4
+parsed_by = "crates/cadmpeg-codec-inventor/src/property_set.rs"
+
+[[record.field]]
+name = "type"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "type u16"
+
+[[record.field]]
+name = "padding"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "zero padding u16"
+
+[[record]]
+name = "ole_code_page_property"
+kind = "byte"
+section = "6"
+anchor = "A code-page property"
+size = 8
+parsed_by = "crates/cadmpeg-codec-inventor/src/property_set.rs"
+
+[[record.field]]
+name = "type"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "type VT_I2"
+
+[[record.field]]
+name = "padding"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "zero padding u16"
+
+[[record.field]]
+name = "code_page"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "code-page u16"
+
+[[record.field]]
+name = "value_padding"
+offset = 6
+type = "u16"
+source = "spec"
+anchor = "zero value-padding u16"

@@ -2159,3 +2159,29 @@ Parsed by:
 | 1 | `weight_value` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` |
 | 2 | `scalar_width` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` · value `8` |
 | 3 | `weights` | `array` | little | spec | `weight_count` f64 values |
+
+## `ole_typed_property_header`
+
+Spec §6 · layout: byte offsets · size: 4 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/property_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type` | `u16` | little | spec | type u16 |
+| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
+
+## `ole_code_page_property`
+
+Spec §6 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/property_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type` | `u16` | little | spec | type VT_I2 |
+| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
+| 4 | 2 | `code_page` | `u16` | little | spec | code-page u16 |
+| 6 | 2 | `value_padding` | `u16` | little | spec | zero value-padding u16 |

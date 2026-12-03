@@ -146,11 +146,11 @@ Records of type `553a6b21d31123656000f587346bfbb0` in the `AmDc` segment start w
 
 **Question.** Which additional OLE code pages, property value types, section-directory variants, and preview payloads occur in Inventor documents, and what are their exact mappings?
 
-**Known.** The current parser handles the supported little-endian property-set header, section ranges, scalar/vector/FILETIME/BLOB/clipboard forms, UTF-16, and the admitted `encoding_rs` code-page set. Unknown typed values remain native-only; an unsupported code page or property variant stops typed property projection after its stream has been identified.
+**Known.** The current parser handles the supported little-endian property-set header, section ranges, scalar/vector/FILETIME/BLOB/clipboard forms, UTF-16, and the admitted `encoding_rs` code-page set. Unknown typed values retain their type code and raw range digest. An unsupported code page stops the affected section. Unrecognized clipboard data retains its format and raw range digest.
 
 **Need.** Additional code pages, typed variants, and preview encodings require exact decoding, range validation, and neutral/native mapping rules before transfer.
 
-**Note.** When a property section has no code-page property, LPSTR and dictionary strings are decoded as Windows-1252. The format model does not establish that an absent code page selects Windows-1252.
+**Note.** When a property section has no code-page property, LPSTR and dictionary strings are decoded as Windows-1252. This reading is an assumption reported by `property-set.code-page-assumed`; the stored form does not select a default code page.
 
 ### PR-02. Metadata property identity and conflict precedence
 

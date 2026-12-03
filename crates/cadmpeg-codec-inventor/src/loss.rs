@@ -287,6 +287,8 @@ pub(crate) enum InventorLossCode {
     SketchGraphOpen,
     /// OLE property-set streams are malformed.
     PropertySetStreamMalformed,
+    /// Text uses Windows-1252 when its section has no code-page property.
+    PropertySetCodePageAssumed,
     /// Property values have no neutral metadata mapping.
     MetadataPropertyUnmapped,
     /// The Protein package contains no decoded appearance assets.
@@ -533,6 +535,7 @@ impl InventorLossCode {
             Self::ParameterUnitLayoutAssumed => "parameter.unit-layout-assumed",
             Self::ParameterScopeUnresolved => "parameter.scope-unresolved",
             Self::SketchGraphOpen => "sketch.graph-open",
+            Self::PropertySetCodePageAssumed => "property-set.code-page-assumed",
             Self::PropertySetStreamMalformed => "property-set.stream-malformed",
             Self::MetadataPropertyUnmapped => "metadata.property-unmapped",
             Self::ProteinAppearanceAbsent => "protein.appearance-absent",
@@ -600,9 +603,9 @@ impl InventorLossCode {
             | Self::KernelHistoryUnclosed
             | Self::UfrxTableMalformed => LossTaxonomy::DecodeDiagnostic,
             Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
-            Self::KernelHeaderMetadataUnresolved | Self::ContainerNoncanonical => {
-                LossTaxonomy::NoncanonicalSourceSyntax
-            }
+            Self::KernelHeaderMetadataUnresolved
+            | Self::ContainerNoncanonical
+            | Self::PropertySetCodePageAssumed => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::KernelHeaderToleranceUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::FeatureOperationGraphOpen
             | Self::FeatureEdgeSelectionEmptyItemsNative
@@ -919,6 +922,7 @@ mod tests {
                 "parameter.scope-unresolved",
                 "sketch.graph-open",
                 "property-set.stream-malformed",
+                "property-set.code-page-assumed",
                 "metadata.property-unmapped",
                 "protein.appearance-absent",
                 "appearance.default-unresolved",

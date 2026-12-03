@@ -85,6 +85,15 @@ The reader gives up a carrier that it cannot read. When the record envelope does
 
 Root streams that contain an OLE Property Set self-identify through their byte-order marker, section directory, and FMTID. The name of an OLE property-set stream starts with U+0005. Section offsets bound each property. Code-page properties select LPSTR decoding. LPWSTR values contain UTF-16LE code units. Scalar, vector, FILETIME, BLOB, and clipboard values retain their type code. A clipboard preview is emitted only when its payload has a recognized image signature.
 
+A typed-property header contains a type u16 and a zero padding u16.
+A code-page property has this header with type VT_I2, followed by a code-page
+u16 and a zero value-padding u16. The
+[OLE property layouts](../layouts/inventor.md#ole_typed_property_header) define
+the fixed fields. The code-page property applies to its section. LPSTR and
+dictionary text use that code page.
+LPWSTR text uses UTF-16LE independently of the code-page property. A vector
+applies the section code page to each code-page string element.
+
 ## 7. Protein package
 
 The root `Protein` stream starts with a u32 payload length. Zero length is the complete four-byte empty form. A nonzero length equals the exact remaining byte count, and the remaining bytes are one ZIP archive. ZIP entry names are unique and do not contain absolute, parent, current-directory, empty, NUL, or backslash path components.
