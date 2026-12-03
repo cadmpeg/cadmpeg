@@ -58,9 +58,7 @@ impl OwnerFindings {
 }
 
 /// Checks that every typed reference of a `geometry` or `model` record
-/// resolves. Where the document holds design records, a record the CADIR wire
-/// carries names no record of the arenas the wire omits, but the `design`
-/// record that restates it.
+/// resolves.
 pub(super) fn check_typed_references(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &CadIr,
@@ -166,21 +164,15 @@ pub(super) fn check_typed_references_with(
                 .insert(body.as_str().to_owned());
         }
     }
-    let omitted = if ir.design.is_empty() {
-        std::collections::BTreeSet::new()
-    } else {
-        ir.model.omitted_record_ids()
-    };
     let mut owned = OwnerFindings::default();
     macro_rules! check_arenas {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
             $(for entity in &ir.$home.$field {
                 let owner = entity.identity();
-                let wire = !omitted.contains(owner);
                 let walk = entity.visit_references(ctx, &mut |target| {
                     if design.contains(target) { return Ok(()); }
                     if resolved.get(owner).is_some_and(|ids| ids.contains(target)) { return Ok(()); }
-                    if index.contains(target) && !(wire && omitted.contains(target)) { return Ok(()); }
+                    if index.contains(target) { return Ok(()); }
                     if owned.names(findings, owner, target) { return Ok(()); }
                     record_finding(findings, Check::ReferentialIntegrity, Severity::Error, Some(owner), crate::rule!("referential_integrity.unresolved-typed-reference", "unresolved typed reference {target}"));
                     Ok(())
@@ -262,7 +254,6 @@ mod tests {
     use crate::math::Point3;
     use crate::report::{check::Check, Severity};
     use crate::tessellation::{Tessellation, TessellationMesh, TessellationTextureAssignment};
-    use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn model_target_is_checked_against_its_named_state() {
@@ -417,18 +408,10 @@ mod tests {
         findings
     }
 
-    /// A document read from CADIR JSON, which holds no record of the arenas
-    /// the wire omits.
-    fn read_from_cadir() -> crate::CadIr {
-        let ir =
-            crate::CadIr::from_json(&crate::CadIr::empty().to_canonical_json().unwrap()).unwrap();
-        assert!(!ir.model.omitted_arenas_held());
-        ir
-    }
-
     #[test]
     fn a_dangling_geometry_reference_of_a_cadir_read_document_is_an_error() {
-        let mut ir = read_from_cadir();
+        let mut ir =
+            crate::CadIr::from_json(&crate::CadIr::empty().to_canonical_json().unwrap()).unwrap();
         ir.geometry.vertices.push(crate::topology::Vertex {
             id: "test:model:vertex#owner".try_into().unwrap(),
             point: "test:model:point#missing".try_into().unwrap(),
@@ -441,28 +424,6 @@ mod tests {
             findings[0].message,
             "unresolved typed reference test:model:point#missing"
         );
-    }
-
-    #[test]
-    fn a_reference_to_a_missing_design_record_is_an_error() {
-        let mut definition: crate::products::ProductDefinition =
-            json::from_value(cadmpeg_core::json!({
-                "id": "test:model:product#owner", "bom_properties": {},
-                "storage": {"kind": "embedded"}, "bodies": [], "occurrences": [],
-                "instance_bodies": []
-            }))
-            .unwrap();
-        definition.sketches = vec!["test:design:sketch#missing".try_into().unwrap()];
-        for mut ir in [read_from_cadir(), crate::CadIr::empty()] {
-            ir.model.product_definitions.push(definition.clone());
-            let findings = unresolved(&ir);
-            assert_eq!(findings.len(), 1, "{findings:?}");
-            assert_eq!(findings[0].severity, Severity::Error);
-            assert_eq!(
-                findings[0].message,
-                "unresolved typed reference test:design:sketch#missing"
-            );
-        }
     }
 
     #[test]
@@ -502,8 +463,6 @@ mod tests {
         ir.model
             .product_definitions
             .push(crate::products::ProductDefinition {
-                sketches: Vec::default(),
-
                 id: owner.try_into().unwrap(),
                 kind: Some(crate::products::ProductDefinitionKind::Part),
                 source_name: Some("test:model:name#plain".into()),

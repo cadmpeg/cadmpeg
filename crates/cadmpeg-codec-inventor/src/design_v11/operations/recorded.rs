@@ -13,8 +13,8 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
 use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure};
-use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::units::FeatureDirection3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::maps::ProfileRead;
@@ -484,7 +484,7 @@ fn kept(side: TrimSide) -> Option<body_ops::Kept<Dimension<bool>>> {
 
 fn move_body(
     bodies: &crate::feature::maps::BodyOperand,
-    translation: &cadmpeg_ir::features::geometry::FiniteVector3,
+    translation: &cadmpeg_ir::units::FiniteVector3,
     rotation: Option<&crate::feature::operation::Turn>,
     copies: u32,
 ) -> Projected<FeatureOperation> {
@@ -511,7 +511,7 @@ fn move_body(
         })
         .transpose()?;
     let steps = match rotate {
-        Some(rotate) if *translation != cadmpeg_ir::features::geometry::FiniteVector3::ZERO => {
+        Some(rotate) if *translation != cadmpeg_ir::units::FiniteVector3::ZERO => {
             vec![rotate, components]
         }
         Some(rotate) => vec![components, rotate],

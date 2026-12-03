@@ -19,12 +19,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::assets::AssetId;
 use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
+use crate::design::ids::FeatureId;
 use crate::design::ops::shared::{Interpolation, Limit, OffsetJoin};
 use crate::design::options::{
     Boolean, Hand, NativeOptions, PathRef, ProfileRef, SheetOutput, Targets, Thickness,
 };
 use crate::design::selection::{OrderedSelection, SetSelection};
-use crate::features::FeatureId;
 use crate::scalar::{
     Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength, PositiveReal, SlopeAngle,
 };

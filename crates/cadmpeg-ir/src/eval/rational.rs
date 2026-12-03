@@ -2,9 +2,9 @@
 //! Homogeneous sums and quotient derivatives with an extended exponent range.
 use super::admission::EvaluationRefusal;
 use super::decode;
-use crate::features::geometry::FinitePoint3;
 use crate::math::sum::{scaled_finite, ExactSignedSum, LaneProductSums, LaneSum, ScaledValue};
 use crate::scalar::FiniteReal;
+use crate::units::FinitePoint3;
 
 /// Cloneable pole traversal. Admission precedes each input-dependent advance.
 #[derive(Clone)]

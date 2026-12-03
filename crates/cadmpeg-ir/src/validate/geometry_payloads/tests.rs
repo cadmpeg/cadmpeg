@@ -486,7 +486,7 @@ fn a_pmi_mesh_names_an_annotation_and_an_unresolved_one_states_no_state() {
     ir.model.tessellations[0].state = Some(crate::design::refs::StateRef {
         configuration: None,
         of: crate::design::refs::Evaluated::Tool(
-            crate::features::FeatureId::mint("test:design:feature#3").unwrap(),
+            crate::design::ids::FeatureId::mint("test:design:feature#3").unwrap(),
         ),
     });
     assert_eq!(

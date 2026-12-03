@@ -512,9 +512,9 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
 
     use crate::design_read::nodes::{Node, Profile, Role};
     use crate::design_read::sketches::Sketch;
-    use cadmpeg_ir::features::FeatureId;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::sketches::SketchId;
 
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let sketch = Sketch {
@@ -529,7 +529,7 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
         .unwrap(),
         profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
             crate::design_read::sketches::SketchEntityUse {
-                entity: cadmpeg_ir::sketches::SketchEntityId::mint(
+                entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
                     "synthetic:test:id#sketch:entity",
                 )
                 .unwrap(),

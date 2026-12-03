@@ -244,8 +244,6 @@ impl From<DigestError> for cadmpeg_core::CodecError {
 /// Covers the document in canonical arena order, without `scope` and `repro`,
 /// with the `format` unknown arena reduced to identities and links and
 /// `source_image_id` excluded. Retained source bytes never reach the digest.
-/// The arenas the CADIR wire omits count only where they differ from the
-/// baseline the decode wrapper recorded ([`omitted_arenas_local_sha256`]).
 /// `source` states the metadata to include, including metadata not assigned
 /// to `ir` yet. Normalization, ordering, serialization and hashing use `ctx`.
 ///
@@ -276,7 +274,6 @@ pub fn document_local_sha256_without_carried(
     carried: &[&str],
 ) -> Result<String, CodecError> {
     let unknowns = reduced_unknowns(ctx, ir, format, source_image_id)?;
-    let omitted_arenas = edited_omitted_arenas(ctx, ir)?;
     let document = NormalizedDocument {
         ir_version: ir.ir_version(),
         fragment: ir.fragment,
@@ -289,7 +286,6 @@ pub fn document_local_sha256_without_carried(
         design: ir.design.sorted(),
         process: ir.process.sorted(),
         native: normalized_native(ctx, &ir.native, format, &unknowns, carried),
-        omitted_arenas,
     };
     match canonical_json_sha256(ctx, &document) {
         Ok(digest) => Ok(digest),
@@ -301,50 +297,6 @@ pub fn document_local_sha256_without_carried(
             }
         }
     }
-}
-
-/// Returns the machine-local digest of the arenas the CADIR wire omits
-/// ([`crate::document::ArenaName::WIRE_OMITTED`]) and the feature-parent
-/// relations of their features, as `ir` holds them in memory.
-///
-/// [`content_digest`] covers the wire form of a document. The decode wrapper
-/// records this digest beside it in memory, so an edit of these arenas still
-/// makes the document edited ([`omitted_arenas_edited`]) and changes
-/// [`document_local_sha256`]. Same bitwise, machine-local properties as
-/// [`document_local_sha256`].
-pub fn omitted_arenas_local_sha256(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<String, CodecError> {
-    canonical_json_sha256(ctx, &ir.model.sorted_omitted()).map_err(|error| {
-        ctx.resource_refusal()
-            .map_or_else(|| error.into(), Into::into)
-    })
-}
-
-/// The digest of the arenas the wire omits, where they differ from the
-/// baseline the decode wrapper recorded. A document read from CADIR JSON
-/// holds no baseline, so its digest is that of its wire form.
-fn edited_omitted_arenas(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<Option<String>, CodecError> {
-    let Some(baseline) = ir.model.omitted_arenas_baseline() else {
-        return Ok(None);
-    };
-    let digest = omitted_arenas_local_sha256(ctx, ir)?;
-    Ok((baseline != digest).then_some(digest))
-}
-
-/// Whether the arenas the CADIR wire omits differ from the baseline the
-/// decode wrapper recorded. A document with no baseline, such as one read
-/// from CADIR JSON, has no such edit.
-///
-/// # Errors
-///
-/// The arenas have no canonical JSON under `ctx`.
-pub fn omitted_arenas_edited(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<bool, CodecError> {
-    edited_omitted_arenas(ctx, ir).map(|digest| digest.is_some())
 }
 
 fn reduced_unknowns(
@@ -391,8 +343,6 @@ struct NormalizedDocument<'a, 'input> {
     design: SortedDesign<'a>,
     process: SortedProcess<'a>,
     native: BTreeMap<&'a str, BTreeMap<&'a str, DigestNativeArena<'a, 'input>>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    omitted_arenas: Option<String>,
 }
 
 /// Serializes one native arena in `NormalizedDocument.native.<format>.<arena>`.
@@ -872,42 +822,6 @@ mod tests {
     use crate::unknown::UnknownRecord;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
-
-    /// The document digest counts the arenas the wire omits where they differ
-    /// from the baseline the decode wrapper recorded, so an edit of them in
-    /// memory is seen, and a document read back from CADIR JSON digests as its
-    /// stamp.
-    #[test]
-    fn omitted_arenas_count_in_memory_and_not_after_a_cadir_read() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let digest = |ir: &CadIr| {
-            document_local_sha256(&ctx, ir, None, "test", "test:file:source#0").unwrap()
-        };
-        let mut decoded = crate::examples::unit_cube_with_feature().unwrap();
-        decoded.finalize();
-        assert!(!decoded.model.features.is_empty());
-        let baseline = super::omitted_arenas_local_sha256(&ctx, &decoded).unwrap();
-        decoded.model.record_omitted_arenas_baseline(baseline);
-        let stamp = digest(&decoded);
-
-        let read = CadIr::from_json(&decoded.to_canonical_json().unwrap()).unwrap();
-        assert!(decoded.model.omitted_arenas_held());
-        assert!(!read.model.omitted_arenas_held());
-        assert!(read.model.features.is_empty());
-        assert_eq!(digest(&read), stamp);
-
-        let mut edited = decoded.clone();
-        edited.model.features.clear();
-        assert_ne!(digest(&edited), stamp);
-
-        let mut unrecorded = edited.clone();
-        unrecorded.model.omitted = crate::document::OmittedArenas::default();
-        assert_eq!(digest(&unrecorded), stamp);
-        ctx.finish_session().unwrap();
-    }
 
     /// A change in a process arena, a parameter program, or a publication
     /// changes both the machine-local digest and the document digest.

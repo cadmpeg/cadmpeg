@@ -16,9 +16,9 @@ use crate::history_records::{
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::SketchEntityId;
 use std::collections::{HashMap, HashSet};
 
 const STRAIGHT_EDGE: f64 = 1.0e-9;

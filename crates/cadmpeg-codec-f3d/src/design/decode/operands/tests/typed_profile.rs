@@ -812,7 +812,7 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
     use crate::design::extrusions::Extrusion;
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     use crate::records::feature::extrude::DesignExtrudeOperation;
-    use cadmpeg_ir::sketches::SketchId;
+    use cadmpeg_ir::design::ids::SketchId;
 
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 

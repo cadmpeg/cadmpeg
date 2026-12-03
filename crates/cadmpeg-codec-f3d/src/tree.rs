@@ -709,11 +709,6 @@ pub(crate) fn own_once(
                     definition.bodies.push(body.clone());
                 }
             }
-            for sketch in &placing.sketches {
-                if !definition.sketches.contains(sketch) {
-                    definition.sketches.push(sketch.clone());
-                }
-            }
             definition.occurrences = listed(from);
         } else if reached_owners.contains(&index) {
             definition.occurrences = listed(index);

@@ -2,12 +2,12 @@
 use super::*;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 #[derive(Clone, Copy)]
 enum Geometry {
@@ -199,7 +199,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
         &crate::sketch::read::PendingConstraint {
             decision: crate::sketch::read::RelationDecision::Horizontal(entity_id("a")),
             orientation: None,
-            id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
                 "inventor:design:sketch-constraint#horizontal",
             )
             .expect("id"),

@@ -62,7 +62,7 @@ fn with_table(
     .unwrap()
 }
 
-fn id(row: &str) -> cadmpeg_ir::features::ConfigurationId {
+fn id(row: &str) -> cadmpeg_ir::design::ids::ConfigurationId {
     crate::ids::neutral_configuration_id(TABLE, row)
 }
 
@@ -122,8 +122,8 @@ fn planning(
 /// and whose design scopes state each of `scopes` active.
 fn document(
     documents: &[DesignConfiguration],
-    flagged: &[cadmpeg_ir::features::ConfigurationId],
-    scopes: &[cadmpeg_ir::features::ConfigurationId],
+    flagged: &[cadmpeg_ir::design::ids::ConfigurationId],
+    scopes: &[cadmpeg_ir::design::ids::ConfigurationId],
 ) -> Target {
     let mut ir = CadIr::empty();
     let mut rows = decoded(documents);

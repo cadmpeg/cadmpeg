@@ -2,12 +2,12 @@
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::Unstated;
 
 use super::super::tests::{history, operation, project_history};

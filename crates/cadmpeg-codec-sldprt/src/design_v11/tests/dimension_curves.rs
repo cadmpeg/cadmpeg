@@ -53,7 +53,7 @@ impl DerefMut for Fixture {
 
 fn project(
     fixture: &mut Fixture,
-    outside: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
+    outside: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 ) -> (
     cadmpeg_ir::design::ops::swept::Extrude,
     super::super::typed::Typed<'static>,
