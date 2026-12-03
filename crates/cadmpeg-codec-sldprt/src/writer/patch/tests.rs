@@ -311,8 +311,11 @@ fn a_rename_of_a_sketch_feature_is_written() {
         .design
         .features
         .iter_mut()
-        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
-        .expect("a sketch feature");
+        .find(|feature| {
+            matches!(feature.definition.operation, FeatureOperation::Sketch(_))
+                && feature.native_ref.is_some()
+        })
+        .expect("a sketch feature with a stored history record");
     feature.name = Some("Profile".to_owned());
     carried(&ir, source);
 }
