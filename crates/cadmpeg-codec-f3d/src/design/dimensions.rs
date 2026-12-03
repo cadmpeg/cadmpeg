@@ -2,8 +2,8 @@
 //! Project dimension constraint relations.
 
 use crate::design::constraints::scalar_close;
-use crate::design::feature_project::{design_dimension_unit, design_length};
 use crate::design::geometry::{angle_in_sweep, sketch_entity_endpoints};
+use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
     NativeOperandField, SketchAxis, SketchConstraintDefinition, SketchGeometry, SketchLocus,
     SketchNativeOperand, SketchOffsetPair, SpatialSketchConstraint,
@@ -6425,110 +6425,6 @@ pub(super) fn sketch_normal_sign(normal: &Vector3) -> Option<f64> {
         && normal.y.abs() <= EPS_DIMENSIONS_SKETCH_NORMAL_SIGN_E9
         && (normal.z.abs() - 1.0).abs() <= EPS_DIMENSIONS_SKETCH_NORMAL_SIGN_E9)
         .then_some(normal.z.signum())
-}
-
-pub(super) fn expression_identifiers(expression: &str) -> impl Iterator<Item = &str> {
-    let identifier_character = |character: char| {
-        character.is_alphanumeric() || matches!(character, '_' | '"' | '$' | '°' | 'µ')
-    };
-    let mut start = None;
-    let mut characters = expression
-        .char_indices()
-        .chain(std::iter::once((expression.len(), '\0')));
-    std::iter::from_fn(move || {
-        for (offset, character) in characters.by_ref() {
-            if identifier_character(character) {
-                start.get_or_insert(offset);
-                continue;
-            }
-            let Some(token_start) = start.take() else {
-                continue;
-            };
-            let token = &expression[token_start..offset];
-            if !token
-                .chars()
-                .next()
-                .is_some_and(|character| character.is_alphabetic() || character == '_')
-            {
-                continue;
-            }
-            let next = expression[offset..]
-                .chars()
-                .find(|character| !character.is_whitespace());
-            if next == Some('(') {
-                continue;
-            }
-            let previous = expression[..token_start]
-                .chars()
-                .rev()
-                .find(|character| !character.is_whitespace());
-            if matches!(token, "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad")
-                && previous.is_some_and(|character| character.is_ascii_digit() || character == ')')
-            {
-                continue;
-            }
-            return Some(token);
-        }
-        None
-    })
-}
-
-/// Count decoded same-stream parameter-name symbols that have no neutral
-/// dependency edge.
-pub(crate) fn unresolved_parameter_expression_dependency_count(
-    native: &[DesignParameter],
-    projected: &[cadmpeg_ir::features::parameters::DesignParameter],
-) -> usize {
-    let mut projected_by_native_ref = HashMap::new();
-    let mut projected_by_id = HashMap::new();
-    for parameter in projected {
-        if let Some(native_ref) = parameter.native_ref.as_deref() {
-            projected_by_native_ref.insert(native_ref, parameter);
-        }
-        projected_by_id.insert(&parameter.id, parameter);
-    }
-    let mut names_by_stream = HashMap::<&str, HashSet<&str>>::new();
-    for parameter in native {
-        let Some(stream) = native_stream(&parameter.id) else {
-            continue;
-        };
-        if !names_by_stream.contains_key(stream) {
-            names_by_stream.insert(stream, HashSet::new());
-        }
-        if let Some(names) = names_by_stream.get_mut(stream) {
-            names.insert(parameter.name());
-        }
-    }
-
-    let mut unresolved = 0usize;
-    for parameter in native {
-        let Some(stream) = native_stream(&parameter.id) else {
-            continue;
-        };
-        let Some(names) = names_by_stream.get(stream) else {
-            continue;
-        };
-        let Some(projected) = projected_by_native_ref.get(parameter.id.as_str()) else {
-            continue;
-        };
-        let mut dependency_names = HashSet::new();
-        for dependency in &projected.dependencies {
-            if let Some(dependency) = projected_by_id.get(dependency) {
-                dependency_names.insert(dependency.name.as_str());
-            }
-        }
-        let mut identifiers = HashSet::new();
-        for identifier in expression_identifiers(parameter.expression()) {
-            if names.contains(identifier) {
-                identifiers.insert(identifier);
-            }
-        }
-        unresolved += identifiers
-            .into_iter()
-            .filter(|identifier| !dependency_names.contains(*identifier))
-            .count();
-    }
-    unresolved
 }
 
 #[cfg(test)]

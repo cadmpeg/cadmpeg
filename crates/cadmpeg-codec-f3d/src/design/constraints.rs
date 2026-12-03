@@ -13,7 +13,7 @@ use crate::design::dimensions::{
     exact_atomic_constraint, exact_coincident_loci, exact_offset_constraint, relation_kind_name,
 };
 use crate::design::face_resolve::design_angle;
-use crate::design::feature_project::design_length;
+use crate::design::parameters::design_length;
 use crate::ids::native_stream;
 use crate::records::{
     parameters::DesignParameter,

@@ -39,6 +39,14 @@ pub(crate) fn member_key(id: &str) -> Option<&str> {
     scope.split_once('@').map(|(key, _)| key)
 }
 
+/// The native stream of the record `id`, `f3d:<scope>`: the text up to the
+/// first `:` after the scheme. A scope escapes `:`, and the tail after it may
+/// hold more. `None` for an id with no tail.
+pub(crate) fn record_stream(id: &str) -> Option<&str> {
+    let (scope, _) = id.strip_prefix(SCHEME_PREFIX)?.split_once(':')?;
+    id.get(..SCHEME_PREFIX.len() + scope.len())
+}
+
 /// `id` read from the archive member whose `File` definition has key `key`:
 /// the key, `@`, and the scope `id` has when the member is decoded alone.
 pub(crate) fn qualify(id: &str, key: &str) -> Option<String> {
@@ -462,24 +470,6 @@ pub(crate) fn assembly_group_member(
         .ok()
 }
 
-pub(crate) fn feature_input_edge_slot(
-    feature: &cadmpeg_ir::features::FeatureId,
-    previous_state_id: i64,
-    edge: &cadmpeg_ir::ids::HistoricalEdgeId,
-) -> Option<i64> {
-    let prefix = feature_input_prefix(feature, previous_state_id);
-    let (_, key) = edge.as_str().split_once('#')?;
-    let slot = key
-        .strip_prefix(prefix.as_str())?
-        .strip_prefix(':')?
-        .parse::<i64>()
-        .ok()
-        .filter(|slot| *slot >= 0)?;
-    history_input_edge_id(&prefix, slot)
-        .eq(edge)
-        .then_some(slot)
-}
-
 /// The history-input state of `feature_id` relative to `previous_state_id`.
 pub(crate) fn feature_input_topology_id(
     feature_id: &cadmpeg_ir::features::FeatureId,
@@ -530,14 +520,6 @@ pub(crate) fn configuration_id(
     cadmpeg_ir::features::ConfigurationId::compose(namespace, key)
 }
 
-/// The equation container for document parameters in a merged member.
-pub(crate) fn document_parameter_scope_id() -> cadmpeg_ir::features::FeatureId {
-    cadmpeg_ir::features::FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "document-parameters"),
-        cadmpeg_ir::identity_key!("0"),
-    )
-}
-
 /// The neutral key of a rule shared by features of one document.
 pub(crate) fn neutral_sheet_metal_rule_id(
     definition: &cadmpeg_ir::ids::ProductDefinitionId,
@@ -557,17 +539,6 @@ pub(crate) fn neutral_sheet_metal_rule_id(
         &cadmpeg_ir::identity_namespace!("f3d", "model", "sheet-metal-rule"),
         key,
     ))
-}
-
-pub(crate) fn body_history_tail_feature_id(
-    body: &cadmpeg_ir::ids::BodyId,
-) -> cadmpeg_ir::features::FeatureId {
-    cadmpeg_ir::features::FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "history-tail", "feature"),
-        cadmpeg_ir::identity_key!("body:").with_tail(
-            &cadmpeg_ir::ids::IdentityKeyTail::percent_encode(body.as_str()),
-        ),
-    )
 }
 
 /// The neutral feature key for a parameter `scope`.
@@ -1034,18 +1005,6 @@ pub(crate) fn feature_input_prefix(
     history_input_prefix(&feature.key(), previous_state_id)
 }
 
-/// Identity of the result state of `feature`, the history state `state_id`
-/// that its transition produces.
-pub(crate) fn history_result_state_id(
-    feature: &cadmpeg_ir::features::FeatureId,
-    state_id: i64,
-) -> cadmpeg_ir::ids::FeatureResultTopologyId {
-    cadmpeg_ir::ids::FeatureResultTopologyId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "history-result", "state"),
-        history_input_prefix(&feature.key(), state_id),
-    )
-}
-
 /// The history-input state key for a `prefix` from [`history_input_prefix`].
 pub(crate) fn history_input_state_id(
     prefix: &cadmpeg_ir::ids::IdentityKey,
@@ -1056,28 +1015,6 @@ pub(crate) fn history_input_state_id(
     )
 }
 
-/// The history-input edge key for `slot` under a `prefix`.
-pub(crate) fn history_input_edge_id(
-    prefix: &cadmpeg_ir::ids::IdentityKey,
-    slot: impl Into<cadmpeg_ir::ids::IdentityKey>,
-) -> cadmpeg_ir::ids::HistoricalEdgeId {
-    cadmpeg_ir::ids::HistoricalEdgeId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "history-input", "edge"),
-        prefix.clone().colon(slot),
-    )
-}
-
-/// The history-input vertex key for `slot` under a `prefix`.
-pub(crate) fn history_input_vertex_id(
-    prefix: &cadmpeg_ir::ids::IdentityKey,
-    slot: impl Into<cadmpeg_ir::ids::IdentityKey>,
-) -> cadmpeg_ir::ids::HistoricalVertexId {
-    cadmpeg_ir::ids::HistoricalVertexId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "history-input", "vertex"),
-        prefix.clone().colon(slot),
-    )
-}
-
 /// The history-input face key for `slot` under a `prefix`.
 pub(crate) fn history_input_face_id(
     prefix: &cadmpeg_ir::ids::IdentityKey,
@@ -1085,17 +1022,6 @@ pub(crate) fn history_input_face_id(
 ) -> cadmpeg_ir::ids::HistoricalFaceId {
     cadmpeg_ir::ids::HistoricalFaceId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "history-input", "face"),
-        prefix.clone().colon(slot),
-    )
-}
-
-/// The history-input body key for `slot` under a `prefix`.
-pub(crate) fn history_input_body_id(
-    prefix: &cadmpeg_ir::ids::IdentityKey,
-    slot: impl Into<cadmpeg_ir::ids::IdentityKey>,
-) -> cadmpeg_ir::ids::HistoricalBodyId {
-    cadmpeg_ir::ids::HistoricalBodyId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "history-input", "body"),
         prefix.clone().colon(slot),
     )
 }
@@ -1286,12 +1212,28 @@ mod tests {
         decode_identity_key_component, design_segment, face_appearance_binding_id,
         native_design_feature_timeline_id_in_stream, native_design_type_id, native_scope,
         neutral_assembly_legacy_object_id, neutral_sketch_record_id, neutral_sketch_text_id,
-        same_native_occurrence, SCHEME_PREFIX,
+        record_stream, same_native_occurrence, SCHEME_PREFIX,
     };
     use crate::records::{
         feature::assembly::DesignAssemblyLegacySelection, recipes::ConstructionRecipeKind,
     };
     use cadmpeg_core::serde_erase::json;
+
+    #[test]
+    fn a_record_stream_ends_at_the_first_colon_of_the_id() {
+        let stream = native_scope("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh");
+        assert_eq!(
+            record_stream(&format!(
+                "{stream}:asm-entity-change#0000001716:000000:000001"
+            )),
+            Some(stream.as_str())
+        );
+        assert_eq!(
+            record_stream(&format!("{stream}:sketch-point#30")),
+            Some(stream.as_str())
+        );
+        assert_eq!(record_stream(&stream), None);
+    }
 
     #[test]
     fn a_group_member_joint_names_its_member_under_an_archive_qualifier() {
@@ -1457,50 +1399,6 @@ mod tests {
             Some("pin/xref/bolt")
         );
         assert!(!super::is_member_identity(&id));
-    }
-
-    #[test]
-    fn history_keys_preserve_admitted_colons_percent_escapes_and_signed_states() {
-        let feature = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#a:b%20c").unwrap();
-        let prefix = super::history_input_prefix(&feature.key(), -3);
-        assert_eq!(prefix.as_str(), "7:a:b%20c:-3");
-        assert_eq!(
-            super::history_input_edge_id(&prefix, 9).as_str(),
-            "f3d:history-input:edge#7:a:b%20c:-3:9"
-        );
-    }
-
-    #[test]
-    fn history_input_edge_slots_use_the_feature_and_state_key() {
-        let feature = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet").unwrap();
-        let edge = super::history_input_edge_id(&super::feature_input_prefix(&feature, 7), 17);
-        assert_eq!(super::feature_input_edge_slot(&feature, 7, &edge), Some(17));
-        assert_eq!(super::feature_input_edge_slot(&feature, 8, &edge), None);
-        let other = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#other").unwrap();
-        assert_eq!(super::feature_input_edge_slot(&other, 7, &edge), None);
-        let escaped = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#a:b%20c").unwrap();
-        let edge = super::history_input_edge_id(&super::feature_input_prefix(&escaped, -3), 17);
-        assert_eq!(
-            super::feature_input_edge_slot(&escaped, -3, &edge),
-            Some(17)
-        );
-    }
-
-    #[test]
-    fn history_input_edge_slots_refuse_truncated_or_incompatible_keys() {
-        let feature = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet").unwrap();
-        for key in [
-            "f3d:history-input:edge#6:fillet:7",
-            "f3d:history-input:edge#6:fillet:7:",
-            "f3d:history-input:edge#6:fillet:7:17:18",
-            "f3d:history-input:edge#6:fillet:7:-1",
-            "f3d:history-input:edge#6:fillet:7:017",
-            "f3d:brep:entity#6:fillet:7:17",
-            "f3d:history-input:edge#17",
-        ] {
-            let edge = cadmpeg_ir::ids::HistoricalEdgeId::mint(key).unwrap();
-            assert_eq!(super::feature_input_edge_slot(&feature, 7, &edge), None);
-        }
     }
 
     #[test]

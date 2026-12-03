@@ -1249,13 +1249,7 @@
           "kind": "entity"
         }
       },
-      "provenance": {
-        "catia:payload:unknown#container": {
-          "offset": 0,
-          "stream": "catia:CATPart",
-          "tag": "catia:inner-no-directory"
-        }
-      }
+      "provenance": {}
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
@@ -1268,7 +1262,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:CATPart",
+        "stream": "",
         "untyped": [
           "model",
           "design"

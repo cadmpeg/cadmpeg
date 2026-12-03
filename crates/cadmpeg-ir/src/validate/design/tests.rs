@@ -533,6 +533,7 @@ fn a_container_result_is_the_result_of_an_ordered_container() {
         panic!("an ordered container");
     };
     unordered.design.containers[0] = Container::Unordered {
+        name: None,
         id,
         kind: crate::design::container::UnorderedKind::Group,
         members: members.into_iter().collect(),

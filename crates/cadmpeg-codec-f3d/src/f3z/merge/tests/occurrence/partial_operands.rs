@@ -6,7 +6,7 @@ use cadmpeg_ir::schema::rewrite::typed::TextReplacements;
 #[test]
 fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
     for mode in [merge::JointRebind::CompleteScopes, merge::JointRebind::All] {
-        let (mut model, mut joints, _) = standalone_joint_model(Vec::new());
+        let (model, mut joints, _) = standalone_joint_model(Vec::new());
         for (ordinal, connector) in joints[0].connectors.iter_mut().enumerate() {
             connector.operand = Operand::external(
                 None,
@@ -14,16 +14,13 @@ fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
                 vec![format!("construction-record#{}", ordinal + 10)],
             );
         }
-        crate::design::assembly::bind_assembly_joint_features(&mut model.features, &joints);
         let decoded = joints.clone();
-        let features = model.features.clone();
         let children = std::collections::BTreeMap::new();
         let mut losses = Vec::new();
         merge::rebind_joints(
             &mut merge::JointRows {
                 occurrences: &model.occurrences,
                 joints: &mut joints,
-                features: &mut model.features,
             },
             &children,
             &children,
@@ -32,7 +29,6 @@ fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
             &mut losses,
         );
         assert_eq!(joints, decoded);
-        assert_eq!(model.features, features);
         assert!(losses.is_empty());
     }
 }

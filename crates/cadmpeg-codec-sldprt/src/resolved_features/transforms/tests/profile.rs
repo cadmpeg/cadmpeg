@@ -1,6 +1,7 @@
 //! Marker-backed profile sketch and owned-edge tests.
 
 use super::marker;
+use crate::design_read::nodes::{Node, Plane, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::{
@@ -15,9 +16,7 @@ use crate::records::{
     FeatureInputName, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance, SketchInputKind, SketchInputLink, SketchRelationKind,
 };
-use crate::resolved_features::component_paths::{
-    bind_dissected_consumers, project_dissected_sketches,
-};
+use crate::resolved_features::component_paths::project_dissected_sketches;
 use crate::resolved_features::curves::closed_marker_profiles;
 use crate::resolved_features::curves::fitted_marker_circle;
 use crate::resolved_features::curves::resolve_connected_marker_arcs;
@@ -25,18 +24,12 @@ use crate::resolved_features::dimensions::project_marker_dimensioned_circles;
 use crate::resolved_features::profiles::{
     project_marker_backed_sketches, HeldMarkerGeometry, MarkerSketchEntities,
 };
-use crate::resolved_features::projections::project_compact_edge_selections;
 use crate::resolved_features::relation_loci::doubled_profile_distance_loci;
 use crate::resolved_features::relation_loci::relation_operand_marker;
 use crate::resolved_features::selections::input_owned_edge_selections;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::LEGACY_SKETCH_MARKER;
-use cadmpeg_ir::features::edge_treatments::RadiusSpec;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
@@ -135,113 +128,6 @@ fn doubled_point_distance_constrains_the_owned_profile_line() {
             &markers_without_handle,
         ),
         None
-    );
-}
-
-#[test]
-fn repeated_native_edge_vectors_project_one_neutral_edge_each() {
-    let feature = |id: &str, native_ref: &str, definition| Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition,
-        ),
-        native_ref: Some(native_ref.into()),
-    };
-    let producer = feature(
-        "synthetic:test:id#producer",
-        "producer-native",
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-        }),
-    );
-    let target = feature(
-        "synthetic:test:id#target",
-        "target-native",
-        FeatureDefinition::Operation(FeatureOperation::Fillet {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-                cadmpeg_ir::features::edge_treatments::FilletGroup {
-                    edges: EdgeSelection::Unresolved,
-                    radius: RadiusSpec::Constant {
-                        radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
-                    },
-                    tangency_weight: None,
-                },
-            ),
-        }),
-    );
-    let selection = |ordinal, offset, local_edge_ids| FeatureInputEdgeSelection {
-        id: format!("selection-{ordinal}"),
-        parent: "lane".into(),
-        ordinal,
-        offset,
-        object_name_ref: "name".into(),
-        feature_ref: "target-native".into(),
-        local_edge_ids,
-        components: Vec::new(),
-        references: Vec::new(),
-        producer_feature_refs: vec!["producer-native".into()],
-        terminal_feature_ref: Some("producer-native".into()),
-        mark_reference: false,
-    };
-    let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: vec![
-            selection(0, 10, vec![1, 2]),
-            selection(1, 20, vec![3, 4]),
-            selection(2, 30, vec![1, 2]),
-        ],
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
-    let mut features = vec![producer, target];
-
-    project_compact_edge_selections(&mut features, &[], &[lane]).unwrap();
-
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) =
-        features[1].evaluation.definition()
-    else {
-        panic!("generated edge selection");
-    };
-    let [cadmpeg_ir::features::edge_treatments::FilletGroup {
-        edges: EdgeSelection::Generated { edges, native },
-        ..
-    }] = groups.as_slice()
-    else {
-        panic!("generated edge selection group");
-    };
-    assert_eq!(
-        edges
-            .iter()
-            .map(|edge| edge.local_id.as_str())
-            .collect::<Vec<_>>(),
-        vec!["1,2", "3,4"]
-    );
-    assert_eq!(
-        native,
-        "sldprt:feature-input:edge-selection-vectors:1,2;3,4;1,2"
-    );
-    assert_eq!(
-        features[1].dependencies.as_slice(),
-        vec![FeatureId::mint("synthetic:test:id#producer").expect("identity grammar")]
     );
 }
 
@@ -385,38 +271,28 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
             native_feature("sketch-native", "7", "Sketch1"),
         ],
     };
-    let feature = |id: &str, native_ref: &str, ordinal, definition| Feature {
-        product_definition: None,
+    let feature = |id: &str, native_ref: &str, role| Node {
         id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal,
         name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition,
-        ),
-        native_ref: Some(native_ref.into()),
+        suppressed: false,
+        native_ref: native_ref.into(),
+        role,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
     let mut features = vec![
         feature(
             "synthetic:test:id#plane",
             "plane-native",
-            0,
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                plane: cadmpeg_ir::features::PrincipalPlane::Front,
-            }),
+            Role::Plane(Plane::Principal(
+                cadmpeg_ir::features::PrincipalPlane::Front,
+            )),
         ),
         feature(
             "synthetic:test:id#sketch",
             "sketch-native",
-            1,
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            }),
+            Role::Sketch(None),
         ),
     ];
     let mut payload = vec![0; 100];
@@ -584,23 +460,21 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("marker profile fixture fits service policy");
-    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
-        project_marker_backed_sketches(
-            &ctx,
-            read_nodes,
-            &mut sketches,
-            MarkerSketchEntities {
-                projected: &mut entities,
-                held: &mut HeldMarkerGeometry::default(),
-            },
-            crate::resolved_features::profiles::MarkerSources {
-                histories: &histories,
-                lanes: &lanes,
-                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-            },
-            &mut Vec::new(),
-        )
-    })
+    project_marker_backed_sketches(
+        &ctx,
+        &mut features,
+        &mut sketches,
+        MarkerSketchEntities {
+            projected: &mut entities,
+            held: &mut HeldMarkerGeometry::default(),
+        },
+        crate::resolved_features::profiles::MarkerSources {
+            histories: &histories,
+            lanes: &lanes,
+            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+        },
+        &mut Vec::new(),
+    )
     .expect("marker profile projection fits service policy");
 
     assert_eq!(sketches.len(), 1);
@@ -630,44 +504,31 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
     ));
     assert_eq!(sketches[0].profiles.len(), 1);
     assert_eq!(sketches[0].profiles[0].len(), 3);
-    assert!(matches!(
-        features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(_))
-        })
-    ));
+    assert!(matches!(&features[1].role, Role::Sketch(Some(_))));
     let expected_sketch = sketches[0].id.clone();
     let mut configured_features = features.clone();
-    configured_features[1]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-        }));
-    crate::test_support::design_read::on_nodes(&mut configured_features, |read_nodes| {
-        project_marker_backed_sketches(
-            &ctx,
-            read_nodes,
-            &mut sketches,
-            MarkerSketchEntities {
-                projected: &mut entities,
-                held: &mut HeldMarkerGeometry::default(),
-            },
-            crate::resolved_features::profiles::MarkerSources {
-                histories: &histories,
-                lanes: &lanes,
-                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-            },
-            &mut Vec::new(),
-        )
-    })
+    configured_features[1].role = Role::Sketch(None);
+    project_marker_backed_sketches(
+        &ctx,
+        &mut configured_features,
+        &mut sketches,
+        MarkerSketchEntities {
+            projected: &mut entities,
+            held: &mut HeldMarkerGeometry::default(),
+        },
+        crate::resolved_features::profiles::MarkerSources {
+            histories: &histories,
+            lanes: &lanes,
+            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+        },
+        &mut Vec::new(),
+    )
     .expect("configured marker profile projection fits service policy");
     assert_eq!(sketches.len(), 1);
     assert_eq!(entities.len(), 13);
     assert!(matches!(
-        configured_features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-        }) if sketch == &expected_sketch
+        &configured_features[1].role,
+        Role::Sketch(Some(sketch)) if sketch == &expected_sketch
     ));
 
     let compact_id = SketchId::mint("sldprt:model:sketch#compact:lane:7").unwrap();
@@ -685,30 +546,24 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
     .with_geometry_ref(source_entity.geometry_ref.clone())
     .with_endpoint_refs(source_entity.endpoint_refs.clone());
     let mut replacement_features = features.clone();
-    replacement_features[1]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(compact_id)),
-        }));
+    replacement_features[1].role = Role::Sketch(Some(compact_id));
     let mut replacement_sketches = vec![compact_sketch];
     let mut replacement_entities = vec![compact_entity];
-    crate::test_support::design_read::on_nodes(&mut replacement_features, |read_nodes| {
-        project_marker_backed_sketches(
-            &ctx,
-            read_nodes,
-            &mut replacement_sketches,
-            MarkerSketchEntities {
-                projected: &mut replacement_entities,
-                held: &mut HeldMarkerGeometry::default(),
-            },
-            crate::resolved_features::profiles::MarkerSources {
-                histories: &histories,
-                lanes: &lanes,
-                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-            },
-            &mut Vec::new(),
-        )
-    })
+    project_marker_backed_sketches(
+        &ctx,
+        &mut replacement_features,
+        &mut replacement_sketches,
+        MarkerSketchEntities {
+            projected: &mut replacement_entities,
+            held: &mut HeldMarkerGeometry::default(),
+        },
+        crate::resolved_features::profiles::MarkerSources {
+            histories: &histories,
+            lanes: &lanes,
+            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+        },
+        &mut Vec::new(),
+    )
     .expect("replacement marker profile projection fits service policy");
     assert_eq!(replacement_sketches.len(), 1);
     assert_eq!(replacement_sketches[0].id, expected_sketch);
@@ -745,23 +600,15 @@ fn marker_backed_sketch_preserves_geometry_when_placement_is_unresolved() {
         configurations: Vec::new(),
         features: vec![native_feature],
     }];
-    let mut features = vec![Feature {
-        product_definition: None,
+    let mut features = vec![Node {
         id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
         name: Some("generated-profile".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
+        suppressed: false,
+        native_ref: "feature-native".into(),
+        role: Role::Sketch(None),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     }];
     let lanes = vec![FeatureInputLane {
         id: "lane".into(),
@@ -789,23 +636,21 @@ fn marker_backed_sketch_preserves_geometry_when_placement_is_unresolved() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("marker profile fixture fits service policy");
-    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
-        project_marker_backed_sketches(
-            &ctx,
-            read_nodes,
-            &mut sketches,
-            MarkerSketchEntities {
-                projected: &mut entities,
-                held: &mut HeldMarkerGeometry::default(),
-            },
-            crate::resolved_features::profiles::MarkerSources {
-                histories: &histories,
-                lanes: &lanes,
-                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-            },
-            &mut Vec::new(),
-        )
-    })
+    project_marker_backed_sketches(
+        &ctx,
+        &mut features,
+        &mut sketches,
+        MarkerSketchEntities {
+            projected: &mut entities,
+            held: &mut HeldMarkerGeometry::default(),
+        },
+        crate::resolved_features::profiles::MarkerSources {
+            histories: &histories,
+            lanes: &lanes,
+            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+        },
+        &mut Vec::new(),
+    )
     .expect("marker profile projection fits service policy");
 
     assert_eq!(sketches.len(), 1);
@@ -815,8 +660,8 @@ fn marker_backed_sketch_preserves_geometry_when_placement_is_unresolved() {
         if *position == Point2::new(1.0, 2.0)
     )));
     assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch { sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)), .. })
+        &features[0].role,
+        Role::Sketch(Some(sketch))
             if sketch == &sketches[0].id
     ));
 }
@@ -938,24 +783,7 @@ fn connected_marker_arcs_use_their_shared_endpoint_circle() {
 #[test]
 fn unowned_radial_records_do_not_override_complete_diameter_circles() {
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
     let mut sketches = vec![Sketch {
         id: sketch_id.clone(),
         name: None,
@@ -1064,7 +892,7 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
     project_marker_dimensioned_circles(
         &mut invalid_entities,
         &mut invalid_sketches,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &[parameter(0, 10.0), parameter(1, 16.0)],
         std::slice::from_ref(&invalid_lane),
     )
@@ -1075,7 +903,7 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
     project_marker_dimensioned_circles(
         &mut entities,
         &mut sketches,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &[parameter(0, 10.0), parameter(1, 16.0)],
         std::slice::from_ref(&lane),
     )
@@ -1101,6 +929,7 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
 
 #[test]
 fn dissected_child_classification_does_not_imply_profile_alias() {
+    use crate::design_read::nodes::{Node, Role};
     let native_feature = |id: &str, name: &str, description: Option<&str>| NativeFeature {
         id: id.into(),
         parent: "history".into(),
@@ -1137,176 +966,38 @@ fn dissected_child_classification_does_not_imply_profile_alias() {
             native_feature("multi-child-native", "Sketch<5>", Some("Sketch<5>")),
         ],
     };
-    let feature = |id: &str, native_ref: &str, dependencies: Vec<FeatureId>, sketch| Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
+    let owner = FeatureId::mint("synthetic:test:id#owner").unwrap();
+    let node = |id: &str, native_ref: &str, references: Vec<FeatureId>, role| Node {
+        id: FeatureId::mint(id).unwrap(),
         name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(dependencies)
-            .unwrap(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(sketch),
-            }),
-        ),
-        native_ref: Some(native_ref.into()),
+        suppressed: false,
+        native_ref: native_ref.into(),
+        role,
+        component: None,
+        references,
+        repeats: None,
     };
-    let single = SketchId::mint("synthetic:test:id#single").unwrap();
-    let multiple = SketchId::mint("synthetic:test:id#multiple").unwrap();
-    let mut features = vec![
-        feature(
+    let mut nodes = vec![
+        node(
             "synthetic:test:id#owner",
             "owner-native",
-            Vec::new(),
-            Some(single.clone()),
+            vec![],
+            Role::Sketch(Some(SketchId::mint("synthetic:test:id#single").unwrap())),
         ),
-        feature(
+        node(
             "synthetic:test:id#child",
             "child-native",
-            vec![FeatureId::mint("synthetic:test:id#owner").expect("identity grammar")],
-            None,
+            vec![owner.clone()],
+            Role::Sketch(None),
         ),
-        feature(
-            "synthetic:test:id#multi-owner",
-            "owner-native",
-            Vec::new(),
-            Some(multiple.clone()),
-        ),
-        feature(
+        node(
             "synthetic:test:id#multi-child",
             "multi-child-native",
-            vec![FeatureId::mint("synthetic:test:id#multi-owner").expect("identity grammar")],
-            None,
+            vec![],
+            Role::Sketch(None),
         ),
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint("synthetic:test:id#consumer").expect("identity grammar"),
-            ordinal: 3,
-            name: None,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                FeatureId::mint("synthetic:test:id#child").expect("identity grammar"),
-            ])
-            .unwrap(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    profile: ProfileRef::Planar(PlanarProfileRef::Feature(
-                        FeatureId::mint("synthetic:test:id#child").expect("identity grammar"),
-                    )),
-                    direction: cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-                    start: cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {},
-                    extent: ExtrudeExtent::OneSided {
-                        side: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: cadmpeg_ir::scalar::NonZeroLength::new(1.0).unwrap(),
-                            },
-                            draft: None,
-                        },
-                    },
-                    op: BooleanOp::Join,
-                    solid: None,
-                    face_maker: None,
-                    inner_wire_taper: None,
-                    length_along_profile_normal: None,
-                    allow_multi_profile_faces: None,
-                }),
-            ),
-            native_ref: Some("consumer-native".into()),
-        },
     ];
-    let mut multi_consumer = features[4].clone();
-    multi_consumer.id =
-        FeatureId::mint("synthetic:test:id#multi-consumer").expect("identity grammar");
-    multi_consumer.ordinal = 4;
-    multi_consumer.dependencies = cadmpeg_ir::features::selections::DistinctMembers::try_from(
-        vec![FeatureId::mint("synthetic:test:id#multi-child").expect("identity grammar")],
-    )
-    .unwrap();
-    multi_consumer.evaluation.edit(|definition, _| {
-        let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = definition
-        else {
-            unreachable!();
-        };
-        *profile = ProfileRef::Planar(PlanarProfileRef::Feature(
-            FeatureId::mint("synthetic:test:id#multi-child").expect("identity grammar"),
-        ));
-    });
-    features.push(multi_consumer);
-    let sketch = |id: SketchId, profile_count: usize| Sketch {
-        id,
-        name: None,
-        configuration: None,
-        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::try_from(
-            (0..profile_count)
-                .map(|index| {
-                    vec![SketchEntityUse {
-                        entity: SketchEntityId::mint(format!("synthetic:test:id#entity-{index}"))
-                            .unwrap(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
-        native_ref: None,
-    };
-    let sketches = vec![sketch(single.clone(), 1), sketch(multiple, 2)];
-
-    let nodes = crate::test_support::design_read::on_nodes(&mut features, |nodes| {
-        project_dissected_sketches(nodes, std::slice::from_ref(&history));
-        nodes.to_vec()
-    });
-    bind_dissected_consumers(&mut features, &nodes, &sketches);
-
-    assert!(matches!(
-        features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: cadmpeg_ir::features::tree::FeatureTreeNodeRole::DissectedProfile,
-            ..
-        })
-    ));
-    assert!(matches!(
-        features[3].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: cadmpeg_ir::features::tree::FeatureTreeNodeRole::DissectedProfile,
-            ..
-        })
-    ));
-    assert!(matches!(
-        features[4].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Sketch(sketch)),
-            ..
-        }) if sketch == &single
-    ));
-    assert_eq!(
-        features[4].dependencies.as_slice(),
-        [FeatureId::mint("synthetic:test:id#owner").expect("identity grammar")]
-    );
-    assert!(matches!(
-        features[5].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Feature(feature)),
-            ..
-        }) if feature == &FeatureId::mint("synthetic:test:id#multi-child").expect("identity grammar")
-    ));
-    assert_eq!(
-        features[5].dependencies.as_slice(),
-        [FeatureId::mint("synthetic:test:id#multi-child").expect("identity grammar")]
-    );
+    project_dissected_sketches(&mut nodes, &[history]);
+    assert_eq!(nodes[1].role, Role::Dissected(owner));
+    assert_eq!(nodes[2].role, Role::Sketch(None));
 }
