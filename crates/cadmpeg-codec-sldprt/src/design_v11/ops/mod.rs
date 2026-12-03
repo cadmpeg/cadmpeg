@@ -266,7 +266,7 @@ mod tests {
     fn unresolved_extrude_profile_has_a_specific_loss() {
         let mut out = Out::default();
         out.unread.push((
-            "profile-owner".to_owned().try_into().expect("feature identity"),
+            "sldprt:model:feature#1:1".to_owned().try_into().expect("feature identity"),
             "the profile of an extrude",
         ));
         let notes = out.notes();
