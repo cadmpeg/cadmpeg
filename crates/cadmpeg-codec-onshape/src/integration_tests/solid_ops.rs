@@ -4,7 +4,7 @@ use crate::test_support::{fixture, review};
 use cadmpeg_core::json;
 use serde_json::Value;
 
-fn bundle(kind: &str, parameters: Value) -> Vec<u8> {
+fn bundle(kind: &str, parameters: &Value) -> Vec<u8> {
     review::edit(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("/features.json") {
             let feature = &mut value["features"][2];
@@ -20,7 +20,7 @@ fn selected(key: &str) -> Value {
     ]})
 }
 
-fn operation(kind: &str, parameters: Value) -> Value {
+fn operation(kind: &str, parameters: &Value) -> Value {
     let result = review::decode(&bundle(kind, parameters));
     let operation = review::design_operation(result.ir(), "Corner round");
     review::validate(result);
@@ -31,7 +31,7 @@ fn operation(kind: &str, parameters: Value) -> Value {
 fn delete_selected_bodies() {
     let op = operation(
         "deleteBodies",
-        json!([
+        &json!([
             selected("entities"), {"parameterId":"compositePartOption","value":"DELETE"},
             {"parameterId":"nonCompositeEntities","queries":[]}
         ]),
@@ -45,7 +45,7 @@ fn translate_components_moves_or_copies_one_part() {
     for copy in [false, true] {
         let op = operation(
             "transform",
-            json!([
+            &json!([
                 selected("entities"), {"parameterId":"transformType","value":"TRANSLATION_3D"},
                 {"parameterId":"dx","expression":"2 mm"},
                 {"parameterId":"dy","expression":"3 mm"},
@@ -74,7 +74,7 @@ fn mirror_parts_and_faces() {
     for kind in ["PART", "FACE"] {
         let op = operation(
             "mirror",
-            json!([
+            &json!([
                 selected(if kind == "PART" { "entities" } else { "faces" }),
                 selected("mirrorPlane"), {"parameterId":"patternType","value":kind},
                 {"parameterId":"operationType","value":"NEW"}
@@ -93,7 +93,7 @@ fn mirror_parts_and_faces() {
 fn thicken_symmetric_total_thickness() {
     let op = operation(
         "thicken",
-        json!([
+        &json!([
             selected("entities"), {"parameterId":"midplane","value":true},
             {"parameterId":"keepTools","value":false},
             {"parameterId":"thickness","expression":"6 mm"},
@@ -112,7 +112,7 @@ fn thicken_offsets_swap_with_opposite_direction() {
     for reverse in [false, true] {
         let op = operation(
             "thicken",
-            json!([
+            &json!([
                 selected("entities"), {"parameterId":"midplane","value":false},
                 {"parameterId":"keepTools","value":false},
                 {"parameterId":"oppositeDirection","value":reverse},
@@ -147,7 +147,7 @@ fn unsupported_solid_forms_keep_parameters_and_named_losses() {
     ] {
         let result = review::decode(&bundle(
             kind,
-            json!([
+            &json!([
                 selected("entities"),
                 {"parameterId":"transformType","value":"OTHER"},
                 {"parameterId":"patternType","value":"OTHER"},
