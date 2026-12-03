@@ -197,6 +197,23 @@ pub(crate) fn project(
     } = part;
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
+    if !timeline.unplaced_folders.is_empty() {
+        let folders = timeline
+            .unplaced_folders
+            .iter()
+            .map(|(id, name)| {
+                if name.is_empty() {
+                    id.clone()
+                } else {
+                    format!("{name} ({id})")
+                }
+            })
+            .collect::<Vec<_>>();
+        losses.push(SldprtLossCode::DesignFolderDropped.note(format!(
+            "{} feature folders have no readable run of timeline members and are kept only in native history: {}",
+            folders.len(), folders.join(", ")
+        )));
+    }
     timeline.grouped =
         sketch::owners_outside(&sketch::records::Records::of(read), &timeline.features);
     timeline

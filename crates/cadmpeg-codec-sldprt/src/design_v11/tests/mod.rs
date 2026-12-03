@@ -1682,6 +1682,50 @@ const NESTED_FOLDERS: &[u8] = br#"<Keywords Name="Bracket">
             </Feature>
         </Keywords>"#;
 
+#[test]
+fn folder_without_a_member_run_is_reported_and_end_marker_is_not_a_folder() {
+    let keywords = br#"<Keywords Name="Part">
+        <Feature Name="Group" Type="Folder" id="110"/>
+        <Feature Name="Group___EndTag___" Type="Folder" id="111"/>
+        <Feature Name="Boss" Type="BossExtrude" id="7"/>
+    </Keywords>"#;
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        keywords,
+        &[
+            ("moFtrFolder_c", "Group", 110),
+            ("moFtrFolder_c", "Group___EndTag___", 111),
+        ],
+    );
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let note = noted(
+        &decoded.report().losses,
+        SldprtLossCode::DesignFolderDropped,
+    )
+    .unwrap();
+    assert!(
+        note.message.contains("1 feature folders"),
+        "{}",
+        note.message
+    );
+    assert!(note.message.contains("Group ("), "{}", note.message);
+    assert!(!note.message.contains("___EndTag___"), "{}", note.message);
+    assert!(decoded
+        .ir()
+        .design
+        .containers
+        .iter()
+        .all(|container| match container {
+            Container::Ordered { folders, .. } => folders.is_empty(),
+            _ => true,
+        }));
+}
+
 /// A folder's run holds the sketch its extrude absorbs and the members of
 /// the folder nested in it.
 #[test]
