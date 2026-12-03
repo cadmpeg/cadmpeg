@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Solid feature stored parameter forms.
+use crate::test_support::{fixture, review};
+use cadmpeg_core::json;
+use serde_json::Value;
+
+fn bundle(kind: &str, parameters: Value) -> Vec<u8> {
+    review::edit(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("/features.json") {
+            let feature = &mut value["features"][2];
+            feature["featureType"] = json!(kind);
+            feature["parameters"] = parameters.clone();
+        }
+    })
+}
+
+fn selected(key: &str) -> Value {
+    json!({"parameterId": key, "queries": [
+        {"btType": "BTMIndividualQuery-138", "deterministicIds": ["selected"]}
+    ]})
+}
+
+fn operation(kind: &str, parameters: Value) -> Value {
+    let result = review::decode(&bundle(kind, parameters));
+    let operation = review::design_operation(result.ir(), "Corner round");
+    review::validate(result);
+    operation
+}
+
+#[test]
+fn delete_selected_bodies() {
+    let op = operation(
+        "deleteBodies",
+        json!([
+            selected("entities"), {"parameterId":"compositePartOption","value":"DELETE"},
+            {"parameterId":"nonCompositeEntities","queries":[]}
+        ]),
+    );
+    assert_eq!(op["kind"], "delete_bodies");
+    assert_eq!(op["value"]["retain"], "delete_selected");
+}
+
+#[test]
+fn translate_components_moves_or_copies_one_part() {
+    for copy in [false, true] {
+        let op = operation(
+            "transform",
+            json!([
+                selected("entities"), {"parameterId":"transformType","value":"TRANSLATION_3D"},
+                {"parameterId":"dx","expression":"2 mm"},
+                {"parameterId":"dy","expression":"3 mm"},
+                {"parameterId":"dz","expression":"-4 mm"},
+                {"parameterId":"makeCopy","value":copy}
+            ]),
+        );
+        assert_eq!(op["kind"], "transform_bodies");
+        assert_eq!(
+            op["value"]["transformation"]["steps"][0]["kind"],
+            "components"
+        );
+        assert_eq!(
+            op["value"]["transformation"]["steps"][0]["value"]["delta"],
+            json!([{"kind":"literal","value":2.0},{"kind":"literal","value":3.0},{"kind":"literal","value":-4.0}])
+        );
+        assert_eq!(
+            op["value"]["mode"]["kind"],
+            if copy { "copy" } else { "move" }
+        );
+    }
+}
+
+#[test]
+fn mirror_parts_and_faces() {
+    for kind in ["PART", "FACE"] {
+        let op = operation(
+            "mirror",
+            json!([
+                selected(if kind == "PART" { "entities" } else { "faces" }),
+                selected("mirrorPlane"), {"parameterId":"patternType","value":kind},
+                {"parameterId":"operationType","value":"NEW"}
+            ]),
+        );
+        assert_eq!(op["kind"], "pattern");
+        assert_eq!(
+            op["value"]["seeds"]["kind"],
+            if kind == "PART" { "bodies" } else { "faces" }
+        );
+        assert_eq!(op["value"]["layout"]["kind"], "mirror");
+    }
+}
+
+#[test]
+fn thicken_symmetric_total_thickness() {
+    let op = operation(
+        "thicken",
+        json!([
+            selected("entities"), {"parameterId":"midplane","value":true},
+            {"parameterId":"keepTools","value":false},
+            {"parameterId":"thickness","expression":"6 mm"},
+            {"parameterId":"operationType","value":"NEW"}
+        ]),
+    );
+    assert_eq!(op["kind"], "thicken");
+    assert_eq!(
+        op["value"]["thickness"],
+        json!({"kind":"symmetric","value":{"kind":"literal","value":6.0}})
+    );
+}
+
+#[test]
+fn thicken_offsets_swap_with_opposite_direction() {
+    for reverse in [false, true] {
+        let op = operation(
+            "thicken",
+            json!([
+                selected("entities"), {"parameterId":"midplane","value":false},
+                {"parameterId":"keepTools","value":false},
+                {"parameterId":"oppositeDirection","value":reverse},
+                {"parameterId":"thickness1","expression":"2 mm"},
+                {"parameterId":"thickness2","expression":"1 mm"},
+                {"parameterId":"operationType","value":"NEW"}
+            ]),
+        );
+        assert_eq!(op["kind"], "thicken");
+        assert_eq!(op["value"]["thickness"]["kind"], "offsets");
+        assert_eq!(
+            op["value"]["thickness"]["value"]["outside"]["value"],
+            if reverse { 1.0 } else { 2.0 }
+        );
+        assert_eq!(
+            op["value"]["thickness"]["value"]["inside"]["value"],
+            if reverse { 2.0 } else { 1.0 }
+        );
+    }
+}
+
+#[test]
+fn unsupported_solid_forms_keep_parameters_and_named_losses() {
+    for (kind, code) in [
+        ("draft", "draft.form-unsupported"),
+        ("rib", "rib.form-unsupported"),
+        ("enclose", "enclose.cells-unresolved"),
+        ("transform", "transform.form-unsupported"),
+        ("mirror", "mirror.form-unsupported"),
+        ("deleteBodies", "delete-bodies.form-unsupported"),
+        ("thicken", "thicken.form-unsupported"),
+    ] {
+        let result = review::decode(&bundle(
+            kind,
+            json!([
+                selected("entities"),
+                {"parameterId":"transformType","value":"OTHER"},
+                {"parameterId":"patternType","value":"OTHER"},
+                {"parameterId":"compositePartOption","value":"DISSOLVE"},
+                {"parameterId":"keepTools","value":true}
+            ]),
+        ));
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string() == format!("onshape/{code}")),
+            "{kind}"
+        );
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(op["kind"], "unresolved");
+        assert!(!op["value"]["native_options"]
+            .as_object()
+            .unwrap()
+            .is_empty());
+        review::validate(result);
+    }
+}
+
+#[test]
+fn rotate_about_a_straight_input_edge() {
+    let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("/features.json") {
+            value["features"][2]["featureType"] = json!("transform");
+            value["features"][2]["parameters"] = json!([
+                selected("entities"),
+                {"parameterId":"transformType","value":"ROTATION"},
+                {"parameterId":"transformAxis","queries":[{"deterministicIds":["upright"]}]},
+                {"parameterId":"angle","expression":"90 deg"},
+                {"parameterId":"oppositeDirection","value":true},
+                {"parameterId":"makeCopy","value":false}
+            ]);
+        }
+    });
+    let result = review::decode(&bytes);
+    let op = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(op["kind"], "transform_bodies");
+    let step = &op["value"]["transformation"]["steps"][0];
+    assert_eq!(step["kind"], "rotate");
+    let angle = step["value"]["angle"]["value"].as_f64().unwrap();
+    assert!((angle + std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    review::validate(result);
+}

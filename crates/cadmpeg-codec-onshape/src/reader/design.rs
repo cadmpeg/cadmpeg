@@ -164,6 +164,13 @@ impl<'a> Source<'a> {
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "deleteBodies"
+                        | "transform"
+                        | "mirror"
+                        | "thicken"
+                        | "draft"
+                        | "rib"
+                        | "enclose"
                 )
             )
     }

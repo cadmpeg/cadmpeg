@@ -29,3 +29,5 @@ mod sweep;
 mod thin_scope;
 mod thin_wall;
 mod up_to_next;
+
+mod solid_ops;
