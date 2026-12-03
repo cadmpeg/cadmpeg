@@ -138,7 +138,7 @@ Tag `0x0f` and tag `0x10` of the first `UFRxDoc` occurrence property section cha
 
 Records of type `553a6b21d31123656000f587346bfbb0` in the `AmDc` segment start with the same key list as a visibility-off record and then store floating-point values and a counted UTF-16LE string. Records of type `2133049bd21187a9a0002ea976d456c9` store small state values. Their join to a representation and the meaning of their values are unknown.
 
-**Need.** We must find the field for each state, and prove each value with two documents that differ only in that state, before we set `visible` for an occurrence two or more levels below the root, or for a hide that the subassembly's design view stores.
+**Need.** Build an assembly with a nested assembly and change only the active design-view hide at each depth. Compare assembly documents, representation member references, ordered key paths, and suffixes. Keep the other occurrence properties fixed. We must find the field for each state, and prove each value with two documents that differ only in that state, before we set `visible` for an occurrence two or more levels below the root, or for a hide that the subassembly's design view stores.
 
 ## 4. Properties, materials, and design intent
 

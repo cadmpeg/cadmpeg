@@ -762,6 +762,7 @@ fn parse_design_view_representation<'a>(
     if member_count != 0 {
         cursor.u32("design-view representation member-list metadata")?;
         cursor.u32("design-view representation member-list metadata")?;
+        cursor.require_words(member_count, "design-view representation members")?;
         for _ in 0..member_count {
             member_references.push(cursor.u32("design-view representation member reference")?);
         }
@@ -798,6 +799,7 @@ fn parse_visibility_off(payload: View<'_>) -> Result<DesignViewVisibilityOff<'_>
     }
     cursor.u32("design-view visibility member-list metadata")?;
     cursor.u32("design-view visibility member-list metadata")?;
+    cursor.require_words(member_count, "design-view visibility occurrence path")?;
     let mut occurrence_path = Vec::new();
     for _ in 0..member_count {
         occurrence_path.push(cursor.u32("design-view visibility occurrence key")?);
@@ -868,6 +870,13 @@ impl<'a> Cursor<'a> {
             )));
         }
         Ok(value)
+    }
+
+    fn require_words(&self, count: usize, field: &'static str) -> Result<(), CodecError> {
+        self.source
+            .counted(cadmpeg_core::decode::u64_from_index(count), 4)
+            .ok_or_else(|| CodecError::malformed(format_args!("truncated Inventor {field}")))?;
+        Ok(())
     }
 
     fn utf16(
@@ -1903,6 +1912,38 @@ mod tests {
             .expect("nested visibility state fits policy");
         let state = parse_visibility_off(root).expect("nested path parses");
         assert_eq!(state.occurrence_path, vec![2, 9]);
+    }
+
+    #[test]
+    fn visibility_path_preserves_order_and_opaque_suffix() {
+        let mut bytes = visibility_off_fixture(17);
+        bytes[10..14].copy_from_slice(&3u32.to_le_bytes());
+        bytes.splice(26..26, [4u32.to_le_bytes(), 29u32.to_le_bytes()].concat());
+        bytes.extend_from_slice(&[0xa5, 0x5a, 0x71]);
+        let arena = DecodeArena::new();
+        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic visibility state fits policy");
+        let state = parse_visibility_off(root).expect("path and suffix parse");
+        assert_eq!(state.occurrence_path, vec![17, 4, 29]);
+        assert_eq!(state.suffix.window(), &[0xa5, 0x5a, 0x71]);
+        for end in 22..35 {
+            let (_, root) =
+                DecodeContext::from_root_bytes(&bytes[..end], &arena, &DecodePolicy::default())
+                    .expect("truncated state fits policy");
+            assert!(parse_visibility_off(root).is_err());
+        }
+    }
+
+    #[test]
+    fn representation_preserves_opaque_suffix_after_members() {
+        let mut bytes = design_view_representation_fixture("Synthetic", &[0x8000_0007]);
+        bytes.extend_from_slice(&[0xa5, 0x5a, 0x71]);
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic representation fits policy");
+        let state = parse_design_view_representation(&ctx, root).expect("members and suffix parse");
+        assert_eq!(state.member_references, vec![0x8000_0007]);
+        assert_eq!(state.suffix.window(), &[0xa5, 0x5a, 0x71]);
     }
 
     #[test]
