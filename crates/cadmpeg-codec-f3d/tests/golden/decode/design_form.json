@@ -760,6 +760,21 @@
             "class_tag": "268",
             "feature_ordinal": 1,
             "feature_ordinal_offset": 3078,
+            "form_evidence": {
+              "associations": [],
+              "direct_references": [
+                "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record#1500"
+              ],
+              "membership": {
+                "kind": "partial",
+                "value": {
+                  "members": [],
+                  "order": "unknown"
+                }
+              },
+              "observations": [],
+              "references": []
+            },
             "frame_length": 134,
             "history_state_id_offset": 3062,
             "kind": "Form",

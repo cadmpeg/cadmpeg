@@ -276,23 +276,22 @@ fn loss<'a>(report: &'a ExportReport, code: &str) -> Vec<&'a str> {
 /// The decoded parameter named `name`: its expression and its length in
 /// millimetres.
 fn decoded(ir: &CadIr, name: &str) -> Option<(String, f64)> {
-    let parameter = ir
-        .model
-        .parameters
+    let native = f3d_native(ir);
+    let parameter = native
+        .design_parameters
         .iter()
-        .find(|parameter| parameter.name == name)?;
-    let Some(cadmpeg_ir::features::parameters::ParameterValue::Length(length)) = &parameter.value
-    else {
-        return None;
-    };
-    Some((parameter.expression.clone(), length.get()))
+        .find(|parameter| parameter.name() == name)?;
+    Some((
+        parameter.expression().to_owned(),
+        parameter.evaluated_value().get() * 10.0,
+    ))
 }
 
 fn assert_length(ir: &CadIr, name: &str, expression: &str, millimetres: f64) {
     let (text, value) = decoded(ir, name).unwrap_or_else(|| {
         panic!(
             "{name} decodes as a length parameter: {:#?}",
-            ir.model.parameters
+            ir.design.parameters
         )
     });
     assert_eq!(text, expression, "{name}");
@@ -306,9 +305,16 @@ fn user_parameters_are_written_and_decode_by_name_and_value() {
     assert_length(&ir, "Half", "(Width / 2)", 30.0);
     assert_length(&ir, "Wall", "5 mm", 5.0);
     assert!(ir
-        .model
+        .design
         .parameters
         .iter()
+        .filter(|parameter| matches!(
+            parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("Width" | "Half" | "Wall")
+        ))
         .all(|parameter| parameter.owner.is_none()));
     assert_eq!(ir.geometry.bodies.len(), 1);
 }
@@ -517,18 +523,17 @@ fn a_value_with_no_finite_literal_in_its_unit_is_written_in_its_canonical_unit()
     );
     ir.design.parameters.extend([spin, huge, back, twice]);
     let (report, decoded_ir) = write(&ir);
-    let spin = decoded_ir
-        .model
-        .parameters
+    let native = f3d_native(&decoded_ir);
+    let spin = native
+        .design_parameters
         .iter()
-        .find(|parameter| parameter.name == "Spin")
+        .find(|parameter| parameter.name() == "Spin")
         .expect("Spin is written");
-    assert!(spin.expression.ends_with(" rad"), "{}", spin.expression);
-    assert!(decoded_ir
-        .model
-        .parameters
+    assert!(spin.expression().ends_with(" rad"), "{}", spin.expression());
+    assert!(native
+        .design_parameters
         .iter()
-        .all(|parameter| parameter.name != "Huge" && parameter.name != "Back"));
+        .all(|parameter| parameter.name() != "Huge" && parameter.name() != "Back"));
     assert_length(&decoded_ir, "Twice", "5 mm", 5.0);
     assert!(
         loss(&report, "export/parameter.flattened")
@@ -835,7 +840,7 @@ fn edited_design_parameters_replace_the_native_records() {
     );
     let (report, decoded_ir) = write(&ir);
     assert_length(&decoded_ir, "Width", "70 mm", 70.0);
-    assert_eq!(decoded_ir.model.parameters.len(), 1);
+    assert_eq!(f3d_native(&decoded_ir).design_parameters.len(), 1);
     assert!(
         !report
             .losses
@@ -971,27 +976,18 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
 fn the_cube_is_one_base_feature_item_of_the_timeline() {
     let (report, ir) = write(&scoped_cube());
     let base_features = ir
-        .model
+        .design
         .features
         .iter()
-        .filter_map(|feature| match feature.evaluation.definition() {
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::BaseFeature { bodies },
-            ) => Some(bodies),
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Stored { bodies, .. } => Some(bodies),
             _ => None,
         })
         .collect::<Vec<_>>();
-    let [bodies] = base_features.as_slice() else {
-        panic!("one Base Feature: {:#?}", ir.model.features);
+    let [Some(bodies)] = base_features.as_slice() else {
+        panic!("one Base Feature: {:#?}", ir.design.features)
     };
-    let resolved = match bodies {
-        cadmpeg_ir::features::selections::BodySelection::Bodies(bodies)
-        | cadmpeg_ir::features::selections::BodySelection::Resolved { bodies, .. } => {
-            bodies.as_slice()
-        }
-        other => panic!("the Base Feature resolves its body: {other:?}"),
-    };
-    assert_eq!(resolved, [ir.geometry.bodies[0].id.clone()]);
+    assert_eq!(bodies.as_slice(), [ir.geometry.bodies[0].id.clone()]);
     let native = f3d_native(&ir);
     let [timeline] = native.design_feature_timelines.as_slice() else {
         panic!("one timeline");
@@ -1125,7 +1121,7 @@ fn the_parameter_tails_name_the_parameter_collection() {
     assert_eq!(u32_at(frame, 30), written);
     assert_eq!(
         usize::try_from(written).expect("count"),
-        ir.model.parameters.len()
+        f3d_native(&ir).design_parameters.len()
     );
     assert_eq!(
         frame.len(),
@@ -1600,10 +1596,13 @@ fn an_integer_parameter_is_written_as_a_real_with_a_note() {
     ir.design.parameters.push(count);
     let (report, decoded_ir) = write(&ir);
     assert!(decoded_ir
-        .model
+        .design
         .parameters
         .iter()
-        .any(|parameter| parameter.name == "Count"));
+        .any(|parameter| parameter
+            .name
+            .as_ref()
+            .is_some_and(|name| name.as_str() == "Count")));
     let notes = report
         .losses
         .iter()
