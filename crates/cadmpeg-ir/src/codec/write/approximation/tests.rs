@@ -654,7 +654,6 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
             id: id.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         id
     };
@@ -694,7 +693,7 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
         construction.clone(),
         ProceduralCurveDefinition::Intersection {
             context,
-            discontinuity_flag: false,
+            asm: None,
             cache: None,
         },
     ));
@@ -706,7 +705,6 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     (ir, curve)
 }
@@ -737,7 +735,7 @@ fn a_cylinder_spline_intersection_is_fitted_within_the_document_tolerance() {
     let linear = 1.0e-5;
     let (ir, curve) = cylinder_on_spline_intersection(linear);
     let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let mut approximator = Approximator::new(&ir, &context);
     let Some(SolvedCurveGeometry::Nurbs(fitted)) = approximator.exact_intersection(curve.as_str())
     else {
