@@ -317,6 +317,7 @@ fn a_body_held_link_does_not_take_an_ordinal_from_the_part_that_lists_it() {
             .map(|row| row.id.as_str())
             .collect::<Vec<_>>(),
         [
+            "fcstd:model:occurrence#Body:container",
             "fcstd:model:occurrence#Member:container",
             "fcstd:model:occurrence#Part:container",
         ]
@@ -337,7 +338,7 @@ fn a_link_with_an_unreadable_prototype_keeps_its_elements_under_it() {
 <ObjectData Count="4">
  <Object name="Prototype"><Properties Count="0"/></Object>
  <Object name="Array"><Properties Count="5">
-  <Property name="LinkedObject" type="App::PropertyLink"><Link value="Prototype"/></Property>
+  <Property name="LinkedObject" type="App::PropertyString"><String value="Prototype"/></Property>
   <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
   <Property name="ElementCount" type="App::PropertyIntegerConstraint"><Integer value="2"/></Property>
   <Property name="ShowElement" type="App::PropertyBool"><Bool value="true"/></Property>

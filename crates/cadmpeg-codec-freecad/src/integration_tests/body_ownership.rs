@@ -25,11 +25,19 @@ fn group(name: &str, members: &[&str]) -> String {
     )
 }
 
+#[derive(Clone, Copy)]
+enum LinkMode {
+    Local,
+    Extended,
+    Absent,
+}
+
 fn decode(
     profile_b: &str,
     membership: &str,
     grouped_sketches: bool,
     reverse: bool,
+    links: LinkMode,
 ) -> DecodeResult {
     let mut members_a = vec!["PadA", "Extra"];
     let mut members_b = vec!["PadB"];
@@ -68,6 +76,24 @@ fn decode(
         ),
         ("Part::Feature", "Free", vec![]),
     ];
+    match links {
+        LinkMode::Local => {}
+        LinkMode::Extended => {
+            for (_, name, properties) in &mut objects {
+                let body = match *name {
+                    "LinkA" => "BodyA",
+                    "LinkB" => "BodyB",
+                    _ => continue,
+                };
+                *properties = vec![format!(
+                    r#"<Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="{body}"/></Property>"#
+                )];
+            }
+        }
+        LinkMode::Absent => {
+            objects.retain(|(_, name, _)| !matches!(*name, "Assembly" | "LinkA" | "LinkB"))
+        }
+    }
     if reverse {
         objects.reverse();
     }
@@ -122,19 +148,41 @@ fn assert_owner(decoded: &DecodeResult, object: &str, body: Option<&str>) {
 fn linked_body_members_and_used_sketches_have_components() {
     for membership in ["Group", "Model"] {
         for grouped_sketches in [false, true] {
-            let decoded = decode("SketchB", membership, grouped_sketches, false);
-            for (object, body) in [
-                ("PadA", "BodyA"),
-                ("Extra", "BodyA"),
-                ("SketchA", "BodyA"),
-                ("Outside", "BodyA"),
-                ("PadB", "BodyB"),
-                ("SketchB", "BodyB"),
-            ] {
-                assert_owner(&decoded, object, Some(body));
+            for links in [LinkMode::Local, LinkMode::Extended] {
+                let decoded = decode("SketchB", membership, grouped_sketches, false, links);
+                for (link, body) in [("LinkA", "BodyA"), ("LinkB", "BodyB")] {
+                    let ir = decoded.ir();
+                    let definition = ir
+                        .model
+                        .product_definitions
+                        .iter()
+                        .find(|definition| definition.source_name.as_deref() == Some(body))
+                        .expect("Body definition");
+                    let occurrence = ir
+                        .model
+                        .occurrences
+                        .iter()
+                        .find(|occurrence| {
+                            occurrence.native_ref.as_ref().is_some_and(|id| {
+                                id.as_str() == format!("fcstd:native:object#{link}")
+                            })
+                        })
+                        .expect("link occurrence");
+                    assert_eq!(occurrence.prototype, definition.id);
+                }
+                for (object, body) in [
+                    ("PadA", "BodyA"),
+                    ("Extra", "BodyA"),
+                    ("SketchA", "BodyA"),
+                    ("Outside", "BodyA"),
+                    ("PadB", "BodyB"),
+                    ("SketchB", "BodyB"),
+                ] {
+                    assert_owner(&decoded, object, Some(body));
+                }
+                assert_owner(&decoded, "Free", None);
+                assert_owner(&decoded, "Orphan", None);
             }
-            assert_owner(&decoded, "Free", None);
-            assert_owner(&decoded, "Orphan", None);
         }
     }
 }
@@ -143,12 +191,32 @@ fn linked_body_members_and_used_sketches_have_components() {
 fn sketches_used_by_two_bodies_have_no_component() {
     for grouped_sketches in [false, true] {
         for reverse in [false, true] {
-            let decoded = decode("SketchA", "Group", grouped_sketches, reverse);
+            let decoded = decode(
+                "SketchA",
+                "Group",
+                grouped_sketches,
+                reverse,
+                LinkMode::Local,
+            );
             assert_owner(&decoded, "SketchA", None);
             assert_owner(&decoded, "PadA", Some("BodyA"));
             assert_owner(&decoded, "PadB", Some("BodyB"));
             assert_owner(&decoded, "Outside", Some("BodyA"));
             assert_owner(&decoded, "SketchB", grouped_sketches.then_some("BodyB"));
         }
+    }
+}
+
+#[test]
+fn bodies_without_links_own_their_history() {
+    let decoded = decode("SketchB", "Group", false, false, LinkMode::Absent);
+    for (object, body) in [
+        ("PadA", "BodyA"),
+        ("SketchA", "BodyA"),
+        ("Outside", "BodyA"),
+        ("PadB", "BodyB"),
+        ("SketchB", "BodyB"),
+    ] {
+        assert_owner(&decoded, object, Some(body));
     }
 }

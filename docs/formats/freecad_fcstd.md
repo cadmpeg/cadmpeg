@@ -731,7 +731,9 @@ container member, or an object a joint names directly. A link prototype whose ge
 own frame (definition bodies, instance bodies, or a mesh of its own) and that stores a placement,
 and that is not itself a link, also gets an occurrence at its own placement, unless
 it is in the `ElementList` of the object that a link's `LinkCopyOnChangeGroup` names; such a
-prototype is a definition placed only by its links. An object that a `PartDesign::Body` holds has
+prototype is a definition placed only by its links. Each `PartDesign::Body` has an embedded
+product definition and an occurrence at its own placement. Local links to the Body use that
+definition. An object that a `PartDesign::Body` holds has
 no occurrence of its own: a container, joint, or link that lists or names it does not place it, and
 an `App::LinkGroup` that lists it shows it at the link group's placement. An
 `App::LinkGroup` applies its placement to each object of its `ElementList`. The bodies of a
@@ -784,7 +786,8 @@ element of a repeated name and emits `metadata.persistence-property-repeated`.
 
 Named product carriers use the producer runtime type and value grammar. `Group` and `ElementList`
 are `App::PropertyLinkList` properties with one `LinkList` root; its `count` equals the number of
-ordered `Link` children. `LinkedObject` and `LinkCopyOnChangeSource` are `App::PropertyXLink`
+ordered `Link` children. `LinkedObject` also accepts `App::PropertyLink` with one `Link`
+target. `LinkedObject` and `LinkCopyOnChangeSource` are `App::PropertyXLink`
 properties with one `XLink` target. `LinkCopyOnChangeGroup` is an `App::PropertyLink` with one
 `Link` target. `ShowElement`, `LinkTransform`, `LinkClaimChild`, and `LinkCopyOnChangeTouched` are
 `App::PropertyBool` properties with one `Bool` value. `ElementCount` is an
