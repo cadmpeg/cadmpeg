@@ -150,6 +150,7 @@ pub(crate) fn project(
         }
         roots.push(group.clone());
         containers.push(Container::Unordered {
+            name: None,
             id: group,
             kind: UnorderedKind::Group,
             members,
@@ -187,6 +188,7 @@ pub(crate) fn project(
         }
         roots.push(group.clone());
         containers.push(Container::Unordered {
+            name: None,
             id: group,
             kind: UnorderedKind::Group,
             members,

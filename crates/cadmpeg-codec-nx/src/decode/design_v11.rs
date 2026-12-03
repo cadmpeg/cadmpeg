@@ -384,6 +384,7 @@ fn timeline(
         .collect::<Vec<_>>();
     let at = Position::After(Member::Container(id.clone()));
     let container = Container::Ordered {
+        name: None,
         id,
         kind: OrderedKind::Timeline,
         members,

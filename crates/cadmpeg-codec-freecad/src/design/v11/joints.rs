@@ -67,6 +67,7 @@ pub(super) fn project(
     ir: &CadIr,
     root: &ProductDefinitionId,
     assembly: &super::Assembly<'_>,
+    source: &super::Source<'_>,
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
@@ -271,10 +272,7 @@ pub(super) fn project(
                 joints.features.push(Feature {
                     unstated: None,
                     id,
-                    name: products
-                        .names
-                        .get(record.object())
-                        .map(|name| (*name).to_owned()),
+                    name: source.label(record.object()),
                     suppressed: record.parameters().suppressed().map(Dimension::Literal),
                     definition: FeatureDefinition {
                         operation: FeatureOperation::Joint(Box::new(joint)),
@@ -299,6 +297,7 @@ pub(super) fn project(
             continue;
         };
         joints.groups.push(Container::Unordered {
+            name: source.label(group),
             id,
             kind: UnorderedKind::Group,
             members,

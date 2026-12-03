@@ -635,14 +635,9 @@
         }
       },
       "provenance": {
-        "catia:a8:surf#0": {
-          "offset": 32,
-          "stream": "catia:object_stream_a8_03",
-          "tag": "freeform:frame_offset:0000000032"
-        },
         "catia:payload:unknown#freeform": {
           "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "catia:float-packed-inner-no-fbb"
         }
       }
@@ -658,7 +653,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },

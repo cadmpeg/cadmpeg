@@ -464,13 +464,13 @@ pub(crate) enum F3dLossCode {
     ParameterOwnerUnresolvedOmitted,
     /// The design omits parameters with a blank name.
     ParameterNameBlank,
-    /// Configuration rows of a document without a design scope of its own stay v10 configurations.
+    /// Configuration rows of a document without a design scope of its own; the design states none of them.
     ConfigurationReferencedDesignUnscoped,
     /// Configuration cells that set a parameter or feature the design does not state.
     ConfigurationOverrideUnstated,
     /// Configuration parameter cells whose cached value the design does not state.
     ConfigurationOverrideValueUnprojected,
-    /// Configuration rows of a scope whose active row does not resolve stay v10 configurations.
+    /// Configuration rows of a scope whose active row does not resolve; the design states none of them.
     ConfigurationScopeWithoutActiveRow,
     /// Configuration properties the design does not state.
     ConfigurationPropertyUnprojected,
@@ -511,8 +511,6 @@ pub(crate) enum F3dLossCode {
     CoordinateSystemConstructionNative,
     /// A coordinate-system scope has an unresolved solved frame.
     CoordinateSystemFrameUnresolved,
-    /// A historical face selection cannot bind uniquely to emitted input topology members.
-    HistoricalFaceSelectionUnbound,
     /// A `Fillet` edge is inferred from blend geometry; no two supports share it.
     HistoricalFilletEdgeInferred,
     /// An edge-treatment edge is read from the faces its recipe names; it bounds no candidate face.
@@ -752,8 +750,6 @@ pub(crate) enum F3dLossCode {
     SurfaceUntrimTrailingIdentityAssumed,
     UnstitchFrameAssumed,
     UnstitchPrologueControlsAssumed,
-    /// Combine body refinement violates operand arity or disjoint membership.
-    FeatureCombineSelectionNative,
     #[doc = "A Combine lacks a complete Boolean construction and remains typed as an unresolved Combine."]
     FeatureCombineMiddleListOmittedAssumed,
     FeatureCombineComponentDestinationAssumed,
@@ -763,14 +759,6 @@ pub(crate) enum F3dLossCode {
     /// bodies of occurrences of archive members, or no design scope of a
     /// member holds the body.
     FeatureCombineToolExternalBodyUnbound,
-    /// The browser node of an operand-list Combine operand names no distinct
-    /// body of the preceding history state, and the body recipes of the scope
-    /// bind no body for it, so that operand stays native.
-    FeatureCombineOperandBodyUnbound,
-    /// A Pattern or Remove Body selection whose group members are whole-body
-    /// reference tails names body browser nodes that bind no body, so the
-    /// selection stays native.
-    FeatureBodyTailUnbound,
     /// A Combine frame that matches the fixed fields of the operand-list
     /// prologue, and whose lists do not complete that prologue, is read in the
     /// standard prologue.
@@ -1469,7 +1457,6 @@ impl F3dLossCode {
                 "feature.coordinate-system-construction-native"
             }
             Self::CoordinateSystemFrameUnresolved => "feature.coordinate-system-frame-unresolved",
-            Self::HistoricalFaceSelectionUnbound => "history.face-selection-unbound",
             Self::HistoricalFilletEdgeInferred => "history.fillet-edge-inferred",
             Self::HistoricalEdgeSelectionInferred => "history.edge-selection-inferred",
             Self::HistoricalEdgeSelectionDeletedSetAssumed => {
@@ -1689,7 +1676,6 @@ impl F3dLossCode {
             }
             Self::UnstitchFrameAssumed => "feature.unstitch-frame-assumed",
             Self::UnstitchPrologueControlsAssumed => "feature.unstitch-prologue-controls-assumed",
-            Self::FeatureCombineSelectionNative => "feature.combine-selection-native",
             Self::FeatureCombineMiddleListOmittedAssumed => {
                 "feature.combine-middle-list-omitted-assumed"
             }
@@ -1702,8 +1688,6 @@ impl F3dLossCode {
             Self::FeatureCombineToolExternalBodyUnbound => {
                 "feature.combine-tool-external-body-unbound"
             }
-            Self::FeatureCombineOperandBodyUnbound => "feature.combine-operand-body-unbound",
-            Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
             Self::FeatureCombinePrologueAssumed => "feature.combine-prologue-assumed",
             Self::FeatureCombineOperationEntriesAssumed => {
                 "feature.combine-operation-entries-assumed"
@@ -2218,7 +2202,6 @@ impl F3dLossCode {
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
             | Self::CoordinateSystemFrameUnresolved
-            | Self::HistoricalFaceSelectionUnbound
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalEdgeSelectionInferred
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
@@ -2353,13 +2336,10 @@ impl F3dLossCode {
             | Self::SurfaceUntrimTrailingIdentityAssumed
             | Self::UnstitchFrameAssumed
             | Self::UnstitchPrologueControlsAssumed
-            | Self::FeatureCombineSelectionNative
             | Self::FeatureCombineMiddleListOmittedAssumed
             | Self::FeatureCombineComponentDestinationAssumed
             | Self::FeatureCombineNamedTailPrologueAssumed
             | Self::FeatureCombineToolExternalBodyUnbound
-            | Self::FeatureCombineOperandBodyUnbound
-            | Self::FeatureBodyTailUnbound
             | Self::FeatureCombinePrologueAssumed
             | Self::FeatureCombineOperationEntriesAssumed
             | Self::FeatureCombineKeptToolsJoinAssumed
@@ -2738,7 +2718,6 @@ impl F3dLossCode {
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
             | Self::CoordinateSystemFrameUnresolved
-            | Self::HistoricalFaceSelectionUnbound
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalEdgeSelectionInferred
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
@@ -2868,13 +2847,10 @@ impl F3dLossCode {
             | Self::SurfaceUntrimTrailingIdentityAssumed
             | Self::UnstitchFrameAssumed
             | Self::UnstitchPrologueControlsAssumed
-            | Self::FeatureCombineSelectionNative
             | Self::FeatureCombineMiddleListOmittedAssumed
             | Self::FeatureCombineComponentDestinationAssumed
             | Self::FeatureCombineNamedTailPrologueAssumed
             | Self::FeatureCombineToolExternalBodyUnbound
-            | Self::FeatureCombineOperandBodyUnbound
-            | Self::FeatureBodyTailUnbound
             | Self::FeatureCombinePrologueAssumed
             | Self::FeatureCombineOperationEntriesAssumed
             | Self::FeatureCombineKeptToolsJoinAssumed
@@ -3382,7 +3358,6 @@ mod tests {
                 "history.member-component-unstated",
                 "feature.coordinate-system-construction-native",
                 "feature.coordinate-system-frame-unresolved",
-                "history.face-selection-unbound",
                 "history.fillet-edge-inferred",
                 "history.edge-selection-inferred",
                 "history.edge-selection-deleted-set-assumed",
@@ -3518,13 +3493,10 @@ mod tests {
                 "feature.surface-untrim-trailing-identity-assumed",
                 "feature.unstitch-frame-assumed",
                 "feature.unstitch-prologue-controls-assumed",
-                "feature.combine-selection-native",
                 "feature.combine-middle-list-omitted-assumed",
                 "feature.combine-component-destination-assumed",
                 "feature.combine-named-tail-prologue-assumed",
                 "feature.combine-tool-external-body-unbound",
-                "feature.combine-operand-body-unbound",
-                "feature.body-tail-unbound",
                 "feature.combine-prologue-assumed",
                 "feature.combine-operation-entries-assumed",
                 "feature.combine-kept-tools-join-assumed",

@@ -32,6 +32,7 @@ fn pattern_members_belong_to_its_container_and_to_one_generator() {
     };
     let mut ir = fixture::document();
     ir.design.containers[0] = Container::Unordered {
+        name: None,
         id: id("container", "timeline"),
         kind: UnorderedKind::Group,
         members: [
