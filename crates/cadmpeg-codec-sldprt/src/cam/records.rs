@@ -146,10 +146,13 @@ pub(super) fn mill_dimensions(
     }
 }
 
+/// A mill tail: its three selector words and its four scalars.
+type MillTail = ([u32; 3], [f64; 4]);
+
 pub(super) fn mill_tail(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
-) -> Result<Option<([u32; 3], [f64; 4])>, cadmpeg_core::CodecError> {
+) -> Result<Option<MillTail>, cadmpeg_core::CodecError> {
     let Some(body) = declared_body(bytes, "CMillcStruct", 15) else {
         return Ok(None);
     };
@@ -254,14 +257,18 @@ mod tests {
             Some((10, values))
         );
         for end in 0..bytes.len() {
-            assert!(super::mill_dimensions(&ctx, &bytes[..end]).unwrap().is_none());
+            assert!(super::mill_dimensions(&ctx, &bytes[..end])
+                .unwrap()
+                .is_none());
         }
         for invalid in [f64::NAN, f64::INFINITY, -0.001, 0.] {
             let mut invalid_body = body.clone();
             let end = invalid_body.len();
             invalid_body[end - 8..].copy_from_slice(&invalid.to_le_bytes());
             let invalid_bytes = declaration("CMillcStruct", 15, &invalid_body);
-            assert!(super::mill_dimensions(&ctx, &invalid_bytes).unwrap().is_none());
+            assert!(super::mill_dimensions(&ctx, &invalid_bytes)
+                .unwrap()
+                .is_none());
         }
     }
 
