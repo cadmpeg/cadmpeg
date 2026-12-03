@@ -1007,6 +1007,8 @@ In segment major version 19, the surface-tool body trim has a type-2 property li
 
 In segment major versions 19 and 23, the work-plane body trim has a type-2 property list with ten slots and slot-0 type/value `(3, 1)`. Slot 1 is false. Slots 2, 8, and 9 are unqualified null references. Slot 3 has type/value `(4, 2)`. Slot 4 is an empty type-2 boundary-patch list. Slot 5 is a qualified reference to the work plane that the trim uses. Both Booleans have an empty name and a zero name-value word. Slot 7 is a type-2 body selection with one qualified surface-body wrapper that has a non-null unqualified body reference. Slots 0, 1, 3, 4, 5, 6, and 7 are qualified references. The plane trims the selected body, and the slot-7 wrapper identifies the modified result body. The slot-6 Boolean selects the retained side. The plane normal is the normal of the work-plane frame (section 13). In segment major versions 19 and 23, a false slot 6 retains the side opposite the plane normal. In segment major version 19, a true slot 6 retains the side that the plane normal points into.
 
+The work-plane body-trim operand grammar is independent of the segment major version. The slot-6 Boolean and the segment major version together identify the retained-side rule.
+
 For a solid split or either body-trim form, a qualified slot-7 reference with one qualified surface-body member whose body reference is non-null and unqualified selects a persistent body of the input state when the wrapper has no complete current-body join and is a result member of an earlier, unsuppressed feature in history order.
 
 ### 13.4 Stored-body base features
