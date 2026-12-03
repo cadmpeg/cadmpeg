@@ -10019,6 +10019,42 @@ mod tests {
     }
 
     #[test]
+    fn spherical_meridian_splits_at_both_interior_poles() {
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+        let poles = super::meridian_poles([0.0, TAU], 0.0, 1.0e-10);
+        assert_eq!(poles, vec![FRAC_PI_2, PI + FRAC_PI_2]);
+        assert!(super::meridian_poles([FRAC_PI_2, PI + FRAC_PI_2], 0.0, 1.0e-10)
+            .is_empty());
+    }
+
+    #[test]
+    fn spherical_meridian_chart_fold_preserves_the_model_space_circle() {
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+        let longitude = 0.3_f64;
+        let bounds = [0.0, FRAC_PI_2, PI + FRAC_PI_2, TAU];
+        for pair in bounds.windows(2) {
+            let (origin, direction) =
+                super::meridian_line(longitude, 0.0, Some(pair[0].midpoint(pair[1])));
+            let origin = origin.as_raw();
+            let direction = direction.as_raw();
+            for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let parameter = pair[0] + fraction * (pair[1] - pair[0]);
+                let u = origin.x + parameter * direction.x;
+                let v = origin.y + parameter * direction.y;
+                let actual = [v.cos() * u.cos(), v.cos() * u.sin(), v.sin()];
+                let expected = [
+                    parameter.cos() * longitude.cos(),
+                    parameter.cos() * longitude.sin(),
+                    parameter.sin(),
+                ];
+                for (actual, expected) in actual.into_iter().zip(expected) {
+                    assert!((actual - expected).abs() < 1.0e-12);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn line_edge_parameters_convert_from_metres_to_millimetres() {
         let carrier = crate::brep::CurveCarrier {
             marker_reversed: None,
