@@ -47,6 +47,9 @@ pub(in crate::design) fn first_region_pieces_lie_on_boundary(
     incidence::lie_on_boundary(&selected, &members, boundary, tolerance, work, ctx)
 }
 
+/// The regions that the member rings select. With `assume_twin_circles`, a
+/// circle with a coincident twin can take the piece of
+/// `incidence::twin_circle_piece`.
 pub(in crate::design) fn resolve_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -54,13 +57,29 @@ pub(in crate::design) fn resolve_rings(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
+    assume_twin_circles: bool,
 ) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
     use crate::design::profiles::SketchProfileRegion;
     if !supports_entities(sketch, entities) {
         return Ok(None);
     }
+    let mut assumed = false;
     if let [program] = rings {
-        return resolve(sketch, entities, program, tolerance, work, ctx);
+        let resolved = resolve_program(
+            sketch,
+            entities,
+            program,
+            tolerance,
+            work,
+            ctx,
+            assume_twin_circles,
+        )?;
+        return Ok(resolved.map(|(regions, reading)| {
+            if reading == incidence::PieceReading::CoincidentCircleAssumed {
+                work.note_coincident_circle_piece_assumed();
+            }
+            regions
+        }));
     }
     let mut ring_faces = Vec::new();
     for program in rings {
@@ -73,9 +92,19 @@ pub(in crate::design) fn resolve_rings(
             .filter(|entity| named.contains(entity.id()))
             .cloned()
             .collect::<Vec<_>>();
-        let Some(regions) = resolve(sketch, &selected, program, tolerance, work, ctx)? else {
+        let Some((regions, reading)) = resolve_program(
+            sketch,
+            &selected,
+            program,
+            tolerance,
+            work,
+            ctx,
+            assume_twin_circles,
+        )?
+        else {
             return Ok(None);
         };
+        assumed |= reading == incidence::PieceReading::CoincidentCircleAssumed;
         if regions.len() != 1 {
             return Ok(None);
         }
@@ -156,13 +185,14 @@ pub(in crate::design) fn resolve_rings(
         .filter(|entity| !hole_ids.contains(entity.id()))
         .cloned()
         .collect::<Vec<_>>();
-    let Some(mut regions) = resolve(
+    let Some((mut regions, _)) = resolve_program(
         sketch,
         &exterior_entities,
         &rings[*exterior],
         tolerance,
         work,
         ctx,
+        assume_twin_circles,
     )?
     else {
         return Ok(None);
@@ -219,6 +249,9 @@ pub(in crate::design) fn resolve_rings(
         };
         hole_boundaries.push(boundary);
     }
+    if assumed {
+        work.note_coincident_circle_piece_assumed();
+    }
     Ok(Some(regions))
 }
 
@@ -230,6 +263,27 @@ pub(in crate::design) fn resolve(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
+    let resolved = resolve_program(sketch, entities, program, tolerance, work, ctx, false)?;
+    Ok(resolved.map(|(regions, _)| regions))
+}
+
+/// The regions that one member ring selects, with the reading of its member
+/// pieces.
+fn resolve_program(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    program: &[(crate::design::sketches::SketchEntityUse, [u32; 2])],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+    assume_twin_circles: bool,
+) -> Result<
+    Option<(
+        Vec<crate::design::profiles::SketchProfileRegion>,
+        incidence::PieceReading,
+    )>,
+    CodecError,
+> {
     if !supports_entities(sketch, entities) {
         return Ok(None);
     }
@@ -260,22 +314,26 @@ pub(in crate::design) fn resolve(
         if !face.ring.matches_members(&members)
             || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
             || face.excluded_island != ExcludedIsland::Absent
-            || !incidence::validate(
-                &selected,
-                program,
-                &face.ring.boundary,
-                tolerance,
-                work,
-                ctx,
-            )?
         {
             continue;
         }
-        if selection.replace(face).is_some() {
+        let Some(reading) = incidence::validate(
+            &selected,
+            program,
+            &face.ring.boundary,
+            tolerance,
+            work,
+            ctx,
+            assume_twin_circles,
+        )?
+        else {
+            continue;
+        };
+        if selection.replace((face, reading)).is_some() {
             return Ok(None);
         }
     }
-    let selection = geometric!(selection);
+    let (selection, reading) = geometric!(selection);
     let faces = geometric!(curve_arrangement_faces(
         sketch, entities, tolerance, work, ctx, true
     )?);
@@ -302,7 +360,7 @@ pub(in crate::design) fn resolve(
             ));
         }
     }
-    Ok((!regions.is_empty()).then_some(regions))
+    Ok((!regions.is_empty()).then_some((regions, reading)))
 }
 
 /// Whether box `outer` holds box `inner`.

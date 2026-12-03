@@ -244,6 +244,7 @@ fn selected_with_hole(left: f64, right: f64) -> Option<Vec<SketchProfileRegion>>
             LOOP_UNION_TOLERANCE,
             &ProfileGeometryWork::new(),
             ctx,
+            true,
         )
     })
     .unwrap()
@@ -311,7 +312,15 @@ fn ellipse_rings_refuse_before_spending_the_shared_arrangement_budget() {
     entities.push(ellipse);
     let work = ProfileGeometryWork::with_arrangement_work(1);
     assert!(crate::test_support::with_decode_context(|ctx| {
-        resolve_rings(&sketch, &entities, &rings, LOOP_UNION_TOLERANCE, &work, ctx)
+        resolve_rings(
+            &sketch,
+            &entities,
+            &rings,
+            LOOP_UNION_TOLERANCE,
+            &work,
+            ctx,
+            true,
+        )
     })
     .unwrap()
     .is_none());
@@ -508,6 +517,7 @@ fn a_circle_ring_around_a_circle_ring_selects_one_region_with_that_hole() {
             LOOP_UNION_TOLERANCE,
             &ProfileGeometryWork::new(),
             ctx,
+            true,
         )
     })
     .unwrap()
@@ -538,9 +548,16 @@ fn circle_rings_in_disjoint_boxes_decline_without_containment_work() {
     let work = ProfileGeometryWork::new();
     let rings_only = ProfileGeometryWork::new();
     crate::test_support::with_decode_context(|ctx| {
-        assert!(
-            resolve_rings(&sketch, &entities, &rings, LOOP_UNION_TOLERANCE, &work, ctx)?.is_none()
-        );
+        assert!(resolve_rings(
+            &sketch,
+            &entities,
+            &rings,
+            LOOP_UNION_TOLERANCE,
+            &work,
+            ctx,
+            true
+        )?
+        .is_none());
         for (selected, program) in entities.chunks(2).zip(&rings) {
             assert!(resolve(
                 &sketch,
@@ -643,6 +660,7 @@ fn a_lone_circle_ring_inside_a_lone_circle_ring_is_its_hole() {
             LOOP_UNION_TOLERANCE,
             &ProfileGeometryWork::new(),
             ctx,
+            true,
         )
     })
     .unwrap()
@@ -679,4 +697,182 @@ fn a_lone_circle_ring_traversed_clockwise_stays_native() {
     })
     .unwrap()
     .is_none());
+}
+
+/// A disk of radius 10 with a rectangular notch of three lines at angle
+/// `notch`: from the rim in to radius 8 and back out to the rim, 2 wide.
+/// With `twin`, a second circle lies on the first.
+fn notched_disk(notch: f64, twin: bool) -> (Sketch, Vec<SketchEntity>) {
+    let (sketch, _, _) = divided_rectangle();
+    let entity = |name: &str, geometry| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+            sketch.id.clone(),
+            geometry,
+        )
+    };
+    let circle = || {
+        SketchGeometry::circle(
+            Point2::new(0.0, 0.0),
+            cadmpeg_ir::scalar::Length::new(10.0).unwrap(),
+        )
+        .unwrap()
+    };
+    let (sin, cos) = notch.sin_cos();
+    let turned = |u: f64, v: f64| Point2::new(u * cos - v * sin, u * sin + v * cos);
+    let rim = 99.0_f64.sqrt();
+    let corners = [
+        turned(rim, 1.0),
+        turned(8.0, 1.0),
+        turned(8.0, -1.0),
+        turned(rim, -1.0),
+    ];
+    let mut entities = vec![entity("rim", circle())];
+    if twin {
+        entities.push(entity("twin", circle()));
+    }
+    for (index, pair) in corners.windows(2).enumerate() {
+        entities.push(entity(
+            &format!("notch-{index}"),
+            SketchGeometry::line(pair[0], pair[1]).unwrap(),
+        ));
+    }
+    (sketch, entities)
+}
+
+/// The regions that the notched disk's members select when each circle
+/// member has the words `fields`, with the losses of that selection. The
+/// tab runs every curve forward; the rest of the disk runs the lines
+/// backward.
+fn notched_selection(
+    notch: f64,
+    twin: bool,
+    tab: bool,
+    fields: [u32; 2],
+) -> (
+    Option<Vec<SketchProfileRegion>>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    notched_selection_with(notch, twin, tab, fields, true)
+}
+
+fn notched_selection_with(
+    notch: f64,
+    twin: bool,
+    tab: bool,
+    fields: [u32; 2],
+    assume_twin_circles: bool,
+) -> (
+    Option<Vec<SketchProfileRegion>>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let (sketch, entities) = notched_disk(notch, twin);
+    let circles = usize::from(twin) + 1;
+    let program = entities
+        .iter()
+        .enumerate()
+        .map(|(index, entity)| {
+            let circle = index < circles;
+            (
+                SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: !circle && !tab,
+                },
+                if circle { fields } else { [1, 1] },
+            )
+        })
+        .collect::<Vec<_>>();
+    let work = ProfileGeometryWork::new();
+    let regions = crate::test_support::with_decode_context(|ctx| {
+        resolve_rings(
+            &sketch,
+            &entities,
+            &[program],
+            LOOP_UNION_TOLERANCE,
+            &work,
+            ctx,
+            assume_twin_circles,
+        )
+    })
+    .unwrap();
+    work.finish_selection();
+    (regions, work.losses())
+}
+
+/// The sweep of the circle uses of one selected region, on the circle that
+/// its boundary uses most.
+fn rim_sweep(regions: &[SketchProfileRegion]) -> f64 {
+    let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = regions else {
+        panic!("one trimmed region");
+    };
+    let (_, entities) = notched_disk(0.0, true);
+    entities[..2]
+        .iter()
+        .map(|circle| {
+            outer_boundary
+                .iter()
+                .filter(|use_| &use_.entity == circle.id())
+                .map(|use_| {
+                    let [start, end] = use_.parameter_range.endpoints();
+                    (end - start).abs()
+                })
+                .sum::<f64>()
+        })
+        .fold(0.0, f64::max)
+}
+
+/// The sweep of the rim between the notch lines.
+fn tab_sweep() -> f64 {
+    2.0 * (1.0_f64 / 10.0).asin()
+}
+
+#[test]
+fn twin_circles_with_one_piece_per_node_keep_the_stored_partition() {
+    use std::f64::consts::PI;
+    let (regions, losses) = notched_selection(PI, true, true, [2, 2]);
+    let regions = regions.unwrap();
+    assert!((rim_sweep(&regions) - tab_sweep()).abs() < 1.0e-9);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn twin_circles_with_one_extra_piece_take_a_node_at_pi() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    for (notch, fields) in [(0.0, [1, 3]), (FRAC_PI_2, [2, 3]), (1.5 * PI, [3, 3])] {
+        let (regions, losses) = notched_selection(notch, true, true, fields);
+        let regions = regions.unwrap();
+        assert!((rim_sweep(&regions) - tab_sweep()).abs() < 1.0e-9);
+        let [loss] = losses.as_slice() else {
+            panic!("expected one loss, got {losses:?}");
+        };
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.kind()
+        );
+    }
+    let (regions, losses) = notched_selection(PI, true, false, [1, 3]);
+    let large = std::f64::consts::TAU - tab_sweep();
+    assert!((rim_sweep(&regions.unwrap()) - large).abs() < 1.0e-9);
+    assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn a_piece_that_the_assumed_node_bounds_stays_native() {
+    use std::f64::consts::PI;
+    assert!(notched_selection(1.5 * PI, true, false, [2, 3]).0.is_none());
+    assert!(notched_selection(PI, true, true, [2, 3]).0.is_none());
+}
+
+#[test]
+fn a_circle_without_a_twin_and_one_extra_piece_stays_native() {
+    use std::f64::consts::PI;
+    assert!(notched_selection(1.5 * PI, false, true, [3, 3]).0.is_none());
+}
+
+#[test]
+fn the_exact_pass_keeps_a_twin_pair_with_one_extra_piece_native() {
+    use std::f64::consts::PI;
+    let (regions, losses) = notched_selection_with(1.5 * PI, true, true, [3, 3], false);
+    assert!(regions.is_none());
+    assert!(losses.is_empty(), "{losses:?}");
 }
