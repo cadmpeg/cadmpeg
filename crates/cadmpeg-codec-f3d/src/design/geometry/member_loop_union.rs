@@ -305,8 +305,7 @@ pub(in crate::design) fn resolve(
     Ok((!regions.is_empty()).then_some(regions))
 }
 
-/// Whether box `outer` holds box `inner`. A polygon that strictly contains
-/// another has a box that holds the other's box.
+/// Whether box `outer` holds box `inner`.
 fn box_holds(outer: [Point2; 2], inner: [Point2; 2]) -> bool {
     outer[0].u <= inner[0].u
         && outer[0].v <= inner[0].v
@@ -314,8 +313,7 @@ fn box_holds(outer: [Point2; 2], inner: [Point2; 2]) -> bool {
         && inner[1].v <= outer[1].v
 }
 
-/// Whether boxes `left` and `right` share a point. Polygons in disjoint
-/// boxes neither cross nor contain each other.
+/// Whether boxes `left` and `right` share a point.
 fn boxes_meet(left: [Point2; 2], right: [Point2; 2]) -> bool {
     left[0].u <= right[1].u
         && right[0].u <= left[1].u
