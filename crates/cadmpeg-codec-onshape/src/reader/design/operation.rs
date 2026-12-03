@@ -300,6 +300,8 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
     let operation = family_operation(source, family);
     let code = if source.kind() == Some("cPlane") {
         OnshapeLossCode::PlaneNotSupported
+    } else if source.kind() == Some("loft") {
+        OnshapeLossCode::LoftNotSupported
     } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
         OnshapeLossCode::DesignOperationUnresolved
     } else {

@@ -91,7 +91,7 @@ fn loft_profiles_map_body_and_boolean_forms() {
                 "normal_to_profile"
             );
             assert_eq!(
-                loft["value"]["sections"][1]["condition"]["weight"]["value"],
+                loft["value"]["sections"][1]["condition"]["value"]["weight"]["value"],
                 2.0
             );
             review::validate(result);
