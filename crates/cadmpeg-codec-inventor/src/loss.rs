@@ -813,6 +813,7 @@ mod tests {
                 "feature.fillet-empty-edge-items-omitted",
                 "feature.edge-owner-identical-geometry",
                 "feature.edge-selector-generators-assumed",
+                "feature.edge-selector-secondary-assumed",
                 "feature.move-face-selection-native",
                 "feature.face-join-thread-ratio-nonfinite",
                 "feature.face-join-thread-tolerance-assumed",

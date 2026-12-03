@@ -1170,6 +1170,6 @@ fn secondary_names_survive_the_matching_pair_join() {
             .expect("selector");
         let edges = selected(&ctx, &records(schema, &[31, 37]), &[selector], schema).expect("join");
         assert_eq!(edges[&9].secondary, 2);
-        assert_eq!(edges[&9].item, 8);
+        assert_eq!(edges[&9].item, 7);
     }
 }
