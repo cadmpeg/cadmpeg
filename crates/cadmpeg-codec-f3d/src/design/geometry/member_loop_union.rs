@@ -87,36 +87,55 @@ pub(in crate::design) fn resolve_rings(
         }
         ring_faces.extend(faces);
     }
-    let cost = ring_faces
+    let Some(boxes) = ring_faces
         .iter()
-        .try_fold(0usize, |count, face| count.checked_add(face.polyline.len()))
-        .and_then(|count| count.checked_mul(count))
-        .and_then(|count| count.checked_mul(4));
-    if !cost.is_some_and(|cost| work.arrangement.charge_by(cost)) {
-        work.arrangement_skipped.set(true);
+        .map(|face| super::polyline_bounds(&face.polyline))
+        .collect::<Option<Vec<_>>>()
+    else {
         return Ok(None);
+    };
+    let mut exteriors = Vec::new();
+    for (index, outer) in ring_faces.iter().enumerate() {
+        let others = || {
+            ring_faces
+                .iter()
+                .zip(&boxes)
+                .enumerate()
+                .filter(move |(other, _)| *other != index)
+                .map(|(_, pair)| pair)
+        };
+        if !others().all(|(_, inner)| box_holds(boxes[index], *inner)) {
+            continue;
+        }
+        for (inner, _) in others() {
+            if !charge_pair(work, &outer.polyline, &inner.polyline, 2) {
+                return Ok(None);
+            }
+        }
+        if others()
+            .all(|(inner, _)| super::polygon_strictly_contains(&outer.polyline, &inner.polyline))
+        {
+            exteriors.push(index);
+        }
     }
-    let exteriors = ring_faces
-        .iter()
-        .enumerate()
-        .filter(|(index, outer)| {
-            ring_faces.iter().enumerate().all(|(other, inner)| {
-                index == &other
-                    || super::polygon_strictly_contains(&outer.polyline, &inner.polyline)
-            })
-        })
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
     let [exterior] = exteriors.as_slice() else {
         return Ok(None);
     };
     let holes = ring_faces
         .iter()
+        .zip(&boxes)
         .enumerate()
         .filter(|(index, _)| index != exterior)
+        .map(|(index, (face, bounds))| (index, face, *bounds))
         .collect::<Vec<_>>();
-    for (index, (_, left)) in holes.iter().enumerate() {
-        for (_, right) in &holes[index + 1..] {
+    for (index, (_, left, left_box)) in holes.iter().enumerate() {
+        for (_, right, right_box) in &holes[index + 1..] {
+            if !boxes_meet(*left_box, *right_box) {
+                continue;
+            }
+            if !charge_pair(work, &left.polyline, &right.polyline, 5) {
+                return Ok(None);
+            }
             if super::polygon_edges(&left.polyline).any(|a| {
                 super::polygon_edges(&right.polyline).any(|b| super::segments_intersect(a, b))
             }) || super::polygon_strictly_contains(&left.polyline, &right.polyline)
@@ -156,7 +175,7 @@ pub(in crate::design) fn resolve_rings(
         ctx,
         true
     )?);
-    for (_, hole) in holes {
+    for (_, hole, _) in holes {
         let mut owners = Vec::new();
         for (index, region) in regions.iter().enumerate() {
             let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
@@ -284,6 +303,43 @@ pub(in crate::design) fn resolve(
         }
     }
     Ok((!regions.is_empty()).then_some(regions))
+}
+
+/// Whether box `outer` holds box `inner`. A polygon that strictly contains
+/// another has a box that holds the other's box.
+fn box_holds(outer: [Point2; 2], inner: [Point2; 2]) -> bool {
+    outer[0].u <= inner[0].u
+        && outer[0].v <= inner[0].v
+        && inner[1].u <= outer[1].u
+        && inner[1].v <= outer[1].v
+}
+
+/// Whether boxes `left` and `right` share a point. Polygons in disjoint
+/// boxes neither cross nor contain each other.
+fn boxes_meet(left: [Point2; 2], right: [Point2; 2]) -> bool {
+    left[0].u <= right[1].u
+        && right[0].u <= left[1].u
+        && left[0].v <= right[1].v
+        && right[0].v <= left[1].v
+}
+
+/// Charge `passes` vertex-by-vertex passes over `left` and `right`. A refused
+/// charge marks the arrangement search skipped.
+fn charge_pair(
+    work: &ProfileGeometryWork,
+    left: &[Point2],
+    right: &[Point2],
+    passes: usize,
+) -> bool {
+    let charged = left
+        .len()
+        .checked_mul(right.len())
+        .and_then(|cost| cost.checked_mul(passes))
+        .is_some_and(|cost| work.arrangement.charge_by(cost));
+    if !charged {
+        work.arrangement_skipped.set(true);
+    }
+    charged
 }
 
 fn supports_entities(

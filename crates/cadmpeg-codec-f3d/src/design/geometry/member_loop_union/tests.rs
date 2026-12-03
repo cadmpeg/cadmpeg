@@ -457,3 +457,116 @@ fn circle_piece_words_that_name_the_other_half_annulus_stay_native() {
     )
     .is_none());
 }
+
+/// The member uses of one ring with their piece ordinals and counts.
+type MemberRing = Vec<(SketchEntityUse, [u32; 2])>;
+
+/// One ring per `(center u, radius)`: the upper and the lower semicircle,
+/// each named once.
+fn circle_rings(circles: &[(f64, f64)]) -> (Sketch, Vec<SketchEntity>, Vec<MemberRing>) {
+    use cadmpeg_ir::scalar::{Angle, Length};
+    use std::f64::consts::PI;
+    let (sketch, _, _) = divided_rectangle();
+    let mut entities = Vec::new();
+    let mut rings = Vec::new();
+    for (index, (center, radius)) in circles.iter().enumerate() {
+        let mut ring = Vec::new();
+        for (half, [start, end]) in [[0.0, PI], [PI, 2.0 * PI]].into_iter().enumerate() {
+            let entity = SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:id#circle-{index}-{half}")).unwrap(),
+                sketch.id.clone(),
+                SketchGeometry::arc(
+                    Point2::new(*center, 0.0),
+                    Length::new(*radius).unwrap(),
+                    Angle::new(start).unwrap(),
+                    Angle::new(end).unwrap(),
+                )
+                .unwrap(),
+            );
+            ring.push((
+                SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                },
+                [1, 1],
+            ));
+            entities.push(entity);
+        }
+        rings.push(ring);
+    }
+    (sketch, entities, rings)
+}
+
+#[test]
+fn a_circle_ring_around_a_circle_ring_selects_one_region_with_that_hole() {
+    let (sketch, entities, rings) = circle_rings(&[(0.0, 2.0), (0.0, 1.0)]);
+    let regions = crate::test_support::with_decode_context(|ctx| {
+        resolve_rings(
+            &sketch,
+            &entities,
+            &rings,
+            LOOP_UNION_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+    .unwrap();
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("one trimmed region");
+    };
+    let outer = [entities[0].id(), entities[1].id()];
+    let inner = [entities[2].id(), entities[3].id()];
+    assert_eq!(outer_boundary.len(), 2);
+    assert!(outer_boundary
+        .iter()
+        .all(|use_| outer.contains(&&use_.entity)));
+    assert_eq!(hole_boundaries.len(), 1);
+    assert_eq!(hole_boundaries[0].len(), 2);
+    assert!(hole_boundaries[0]
+        .iter()
+        .all(|use_| inner.contains(&&use_.entity)));
+}
+
+#[test]
+fn circle_rings_in_disjoint_boxes_decline_without_containment_work() {
+    let (sketch, entities, rings) = circle_rings(&[(0.0, 1.0), (5.0, 1.0)]);
+    let work = ProfileGeometryWork::new();
+    let rings_only = ProfileGeometryWork::new();
+    crate::test_support::with_decode_context(|ctx| {
+        assert!(
+            resolve_rings(&sketch, &entities, &rings, LOOP_UNION_TOLERANCE, &work, ctx)?.is_none()
+        );
+        for (selected, program) in entities.chunks(2).zip(&rings) {
+            assert!(resolve(
+                &sketch,
+                selected,
+                program,
+                LOOP_UNION_TOLERANCE,
+                &rings_only,
+                ctx
+            )?
+            .is_some());
+            assert!(curve_arrangement_faces(
+                &sketch,
+                selected,
+                LOOP_UNION_TOLERANCE,
+                &rings_only,
+                ctx,
+                true
+            )?
+            .is_some());
+        }
+        Ok::<_, CodecError>(())
+    })
+    .unwrap();
+    assert!(!work.arrangement_skipped.get());
+    assert_eq!(
+        work.arrangement.consumed(),
+        rings_only.arrangement.consumed()
+    );
+}
