@@ -131,7 +131,10 @@ fn face_frames_preserve_each_stored_sense() {
 
     for (mut frame, sense_offset) in [
         (topology_bridge(10, 20), crate::layout::face_bare::SENSE),
-        (face_conflict_tripled(10), crate::layout::face_tripled::SENSE),
+        (
+            face_conflict_tripled(10),
+            crate::layout::face_tripled::SENSE,
+        ),
     ] {
         for (marker, expected) in [(b'+', Sense::Forward), (b'-', Sense::Reversed)] {
             frame[2 + sense_offset] = marker;

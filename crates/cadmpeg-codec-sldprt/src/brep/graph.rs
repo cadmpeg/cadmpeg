@@ -10926,13 +10926,9 @@ mod tests {
                 .expect("triangle FACE");
             body[at + 2 + face_bare::SENSE] = marker;
             with_test_context(|ctx| {
-                let decoded = super::decode_body(
-                    ctx,
-                    &body,
-                    &cadmpeg_ir::stream_name!("face-sense"),
-                    false,
-                )
-                .expect("triangle decodes");
+                let decoded =
+                    super::decode_body(ctx, &body, &cadmpeg_ir::stream_name!("face-sense"), false)
+                        .expect("triangle decodes");
                 let [face] = decoded.faces.as_slice() else {
                     panic!("one FACE");
                 };
