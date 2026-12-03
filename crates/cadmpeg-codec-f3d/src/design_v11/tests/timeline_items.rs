@@ -115,14 +115,23 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
         extrude.definition.operation,
         FeatureOperation::unresolved(OperationFamily::Extrude)
     );
-    assert_eq!(extrude.native_ref.as_deref(), Some(scopes[0].id.as_str()));
+    assert_eq!(
+        extrude
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(scopes[0].id.as_str())
+    );
     assert!(matches!(
         &ground.definition.operation,
         FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:Ground"
     ));
     assert_eq!(ground.suppressed, None);
     assert_eq!(
-        ground.native_ref.as_deref(),
+        ground
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(timelines[1].id().as_str())
     );
 }
@@ -358,7 +367,7 @@ fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_reco
     let native_refs = documents[""]
         .features
         .iter()
-        .map(|feature| feature.native_ref.as_deref().unwrap())
+        .map(|feature| feature.native_ref.as_ref().unwrap().as_str())
         .collect::<Vec<_>>();
     let timeline = timeline(STREAM, 0, &[]);
     assert_eq!(

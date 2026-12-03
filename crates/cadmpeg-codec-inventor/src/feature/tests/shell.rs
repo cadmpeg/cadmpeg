@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shell operand admission and resource limits.
 
-use super::copies::project_shell;
 use super::*;
+use crate::feature::operation::{operands::FaceRead, Operation};
+use crate::feature::result::FeatureResult;
 use crate::feature::{
     feature_property_parser, native_kind, FeatureFamily, FACE_COLLECTION_TYPE, SELECTION_LIST_TYPE,
     SHELL_CLASS_ID,
@@ -61,7 +62,7 @@ fn generated_shell(
     thickness: f64,
     slot_count: usize,
     policy: DecodePolicy,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     generated_shell_with(
         faces,
         additional,
@@ -79,7 +80,7 @@ fn generated_shell_with(
     slot_count: usize,
     policy: DecodePolicy,
     configure: impl FnOnce(&mut PmDcFeature, &mut [PmDcFeatureProperty], &mut [DesignParameter]),
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     let mut properties = [
         test_property(
             1,
@@ -115,60 +116,50 @@ fn generated_shell_with(
     let mut source = test_feature(100, slot_count, &[(1, 1), (2, 2), (3, 10), (9, 3)]);
     configure(&mut source, &mut properties, &mut neutral);
     let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-    let label = test_label(100, 7, SHELL_CLASS_ID, &[]);
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &policy).expect("test decode context");
-    project_shell(&ctx, &source, &label, &index)
+    crate::feature::project_shell(&ctx, &source, &index).map(|result| {
+        let result = result?;
+        let operation = index
+            .operations
+            .borrow()
+            .get(&source.id())
+            .cloned()
+            .expect("shell operation");
+        Ok((operation, result))
+    })
 }
 
 #[test]
 fn shell_projects_thickness_native_faces_and_result_without_direction_defaults() {
     for faces in [&[20][..], &[][..]] {
-        let (feature, result) = generated_shell(faces, &[], 2.0, 10, DecodePolicy::service())
+        let (operation, result) = generated_shell(faces, &[], 2.0, 10, DecodePolicy::service())
             .expect("shell candidate")
             .expect("shell projection");
-        let FeatureDefinition::Operation(FeatureOperation::Shell {
-            bodies,
-            removed_faces,
-            thickness,
-            outward,
-            mode,
-            join,
-            resolve_intersections,
-            allow_self_intersections,
-        }) = feature.evaluation.definition()
-        else {
-            panic!("shell definition")
+        let Operation::Shell { removed, thickness } = operation else {
+            panic!("shell operation")
         };
-        assert_eq!(
-            thickness.map(cadmpeg_ir::scalar::PositiveLength::get),
-            Some(2.0)
-        );
-        assert!(bodies.is_none() && outward.is_none() && mode.is_none() && join.is_none());
-        assert!(resolve_intersections.is_none() && allow_self_intersections.is_none());
+        assert_eq!(thickness.get(), 2.0);
         if faces.is_empty() {
-            assert_eq!(
-                *removed_faces,
-                cadmpeg_ir::features::selections::FaceSelection::Faces(Vec::new())
-            );
+            assert!(matches!(removed, FaceRead::Empty));
         } else {
-            assert_eq!(
-                *removed_faces,
-                cadmpeg_ir::features::selections::FaceSelection::Native(format!(
-                    "inventor:pmdc:feature-property#{}-1",
-                    segment()
-                ))
+            assert!(
+                matches!(removed, FaceRead::Native(id) if id == format!("inventor:pmdc:feature-property#{}-1", segment()))
             );
         }
-        assert_eq!(result.output_of, feature.id);
         assert_eq!(
-            result.bodies()[0].as_str(),
+            result.output_of,
+            crate::feature::history_feature_id(&test_feature(100, 10, &[]).identity)
+                .expect("feature id")
+        );
+        assert_eq!(
+            result.bodies[0].as_str(),
             format!("inventor:pmdc:feature-property#{}-4", segment())
         );
         assert_eq!(
             result.native_ref,
-            Some(format!("inventor:pmdc:feature-property#{}-3", segment()))
+            format!("inventor:pmdc:feature-property#{}-3", segment())
         );
         let family = FeatureFamily::Shell;
         assert_eq!(family.class_ids(), &[SHELL_CLASS_ID]);

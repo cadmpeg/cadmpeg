@@ -466,7 +466,7 @@ fn project_rows(
             annotations,
             &id,
             owner.source_stream(),
-            0,
+            None,
             &tag,
             Exactness::ByteExact,
         )?;

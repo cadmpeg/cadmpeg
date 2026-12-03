@@ -539,8 +539,6 @@ mod tests {
     use crate::records::ObjectId;
     use crate::records::{Feature, FeatureHistory, FeatureInputClass, FeatureInputName};
     use cadmpeg_core::decode::u64_from_index;
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::math::Vector3;
     use std::collections::BTreeMap;
 
@@ -840,90 +838,15 @@ mod tests {
             configurations: Vec::new(),
             features: vec![feature],
         };
-        let mut projected = vec![cadmpeg_ir::features::Feature {
-            product_definition: None,
-            id: FeatureId::mint("synthetic:test:id#draft").expect("identity grammar"),
-            ordinal: 0,
-            name: Some("Draft1".into()),
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: Some("Draft".into()),
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Draft {
-                    faces: FaceSelection::Unresolved,
-                    anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                        plane: FaceSelection::Unresolved,
-                        pull: None,
-                    },
-                    angle: Some(cadmpeg_ir::scalar::SlopeAngle::new(0.1).unwrap()),
-                    outward: None,
-                    second_side: None,
-                }),
-            ),
-            native_ref: Some("draft".into()),
-        }];
-        super::super::projections::project_draft_operands(
-            &mut projected,
-            std::slice::from_ref(&history),
-            std::slice::from_ref(&lane),
-        )
-        .expect("draft projection");
-        assert!(matches!(
-            projected[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Draft {
-                faces: FaceSelection::Native(faces),
-                anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                    plane: FaceSelection::Native(neutral_plane),
-                    pull: Some(cadmpeg_ir::features::direct_edit::DraftPull {
-                        direction: geometry_1,
-                        ..
-                    }),
-                },
-                ..
-            }) if ( faces.contains(":8") && neutral_plane.contains(":3")) && matches!(geometry_1.get(), Vector3 { x: 0.0, y: 0.0, z: 1.0 })
-        ));
-
-        projected[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::Draft { faces, anchor, .. }) =
-                definition
-            else {
-                panic!("typed draft");
-            };
-            *faces = FaceSelection::Native("explicit-faces".into());
-            let (cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                pull: Some(pull),
-                ..
-            }
-            | cadmpeg_ir::features::direct_edit::DraftAnchor::PartingLine { pull, .. }) = anchor
-            else {
-                panic!("draft pull fixture");
-            };
-            pull.direction =
-                cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(0.0, 1.0, 0.0))
-                    .unwrap();
-        });
-        super::super::projections::project_draft_operands(
-            &mut projected,
-            &[history],
-            std::slice::from_ref(&lane),
-        )
-        .expect("draft projection");
-        assert!(matches!(
-            projected[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Draft {
-                faces: FaceSelection::Native(faces),
-                anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                    pull: Some(cadmpeg_ir::features::direct_edit::DraftPull {
-                        direction: geometry_1,
-                        ..
-                    }),
-                    ..
-                },
-                ..
-            }) if ( faces == "explicit-faces") && matches!(geometry_1.get(), Vector3 { x: 0.0, y: 1.0, z: 0.0 })
-        ));
+        let stated = super::draft_operands_of(&[history], &[lane]).expect("draft readings");
+        let operands = &stated["draft"];
+        assert!(
+            matches!(&operands.anchor, DraftAnchor::NeutralPlane(path) if path.last().unwrap().local_id == Some(3))
+        );
+        assert_eq!(operands.faces[0].last().unwrap().local_id, Some(8));
+        assert_eq!(
+            *operands.pull_direction.as_raw(),
+            Vector3::new(0.0, 0.0, 1.0)
+        );
     }
 }

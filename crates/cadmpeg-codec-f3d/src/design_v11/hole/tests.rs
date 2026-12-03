@@ -289,3 +289,70 @@ fn a_hole_to_a_face_names_the_face_of_its_extent() {
     assert!(!unread.marked && unread.lost("the extent"));
     assert_eq!(hole(&unread).extent, Some(Limit::Unread));
 }
+
+#[test]
+fn a_hole_notes_what_its_sizes_are_read_from() {
+    let standard = || DesignHoleStandard {
+        offset: 0,
+        standard: "ISO".to_owned(),
+        fit: "Normal".to_owned(),
+        size: "M4".to_owned(),
+        fastener: "Socket Head".to_owned(),
+    };
+    let tapped = |tap, standard| {
+        document(DesignHoleExtent {
+            leading_word: Some(located(tap)),
+            standard,
+            ..extent()
+        })
+        .stated()
+    };
+    let notes = [
+        F3dLossCode::HoleTappedDiameterStored,
+        F3dLossCode::HoleTaperTappedBoreCylindrical,
+        F3dLossCode::HoleExtentLeadingWordAssumed,
+        F3dLossCode::HoleStandardSizingAssumed,
+    ];
+    for (tap, standard, expected) in [
+        (HOLE_TAP_SIMPLE, None, None),
+        (HOLE_TAP_CLEARANCE, Some(standard()), None),
+        (HOLE_TAP_SIMPLE, Some(standard()), Some(notes[3])),
+        (HOLE_TAP_TAPPED, None, Some(notes[0])),
+        (HOLE_TAP_TAPER_TAPPED, None, Some(notes[1])),
+        (9, None, Some(notes[2])),
+    ] {
+        let stated = tapped(tap, standard);
+        for note in notes {
+            assert_eq!(stated.noted(note), expected == Some(note), "{tap}");
+        }
+    }
+
+    let independent = F3dLossCode::HoleParametersIndependentAssumed;
+    assert!(!document(extent()).stated().noted(independent));
+    let other = document(extent()).parameter("CBDepth", LENGTH, number(2.0));
+    assert!(other.stated().noted(independent));
+    let repeated = document(extent()).parameter("HoleDepth", LENGTH, number(2.0));
+    assert!(repeated.stated().noted(independent));
+
+    let distance = document(extent()).parameter("RefDim1", LENGTH, number(6.0));
+    assert!(distance
+        .stated()
+        .noted(F3dLossCode::HoleReferenceDimensionsNative));
+}
+
+#[test]
+fn a_hole_whose_extent_is_native_names_it() {
+    let stated = document(DesignHoleExtent {
+        extent_control: Some(1),
+        ..extent()
+    })
+    .stated();
+    assert_eq!(
+        hole(&stated).extent,
+        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:hole_extent"
+        )))
+    );
+    assert!(stated.native("extent"));
+    assert!(!document(extent()).stated().native("extent"));
+}

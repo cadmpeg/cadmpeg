@@ -130,7 +130,7 @@ fn container_depth_keeps_design_and_geometry_arenas_empty() {
     };
     let result = codec().decode(&mut Cursor::new(bytes), &options).unwrap();
     assert!(result.ir().geometry.bodies.is_empty());
-    assert!(result.ir().model.features.is_empty());
+    assert!(result.ir().design.features.is_empty());
 }
 
 #[test]

@@ -3,15 +3,11 @@ use super::*;
 use crate::feature::operation::operands::{GeneratedEdge, InputEdge, InputFace};
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId, HistoricalFaceId};
+use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::UnitVector3;
 
 const GROUP: &str = "inventor:pmdc:selection#synthetic";
-
-fn state() -> FeatureInputTopologyId {
-    FeatureInputTopologyId::mint("inventor:design:feature-input#synthetic").expect("id")
-}
 
 fn point(x: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3::new(x, 2.0, 3.0)).expect("point")
@@ -43,7 +39,6 @@ fn input_edges_keep_their_selector_and_sample() {
         tangent: UnitVector3::X_AXIS,
     };
     let value = edges(&EdgeRead::Historical {
-        state: state(),
         edges: vec![InputEdge {
             id: HistoricalEdgeId::mint("inventor:input-edge#synthetic-7").expect("id"),
             selector: 7,
@@ -88,7 +83,6 @@ fn generated_edges_keep_their_feature_and_local_name() {
 #[test]
 fn input_faces_keep_their_selectors_and_the_items_that_did_not_join() {
     let value = faces(&FaceRead::Historical {
-        state: state(),
         faces: vec![InputFace {
             id: HistoricalFaceId::mint("inventor:input-face#synthetic-9").expect("id"),
             selector: 9,

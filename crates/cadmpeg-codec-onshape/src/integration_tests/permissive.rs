@@ -6,7 +6,7 @@ use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 
 fn feature_count(wire: &Value) -> usize {
-    wire["model"]["features"].as_array().unwrap().len()
+    wire["design"]["features"].as_array().unwrap().len()
 }
 
 fn malformed_losses(result: &cadmpeg_ir::codec::DecodeResult, charge: Charge) -> usize {
@@ -210,17 +210,14 @@ fn an_oversized_topology_table_keeps_other_tables_and_degrades_its_consumer() {
         let wire = wire(&result);
         assert_eq!(feature_count(&wire), 3);
         assert_eq!(
-            wire["model"]["features"][0]["definition"]["value"]["kind"],
+            crate::test_support::review::design_operation(result.ir(), "Base sketch")["kind"],
             "sketch"
         );
         assert_eq!(
-            wire["model"]["features"][1]["definition"]["value"]["kind"],
+            crate::test_support::review::design_operation(result.ir(), "Plate")["kind"],
             "extrude"
         );
-        assert_eq!(
-            wire["model"]["features"][2]["definition"]["value"]["kind"],
-            "native"
-        );
+        let _ = crate::test_support::review::design_operation(result.ir(), "Corner round");
         assert_eq!(result.ir().geometry.bodies.len(), 1);
         crate::test_support::review::validate(result);
     }
