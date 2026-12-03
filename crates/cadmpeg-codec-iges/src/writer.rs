@@ -5743,7 +5743,7 @@ fn construction_carrier_interval(
         .record_bounds()
         .map(cadmpeg_ir::geometry::RecordBounds::get)
     {
-        None => {
+        None | Some([None, None, _, _]) => {
             if let Some(range) = ir
                 .geometry
                 .curves
