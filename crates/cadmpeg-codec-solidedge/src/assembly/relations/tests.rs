@@ -686,7 +686,7 @@ fn suppressed_placement_relations_keep_their_operands() {
         ),
     ];
     for (spec, at, kind) in cases {
-        let active = decode(&[spec.clone()]);
+        let active = decode(std::slice::from_ref(&spec));
         assert_eq!(records(&active)[0]["suppressed"], false);
         let result = decode(&[RelationSpec::Patched {
             spec: Box::new(spec),
