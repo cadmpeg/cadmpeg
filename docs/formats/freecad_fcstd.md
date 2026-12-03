@@ -1946,9 +1946,13 @@ counts, all eight topology families, and polygon and triangulation counts.
 Sketch point, line, circle, circular-arc, ellipse, and elliptical-arc carriers transfer only when
 all family-required numeric fields are present and finite. Ellipse orientation may be carried as a
 major-axis angle or a two-component major-axis direction. Bounded ellipses additionally require
-both parameter bounds. A circular arc's `AngleXU` rotates its reference X axis
-counterclockwise in the sketch plane. Its global start and end angles are `StartAngle + AngleXU`
-and `EndAngle + AngleXU`; an absent `AngleXU` is zero. Missing radii, coordinates, orientation, or
+both parameter bounds. A circular arc with a positive Z normal has sketch angles
+`StartAngle + AngleXU` and `EndAngle + AngleXU`. With a negative Z normal, parameter
+`theta` has sketch angle `pi - AngleXU - theta`. Its counterclockwise interval is
+`[pi - AngleXU - EndAngle, pi - AngleXU - StartAngle]`. Sketch endpoint positions 1 and 2
+select the start and end of this counterclockwise interval. An absent `AngleXU` is zero;
+an absent `NormalZ` selects the positive Z convention. `FirstParameter` and `LastParameter`
+supply bounds when `StartAngle` and `EndAngle` are absent. Missing radii, coordinates, orientation, or
 bounds leave the carrier as a named native geometry record; the decoder does not synthesize zero
 coordinates or full-curve bounds.
 

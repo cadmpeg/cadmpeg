@@ -36,6 +36,57 @@ fn circular_arc_admits_finite_fields_and_keeps_invalid_native_fallback() {
 }
 
 #[test]
+fn circular_arc_normal_selects_counterclockwise_frame_and_bounds() {
+    use std::f64::consts::PI;
+
+    for kind in ["ArcOfCircle", "Part::GeomArcOfCircle"] {
+        for (start_key, end_key) in [
+            ("StartAngle", "EndAngle"),
+            ("FirstParameter", "LastParameter"),
+        ] {
+            for frame in [-PI, 2.44, 0.94, -2.04, 0.0] {
+                for normal in [None, Some("1"), Some("-1")] {
+                    let mut attributes = std::collections::BTreeMap::from([
+                        ("CenterX".to_owned(), "0".to_owned()),
+                        ("CenterY".to_owned(), "0".to_owned()),
+                        ("Radius".to_owned(), "1".to_owned()),
+                        ("AngleXU".to_owned(), frame.to_string()),
+                        (start_key.to_owned(), "0.2".to_owned()),
+                        (end_key.to_owned(), "1.2".to_owned()),
+                    ]);
+                    if let Some(normal) = normal {
+                        attributes.insert("NormalZ".to_owned(), normal.to_owned());
+                    }
+                    let SketchCurve::Arc {
+                        start_angle,
+                        end_angle,
+                        ..
+                    } = super::super::sketch_geometry(kind, &attributes).expect("finite arc")
+                    else {
+                        panic!("circular arc")
+                    };
+                    assert!(
+                        (end_angle.get() - start_angle.get() - 1.0).abs() < EPS_PARAMETER_VALUE
+                    );
+                    let parameters = if normal == Some("-1") {
+                        [1.2, 0.2]
+                    } else {
+                        [0.2, 1.2]
+                    };
+                    for (angle, parameter) in [start_angle, end_angle].into_iter().zip(parameters) {
+                        let x = (frame + parameter).cos();
+                        let y = (frame + parameter).sin();
+                        let x = if normal == Some("-1") { -x } else { x };
+                        assert!((angle.get().cos() - x).abs() < EPS_PARAMETER_VALUE);
+                        assert!((angle.get().sin() - y).abs() < EPS_PARAMETER_VALUE);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn transfers_application_saved_rotated_conics_and_profile_chain() {
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
     let bytes = include_bytes!(concat!(

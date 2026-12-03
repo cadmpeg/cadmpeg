@@ -3415,11 +3415,22 @@ fn sketch_geometry(
                 FiniteReal::new(number("StartAngle").or_else(|| number("FirstParameter"))?)?;
             let end = FiniteReal::new(number("EndAngle").or_else(|| number("LastParameter"))?)?;
             let frame_angle = FiniteReal::new(frame_angle)?;
+            let (start, end) = if number("NormalZ").unwrap_or(1.0) < 0.0 {
+                (
+                    std::f64::consts::PI - frame_angle.get() - end.get(),
+                    std::f64::consts::PI - frame_angle.get() - start.get(),
+                )
+            } else {
+                (
+                    start.get() + frame_angle.get(),
+                    end.get() + frame_angle.get(),
+                )
+            };
             Some(SketchCurve::Arc {
                 center,
                 radius,
-                start_angle: cadmpeg_ir::scalar::Angle::new(start.get() + frame_angle.get())?,
-                end_angle: cadmpeg_ir::scalar::Angle::new(end.get() + frame_angle.get())?,
+                start_angle: cadmpeg_ir::scalar::Angle::new(start)?,
+                end_angle: cadmpeg_ir::scalar::Angle::new(end)?,
             })
         })();
         return match admitted {
