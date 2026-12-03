@@ -400,26 +400,6 @@
             "stream": "nx:container",
             "tag": "partition"
           },
-          "nx:derived:point-body#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-region#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-shell#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-vertex#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
           "nx:s0:crv#0": {
             "offset": 319,
             "stream": "nx:parasolid#0:partition",

@@ -14,7 +14,6 @@ use cadmpeg_ir::geometry::ProceduralCurve;
 
 use crate::loss::F3dLossCode;
 use crate::records::configuration::DesignConfiguration;
-use crate::test_support::configuration_table::project;
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_subset_curve_smbh;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
@@ -173,7 +172,6 @@ fn a_configuration_entry_name_outside_the_design_folder_is_renamed_into_it() {
                 .expect("a configuration rule name");
         payload
     });
-    ir.model.configurations = project(&ir);
 
     let (report, decoded) = super::write(&ir);
     let native = f3d_native(&decoded);
@@ -210,7 +208,6 @@ fn a_repeated_configuration_entry_name_is_renamed() {
             .map(|configuration| configuration.payload().clone())
             .collect::<Vec<_>>()
     });
-    ir.model.configurations = project(&ir);
 
     let (report, decoded) = super::write(&ir);
     let written = f3d_native(&decoded)
@@ -230,7 +227,6 @@ fn a_repeated_configuration_entry_name_is_renamed() {
             (renamed.to_owned(), payloads[1].clone()),
         ])
     );
-    assert_eq!(decoded.model.configurations, project(&decoded));
     let charged = report
         .losses
         .iter()

@@ -207,6 +207,22 @@ fn the_patch_ignores_an_old_row_edit_of_the_active_cell() {
     let (decoded, fixture) = wire::fixture(true);
     let mut ir = decoded.ir().clone();
     let a = wire::named(&ir, "A").id.clone();
+    ir.model
+        .configurations
+        .push(cadmpeg_ir::features::parameters::DesignConfiguration {
+            id: a.clone(),
+            ordinal: 0,
+            active: true,
+            source_index: None,
+            name: Some("A".into()),
+            material: None,
+            properties: std::collections::BTreeMap::default(),
+            parameter_overrides: std::collections::BTreeMap::default(),
+            bodies: None,
+            parameter_values: std::collections::BTreeMap::default(),
+            feature_states: std::collections::BTreeMap::default(),
+            native_ref: None,
+        });
     let row = ir
         .model
         .configurations
@@ -274,7 +290,6 @@ fn the_patch_retains_a_removed_row_that_the_stored_root_references() {
     ir.design
         .configurations
         .retain(|configuration| configuration.id != a);
-    ir.model.configurations.retain(|row| row.id != a);
 
     let (out, _, losses) = patched_on(&ir);
     assert_eq!(

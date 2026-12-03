@@ -196,8 +196,6 @@ fn numbered_inch_size_retains_decimal_and_number() {
 
     let size = DesignThreadNominalSize::try_from("0.216(#12)".to_owned()).unwrap();
     assert_eq!(size.value(), Some(0.216));
-    assert_eq!(size.numbered_inches(), Some(0.216));
-    assert!(!size.is_decimal());
     let mut wire = thread_wire();
     wire["nominal_size_text"] = cadmpeg_core::json!("0.216(#12)");
     wire["nominal_size"] = cadmpeg_core::json!(0.216);

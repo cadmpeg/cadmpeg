@@ -55,7 +55,7 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> CadIr {
 }
 
 #[test]
-fn reports_unstated_body_names_and_feature_outputs_at_decode() {
+fn reports_unstated_feature_outputs_at_decode() {
     let decoded = FcstdCodec
         .decode(
             &mut Cursor::new(CORE_OPERATIONS),
@@ -65,26 +65,21 @@ fn reports_unstated_body_names_and_feature_outputs_at_decode() {
             },
         )
         .expect("decode");
-    for code in [
-        crate::loss::FreecadLossCode::FeatureOutputNotStated,
-        crate::loss::FreecadLossCode::FeatureBodyNameNotStated,
-    ] {
-        assert!(decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == code.note("").code));
-    }
+    let code = crate::loss::FreecadLossCode::FeatureOutputNotStated
+        .note("")
+        .code;
+    assert!(decoded.report().losses.iter().any(|loss| loss.code == code));
     let empty = archive(
         r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#,
     );
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(empty), &DecodeOptions::default())
         .expect("empty document");
-    assert!(decoded.report().losses.iter().all(|loss| !matches!(
-        loss.code.local_code(),
-        "feature.output-not-stated" | "feature.body-name-not-stated"
-    )));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code.local_code() != "feature.output-not-stated"));
 }
 
 #[test]
@@ -282,6 +277,34 @@ fn group_members(ir: &CadIr) -> BTreeSet<Member> {
 }
 
 #[test]
+fn body_container_uses_the_stored_label() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4"><Object type="PartDesign::Body" name="Body" id="1"/><Object type="PartDesign::Body" name="Unnamed" id="2"/><Object type="Part::Feature" name="First" id="3"/><Object type="Part::Feature" name="Second" id="4"/></Objects>
+<ObjectData Count="4">
+ <Object name="Body"><Properties Count="2"><Property name="Label" type="App::PropertyString"><String value="A &amp; B"/></Property><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="First"/></LinkList></Property></Properties></Object>
+ <Object name="Unnamed"><Properties Count="1"><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Second"/></LinkList></Property></Properties></Object>
+ <Object name="First"><Properties Count="0"/></Object>
+ <Object name="Second"><Properties Count="0"/></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    for (id, expected) in [
+        ("fcstd:design:container#Body", Some("A & B")),
+        ("fcstd:design:container#Unnamed", None),
+    ] {
+        let body = ir
+            .design
+            .containers
+            .iter()
+            .find(|container| container.id().as_str() == id)
+            .expect("body");
+        let Container::Ordered { name, .. } = body else {
+            panic!("ordered body")
+        };
+        assert_eq!(name.as_deref(), expected);
+    }
+}
+
+#[test]
 fn a_partdesign_body_is_an_ordered_body_container_at_its_tip() {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(DESIGN_HISTORY), &DecodeOptions::default())
@@ -454,6 +477,45 @@ fn an_object_of_a_document_with_no_body_is_a_member_of_the_root_group() {
     );
     assert_eq!(written.design.features, ir.design.features);
     assert_eq!(written.design.containers, ir.design.containers);
+}
+
+#[test]
+fn a_feature_is_named_by_its_stored_label() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3">
+ <Object type="Part::Feature" name="Pad" id="1"/>
+ <Object type="Part::Feature" name="Unlabelled" id="2"/>
+ <Object type="App::Link" name="Instance" id="3"/>
+</Objects>
+<ObjectData Count="3">
+ <Object name="Pad"><Properties Count="1">
+  <Property name="Label" type="App::PropertyString"><String value="Boss &amp; Rim"/></Property>
+ </Properties></Object>
+ <Object name="Unlabelled"><Properties Count="0"/></Object>
+ <Object name="Instance"><Properties Count="2">
+  <Property name="Label" type="App::PropertyString"><String value="Spacer"/></Property>
+  <Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Unlabelled"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let name = |id: &str| {
+        ir.design
+            .features
+            .iter()
+            .find(|feature| feature.id.as_str() == id)
+            .unwrap()
+            .name
+            .clone()
+    };
+    assert_eq!(
+        name("fcstd:design:feature#Pad").as_deref(),
+        Some("Boss & Rim")
+    );
+    assert_eq!(name("fcstd:design:feature#Unlabelled"), None);
+    assert_eq!(
+        name("fcstd:design:feature#Instance").as_deref(),
+        Some("Spacer")
+    );
 }
 
 #[test]
@@ -978,7 +1040,7 @@ fn instance_place(ir: &CadIr) -> Place {
         .iter()
         .find(|feature| Member::Feature(feature.id.clone()) == instance)
         .unwrap_or_else(|| panic!("{:?}", ir.design.features));
-    assert_eq!(feature.name.as_deref(), Some("Instance"));
+    assert_eq!(feature.name, None);
     let FeatureOperation::Place(place) = &feature.definition.operation else {
         panic!("{:?}", feature.definition.operation);
     };
@@ -1186,7 +1248,7 @@ fn a_joint_with_a_connector_that_names_no_object_is_a_loss() {
         ir.design
             .features
             .iter()
-            .all(|feature| feature.name.as_deref() != Some("Broken")),
+            .all(|feature| !crate::test_support::of_object(feature, "Broken")),
         "{:?}",
         ir.design.features
     );

@@ -413,17 +413,6 @@ impl DesignThreadNominalSize {
     pub(crate) fn value(&self) -> Option<f64> {
         nominal_size_value(&self.0)
     }
-
-    /// The nominal diameter in inches of a numbered size `D(#N)`.
-    pub(crate) fn numbered_inches(&self) -> Option<f64> {
-        numbered_size_decimal(&self.0)?.parse().ok()
-    }
-
-    /// Whether the size is a plain decimal: a fraction names a size in the
-    /// units of its profile, and a numbered size names inches.
-    pub(crate) fn is_decimal(&self) -> bool {
-        !self.0.contains('/') && self.numbered_inches().is_none()
-    }
 }
 
 /// Thread profile angle between the flanks, in degrees.

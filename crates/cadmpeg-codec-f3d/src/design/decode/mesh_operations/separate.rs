@@ -1,4 +1,4 @@
-use super::{MeshOperationBodyReferences, MeshOperationFraming, MeshOperationRecords};
+use super::{MeshOperationFraming, MeshOperationRecords};
 use crate::bytes::{take_reference, Reference};
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_separate_common_envelope as envelope;
@@ -80,7 +80,6 @@ pub(crate) struct SourceDetails<'a> {
 }
 
 pub(crate) struct SeparateSource<'a> {
-    pub(crate) membership: MeshOperationBodyReferences,
     pub(crate) group: SourceDetails<'a>,
     pub(crate) members: Vec<Option<Result<SourceDetails<'a>, MeshOperationFraming>>>,
 }
@@ -334,7 +333,6 @@ impl<'a> MeshOperationRecords<'a> {
             Err(error) => return Ok(Err(error)),
         };
         let group = self.separate_details(ctx, frame, false)?;
-        let membership = self.group_body_references(ctx, index)?;
         let mut members =
             ctx.alloc_filled(group.run.slots.len(), None, "F3D Separate member details")?;
         for (position, slot) in group.run.slots.iter().enumerate() {
@@ -355,11 +353,7 @@ impl<'a> MeshOperationRecords<'a> {
                 },
             );
         }
-        Ok(Ok(SeparateSource {
-            membership,
-            group,
-            members,
-        }))
+        Ok(Ok(SeparateSource { group, members }))
     }
 
     fn separate_details(

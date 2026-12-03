@@ -30,7 +30,8 @@ pub(crate) struct ReadFeature {
     pub(super) object: String,
     /// The class of the object.
     pub(super) kind: String,
-    pub(super) name: String,
+    /// The object's `Label`.
+    pub(super) name: Option<String>,
     /// The place of the object in dependency order.
     pub(super) ordinal: u64,
     pub(super) suppressed: Option<bool>,

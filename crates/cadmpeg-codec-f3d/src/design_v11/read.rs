@@ -501,6 +501,10 @@ impl<'a> Read<'a> {
     }
 
     /// Whether the scope's history transition deletes a solid body.
+    pub(super) fn combine_deletes_solid(&self, scope: &DesignParameterScope) -> Option<bool> {
+        self.index.combine_deletions.get(&scope.id).copied()
+    }
+
     /// The procedural surfaces of the model.
     pub(super) fn procedural_surfaces(&self) -> &'a [ProceduralSurface] {
         self.index.procedural_surfaces
