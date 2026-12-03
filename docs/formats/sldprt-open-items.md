@@ -1531,6 +1531,14 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A part with a hole-wizard hole on a face of a boss extrusion, saved, with the marks of every record of the hole compared to the marks of the main line.
 
+### EV-125. End-face class cells without an inline identity
+
+**Question.** How does an end-face class declaration bind its repeated cell when nested objects precede its first surface identity?
+
+**Known.** A surface identity carries a type prefix, feature source, local identifier and component signature. Reuse of an inline identity binds its repeated cell. One end-face class can have nested declarations after its class name instead of an inline surface identity. When identity joins leave one cell and one such end-face class, the decoder assigns that cell by elimination and charges `feature.surface-class-cell-assumed`.
+
+**Need.** Save an extruded polygon with an end-face selection and a later blend. Change the selection from the start face to the end face. Compare the class declarations, nested object references and repeated cells.
+
 ## 8. Edited parts
 
 ### DR-1062. The edits a stored part can hold

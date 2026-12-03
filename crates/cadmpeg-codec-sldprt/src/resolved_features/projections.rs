@@ -1013,6 +1013,12 @@ pub(crate) fn note_blend_edge_generators(
     generators: &super::side_generators::SideGenerators,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    for lane in lanes {
+        if super::side_generators::SurfaceClasses::of(lane).is_some_and(|classes| classes.assumed) {
+            losses.push(crate::loss::SldprtLossCode::FeatureSurfaceClassCellAssumed.note(
+                "the sole unmatched surface class cell is taken as the end-face class after inline identity joins".to_owned()));
+        }
+    }
     let history = crate::records::HistoryFeatures::new(histories);
     let settled = |feature: &cadmpeg_ir::design::feature::Feature| -> bool {
         let Some(native) = feature
