@@ -14,10 +14,13 @@
 //! states that a history stores after that of its last item, and a loss
 //! names them. The state after an item holds, of each history, the state
 //! that this walk reaches at the item, with the consumed bodies of the head
-//! whose consumer is later in the timeline (§5.5). A consumed body has the
-//! owner of the live bodies that its entity cluster places with it, or of the
-//! definition bound to that cluster; a loss names a consumed body that takes
-//! the owner of its history, and a state omits one with no owner.
+//! whose consumer is later in the timeline or that no timeline item
+//! consumes, and with the bodies of the head that the current geometry omits
+//! and that no body-map pair names (§5.5). A consumed body has the owner of
+//! the live bodies that its entity cluster places with it, or of the
+//! definition bound to that cluster. A loss names each body that takes the
+//! owner of the current bodies of its history, and a state omits one with no
+//! owner.
 //!
 //! The walk takes a joint origin, a grounding, a rigid group, a motion link,
 //! a reference image, and a decal as stateless. The current position is the
@@ -685,10 +688,8 @@ enum Rule {
 #[derive(Default)]
 struct Consumed {
     /// The timeline index of the first consumer of each body, by body-map
-    /// key.
-    placed: BTreeMap<u64, usize>,
-    /// The keys of the bodies that no timeline item consumes.
-    unplaced: BTreeSet<u64>,
+    /// key, or `None` where no timeline item consumes it.
+    placed: BTreeMap<u64, Option<usize>>,
     /// The owner of each placed body, and how it takes it, by key.
     owners: BTreeMap<u64, (ProductDefinitionId, Rule)>,
     /// The keys of the consumed bodies whose owner is not known.
@@ -761,17 +762,13 @@ impl Consumed {
 
     /// The keys of every consumed body of the head.
     fn keys(&self) -> BTreeSet<u64> {
-        self.placed
-            .keys()
-            .chain(&self.unplaced)
-            .chain(&self.unowned)
-            .copied()
-            .collect()
+        self.placed.keys().chain(&self.unowned).copied().collect()
     }
 }
 
 /// The state of each history after each item of `planned`, with the
-/// consumed bodies whose consumer is later in the timeline.
+/// consumed bodies whose consumer is later in the timeline or that no item
+/// consumes.
 fn wants(
     entries: &[Entry<'_>],
     planned: &[Planned],
@@ -791,7 +788,9 @@ fn wants(
                         consumed: consumed
                             .placed
                             .iter()
-                            .filter(|(_, consumer)| **consumer > position)
+                            .filter(|(_, consumer)| {
+                                consumer.is_none_or(|consumer| consumer > position)
+                            })
                             .map(|(key, _)| *key)
                             .collect(),
                     })
@@ -991,45 +990,47 @@ fn stopped(definition: &ProductDefinitionId, stop: &Stop) -> Option<LossNote> {
 }
 
 /// The losses of the bodies of the head of the history `stream` that the
-/// states omit: the consumed bodies that no timeline item consumes, those
-/// whose owner is not known, and the bodies that no body-map pair names; and
-/// of the body-map pairs whose keys select no body of the head.
+/// states omit: the consumed bodies whose owner is not known, and, where
+/// `owner` is `None`, the bodies that no body-map pair names; and of the
+/// body-map pairs whose keys select no body of the head.
 fn omitted(
     definition: &ProductDefinitionId,
     stream: &str,
     consumed: &Consumed,
     read: &Read,
+    owner: Option<&ProductDefinitionId>,
 ) -> Vec<LossNote> {
-    let mut out = [
-        (
-            &consumed.unplaced,
-            "the current geometry omits them, and no timeline item consumes them",
-        ),
-        (
-            &consumed.unowned,
-            "the owner of their body-map pairs is not known",
-        ),
-    ]
-    .into_iter()
-    .map(|(keys, reason)| {
-        let bodies = keys
-            .iter()
-            .filter_map(|key| read.head_consumed.get(key))
-            .collect::<BTreeSet<_>>();
-        (bodies, reason)
-    })
-    .chain([(
-        read.head_unnamed.iter().collect(),
-        "no body-map pair of the current model or of a consuming scope names them",
-    )])
-    .filter(|(bodies, _)| !bodies.is_empty())
-    .map(|(bodies, reason)| {
-        F3dLossCode::HistoryStateBodyOmitted.note(format!(
-            "scope {definition}: the states after its timeline items omit the bodies {} of the head of {stream}: {reason}.",
-            join(bodies.into_iter().map(BodyId::as_str))
-        ))
-    })
-    .collect::<Vec<_>>();
+    let unowned = consumed
+        .unowned
+        .iter()
+        .filter_map(|key| read.head_consumed.get(key))
+        .collect::<BTreeSet<_>>();
+    let unread = read
+        .states
+        .iter()
+        .find_map(|(want, records)| records.as_ref().err().filter(|_| plain(read, want)));
+    let mut out = Vec::new();
+    let mut omit = |bodies: BTreeSet<&BodyId>, reason: &str| {
+        if !bodies.is_empty() {
+            out.push(F3dLossCode::HistoryStateBodyOmitted.note(format!(
+                "scope {definition}: the states after its timeline items omit the bodies {} of the head of {stream}: {reason}.",
+                join(bodies.into_iter().map(BodyId::as_str))
+            )));
+        }
+    };
+    omit(unowned, "the owner of their body-map pairs is not known");
+    let unnamed = match (owner, unread) {
+        (None, _) => Some("the current bodies of that history have no one owner".to_owned()),
+        (Some(_), Some(reason)) => Some(format!("the head state with them is not read ({reason})")),
+        (Some(_), None) => None,
+    };
+    if let Some(reason) = unnamed {
+        let named = "no body-map pair of the current model or of a consuming scope names them";
+        omit(
+            read.head_unnamed.iter().collect(),
+            &format!("{named}, and {reason}"),
+        );
+    }
     let unselected = consumed
         .keys()
         .into_iter()
@@ -1044,6 +1045,53 @@ fn omitted(
         )));
     }
     out
+}
+
+/// The loss of the hidden bodies of the head of the history `stream` that
+/// no state of `evaluations` holds, if any: the consumed bodies that no
+/// timeline item consumes, and, where `owner` is known and the head state
+/// with them is read, the bodies that no body-map pair names.
+fn unheld(
+    definition: &ProductDefinitionId,
+    stream: &str,
+    consumed: &Consumed,
+    read: &Read,
+    owner: Option<&ProductDefinitionId>,
+    evaluations: &[Evaluation],
+) -> Option<LossNote> {
+    let held = evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .flat_map(|content| &content.delta.records.bodies)
+        .map(|body| &body.id)
+        .collect::<HashSet<_>>();
+    let unread = read
+        .states
+        .iter()
+        .any(|(want, records)| plain(read, want) && records.is_err());
+    let unnamed = read
+        .head_unnamed
+        .iter()
+        .filter(|_| owner.is_some() && !unread);
+    let bodies = consumed
+        .placed
+        .iter()
+        .filter(|(_, consumer)| consumer.is_none())
+        .filter_map(|(key, _)| read.head_consumed.get(key))
+        .chain(unnamed)
+        .filter(|body| !held.contains(body))
+        .collect::<BTreeSet<_>>();
+    (!bodies.is_empty()).then(|| {
+        F3dLossCode::HistoryStateBodyOmitted.note(format!(
+            "scope {definition}: the states after its timeline items omit the bodies {} of the head of {stream}: the current geometry omits them, no timeline item consumes them, and no stated state holds them.",
+            join(bodies.into_iter().map(BodyId::as_str))
+        ))
+    })
+}
+
+/// Whether `want` is the head state of `read` and keeps no consumed body.
+fn plain(read: &Read, want: &Want) -> bool {
+    want.state == read.head && want.consumed.is_empty()
 }
 
 /// The bodies that the states give an owner the file does not state for
@@ -1269,13 +1317,16 @@ impl<'r> Reader<'r, '_> {
         let consumed = self.consumed(&histories, &owners, &current);
         let wants = wants(&entries, &planned, &consumed);
         let reads = self.reads(&histories, &held, &heads, &consumed, &wants, &current)?;
-        for ((history, consumed), read) in histories.iter().zip(&consumed).zip(&reads) {
+        for (((history, consumed), read), owner) in
+            histories.iter().zip(&consumed).zip(&reads).zip(&owners)
+        {
             if let Ok(read) = read {
                 self.losses.extend(omitted(
                     &scope.definition,
                     history.blob.stream,
                     consumed,
                     read,
+                    owner.as_ref(),
                 ));
             }
         }
@@ -1295,6 +1346,20 @@ impl<'r> Reader<'r, '_> {
         let stop = self.emit(&chain, configuration, &mut marks, out, carried)?;
         if let Some(stop) = stop {
             self.losses.extend(stopped(&scope.definition, &stop));
+        }
+        for (((history, consumed), read), owner) in
+            histories.iter().zip(&consumed).zip(&reads).zip(&owners)
+        {
+            if let Ok(read) = read {
+                self.losses.extend(unheld(
+                    &scope.definition,
+                    history.blob.stream,
+                    consumed,
+                    read,
+                    owner.as_ref(),
+                    out,
+                ));
+            }
         }
         self.losses
             .extend(marked(&scope.definition, &histories, &marks));
@@ -1421,15 +1486,11 @@ impl<'r> Reader<'r, '_> {
                 .iter()
                 .filter_map(|consumer| positions.get(&(stream, *consumer)).copied())
                 .min();
-            match consumer {
-                Some(consumer) => {
-                    let first = out[at].placed.entry(key).or_insert(consumer);
-                    *first = (*first).min(consumer);
-                }
-                None => {
-                    out[at].unplaced.insert(key);
-                }
-            }
+            let first = out[at].placed.entry(key).or_insert(consumer);
+            *first = match (*first, consumer) {
+                (Some(first), Some(consumer)) => Some(first.min(consumer)),
+                (first, consumer) => first.or(consumer),
+            };
         }
         let defined = self
             .ir
@@ -1439,8 +1500,6 @@ impl<'r> Reader<'r, '_> {
             .map(|definition| &definition.id)
             .collect::<BTreeSet<_>>();
         for ((consumed, keyed), history) in out.iter_mut().zip(keyed).zip(owners) {
-            let placed = &consumed.placed;
-            consumed.unplaced.retain(|key| !placed.contains_key(key));
             let pairs = keyed
                 .into_iter()
                 .map(|(key, (peers, definitions))| {
@@ -1481,6 +1540,7 @@ impl<'r> Reader<'r, '_> {
                 CodecError::malformed("F3D model blobs with a history exceed the state work range")
             })?;
         let budget = stored_states::Budget::new(stored_states::MAX_STATE_WORK.max(scaled));
+        let owners = history_owners(held, current);
         let mut out = Vec::with_capacity(histories.len());
         for (index, history) in histories.iter().enumerate() {
             let head = heads[index].map(|state| Want {
@@ -1491,17 +1551,22 @@ impl<'r> Reader<'r, '_> {
                 out.push(Err("its states are not read".to_owned()));
                 continue;
             }
+            let unnamed = owners[index].is_some();
             let wanted = wants
                 .iter()
                 .filter_map(|wants| wants[index].clone())
-                .filter(|want| Some(want) != head.as_ref())
+                .filter(|want| unnamed || Some(want) != head.as_ref())
                 .collect();
             let keys = consumed[index].keys();
+            let kept = stored_states::Kept {
+                current: &held[index],
+                consumed: &keys,
+                unnamed,
+            };
             let read = match stored_states::read(
                 self.ctx,
                 &history.blob,
-                &held[index],
-                &keys,
+                &kept,
                 &wanted,
                 &self.ir.tolerances,
                 &budget,
@@ -1587,6 +1652,17 @@ impl<'r> Reader<'r, '_> {
                 )
             })
             .collect::<Vec<_>>();
+        let mut unnamed = chain
+            .reads
+            .iter()
+            .map(|read| {
+                read.as_ref().is_ok_and(|read| {
+                    read.states
+                        .iter()
+                        .any(|(want, records)| plain(read, want) && records.is_ok())
+                })
+            })
+            .collect::<Vec<_>>();
         let mut entries = current
             .owners()
             .iter()
@@ -1611,7 +1687,7 @@ impl<'r> Reader<'r, '_> {
             let mut marking = Vec::new();
             for (at, target) in chain.wants[index].iter().enumerate() {
                 let records = previous[at].1;
-                if previous[at].0 == *target {
+                if previous[at].0 == *target && !unnamed[at] {
                     continue;
                 }
                 let history = &chain.histories[at];
@@ -1626,14 +1702,12 @@ impl<'r> Reader<'r, '_> {
                 };
                 let next = match target {
                     None => &empty,
-                    Some(want) if want.state == read.head && want.consumed.is_empty() => {
-                        &read.head_records
-                    }
                     Some(want) => match read.states.iter().find(|(found, _)| found == want) {
                         Some((_, Ok(next))) => {
                             sources.push(next);
                             &next.records
                         }
+                        None | Some((_, Err(_))) if plain(read, want) => &read.head_records,
                         Some((_, Err(reason))) => {
                             return Ok(Some(chain.stop(
                                 index,
@@ -1720,6 +1794,7 @@ impl<'r> Reader<'r, '_> {
                     }
                 }
                 previous[at] = (target.clone(), next);
+                unnamed[at] = false;
             }
             let held = carried.len();
             if let Err(reason) = self.carry(&delta, &sources, carried)? {

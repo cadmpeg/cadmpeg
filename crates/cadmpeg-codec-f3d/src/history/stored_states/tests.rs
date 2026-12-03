@@ -13,7 +13,7 @@ use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind,
 };
 
-use super::{Ambiguous, Blob, Budget, Read, Want, MAX_STATE_WORK};
+use super::{Ambiguous, Blob, Budget, Kept, Read, Want, MAX_STATE_WORK};
 
 fn state(state_id: i64, changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
     AsmDeltaState {
@@ -102,8 +102,11 @@ fn read_head(
     super::read(
         ctx,
         &blob(bytes),
-        &BTreeSet::new(),
-        &BTreeSet::new(),
+        &Kept {
+            current: &BTreeSet::new(),
+            consumed: &BTreeSet::new(),
+            unnamed: false,
+        },
         &BTreeSet::new(),
         &Tolerances::default(),
         budget,
@@ -193,8 +196,11 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
         let read = super::read(
             ctx,
             &blob,
-            &BTreeSet::new(),
-            &BTreeSet::new(),
+            &Kept {
+                current: &BTreeSet::new(),
+                consumed: &BTreeSet::new(),
+                unnamed: false,
+            },
             &BTreeSet::from([want.clone()]),
             &Tolerances::default(),
             &budget,
@@ -204,4 +210,52 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
         assert_eq!(read.head, head);
         assert!(matches!(read.states.as_slice(), [(found, Ok(_))] if *found == want));
     });
+}
+
+#[test]
+fn a_plain_want_of_the_head_state_is_read_only_where_the_states_keep_its_unnamed_bodies() {
+    let bytes = crate::history::tests::budgets::geometry_history(true);
+    let blob = blob(&bytes);
+    let head = *super::state_ids(&blob)
+        .expect("state headers")
+        .keys()
+        .next_back()
+        .expect("head state");
+    let want = Want {
+        state: head,
+        consumed: BTreeSet::new(),
+    };
+    for unnamed in [false, true] {
+        crate::test_support::with_decode_context(|ctx| {
+            let budget = Budget::new(MAX_STATE_WORK);
+            let read = super::read(
+                ctx,
+                &blob,
+                &Kept {
+                    current: &BTreeSet::new(),
+                    consumed: &BTreeSet::new(),
+                    unnamed,
+                },
+                &BTreeSet::from([want.clone()]),
+                &Tolerances::default(),
+                &budget,
+            )
+            .expect("no ceiling")
+            .expect("history read");
+            assert!(!read.head_unnamed.is_empty());
+            if unnamed {
+                let [(found, Ok(state))] = read.states.as_slice() else {
+                    panic!("one read state");
+                };
+                assert_eq!(*found, want);
+                assert!(read.head_unnamed.iter().all(|body| state
+                    .records
+                    .bodies
+                    .iter()
+                    .any(|kept| kept.id == *body)));
+            } else {
+                assert!(read.states.is_empty());
+            }
+        });
+    }
 }

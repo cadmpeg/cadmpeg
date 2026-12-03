@@ -47,6 +47,7 @@ use super::{
 };
 
 mod gaps_and_stops;
+mod hidden_bodies;
 mod native_carry;
 
 fn point(name: &str, x: f64) -> Point {
@@ -690,7 +691,7 @@ fn the_state_before_a_combine_holds_its_tool_body() {
         ..Topology::default()
     };
     let consumed = Consumed {
-        placed: BTreeMap::from([(77, 1)]),
+        placed: BTreeMap::from([(77, Some(1))]),
         ..Consumed::default()
     };
     let outcome = run(
@@ -742,7 +743,8 @@ fn the_state_before_a_combine_holds_its_tool_body() {
 }
 
 #[test]
-fn only_the_states_before_the_first_consumer_of_a_body_want_it() {
+fn the_states_before_the_first_consumer_of_a_body_and_every_state_want_a_body_that_no_item_consumes(
+) {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let stored = [Stored {
         name: "BREP.x",
@@ -761,44 +763,45 @@ fn only_the_states_before_the_first_consumer_of_a_body_want_it() {
     let Plan { planned, stop, .. } = plan_of(&entries, &stored);
     assert_eq!(stop, None);
     let consumed = Consumed {
-        placed: BTreeMap::from([(5, 1), (6, 2)]),
-        unplaced: BTreeSet::from([7]),
+        placed: BTreeMap::from([(5, Some(1)), (6, Some(2)), (7, None)]),
         ..Consumed::default()
     };
     assert_eq!(
         wants(&entries, &planned, &[consumed]),
         [
-            vec![Some(want(3, &[]))],
-            vec![Some(want(2, &[6]))],
-            vec![Some(want(1, &[5, 6]))],
+            vec![Some(want(3, &[7]))],
+            vec![Some(want(2, &[6, 7]))],
+            vec![Some(want(1, &[5, 6, 7]))],
         ]
     );
 }
 
 #[test]
-fn a_body_of_the_head_that_no_item_consumes_charges_a_loss() {
+fn a_body_of_the_head_with_an_owner_that_no_item_consumes_charges_no_omission() {
     let definition =
         ProductDefinitionId::mint("test:design:definition#root").expect("identity grammar");
     let consumed = Consumed {
-        placed: BTreeMap::from([(5, 1)]),
-        unplaced: BTreeSet::from([7, 8]),
+        placed: BTreeMap::from([(5, Some(1)), (7, None)]),
+        unowned: BTreeSet::from([8]),
         ..Consumed::default()
     };
     let mut head = read(3, Topology::default(), Vec::new());
-    head.head_consumed =
-        BTreeMap::from([(5, body("consumed", None).id), (7, body("hidden", None).id)]);
-    let [loss] = omitted(&definition, "BREP.x", &consumed, &head)
+    head.head_consumed = BTreeMap::from([
+        (5, body("consumed", None).id),
+        (7, body("hidden", None).id),
+        (8, body("unowned", None).id),
+    ]);
+    let [loss] = omitted(&definition, "BREP.x", &consumed, &head, Some(&definition))
         .try_into()
         .expect("one loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
     assert!(
-        loss.message.contains("f3d:brep:entity#hidden")
+        loss.message.contains("f3d:brep:entity#unowned")
+            && !loss.message.contains("f3d:brep:entity#hidden")
             && !loss.message.contains("f3d:brep:entity#consumed"),
         "{}",
         loss.message
     );
-    head.head_consumed.remove(&7);
-    assert!(omitted(&definition, "BREP.x", &consumed, &head).is_empty());
 }
 
 #[test]
@@ -1580,7 +1583,7 @@ fn a_consumed_body_takes_the_owner_of_its_peers_and_one_with_no_known_owner_is_o
         .expect("one history");
     assert_eq!(history, None);
     let mut consumed = Consumed {
-        placed: BTreeMap::from([(77, 1), (78, 1)]),
+        placed: BTreeMap::from([(77, Some(1)), (78, Some(1))]),
         ..Consumed::default()
     };
     consumed.own(
@@ -1589,7 +1592,7 @@ fn a_consumed_body_takes_the_owner_of_its_peers_and_one_with_no_known_owner_is_o
         history.as_ref(),
         &current,
     );
-    assert_eq!(consumed.placed, BTreeMap::from([(77, 1)]));
+    assert_eq!(consumed.placed, BTreeMap::from([(77, Some(1))]));
     assert_eq!(
         consumed.owners,
         BTreeMap::from([(77, (part.clone(), Rule::Cluster))])
@@ -1615,7 +1618,7 @@ fn a_consumed_body_takes_the_owner_of_its_peers_and_one_with_no_known_owner_is_o
     );
     stored.head_consumed =
         BTreeMap::from([(77, body("tool", None).id), (78, body("other", None).id)]);
-    let [loss] = omitted(&design.scope.definition, "BREP.x", &consumed, &stored)
+    let [loss] = omitted(&design.scope.definition, "BREP.x", &consumed, &stored, None)
         .try_into()
         .expect("one loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
@@ -1680,7 +1683,7 @@ fn a_consumed_body_with_no_current_peer_takes_its_cluster_definition_else_the_hi
         .expect("one history");
     assert_eq!(history.as_ref(), Some(&part));
     let mut consumed = Consumed {
-        placed: BTreeMap::from([(76, 1), (77, 1), (78, 1)]),
+        placed: BTreeMap::from([(76, Some(1)), (77, Some(1)), (78, None)]),
         ..Consumed::default()
     };
     consumed.own(
@@ -1701,7 +1704,7 @@ fn a_consumed_body_with_no_current_peer_takes_its_cluster_definition_else_the_hi
         ])
     );
     let mut alone = Consumed {
-        placed: BTreeMap::from([(79, 1)]),
+        placed: BTreeMap::from([(79, None)]),
         ..Consumed::default()
     };
     alone.own(&BTreeMap::new(), &BTreeSet::new(), None, &current);
@@ -1710,11 +1713,11 @@ fn a_consumed_body_with_no_current_peer_takes_its_cluster_definition_else_the_hi
 }
 
 #[test]
-fn head_bodies_and_body_map_pairs_that_no_state_joins_charge_losses() {
+fn head_bodies_with_no_owner_and_body_map_pairs_that_no_state_joins_charge_losses() {
     let definition =
         ProductDefinitionId::mint("test:design:definition#root").expect("identity grammar");
     let consumed = Consumed {
-        placed: BTreeMap::from([(5, 1), (6, 1)]),
+        placed: BTreeMap::from([(5, Some(1)), (6, Some(1))]),
         pairs: BTreeMap::from([
             (5, BTreeSet::from(["f3d:design:pair#5".to_owned()])),
             (6, BTreeSet::from(["f3d:design:pair#6".to_owned()])),
@@ -1724,7 +1727,15 @@ fn head_bodies_and_body_map_pairs_that_no_state_joins_charge_losses() {
     let mut head = read(3, Topology::default(), Vec::new());
     head.head_consumed = BTreeMap::from([(5, body("consumed", None).id)]);
     head.head_unnamed = BTreeSet::from([body("loose", None).id]);
-    let [unnamed, unselected] = omitted(&definition, "BREP.x", &consumed, &head)
+    let [unselected] = omitted(&definition, "BREP.x", &consumed, &head, Some(&definition))
+        .try_into()
+        .expect("one loss");
+    assert!(
+        !unselected.message.contains("f3d:brep:entity#loose"),
+        "{}",
+        unselected.message
+    );
+    let [unnamed, unselected] = omitted(&definition, "BREP.x", &consumed, &head, None)
         .try_into()
         .expect("two losses");
     assert_eq!(unnamed.code, F3dLossCode::HistoryStateBodyOmitted.kind());

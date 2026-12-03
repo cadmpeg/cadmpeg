@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Bodies of a history's head that the current geometry omits and that no
+//! timeline item consumes.
+
+use cadmpeg_ir::design::evaluation::StateContent;
+
+use super::super::{evaluation_id, unheld};
+use super::*;
+
+#[test]
+fn a_body_of_the_head_that_no_body_map_pair_names_is_in_each_state_that_holds_it() {
+    let design = design(&["a", "b", "c", "d"], "d", vec![body("1", None)]);
+    let in_y = |at| points(vec![point("y", at)]);
+    let with = |bodies: &[&str]| Topology {
+        bodies: bodies.iter().map(|name| body(name, None)).collect(),
+        ..Topology::default()
+    };
+    let mut x = read(
+        2,
+        with(&["1"]),
+        vec![
+            (want(2, &[]), Ok(records(with(&["1", "hidden"])))),
+            (want(1, &[]), Ok(records(with(&["1"])))),
+        ],
+    );
+    x.head_unnamed = BTreeSet::from([body("hidden", None).id]);
+    let outcome = run(
+        &design,
+        vec![
+            bound(0, 1, None),
+            bound(0, 2, Some(1)),
+            bound(1, 1, None),
+            bound(1, 2, Some(1)),
+        ],
+        &[
+            Stored {
+                name: "BREP.x",
+                states: &[1, 2],
+            },
+            Stored {
+                name: "BREP.y",
+                states: &[1, 2],
+            },
+        ],
+        &[
+            Ok(x),
+            Ok(read(
+                2,
+                in_y(2.0),
+                vec![(want(1, &[]), Ok(records(in_y(1.0))))],
+            )),
+        ],
+        &[Consumed::default(), Consumed::default()],
+        &no_fidelity(),
+    );
+    let [c, b, a] = outcome.evaluations.as_slice() else {
+        panic!("three evaluations: {:#?}", outcome.evaluations);
+    };
+    assert_eq!(
+        [&c.of, &b.of, &a.of],
+        [&after("c"), &after("b"), &after("a")]
+    );
+    assert_eq!(content(c).1.records.bodies, [body("hidden", None)]);
+    assert!(content(b).1.records.bodies.is_empty());
+    assert!(!content(b)
+        .1
+        .removed
+        .contains(&RecordRef::Body(body("hidden", None).id)));
+    assert!(content(a)
+        .1
+        .removed
+        .contains(&RecordRef::Body(body("hidden", None).id)));
+    let [loss] = outcome.losses.as_slice() else {
+        panic!("one loss: {:#?}", outcome.losses);
+    };
+    assert_eq!(loss.code, F3dLossCode::HistoryStateOwnerAssumed.kind());
+    assert!(
+        loss.message.contains("f3d:brep:entity#hidden")
+            && loss.message.contains(design.scope.definition.as_str()),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
+fn a_consumed_body_that_no_item_consumes_is_in_each_state_that_holds_it() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let head = Topology {
+        bodies: vec![body("1", None)],
+        ..Topology::default()
+    };
+    let with_hidden = Topology {
+        bodies: vec![body("1", None), body("hidden", None)],
+        ..Topology::default()
+    };
+    let consumed = Consumed {
+        placed: BTreeMap::from([(7, None)]),
+        owners: BTreeMap::from([(7, (design.scope.definition.clone(), Rule::Assumed))]),
+        ..Consumed::default()
+    };
+    let mut stored = read(
+        3,
+        head.clone(),
+        vec![
+            (want(2, &[7]), Ok(records(with_hidden.clone()))),
+            (want(1, &[7]), Ok(records(head))),
+        ],
+    );
+    stored.head_consumed = BTreeMap::from([(7, body("hidden", None).id)]);
+    let outcome = run(
+        &design,
+        vec![
+            bound(0, 1, None),
+            bound(0, 2, Some(1)),
+            bound(0, 3, Some(2)),
+        ],
+        &[Stored {
+            name: "BREP.x",
+            states: &[1, 2, 3],
+        }],
+        &[Ok(stored)],
+        &[consumed],
+        &no_fidelity(),
+    );
+    let [b, a] = outcome.evaluations.as_slice() else {
+        panic!("two evaluations: {:#?}", outcome.evaluations);
+    };
+    assert_eq!([&b.of, &a.of], [&after("b"), &after("a")]);
+    assert_eq!(content(b).1.records.bodies, [body("hidden", None)]);
+    assert_eq!(
+        content(a).1.removed,
+        [RecordRef::Body(body("hidden", None).id)]
+    );
+    let [loss] = outcome.losses.as_slice() else {
+        panic!("one loss: {:#?}", outcome.losses);
+    };
+    assert_eq!(loss.code, F3dLossCode::HistoryStateOwnerAssumed.kind());
+    assert!(
+        loss.message.contains("f3d:brep:entity#hidden"),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
+fn a_head_state_with_unnamed_bodies_that_is_not_read_keeps_the_current_state_and_charges_a_loss() {
+    let definition =
+        ProductDefinitionId::mint("test:design:definition#root").expect("identity grammar");
+    let mut head = read(
+        3,
+        Topology::default(),
+        vec![(
+            want(3, &[]),
+            Err("the state work bound is reached".to_owned()),
+        )],
+    );
+    head.head_unnamed = BTreeSet::from([body("loose", None).id]);
+    let [loss] = omitted(
+        &definition,
+        "BREP.x",
+        &Consumed::default(),
+        &head,
+        Some(&definition),
+    )
+    .try_into()
+    .expect("one loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
+    assert!(
+        loss.message.contains("f3d:brep:entity#loose")
+            && loss.message.contains("the state work bound is reached"),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
+fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
+    let definition =
+        ProductDefinitionId::mint("test:design:definition#root").expect("identity grammar");
+    let consumed = Consumed {
+        placed: BTreeMap::from([(5, Some(1)), (7, None), (8, None)]),
+        ..Consumed::default()
+    };
+    let mut head = read(3, Topology::default(), Vec::new());
+    head.head_consumed = BTreeMap::from([
+        (5, body("consumed", None).id),
+        (7, body("stated", None).id),
+        (8, body("late", None).id),
+    ]);
+    head.head_unnamed = BTreeSet::from([body("loose", None).id]);
+    let evaluation = Evaluation {
+        id: evaluation_id(STREAM, 10).expect("an evaluation id"),
+        scope: definition.clone(),
+        configuration: None,
+        of: after("a"),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Current(Position::After(Member::Feature(feature_id("a")))),
+            delta: StateDelta {
+                records: Topology {
+                    bodies: vec![body("stated", None)],
+                    ..Topology::default()
+                },
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    };
+    let loss = unheld(
+        &definition,
+        "BREP.x",
+        &consumed,
+        &head,
+        Some(&definition),
+        std::slice::from_ref(&evaluation),
+    )
+    .expect("a loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
+    assert!(
+        loss.message.contains("f3d:brep:entity#late")
+            && loss.message.contains("f3d:brep:entity#loose")
+            && !loss.message.contains("f3d:brep:entity#stated")
+            && !loss.message.contains("f3d:brep:entity#consumed"),
+        "{}",
+        loss.message
+    );
+    let loss =
+        unheld(&definition, "BREP.x", &consumed, &head, None, &[evaluation]).expect("a loss");
+    assert!(
+        !loss.message.contains("f3d:brep:entity#loose"),
+        "{}",
+        loss.message
+    );
+}
