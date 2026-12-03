@@ -1,29 +1,69 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The producers of features that a test states as v10 feature rows, without
-//! their timeline records.
+//! The producers of features that a test states as rows, without their
+//! timeline records.
 
 use std::collections::HashMap;
 
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::{
-    features::selections::{BodySelection, InsertedBodies},
-    members::DistinctMembers,
-};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::ids::BodyId;
 
 use crate::design::stored_results::Producer;
 use crate::history::feature_outputs::SourceOutputs;
 use crate::history_records::AsmHistory;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-/// The derived base scopes that `feature` names in its `derived_base_scopes`
-/// property, in record-index order.
+/// What a feature row states about the bodies its feature makes.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Made {
+    /// Nothing: the feature has no stored results.
+    Unstated,
+    /// The stored results of a Base Feature.
+    Stored(Vec<BodyId>),
+    /// An Insert Bodies feature, whose outputs are its results.
+    Inserted,
+    /// A Move Body feature, whose outputs are its results in a Base Feature
+    /// scope.
+    Moved,
+}
+
+/// A feature as a test states it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FeatureRow {
+    pub(crate) id: FeatureId,
+    pub(crate) ordinal: u64,
+    pub(crate) suppressed: Option<bool>,
+    /// The scope the feature projects.
+    pub(crate) native_ref: Option<String>,
+    /// The record indices, comma separated, of the derived base scopes that
+    /// are one feature with it.
+    pub(crate) derived_base_scopes: Option<String>,
+    pub(crate) made: Made,
+    /// The bodies the feature makes.
+    pub(crate) outputs: Vec<BodyId>,
+}
+
+impl FeatureRow {
+    /// The unsuppressed feature `id` of `scope`, which states no results and
+    /// makes no bodies.
+    pub(crate) fn new(id: &str, scope: &str) -> Self {
+        Self {
+            id: FeatureId::mint(id).unwrap(),
+            ordinal: 0,
+            suppressed: None,
+            native_ref: Some(scope.to_owned()),
+            derived_base_scopes: None,
+            made: Made::Unstated,
+            outputs: Vec::new(),
+        }
+    }
+}
+
+/// The derived base scopes that `feature` names, in record-index order.
 fn derived_base_scopes<'a>(
-    feature: &Feature,
+    feature: &FeatureRow,
     scopes: &'a [DesignParameterScope],
 ) -> Option<Vec<&'a DesignParameterScope>> {
-    let records = feature
-        .source_properties
-        .get(&cadmpeg_core::nonblank_literal!("derived_base_scopes"))?;
+    let records = feature.derived_base_scopes.as_deref()?;
     let stream = feature
         .native_ref
         .as_deref()
@@ -39,32 +79,25 @@ fn derived_base_scopes<'a>(
         .collect()
 }
 
-fn producers<'a>(features: &[Feature], scopes: &'a [DesignParameterScope]) -> Vec<Producer<'a>> {
+fn producers<'a>(features: &[FeatureRow], scopes: &'a [DesignParameterScope]) -> Vec<Producer<'a>> {
     features
         .iter()
         .filter_map(|feature| {
             let native = feature.native_ref.as_deref()?;
             let scope = scopes.iter().find(|scope| scope.id == native)?;
-            let outputs = feature.evaluation.outputs().as_slice();
-            let results = match feature.evaluation.definition() {
-                FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                    bodies: BodySelection::Resolved { bodies, .. },
-                }) => Some(bodies.as_slice()),
-                FeatureDefinition::Operation(FeatureOperation::InsertBodies {
-                    bodies: InsertedBodies::Resolved { .. },
-                }) => Some(outputs),
-                FeatureDefinition::Operation(FeatureOperation::MoveBody { .. })
-                    if scope.kind() == DesignFeatureKind::BaseFeature =>
-                {
-                    Some(outputs)
+            let results = match &feature.made {
+                Made::Stored(bodies) => Some(bodies.clone()),
+                Made::Inserted => Some(feature.outputs.clone()),
+                Made::Moved if scope.kind() == DesignFeatureKind::BaseFeature => {
+                    Some(feature.outputs.clone())
                 }
-                _ => None,
+                Made::Moved | Made::Unstated => None,
             };
             Some(Producer {
                 scope,
                 id: feature.id.clone(),
                 group: derived_base_scopes(feature, scopes),
-                results: results.map(<[_]>::to_vec),
+                results,
             })
         })
         .collect()
@@ -75,7 +108,7 @@ fn producers<'a>(features: &[Feature], scopes: &'a [DesignParameterScope]) -> Ve
 /// outputs the bodies that the decoder takes as the bodies it makes: its stored
 /// results, else the bodies bound to its scope, else none.
 pub(crate) fn bind_feature_outputs(
-    features: &mut [Feature],
+    features: &mut [FeatureRow],
     scopes: &[DesignParameterScope],
     histories: &mut [AsmHistory],
     active_bodies: &[cadmpeg_ir::topology::Body],
@@ -94,14 +127,11 @@ pub(crate) fn bind_feature_outputs(
         let Some(producer) = producers.iter().find(|producer| producer.id == feature.id) else {
             continue;
         };
-        let bodies = producer
+        feature.outputs = producer
             .results
             .clone()
             .or_else(|| bound.bodies.get(&producer.scope.id).cloned())
             .unwrap_or_default();
-        feature
-            .evaluation
-            .set_outputs(DistinctMembers::try_from(bodies).expect("distinct bound bodies"));
     }
     Ok(bound)
 }

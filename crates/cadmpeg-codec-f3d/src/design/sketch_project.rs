@@ -480,7 +480,7 @@ pub(crate) fn project_planar_sketches(
             continue;
         };
         let sketch = crate::ids::neutral_sketch_id(placement);
-        if crate::design::sketches::text_geometry(text).is_none() {
+        if !crate::design::sketches::text_admits(text) {
             continue;
         }
         let geometry = SketchGeometry::Text(Box::new(text.clone()));

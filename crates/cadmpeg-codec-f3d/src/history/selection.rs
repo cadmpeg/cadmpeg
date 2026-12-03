@@ -291,13 +291,13 @@ pub(super) fn incident_loop_counts_satisfy_sides(counts: &[i64], required: &[Opt
 }
 
 pub(super) fn bind_face_selection(
-    selection: &mut cadmpeg_ir::features::selections::FaceSelection,
+    selection: &mut crate::design::face_resolve::FaceSelection,
     scope: &crate::records::feature::scope::DesignParameterScope,
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
     operands: &[crate::records::topology::face::DesignFaceOperand],
     updated_face_slots: &[i64],
 ) {
-    let cadmpeg_ir::features::selections::FaceSelection::Native(native) = selection else {
+    let crate::design::face_resolve::FaceSelection::Native(native) = selection else {
         return;
     };
     if native == &scope.id {
@@ -391,7 +391,7 @@ pub(super) fn bind_face_selection(
         ) {
             if !matches!(
                 resolved,
-                cadmpeg_ir::features::selections::FaceSelection::Native(_)
+                crate::design::face_resolve::FaceSelection::Native(_)
             ) {
                 *selection = resolved;
             }
@@ -495,7 +495,7 @@ pub(super) fn bind_face_selection(
         faces.push(candidate.clone());
     }
     if !faces.is_empty() {
-        *selection = cadmpeg_ir::features::selections::FaceSelection::Resolved {
+        *selection = crate::design::face_resolve::FaceSelection::Resolved {
             faces,
             native: native.to_owned(),
         };

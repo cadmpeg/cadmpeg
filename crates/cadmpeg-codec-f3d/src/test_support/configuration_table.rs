@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic configuration-table documents and Design configuration root records.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::parameters::{DesignParameter as NeutralParameter, ParameterValue};
 use cadmpeg_ir::report::export::ExportReport;
-use cadmpeg_ir::{
-    design::ids::{FeatureId, ParameterId},
-    features::{Feature, FeatureDefinition, FeatureOperation},
-};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::{Map, Value};
 
@@ -387,41 +381,40 @@ pub(crate) fn scope(index: u32) -> DesignParameterScope {
     )
 }
 
+/// A parameter of the design, as a configuration column names it.
+#[derive(Debug, Clone)]
+pub(crate) struct NeutralParameter {
+    pub(crate) id: ParameterId,
+    pub(crate) name: String,
+    pub(crate) expression: String,
+    pub(crate) value: Option<CellValue>,
+    pub(crate) native_ref: Option<String>,
+}
+
+/// A feature of the design, as a configuration column names it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct NeutralFeature {
+    pub(crate) id: FeatureId,
+    pub(crate) name: Option<String>,
+    pub(crate) suppressed: Option<bool>,
+    pub(crate) native_ref: Option<String>,
+}
+
 pub(crate) fn neutral_parameter(native: &DesignParameter) -> NeutralParameter {
     NeutralParameter {
-        product_definition: None,
         id: crate::ids::neutral_parameter_id(native),
-        owner: None,
-        ordinal: 0,
         name: native.name().to_owned(),
         expression: "10 mm".into(),
-        display: None,
         value: None,
-        dependencies: cadmpeg_ir::members::DistinctMembers::default(),
-        properties: BTreeMap::new(),
-        pmi: None,
         native_ref: None,
     }
 }
 
-pub(crate) fn neutral_feature(scope: &DesignParameterScope, dependency: &str) -> Feature {
-    Feature {
-        product_definition: None,
+pub(crate) fn neutral_feature(scope: &DesignParameterScope) -> NeutralFeature {
+    NeutralFeature {
         id: crate::ids::neutral_feature_id(scope),
-        ordinal: 1,
         name: Some("Extrusion 2".into()),
         suppressed: Some(false),
-        dependencies: std::iter::once(FeatureId::mint(dependency).unwrap()).collect(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Extrude".into(),
-                parameters: BTreeMap::new(),
-            }),
-        ),
         native_ref: None,
     }
 }
@@ -433,7 +426,7 @@ pub(crate) struct Natives {
     pub(crate) owners: Vec<DesignParameterOwner>,
     pub(crate) scopes: Vec<DesignParameterScope>,
     pub(crate) neutral_parameters: Vec<NeutralParameter>,
-    pub(crate) neutral_features: Vec<Feature>,
+    pub(crate) neutral_features: Vec<NeutralFeature>,
 }
 
 impl Natives {
@@ -442,7 +435,7 @@ impl Natives {
         let scopes = vec![scope(314)];
         Self {
             neutral_parameters: parameters.iter().map(neutral_parameter).collect(),
-            neutral_features: vec![neutral_feature(&scopes[0], "f3d:model:feature#sketch")],
+            neutral_features: vec![neutral_feature(&scopes[0])],
             owners: vec![owner(STREAM, 330, 329)],
             parameters,
             scopes,
@@ -522,7 +515,7 @@ impl Natives {
                     cell: ParameterCell {
                         expression: parameter.expression.clone(),
                         value: match parameter.value {
-                            Some(ParameterValue::Length(length)) => Some(CellValue::Length(length)),
+                            Some(CellValue::Length(length)) => Some(CellValue::Length(length)),
                             _ => None,
                         },
                     },
@@ -560,7 +553,7 @@ impl Natives {
 pub(crate) struct NeutralTargets<'a> {
     targets: ConfigurationTargets<'a>,
     parameters: &'a [NeutralParameter],
-    features: &'a [Feature],
+    features: &'a [NeutralFeature],
 }
 
 impl ColumnRecords for NeutralTargets<'_> {
@@ -575,12 +568,10 @@ impl ColumnRecords for NeutralTargets<'_> {
             .iter()
             .find(|parameter| parameter.id == id)?;
         let quantity = parameter.value.as_ref().and_then(|value| match value {
-            ParameterValue::Length(_) => Some(Quantity::LENGTH),
-            ParameterValue::Angle(_) => Some(Quantity::ANGLE),
-            ParameterValue::Real(_) => Some(Quantity::REAL),
-            ParameterValue::Integer(_) | ParameterValue::Boolean(_) | ParameterValue::String(_) => {
-                None
-            }
+            CellValue::Length(_) => Some(Quantity::LENGTH),
+            CellValue::Angle(_) => Some(Quantity::ANGLE),
+            CellValue::Real(_) => Some(Quantity::REAL),
+            CellValue::Integer(_) | CellValue::Boolean(_) | CellValue::String(_) => None,
         });
         Some((id, quantity))
     }

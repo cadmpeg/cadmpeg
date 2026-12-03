@@ -2,25 +2,14 @@
 
 use super::{history_in_source, native_base_feature};
 use crate::loss::F3dLossCode;
-use crate::test_support::producers::bind_feature_outputs;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::{features::selections::BodySelection, members::DistinctMembers};
+use crate::test_support::producers::{bind_feature_outputs, Made};
 
 #[test]
 fn feature_outputs_keep_complete_stored_body_selection() {
     for bound in [false, true] {
         let (mut feature, scope, _, body) = native_base_feature();
         if bound {
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(
-                    FeatureOperation::BaseFeature {
-                        bodies: BodySelection::Resolved {
-                            bodies: DistinctMembers::try_from(vec![body.id.clone()]).unwrap(),
-                            native: scope.id.clone(),
-                        },
-                    },
-                ));
+            feature.made = Made::Stored(vec![body.id.clone()]);
         }
         let losses = bind_feature_outputs(
             std::slice::from_mut(&mut feature),
@@ -32,7 +21,7 @@ fn feature_outputs_keep_complete_stored_body_selection() {
         )
         .unwrap()
         .losses;
-        assert_eq!(feature.evaluation.outputs().as_slice(), [body.id]);
+        assert_eq!(feature.outputs.as_slice(), [body.id]);
         assert_eq!(
             losses
                 .iter()
@@ -61,23 +50,8 @@ fn feature_outputs_keep_the_copies_of_a_base_feature_copy() {
             })
             .unwrap();
         let copy = cadmpeg_ir::ids::BodyId::mint("test:model:body#9").unwrap();
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(FeatureOperation::MoveBody {
-                bodies: BodySelection::Resolved {
-                    bodies: DistinctMembers::try_from(vec![body.id.clone()]).unwrap(),
-                    native: scope.id.clone(),
-                },
-                translation: cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
-                    0.0, 0.0, 0.0,
-                ))
-                .unwrap(),
-                rotation: None,
-                copies: 1,
-            }));
-        feature
-            .evaluation
-            .set_outputs(DistinctMembers::try_from(vec![copy.clone()]).unwrap());
+        feature.made = Made::Moved;
+        feature.outputs = vec![copy.clone()];
         bind_feature_outputs(
             std::slice::from_mut(&mut feature),
             std::slice::from_ref(&scope),
@@ -92,11 +66,7 @@ fn feature_outputs_keep_the_copies_of_a_base_feature_copy() {
         } else {
             body.id
         };
-        assert_eq!(
-            feature.evaluation.outputs().as_slice(),
-            [expected],
-            "{kind:?}"
-        );
+        assert_eq!(feature.outputs.as_slice(), [expected], "{kind:?}");
     }
 }
 
@@ -104,18 +74,8 @@ fn feature_outputs_keep_the_copies_of_a_base_feature_copy() {
 fn feature_outputs_keep_the_copies_that_a_paste_into_another_component_inserts() {
     let (mut feature, scope, _, body) = native_base_feature();
     let copy = cadmpeg_ir::ids::BodyId::mint("test:model:body#9").unwrap();
-    feature
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(
-            FeatureOperation::InsertBodies {
-                bodies: cadmpeg_ir::features::selections::InsertedBodies::Resolved {
-                    native: scope.id.clone(),
-                },
-            },
-        ));
-    feature
-        .evaluation
-        .set_outputs(DistinctMembers::try_from(vec![copy.clone()]).unwrap());
+    feature.made = Made::Inserted;
+    feature.outputs = vec![copy.clone()];
     // Slot 2 of the chain has no active body, so a re-derived output set
     // would be partial and charged.
     let losses = bind_feature_outputs(
@@ -128,7 +88,7 @@ fn feature_outputs_keep_the_copies_that_a_paste_into_another_component_inserts()
     )
     .unwrap()
     .losses;
-    assert_eq!(feature.evaluation.outputs().as_slice(), [copy]);
+    assert_eq!(feature.outputs.as_slice(), [copy]);
     assert!(losses
         .iter()
         .all(|loss| loss.code != F3dLossCode::FeatureOutputBodyUnbound.kind()));

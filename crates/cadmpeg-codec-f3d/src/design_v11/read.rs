@@ -146,8 +146,7 @@ impl<'a> Index<'a> {
             .filter_map(|scope| {
                 let combine = scope.combine_operation()?;
                 if !combine.keep_tools
-                    || combine.operation
-                        != cadmpeg_ir::features::operation_settings::BooleanKind::Join
+                    || combine.operation != crate::records::feature::combine::BooleanKind::Join
                 {
                     return None;
                 }

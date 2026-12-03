@@ -67,7 +67,7 @@ fn a_configuration_edit_makes_the_configurations_differ() {
 #[test]
 fn a_feature_state_a_configuration_does_not_state_is_the_feature_s_own_state() {
     let mut natives = Natives::complete();
-    let mut suppressed = neutral_feature(&scope(2), "f3d:test:feature#a");
+    let mut suppressed = neutral_feature(&scope(2));
     suppressed.suppressed = Some(true);
     natives.neutral_features.push(suppressed.clone());
     let bases = Bases {

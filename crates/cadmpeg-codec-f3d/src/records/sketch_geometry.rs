@@ -9,7 +9,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::sketches::TextPlacement;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -2530,6 +2529,16 @@ impl SketchNurbsPoles {
         };
         poles.iter().map(|pole| pole.weight.get())
     }
+}
+
+/// Placement of sketch text about one anchor point.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TextPlacement<P> {
+    /// Point the text is placed and rotated about, in sketch coordinates.
+    pub(crate) anchor: P,
+    /// Counterclockwise rotation from the sketch u axis.
+    pub(crate) rotation: cadmpeg_ir::scalar::Angle,
 }
 
 #[cfg(test)]

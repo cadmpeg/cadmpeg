@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Form cage references and bind committed neutral cages.
 
+pub(crate) mod construction;
+
 use crate::container::ContainerScan;
 use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::ids::{self, native_stream};
@@ -17,7 +19,11 @@ use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 
 use crate::loss::F3dLossCode;
-use cadmpeg_ir::features::form::{
+use cadmpeg_ir::ids::{NativeId, SubdId};
+use cadmpeg_ir::members::NonEmptyMembers;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::subd::SubdSurface;
+use construction::{
     FormCageBinding, FormCageObservation, FormClosureEvidence, FormConstruction,
     FormExternalVersion, FormInputPath, FormInputs, FormKnownOrder, FormListRole, FormMember,
     FormMembership, FormNativeList, FormNativeMember, FormNativeReference,
@@ -25,10 +31,6 @@ use cadmpeg_ir::features::form::{
     FormPositionEvidence, FormReferenceGroup, FormReferenceRole, FormResource,
     FormResourceAssociation, FormResourceAvailability, FormResourceStateEvidence,
 };
-use cadmpeg_ir::ids::{NativeId, SubdId};
-use cadmpeg_ir::members::NonEmptyMembers;
-use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::subd::SubdSurface;
 
 fn record_id(
     scope: &DesignParameterScope,

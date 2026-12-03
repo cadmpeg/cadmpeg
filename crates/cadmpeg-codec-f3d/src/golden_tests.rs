@@ -1112,11 +1112,10 @@ fn golden_fixtures_match_builders() {
 /// Every key the wire-shape cut deleted is now refused where it used to sit.
 ///
 /// The skin construction is exercised on the document route through the
-/// synthetic `skin_surface` fixture; the other three sites are refused
+/// synthetic `skin_surface` fixture; the vector offset roles are refused
 /// by the type that owns them.
 #[test]
 fn the_deleted_wire_keys_are_refused_at_the_level_they_were_deleted_from() {
-    use cadmpeg_ir::features::FeatureDefinition;
     use cadmpeg_ir::geometry::procedural_curves::VectorOffsetRoles;
 
     let decoded = F3dCodec
@@ -1146,36 +1145,6 @@ fn the_deleted_wire_keys_are_refused_at_the_level_they_were_deleted_from() {
         .expect_err("inner_count lives only on the compact layout that owns it")
         .to_string();
     assert!(error.contains("inner_count"), "{error}");
-
-    let face_maker_object = cadmpeg_core::json!({"kind": "extrude", "value": {
-        "direction": {"kind": "explicit", "source": {"kind": "custom"},
-                      "vector": {"x": 0.0, "y": 0.0, "z": 1.0}},
-        "extent": {"kind": "symmetric",
-                   "side": {"termination": {"kind": "blind", "length": 12.0}}},
-        "face_maker": {"class": "Part::FaceMakerBullseye", "mode": "bullseye"},
-        "inner_wire_taper": "inverted",
-        "op": "new_body",
-        "profile": {"kind": "native", "value": "fcstd:native:property#X:Base"},
-        "solid": true,
-        "start": {"kind": "profile_plane"},
-    }});
-    assert!(json::from_value::<FeatureDefinition>(face_maker_object.clone()).is_err());
-    let error = json::from_value::<cadmpeg_ir::features::FeatureOperation>(face_maker_object)
-        .expect_err("the face maker is its class")
-        .to_string();
-    assert!(error.contains("invalid type: map"), "{error}");
-
-    let solver_scalar_object = cadmpeg_core::json!({
-        "kind": "angle_difference",
-        "first": {"variable_type": 4, "key": 1},
-        "second": 2,
-    });
-    let error = json::from_value::<cadmpeg_ir::sketches::SketchConstraintDefinitionInput>(
-        solver_scalar_object,
-    )
-    .expect_err("a solver scalar slot is its key")
-    .to_string();
-    assert!(error.contains("invalid type: map"), "{error}");
 
     let labelled = cadmpeg_core::json!({
         "source": 7,

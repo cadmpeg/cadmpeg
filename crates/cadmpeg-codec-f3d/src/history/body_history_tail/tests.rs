@@ -5,10 +5,8 @@ use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::test_support::producers::{FeatureRow, Made};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::members::DistinctMembers;
 use cadmpeg_ir::products::ProductDefinition;
 
 fn body(slot: i64) -> BodyId {
@@ -89,7 +87,7 @@ fn history_at(source: &str, previous: Option<i64>) -> AsmHistory {
 }
 
 fn collect(
-    features: &[Feature],
+    features: &[FeatureRow],
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
@@ -111,7 +109,7 @@ fn collect(
     )
 }
 
-fn changes<'a>(features: &'a [Feature], placements: &[Option<PlacedState>]) -> Vec<Change<'a>> {
+fn changes<'a>(features: &'a [FeatureRow], placements: &[Option<PlacedState>]) -> Vec<Change<'a>> {
     let mut placements = placements.iter();
     features
         .iter()
@@ -120,7 +118,7 @@ fn changes<'a>(features: &'a [Feature], placements: &[Option<PlacedState>]) -> V
             (feature.suppressed != Some(true)).then(|| Change {
                 feature: &feature.id,
                 ordinal: feature.ordinal,
-                bodies: feature.evaluation.outputs().as_slice(),
+                bodies: feature.outputs.as_slice(),
                 placement: placement.copied().flatten(),
             })
         })
@@ -143,26 +141,12 @@ fn scope(current: i64) -> DesignParameterScope {
     scope
 }
 
-fn feature(scope: &DesignParameterScope, slot: i64) -> Feature {
-    Feature {
-        id: FeatureId::mint(format!("test:model:feature#{slot}")).unwrap(),
+fn feature(scope: &DesignParameterScope, slot: i64) -> FeatureRow {
+    FeatureRow {
         ordinal: 1,
-        product_definition: None,
-        name: Some("Panel feature".into()),
         suppressed: Some(false),
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Synthetic".into(),
-                parameters: BTreeMap::new(),
-            }),
-            DistinctMembers::try_from(vec![body(slot)]).unwrap(),
-        ),
-        native_ref: Some(scope.id.clone()),
+        outputs: vec![body(slot)],
+        ..FeatureRow::new(&format!("test:model:feature#{slot}"), &scope.id)
     }
 }
 
@@ -221,8 +205,6 @@ fn a_feature_at_the_head_state_retains_no_change_when_its_previous_state_is_unli
 
 #[test]
 fn a_stored_result_in_another_history_retains_its_unproved_tail() {
-    use cadmpeg_ir::features::selections::BodySelection;
-
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#1",
         DesignFeatureKind::BaseFeature,
@@ -236,16 +218,9 @@ fn a_stored_result_in_another_history_retains_its_unproved_tail() {
         .unwrap();
     let mut feature = feature(&scope, 1);
     let across = BodyId::mint("f3d:brep/other.smbh/brep:entity#1").unwrap();
-    let results = DistinctMembers::try_from(vec![body(1), across.clone()]).unwrap();
-    feature.evaluation = FeatureEvaluation::new(
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Resolved {
-                bodies: results.clone(),
-                native: scope.id.clone(),
-            },
-        }),
-        Default::default(),
-    );
+    let results = vec![body(1), across.clone()];
+    feature.made = Made::Stored(results.clone());
+    feature.outputs.clear();
     let mut histories = [
         history_at("panel.smbh", None),
         history_at("other.smbh", Some(59)),
@@ -264,10 +239,7 @@ fn a_stored_result_in_another_history_retains_its_unproved_tail() {
         None,
     )
     .unwrap();
-    assert_eq!(
-        features[0].evaluation.outputs().as_slice(),
-        results.as_slice()
-    );
+    assert_eq!(features[0].outputs.as_slice(), results.as_slice());
     assert!(bound.losses.is_empty());
     let found = super::collect(&changes(&features, &bound.placements), &histories, None);
     let losses = losses(&found, &[owner]);
@@ -316,7 +288,7 @@ fn a_later_body_change_is_reported_with_the_definition_that_holds_the_body() {
     let mut foreign = feature(&scope, 2);
     foreign.id = FeatureId::mint("test:model:feature#foreign-cut").unwrap();
     foreign.ordinal = 2;
-    foreign.evaluation.set_outputs(Default::default());
+    foreign.outputs.clear();
     let features = [before, foreign];
     let found = collect(&features, &[scope], &[history()], &Default::default(), None);
     assert_eq!(found.tails.len(), 1);
@@ -509,7 +481,7 @@ fn assert_unresolved_owner(definitions: &[ProductDefinition], gap: &str) {
 }
 
 fn assert_unproved(
-    features: &[Feature],
+    features: &[FeatureRow],
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
     interval: &str,
@@ -517,7 +489,7 @@ fn assert_unproved(
     let found = collect(features, scopes, histories, &Default::default(), None);
     assert_eq!(found.tails.len(), 1);
     let mut owner = definition();
-    owner.bodies = features[0].evaluation.outputs().clone();
+    owner.bodies = features[0].outputs.clone();
     let losses = losses(&found, &[owner]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
@@ -561,8 +533,6 @@ fn a_body_with_an_unknown_slot_keeps_the_tail() {
     let scope = scope(59);
     let mut feature = feature(&scope, 1);
     let unknown = BodyId::mint("f3d:brep/panel.smbh/brep:entity#unread").unwrap();
-    feature
-        .evaluation
-        .set_outputs(DistinctMembers::try_from(vec![unknown]).unwrap());
+    feature.outputs = vec![unknown];
     assert_unproved(&[feature], &[scope], &[history()], "from state 59 to 64");
 }

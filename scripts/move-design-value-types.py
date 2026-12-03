@@ -79,6 +79,18 @@ for _item in ("CellAddress", "SpreadsheetCell", "SpreadsheetDimension", "Spreads
 LOCAL_MOVES: dict[str, dict[str, str]] = {
     "cadmpeg-codec-sldprt": {"features::PrincipalPlane": "classification::PrincipalPlane"},
     "cadmpeg-codec-freecad": {"sketches::SketchLocus": "design::sketch_curve::SketchLocus"},
+    "cadmpeg-codec-f3d": {
+        "features::evaluation::HistoricalEdgeCarrier": "history_records::HistoricalEdgeCarrier",
+        "features::evaluation::HistoricalEdgeCurve": "history_records::HistoricalEdgeCurve",
+        "features::evaluation::HistoricalFaceSurface": "history_records::HistoricalFaceSurface",
+        "features::form": "design::feature_project::form_cages::construction",
+        "features::operation_settings::BooleanKind": "records::feature::combine::BooleanKind",
+        "features::selections::FaceSelection": "design::face_resolve::FaceSelection",
+        "features::sheet_metal_forms::SheetMetalHemBendPosition":
+            "records::feature::sheet_metal::SheetMetalHemBendPosition",
+        "features::surface_inputs::SurfaceExtension": "records::feature::surface_ops::SurfaceExtension",
+        "sketches::TextPlacement": "records::sketch_geometry::TextPlacement",
+    },
 }
 
 USE_START = re.compile(r"^([ \t]*)((?:pub(?:\([^)]*\))?[ \t]+)?use[ \t]+)", re.M)

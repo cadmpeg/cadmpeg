@@ -5,15 +5,10 @@ mod repeated_owners;
 
 use crate::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::document::{Model, Topology};
-use cadmpeg_ir::features::Feature;
-use cadmpeg_ir::features::FeatureContent;
-use cadmpeg_ir::features::FeatureDefinition;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::ids::RegionId;
-use cadmpeg_ir::members::DistinctMembers;
 use cadmpeg_ir::schema::rewrite::typed::TextReplacements;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::topology::BodyKind;
@@ -25,30 +20,6 @@ use super::member_source;
 use crate::f3z::merge::{extend_native, occurrence_key, OccurrenceScope};
 use crate::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
-use cadmpeg_ir::features::FeatureOperation;
-
-fn feature(id: &str, ordinal: u64) -> Feature {
-    Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "test".into(),
-                parameters: std::collections::BTreeMap::new(),
-            }),
-        ),
-        native_ref: None,
-    }
-}
 
 #[test]
 fn member_definition_preserves_the_body_transform_inside_each_placement() {
@@ -288,7 +259,6 @@ fn repeated_occurrence_merge_remaps_typed_graphs_disjointly() {
 #[test]
 fn occurrence_merge_rewrites_only_member_native_record_text() {
     use cadmpeg_ir::document::EntityRewrite;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::NativeRecord;
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -318,11 +288,7 @@ fn occurrence_merge_rewrites_only_member_native_record_text() {
             "f3d:Design1/BulkStream.dat:design-construction-operand-group#8",
         ),
     ] {
-        let profile = ProfileRef::Planar(PlanarProfileRef::Native(source.into()));
-        assert_eq!(
-            scope.rewrite(profile).unwrap(),
-            ProfileRef::Planar(PlanarProfileRef::Native(expected.into()))
-        );
+        assert_eq!(scope.rewrite(source.to_owned()).unwrap(), expected);
     }
 }
 
