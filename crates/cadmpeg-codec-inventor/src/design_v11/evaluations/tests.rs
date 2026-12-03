@@ -611,7 +611,7 @@ fn a_base_at_the_current_position_cannot_share_different_spline_bytes() {
         .push(Region::new(region.clone(), body(7).id, vec![shell.clone()]));
     geometry.shells.push(Shell::new(shell.clone(), region));
     geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint("inventor:brep:entity#10").expect("face"),
         shell,
         surface: geometry.surfaces[0].id.clone(),

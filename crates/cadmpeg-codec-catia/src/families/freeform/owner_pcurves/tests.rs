@@ -209,7 +209,7 @@ fn fixture() -> CadIr {
             ),
         });
         ir.geometry.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: face.clone(),
             shell: ShellId::mint("catia:test:shell#one").expect("shell id"),
             surface,

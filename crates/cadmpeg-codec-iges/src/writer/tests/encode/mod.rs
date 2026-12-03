@@ -1015,7 +1015,7 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
         ),
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face_id.clone(),
         shell: shell_id.clone(),
         surface: surface_id,

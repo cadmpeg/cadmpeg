@@ -2689,7 +2689,7 @@ pub(crate) mod tests {
         }))
         .expect("FromFace group");
         let faces = vec![Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: face(10),
             shell: ShellId::mint("test:model:shell#shell").expect("identity grammar"),
             surface: SurfaceId::mint("test:model:surface#surface").expect("identity grammar"),

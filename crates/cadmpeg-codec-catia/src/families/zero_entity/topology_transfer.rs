@@ -745,7 +745,7 @@ pub(super) fn transfer_closed_face_topology(
                 return Some(Err(error));
             }
             let face_record = Face {
-non_boundary_wires: Default::default(),
+non_boundary_wires: Vec::new(),
                 id: copied_id!(face_id, FaceId),
                 shell: copied_id!(shell_id, ShellId),
                 surface: copied_id!(surface_ids_by_position[&run.carrier_pos], SurfaceId),

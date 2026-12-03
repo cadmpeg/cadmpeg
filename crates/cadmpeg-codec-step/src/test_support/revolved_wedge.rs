@@ -173,7 +173,7 @@ impl Builder {
             boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).expect("non-empty ring")),
         });
         self.ir.geometry.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: id(FaceId::mint, "face", key),
             shell: id(ShellId::mint, "shell", "wedge"),
             surface: id(SurfaceId::mint, "surface", key),

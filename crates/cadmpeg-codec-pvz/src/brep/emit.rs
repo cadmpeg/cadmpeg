@@ -894,7 +894,7 @@ impl Writer<'_, '_, '_, '_> {
                 };
                 self.ctx.charge_entities(1, "pvz exact face")?;
                 self.sink.geometry.faces.push(Face {
-                    non_boundary_wires: Default::default(),
+                    non_boundary_wires: Vec::new(),
                     id: face_id.clone(),
                     shell: self.ids.shell(0),
                     surface: self.ids.surface(index),

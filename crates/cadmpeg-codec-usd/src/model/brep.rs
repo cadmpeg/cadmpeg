@@ -861,7 +861,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         };
         let shell = face_shell[face].unwrap_or_default();
         out.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: face_id.clone(),
             shell: id::shell(key, shell),
             surface: surface.clone(),

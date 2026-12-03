@@ -1534,7 +1534,7 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
         .shells
         .push(Shell::new(shell.clone(), region));
     source_less.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell,
         surface: surface.clone(),

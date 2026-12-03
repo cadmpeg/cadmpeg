@@ -695,7 +695,7 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
         source_object: None,
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell,
         surface,

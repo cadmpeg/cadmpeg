@@ -155,7 +155,7 @@ impl Sheet {
     fn faced(mut self, loops: FaceLoops) -> CadIr {
         let geometry = &mut self.ir.geometry;
         geometry.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: id(FaceId::mint, "face", "face"),
             shell: id(ShellId::mint, "shell", "sheet"),
             surface: id(SurfaceId::mint, "surface", "face"),

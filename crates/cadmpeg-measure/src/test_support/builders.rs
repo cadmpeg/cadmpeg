@@ -790,7 +790,7 @@ impl Builder {
             FaceLoops::unspecified(loops)
         };
         self.ir.geometry.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: face.clone(),
             shell: id(ShellId::mint, "shell", 0),
             surface: surface.clone(),

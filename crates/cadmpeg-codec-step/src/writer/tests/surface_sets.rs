@@ -23,7 +23,7 @@ fn whole_patch_sheet() -> CadIr {
         source_object: None,
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint(id("face")).unwrap(),
         shell: ShellId::mint(id("shell")).unwrap(),
         surface: SurfaceId::mint(id("surface")).unwrap(),

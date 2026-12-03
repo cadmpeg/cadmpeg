@@ -436,7 +436,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             source_carriers.admit_face(
                 ir,
                 Face {
-                    non_boundary_wires: Default::default(),
+                    non_boundary_wires: Vec::new(),
                     id: face_id.clone(),
                     shell: shell_id.clone(),
                     surface: surface_id,

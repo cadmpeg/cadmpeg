@@ -1250,7 +1250,7 @@ fn standard_emission_reverses_face_pcurve_range() {
             source_object: None,
         });
         ir.geometry.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: FaceId::mint("catia:standard:face#0").expect("identity grammar"),
             shell: ShellId::mint("catia:test:shell#shell-0").expect("identity grammar"),
             surface: SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar"),
@@ -1408,7 +1408,7 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
         unstated: None,
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint("catia:standard:face#0").expect("fixture face id"),
         shell: ShellId::mint("catia:test:shell#0").expect("fixture shell id"),
         surface: surface_id.clone(),
@@ -1709,7 +1709,7 @@ fn a5_owner_binding_binds_no_surface_without_face_bounds() {
         source_object: None,
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint("catia:standard:face#0").expect("identity grammar"),
         shell: ShellId::mint("catia:standard:shell#0").expect("identity grammar"),
         surface: surface_id,

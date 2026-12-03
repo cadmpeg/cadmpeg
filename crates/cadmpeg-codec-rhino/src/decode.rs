@@ -3985,7 +3985,7 @@ fn stage_extrusion_caps(
             }
         }
         ir.geometry.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: face_id.clone(),
             shell: shell_id.clone(),
             surface: surface_id.clone(),
@@ -4722,7 +4722,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
     }
     for (face_index, (id, shell, surface, sense, color)) in pending_faces.into_iter().enumerate() {
         staged.draft.geometry_mut().faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id,
             shell,
             surface,

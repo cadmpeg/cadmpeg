@@ -124,7 +124,7 @@ pub fn polyhedron(corners: &[[f64; 3]], faces: &[&[usize]]) -> Result<CadIr, Exa
             boundary: LoopBoundary::Ring(LoopRing::new(coedges, Vec::new())?),
         });
         ir.geometry.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: polyhedron_id!(FaceId, "face", face_index),
             shell: shell.clone(),
             surface,

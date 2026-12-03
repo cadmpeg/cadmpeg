@@ -279,7 +279,7 @@ impl SolidBuilder {
         };
         let shell = self.shell_id();
         self.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: face,
             shell,
             surface,

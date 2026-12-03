@@ -619,7 +619,7 @@ mod projected_brep_output_tests {
                 source_object: None,
             }],
             faces: vec![Face {
-                non_boundary_wires: Default::default(),
+                non_boundary_wires: Vec::new(),
                 id: FaceId::mint("test:model:face#plane").expect("face ID"),
                 shell: ShellId::mint("test:model:shell#one").expect("shell ID"),
                 surface: surface_id,

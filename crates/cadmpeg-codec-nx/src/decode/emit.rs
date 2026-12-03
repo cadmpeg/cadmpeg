@@ -1594,7 +1594,7 @@ pub(super) fn emit_topology(
         };
         emitted_faces.insert(pending.xmt, pending.id.clone());
         ir.geometry.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: pending.id,
             shell: pending.shell,
             surface: pending.surface,

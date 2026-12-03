@@ -181,7 +181,7 @@ pub fn cylinder_with_curve_sources(
             ),
         });
         ir.geometry.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: id(FaceId::mint, "face", face),
             shell: id(ShellId::mint, "shell", "cylinder"),
             surface: id(SurfaceId::mint, "surface", face),

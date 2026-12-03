@@ -157,7 +157,7 @@ fn pole_triangle(first: usize) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#triangle").unwrap(),
         surface,
@@ -274,7 +274,7 @@ fn spindle_strip() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#strip").unwrap(),
         surface,
@@ -441,7 +441,7 @@ fn long_quarter_cylinder() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#quarter").unwrap(),
         surface,
@@ -585,7 +585,7 @@ fn sphere_less_a_lune() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#lune").unwrap(),
         surface,
@@ -741,7 +741,7 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#half-tube").unwrap(),
         surface,
@@ -896,7 +896,7 @@ fn tube_band() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         loops.push(loop_id);
     }
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#band").unwrap(),
         surface,
@@ -1042,7 +1042,7 @@ fn quad_on_patch(
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#square").unwrap(),
         surface,
@@ -1297,7 +1297,7 @@ fn notched_band(
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#notch").unwrap(),
         surface,
@@ -1504,7 +1504,7 @@ fn accordion_strip(
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#accordion").unwrap(),
         surface,
@@ -1688,7 +1688,7 @@ fn circular_segment() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#segment").unwrap(),
         surface,

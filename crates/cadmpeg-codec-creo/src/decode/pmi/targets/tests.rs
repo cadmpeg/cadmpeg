@@ -132,7 +132,7 @@ fn visible_face(ir: &mut cadmpeg_ir::document::CadIr, face_id: &str, surface: &s
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
     ir.geometry.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: FaceId::try_from(format!("creo:visibgeom:face#{face_id}")).expect("face id"),
         shell: ShellId::try_from("creo:visibgeom:shell#1".to_owned()).expect("shell id"),
         surface: SurfaceId::try_from(surface.to_owned()).expect("surface id"),

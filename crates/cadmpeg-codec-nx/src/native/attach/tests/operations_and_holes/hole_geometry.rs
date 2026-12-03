@@ -76,7 +76,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 source_object: None::<SourceObjectAssociation>,
             });
             geometry.faces.push(Face {
-                non_boundary_wires: Default::default(),
+                non_boundary_wires: Vec::new(),
                 id: FaceId::mint(format!("test:model:entity#face-{ordinal}"))
                     .expect("identity grammar"),
                 shell: ShellId::mint("test:model:entity#shell").expect("identity grammar"),
@@ -508,7 +508,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             assert!(hole_diameters_for_operations(&disconnected, &operations, &outputs).is_empty());
             let mut shared_carrier = ir.clone();
             shared_carrier.geometry.faces.push(Face {
-                non_boundary_wires: Default::default(),
+                non_boundary_wires: Vec::new(),
                 id: FaceId::mint("test:model:entity#unowned-shared-cylinder-face")
                     .expect("identity grammar"),
                 shell: ShellId::mint("test:model:entity#unowned-shell").expect("identity grammar"),
@@ -680,7 +680,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         source_object: None,
                     });
                     chamfered.geometry.faces.push(Face {
-                        non_boundary_wires: Default::default(),
+                        non_boundary_wires: Vec::new(),
                         id: face,
                         shell: ShellId::mint("test:model:entity#shell").expect("identity grammar"),
                         surface,
@@ -804,7 +804,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     source_object: None,
                 });
                 unrelated.geometry.faces.push(Face {
-                    non_boundary_wires: Default::default(),
+                    non_boundary_wires: Vec::new(),
                     id: FaceId::mint("test:model:entity#unrelated-cone-face")
                         .expect("identity grammar"),
                     shell: ShellId::mint("test:model:entity#unrelated-shell")

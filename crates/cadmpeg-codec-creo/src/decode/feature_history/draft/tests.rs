@@ -13,7 +13,7 @@ use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
 fn resolved_hole_face() -> Face {
     Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint("creo:visibgeom:face#11").expect("identity grammar"),
         shell: ShellId::mint("creo:test:shell#1").expect("identity grammar"),
         surface: SurfaceId::mint("creo:visibgeom:surface#11").expect("identity grammar"),

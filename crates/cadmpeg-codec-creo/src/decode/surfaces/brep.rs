@@ -3694,7 +3694,7 @@ pub(in super::super) fn transfer_native_brep(
             source_carriers.admit_face(
                 ir,
                 Face {
-                    non_boundary_wires: Default::default(),
+                    non_boundary_wires: Vec::new(),
                     id: crate::identity::copy_checked_id(face.as_str())?,
                     shell: shell_id,
                     surface,

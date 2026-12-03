@@ -5224,7 +5224,7 @@ fn decode_graph_inner(
             },
         };
         out.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: id_face(f.bridge_attr),
             shell: ShellId::compose(&shell_namespace(), shell_attr),
             surface: id_surf(f.bridge_attr),
@@ -11646,7 +11646,7 @@ mod tests {
                 source_object: None,
             }],
             faces: vec![Face {
-                non_boundary_wires: Default::default(),
+                non_boundary_wires: Vec::new(),
                 id: FaceId::mint("test:model:entity#face").expect("identity grammar"),
                 shell: cadmpeg_ir::ids::ShellId::mint("test:model:entity#shell")
                     .expect("identity grammar"),

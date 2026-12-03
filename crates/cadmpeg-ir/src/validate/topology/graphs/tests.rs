@@ -66,7 +66,7 @@ fn vertex_loop_model(faces: &[(&str, usize, &[&str])], shell_count: usize) -> cr
             .map(|vertex| LoopId::mint(format!("test:model:loop#{face}-{vertex}")).unwrap())
             .collect();
         ir.geometry.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: face_id.clone(),
             shell: shell_id(*shell),
             surface: SurfaceId::mint("test:model:surface#plane").unwrap(),
@@ -269,7 +269,7 @@ fn loopless_model(faces: &[(&str, usize, &str)], shell_count: usize) -> crate::C
             source_object: None,
         });
         ir.geometry.faces.push(Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: FaceId::mint(format!("test:model:face#{face}")).unwrap(),
             shell: shell_id(*shell),
             surface,

@@ -165,7 +165,7 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
         }
     }
     brep.faces.push(Face {
-        non_boundary_wires: Default::default(),
+        non_boundary_wires: Vec::new(),
         id: face_id,
         shell: ShellId::mint(id("shell", 0)).expect("identity grammar"),
         surface: surface_id,

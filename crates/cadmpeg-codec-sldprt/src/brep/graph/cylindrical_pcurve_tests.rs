@@ -46,7 +46,7 @@ fn axial_line_fixture(
             source_object: None,
         }],
         faces: vec![Face {
-            non_boundary_wires: Default::default(),
+            non_boundary_wires: Vec::new(),
             id: face_id.clone(),
             shell: shell_id,
             surface: surface_id,
