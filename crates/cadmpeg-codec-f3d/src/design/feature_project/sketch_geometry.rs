@@ -191,6 +191,16 @@ pub(crate) fn bind_sketch_feature_geometry(
             Ok::<(), CodecError>(())
         };
         match feature.evaluation.definition() {
+            FeatureDefinition::Operation(
+                FeatureOperation::SplitBody {
+                    tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Path(path),
+                    ..
+                }
+                | FeatureOperation::SplitFace {
+                    tool: cadmpeg_ir::features::direct_edit::SplitFaceTool::Path(path),
+                    ..
+                },
+            ) => add_dependency(path_dependency(path))?,
             FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) => {
                 add_dependency(profile_dependency(profile))?;
             }
@@ -295,4 +305,64 @@ pub(crate) fn bind_sketch_feature_geometry(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::features::direct_edit::SplitBodyTool;
+    use cadmpeg_ir::features::profiles::PathRef;
+    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+
+    #[test]
+    fn split_body_sketch_path_adds_owner_dependency() {
+        let sketch = cadmpeg_ir::sketches::SketchId::mint("synthetic:test:sketch#tool").unwrap();
+        let feature = |id: &str, ordinal, operation| Feature {
+            product_definition: None,
+            id: FeatureId::mint(id).unwrap(),
+            ordinal,
+            name: None,
+            suppressed: None,
+            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            source_properties: std::collections::BTreeMap::new(),
+            source_tag: None,
+            source_text: None,
+            source_content: cadmpeg_ir::features::FeatureContent::default(),
+            native_ref: None,
+            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
+                FeatureDefinition::Operation(operation),
+            ),
+        };
+        let owner = feature(
+            "synthetic:test:feature#sketch",
+            0,
+            FeatureOperation::Sketch {
+                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
+            },
+        );
+        let split = feature(
+            "synthetic:test:feature#split",
+            1,
+            FeatureOperation::SplitBody {
+                targets: cadmpeg_ir::features::selections::BodySelection::Native(
+                    "synthetic:targets".into(),
+                ),
+                tool: SplitBodyTool::Path(PathRef::SketchCurves {
+                    sketch,
+                    curves: vec![cadmpeg_ir::sketches::SketchEntityId::mint(
+                        "synthetic:test:sketch-entity#tool-curve",
+                    )
+                    .unwrap()]
+                    .try_into()
+                    .unwrap(),
+                }),
+                extend_tool: None,
+            },
+        );
+        let mut features = vec![owner, split];
+        super::bind_sketch_feature_geometry(&mut features, &[], &[], &[], &[]).unwrap();
+        assert_eq!(
+            features[1].dependencies.as_slice(),
+            std::slice::from_ref(&features[0].id)
+        );
+    }
 }

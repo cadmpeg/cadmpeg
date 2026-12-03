@@ -4019,6 +4019,7 @@ fn check_feature_references(
             FeatureOperation::SplitBody { targets, tool, .. } => {
                 body_selections.push(targets);
                 match tool {
+                    SplitBodyTool::Path(path) => paths.push(path),
                     SplitBodyTool::Faces(faces) => face_selections.push(faces),
                     SplitBodyTool::Plane { plane } => check_plane_feature_reference(
                         findings,
@@ -5699,6 +5700,15 @@ fn check_feature_sketch_references(
             | FeatureDefinition::Operation(operation) => operation,
         };
         match definition {
+            FeatureOperation::SplitBody {
+                tool: SplitBodyTool::Path(path),
+                ..
+            }
+            | FeatureOperation::SplitFace {
+                tool: SplitFaceTool::Path(path),
+                ..
+            } => paths.push(path),
+
             FeatureOperation::Extrude { profile, .. } => {
                 profiles.push(ProfileReference::from(profile));
             }
@@ -5936,6 +5946,27 @@ fn check_feature_sketch_references(
             if !known_sketches.contains(sketch) {
                 ref_error(findings, feature.id.as_str(), description, sketch);
             } else if let Some((owner, ordinal)) = owners.get(sketch) {
+                if matches!(
+                    definition,
+                    FeatureOperation::SplitBody { .. } | FeatureOperation::SplitFace { .. }
+                ) && !feature
+                    .dependencies
+                    .iter()
+                    .any(|dependency| dependency.as_str() == *owner)
+                {
+                    super::record_related_finding(
+                        findings,
+                        Check::ReferentialIntegrity,
+                        Severity::Error,
+                        feature.id.as_str(),
+                        &[owner],
+                        crate::rule!(
+                            "topology.feature-omits-dependency",
+                            "feature omits sketch path dependency `{owner}`"
+                        ),
+                    );
+                }
+
                 if *ordinal >= feature.ordinal {
                     super::record_related_finding(
                         findings,

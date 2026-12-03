@@ -573,6 +573,7 @@ rewrite_record!(SplitFacePlanes, []; (field0));
 rewrite_enum!(SilhouetteSplitMode, []; { Unresolved, FacesOnly, ShelledBody, SolidBody });
 
 rewrite_enum!(SplitBodyTool, []; {
+    Path(field0),
     Faces(field0),
     Plane { plane },
 });

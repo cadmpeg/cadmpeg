@@ -1294,7 +1294,7 @@ mod tests {
                 &ir
             )
             .unwrap(),
-            "2aa1fabd2539372db7994cc1d5f16179c6019c3dbf27f6417f271f1937719925"
+            "9986016bac6bfcfea6bf0efbdaf9e218f7240c82aaad2ffbebd262e24088df33"
         );
         assert_eq!(
             document_local_sha256(
@@ -1305,7 +1305,7 @@ mod tests {
                 "pin:test:source-image#0"
             )
             .unwrap(),
-            "cd5af94cc6deed731fcc012e554c5baae809f8ea7c821d56b853acdcbe7d121e"
+            "2d93122182ded3d7e962d1fc6852f08681a93cf61640b28ff0c814391c7d08f3"
         );
     }
 
@@ -1384,7 +1384,7 @@ mod tests {
         let independently_normalized = cloned_local_digest(&ir, "pin", "pin:test:source-image#0");
         assert_eq!(
             independently_normalized,
-            "ae9bfe7422301a96c2b048d16c7d4428b191f3e16dddf5b4db4d6b41383e5ee1"
+            "148e509decffd04f08e080706833c0c5756d9e87e8cbd7053488c051ad0ec4c3"
         );
         assert_eq!(
             document_local_sha256(

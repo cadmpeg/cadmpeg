@@ -65,7 +65,9 @@ fn operation(definition: &FeatureDefinition) -> Operation {
                 SplitBodyTool::Faces(FaceSelection::Native(native)) => SplitTool::Surface {
                     native: native.clone(),
                 },
-                other @ SplitBodyTool::Faces(_) => panic!("split tool of no record: {other:?}"),
+                other @ (SplitBodyTool::Faces(_) | SplitBodyTool::Path(_)) => {
+                    panic!("split tool of no record: {other:?}")
+                }
             },
             extend: None,
         },

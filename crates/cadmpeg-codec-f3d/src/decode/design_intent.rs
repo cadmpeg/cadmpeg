@@ -1270,7 +1270,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             spatial_sketch_entities: &sketches.spatial_entities,
         },
     )?;
-    crate::design::profile_select::bind_split_face_sketch_selections(
+    crate::design::profile_select::bind_split_sketch_selections(
         &mut model.features,
         &crate::design::profile_select::SketchCurveSelectionResolution {
             scopes: &design.design_parameter_scopes,

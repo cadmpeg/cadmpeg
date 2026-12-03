@@ -108,7 +108,7 @@ Each format carries one support level from the ladder; `cadmpeg inspect <file>` 
 input file ──▶ container decoder ──▶ format decoder ──▶ IR ──▶ validator ──▶ exporter ──▶ output + reports
 ```
 
-- [CADIR version 11](docs/cad-ir.md) and its [specification](docs/cadir-v11.md)
+- [CADIR version 12](docs/cad-ir.md) and its [specification](docs/cadir-v12.md)
 - [Upgrading from CADIR 10](docs/upgrading-to-cadir-11.md)
 - [Architecture](docs/architecture.md)
 - [Format support](docs/format-support.md)

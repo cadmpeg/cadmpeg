@@ -43,7 +43,7 @@ assert_eq!(ir.ir_version(), cadmpeg_ir::IR_VERSION);
 ```
 
 `CadIr::to_canonical_json` emits canonical JSON. Read every CADIR document with
-`CadIr::read`: it accepts exactly `ir_version: "11"`, repairs what it can, and
+`CadIr::read`: it accepts exactly `ir_version: "12"`, repairs what it can, and
 reports each repair and loss. `diff` compares tolerances, up axis, scope, source
 metadata, and arenas, and matches records by ID.
 

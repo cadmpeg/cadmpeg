@@ -287,6 +287,8 @@ pub enum SplitBodyTool {
         /// Earlier datum-plane feature supplying the splitting plane.
         plane: FeatureId,
     },
+    /// Curve path used to partition the target bodies.
+    Path(PathRef),
 }
 
 /// Geometry used to partition faces in a `SplitFace` operation.

@@ -1096,6 +1096,7 @@ fn feature_definition_is_incomplete(definition: &cadmpeg_ir::features::FeatureDe
                     cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(faces) => {
                         !face_selection_is_resolved(faces)
                     }
+                    cadmpeg_ir::features::direct_edit::SplitBodyTool::Path(path) => matches!(path, cadmpeg_ir::features::profiles::PathRef::Native(_) | cadmpeg_ir::features::profiles::PathRef::Unresolved(_)),
                     cadmpeg_ir::features::direct_edit::SplitBodyTool::Plane { .. } => false,
                 }
         }

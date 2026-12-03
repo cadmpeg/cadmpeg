@@ -785,6 +785,9 @@ mod tests {
         for tool in [
             SplitBodyTool::Faces(FaceSelection::Unresolved),
             SplitBodyTool::Plane { plane },
+            SplitBodyTool::Path(crate::features::profiles::PathRef::Native(
+                "test:path".into(),
+            )),
         ] {
             let wire = json::to_value(&tool).expect("serialize tool");
             assert_eq!(json::from_value::<SplitBodyTool>(wire).expect("tool"), tool);

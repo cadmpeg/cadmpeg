@@ -1816,8 +1816,8 @@ pub enum FeatureOperation {
         /// points into, `Reverse` keeps the opposite side.
         keep: BodyTrimSide,
     },
-    /// Partitions selected bodies with surface faces or a datum plane while
-    /// retaining every resulting side.
+    /// Partitions selected bodies with splitting geometry while retaining every
+    /// resulting side.
     SplitBody {
         /// Bodies partitioned by the operation.
         targets: BodySelection,

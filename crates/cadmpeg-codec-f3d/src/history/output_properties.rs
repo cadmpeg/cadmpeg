@@ -226,6 +226,7 @@ pub(super) fn resolve_split_tool_plane(
     state_id: i64,
 ) -> Option<(Point3, Vector3)> {
     match tool {
+        SplitBodyTool::Path(_) => None,
         SplitBodyTool::Plane { plane } => datum_plane_frames.get(plane).copied(),
         SplitBodyTool::Faces(selection) => {
             let history_index = history_index?;

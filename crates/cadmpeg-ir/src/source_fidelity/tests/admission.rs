@@ -180,7 +180,7 @@ fn complete_sidecar_requires_the_current_ir_version_on_both_read_routes() {
         Some(cadmpeg_core::json!("7")),
         Some(cadmpeg_core::json!("8")),
         Some(cadmpeg_core::json!("9")),
-        Some(cadmpeg_core::json!("12")),
+        Some(cadmpeg_core::json!("11")),
         Some(cadmpeg_core::json!({})),
     ] {
         let mut wire = valid.clone();

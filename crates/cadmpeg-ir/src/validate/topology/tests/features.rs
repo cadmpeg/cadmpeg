@@ -1832,3 +1832,110 @@ fn occurrence_body_selection_must_name_an_occurrence_and_bodies() {
     });
     assert!(outside(&ir));
 }
+
+#[test]
+fn split_body_path_requires_sketch_and_curve() {
+    use crate::features::profiles::PathRef;
+    use crate::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+    use crate::sketches::SketchId;
+
+    let sketch = SketchId::mint("synthetic:test:sketch#missing").unwrap();
+    let definition = FeatureDefinition::Operation(FeatureOperation::SplitBody {
+        targets: crate::features::selections::BodySelection::Native("synthetic:targets".into()),
+        tool: crate::features::direct_edit::SplitBodyTool::Path(PathRef::SketchCurves {
+            sketch,
+            curves: vec![crate::sketches::SketchEntityId::mint(
+                "synthetic:test:sketch-entity#missing",
+            )
+            .unwrap()]
+            .try_into()
+            .unwrap(),
+        }),
+        extend_tool: None,
+    });
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let split_id = FeatureId::mint("synthetic:test:feature#sketch-ref").unwrap();
+    ir.model.features.push(Feature {
+        product_definition: None,
+        id: split_id.clone(),
+        ordinal: 0,
+        name: None,
+        suppressed: Some(false),
+        dependencies: crate::features::selections::DistinctMembers::default(),
+        source_properties: std::collections::BTreeMap::new(),
+        source_tag: None,
+        source_text: None,
+        source_content: crate::features::FeatureContent::default(),
+
+        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(definition),
+        native_ref: None,
+    });
+    ir.finalize();
+    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    assert_eq!(
+        report
+            .findings
+            .iter()
+            .filter(|finding| finding.message.contains("missing sketch curve path"))
+            .count(),
+        1
+    );
+    assert!(report
+        .findings
+        .iter()
+        .any(|finding| finding.message.contains("sketch path curve")));
+    let sketch = SketchId::mint("synthetic:test:sketch#present").unwrap();
+    ir.model.sketches.push(crate::sketches::Sketch {
+        id: sketch.clone(),
+        name: None,
+        configuration: None,
+        visible: None,
+        placement: crate::sketches::SketchPlacement::Unresolved {},
+        profiles: crate::sketches::SketchProfiles::default(),
+        native_ref: None,
+    });
+    let split_index = ir
+        .model
+        .features
+        .iter()
+        .position(|feature| feature.id == split_id)
+        .unwrap();
+    let mut owner = ir.model.features[split_index].clone();
+    owner.id = FeatureId::mint("synthetic:test:feature#sketch-owner").unwrap();
+    owner.evaluation = crate::features::evaluation::FeatureEvaluation::from_definition(
+        FeatureDefinition::Operation(FeatureOperation::Sketch {
+            sketch: crate::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
+        }),
+    );
+    let owner_id = owner.id.clone();
+    ir.model.features[split_index].ordinal = 1;
+    ir.model.features[split_index].evaluation =
+        crate::features::evaluation::FeatureEvaluation::from_definition(
+            FeatureDefinition::Operation(FeatureOperation::SplitBody {
+                targets: crate::features::selections::BodySelection::Native(
+                    "synthetic:targets".into(),
+                ),
+                tool: crate::features::direct_edit::SplitBodyTool::Path(PathRef::Sketch(sketch)),
+                extend_tool: None,
+            }),
+        );
+    ir.model.features.insert(0, owner);
+    ir.finalize();
+    let report = validate_neutral(&ir, Vec::new()).unwrap();
+    assert!(report
+        .findings
+        .iter()
+        .any(|finding| finding.message.contains("omits sketch path dependency")));
+    let split = ir
+        .model
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == split_id)
+        .unwrap();
+    split.dependencies = vec![owner_id].try_into().unwrap();
+    let report = validate_neutral(&ir, Vec::new()).unwrap();
+    assert!(!report
+        .findings
+        .iter()
+        .any(|finding| finding.message.contains("omits sketch path dependency")));
+}

@@ -74,6 +74,7 @@ pub(super) fn unsupported_version(version: Option<&serde_json::Value>) -> String
         return format!("no `ir_version`; expected {IR_VERSION}");
     };
     let changes = match version.as_str() {
+        Some("11") => "wire 12 adds split-body path tools".to_owned(),
         Some("10") => WIRE_10_CHANGES.to_owned(),
         Some("9") => format!("{WIRE_9_CHANGES}; and {WIRE_10_CHANGES}"),
         Some("8") => format!("{WIRE_8_CHANGES}; {WIRE_9_CHANGES}; and {WIRE_10_CHANGES}"),
@@ -255,7 +256,7 @@ mod tests {
     fn wire_10_refusal_names_the_wire_11_changes() {
         let error = CadIr::from_json(WIRE_10_UNIT_CUBE).unwrap_err().to_string();
         assert!(
-            error.contains("unsupported ir_version \"10\"; expected 11"),
+            error.contains("unsupported ir_version \"10\"; expected 12"),
             "{error}"
         );
         for change in [
@@ -279,7 +280,7 @@ mod tests {
         let document = WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10""#, r#""ir_version":"9""#, 1);
         let error = CadIr::from_json(&document).unwrap_err().to_string();
         assert!(
-            error.contains("unsupported ir_version \"9\"; expected 11; wire 10 names"),
+            error.contains("unsupported ir_version \"9\"; expected 12; wire 10 names"),
             "{error}"
         );
         for change in [
@@ -298,7 +299,7 @@ mod tests {
         let document = WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10""#, r#""ir_version":"8""#, 1);
         let error = CadIr::from_json(&document).unwrap_err().to_string();
         assert!(
-            error.contains("unsupported ir_version \"8\"; expected 11; wire 9 lists"),
+            error.contains("unsupported ir_version \"8\"; expected 12; wire 9 lists"),
             "{error}"
         );
         for change in [
@@ -314,7 +315,7 @@ mod tests {
     fn missing_version_refusal_says_so() {
         let document = WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10","#, "", 1);
         let error = CadIr::from_json(&document).unwrap_err().to_string();
-        assert!(error.contains("no `ir_version`; expected 11"), "{error}");
+        assert!(error.contains("no `ir_version`; expected 12"), "{error}");
     }
 
     #[test]

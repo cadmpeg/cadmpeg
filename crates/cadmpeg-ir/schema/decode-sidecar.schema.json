@@ -201,7 +201,7 @@
     },
     "IrVersion": {
       "type": "string",
-      "const": "11"
+      "const": "12"
     },
     "NonEmptyMap": {
       "type": "object",
