@@ -41,6 +41,7 @@ use crate::reader::topology::InputState;
 
 mod dressup;
 pub(in crate::reader::design) mod picks;
+mod planes;
 
 use picks::{pick, selection};
 
@@ -195,6 +196,9 @@ pub(super) fn project(
                 .map_err(|reason| unresolved(source, Refusal::new(Cause::Parameters, reason)))?;
         }
         let typed = match kind {
+            Some("cPlane") if source.tag("cplaneType") != Some("OFFSET") => {
+                Some(planes::project(source, context))
+            }
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => Some(dressup::fillet(source, context)),
@@ -294,7 +298,9 @@ fn unresolved(source: &Source<'_>, refusal: Refusal) -> Fallback {
 
 fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusal) -> Fallback {
     let operation = family_operation(source, family);
-    let code = if matches!(operation, FeatureOperation::Unresolved { .. }) {
+    let code = if source.kind() == Some("cPlane") {
+        OnshapeLossCode::PlaneNotSupported
+    } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
         OnshapeLossCode::DesignOperationUnresolved
     } else {
         OnshapeLossCode::DesignOperationNative

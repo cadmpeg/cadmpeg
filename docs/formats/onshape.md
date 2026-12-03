@@ -220,6 +220,20 @@ A sketch-plane creation query with operation suffix `.planeOp` selects the
 created datum plane. The sketch's stored attachment frame remains coplanar
 with that datum plane.
 
+Construction-plane parameter `cplaneType` also takes `PLANE_POINT`,
+`LINE_ANGLE`, `LINE_POINT`, `THREE_POINT`, `MID_PLANE`, `CURVE_POINT`,
+and `TANGENT_PLANE`. The common `entities` query list stores the
+construction references. `PLANE_POINT` defines a plane parallel to the
+selected plane through the selected point. `LINE_POINT` defines a plane
+perpendicular to the selected line through the selected point.
+`THREE_POINT` defines incidence with three selected points.
+`MID_PLANE` defines the plane midway between two selected planes.
+`CURVE_POINT` defines a plane perpendicular to a selected curve at a
+selected point. `angle` is an angle quantity; its default is zero degrees.
+`flipNormal` and `flipAlignment` default to false.
+`width` and `height` are display length quantities with defaults of
+0.15 metres.
+
 A `sweep` feature stores solid cross-section selections in `profiles` and
 trajectory selections in `path`. `bodyType: "SOLID"` selects a solid result.
 `operationType: "NEW"` creates a body; `ADD` joins the swept volume to the

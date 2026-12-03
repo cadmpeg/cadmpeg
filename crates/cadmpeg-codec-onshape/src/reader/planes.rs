@@ -21,6 +21,9 @@ pub(super) fn map(
     if let Some(reason) = unsupported(feature)? {
         return Err(Refusal::form(reason));
     }
+    if features::value(feature, "cplaneType") != Some("OFFSET") {
+        return Ok(Operation::StoredGeometry);
+    }
     let source = json!({"parameters":[{
         "parameterId":"sketchPlane", "queries":features::queries(feature,"entities")?
     }]});
@@ -49,7 +52,10 @@ pub(super) fn map(
 const FACE_ORIENTATION_UNPROVEN: &str = "the offset support face orientation and in-plane axis need a stored attachment proof (ONSHAPE-009)";
 
 fn unsupported(feature: &Value) -> Reading<Option<String>> {
-    if features::value(feature, "cplaneType") != Some("OFFSET") {
+    if !matches!(
+        features::value(feature, "cplaneType"),
+        Some("OFFSET" | "PLANE_POINT" | "LINE_POINT" | "THREE_POINT" | "MID_PLANE" | "CURVE_POINT")
+    ) {
         let kind = features::value(feature, "cplaneType").unwrap_or("<missing>");
         return Ok(Some(format!(
             "cplaneType {kind}: the definition inputs and oriented in-plane frame are unresolved"
