@@ -217,7 +217,11 @@ fn a_definition_and_its_bodies_belong_to_the_scope_that_spans_it() {
             (ProductDefinitionId::mint(&member).unwrap(), ()),
         ),
     ]);
-    let spans = super::span(&definitions, &super::Placers::new(&definitions), &scopes);
+    let spans = validator_spans(
+        &definitions,
+        &scopes,
+        &[(&member, &format!("f3d:{XREF}model:component#b"))],
+    );
     let bodies = spans
         .into_iter()
         .map(|(prefix, span)| {
@@ -700,7 +704,7 @@ fn the_root_scope_is_the_root_component_where_its_record_stands_for_the_root() {
     let scope = super::scope_definition(&definitions, "").unwrap();
     assert_eq!(scope.as_str(), root);
     let scopes = BTreeMap::from([(String::new(), (scope, ()))]);
-    let span = super::span(&definitions, &super::Placers::new(&definitions), &scopes)
+    let span = validator_spans(&definitions, &scopes, &[])
         .remove("")
         .unwrap();
     assert_eq!(
@@ -1638,3 +1642,49 @@ mod member_component;
 mod parameter_display;
 mod timeline_items;
 mod timeline_match;
+
+fn validator_spans(
+    definitions: &[ProductDefinition],
+    scopes: &BTreeMap<String, (ProductDefinitionId, ())>,
+    edges: &[(&str, &str)],
+) -> BTreeMap<String, super::Span> {
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.product_definitions = definitions.to_vec();
+    for (index, (owner, prototype)) in edges.iter().enumerate() {
+        let id =
+            cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{index}")).unwrap();
+        ir.model
+            .product_definitions
+            .iter_mut()
+            .find(|definition| definition.id.as_str() == *owner)
+            .unwrap()
+            .occurrences
+            .push(id.clone());
+        ir.model
+            .occurrences
+            .push(cadmpeg_ir::products::Occurrence::new(
+                id,
+                ProductDefinitionId::mint(*prototype).unwrap(),
+                None,
+            ));
+    }
+    for (definition, _) in scopes.values() {
+        let (document, _, _) = component_document(definition.as_str(), Vec::new(), &[]);
+        let mut scope = document.design.scopes.into_iter().next().unwrap();
+        scope.roots.clear();
+        ir.design.scopes.push(scope);
+    }
+    let expected = ir.spanned_definitions_of_scopes();
+    let spans = super::span(&ir.model.product_definitions, &expected, scopes);
+    for (prefix, (definition, _)) in scopes {
+        assert_eq!(
+            spans[prefix]
+                .definitions
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect::<BTreeSet<_>>(),
+            expected[definition.as_str()]
+        );
+    }
+    spans
+}
