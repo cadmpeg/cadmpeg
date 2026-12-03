@@ -16,6 +16,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{BlankText, NativeOption};
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::units::FiniteVector;
@@ -189,7 +190,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
                         Some(name.clone()).filter(|name| !name.trim().is_empty()),
                         media_type(name),
                         AssetContent::Embedded { data },
-                        Some(entry),
+                        native_record_id(entry),
                     );
                     stated.insert(id.clone(), asset.map_err(CodecError::malformed)?);
                 }

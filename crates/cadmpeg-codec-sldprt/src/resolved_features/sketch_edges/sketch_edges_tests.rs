@@ -219,12 +219,10 @@ fn sketch_projection_shares_endpoint_constraint() {
             block_offset: 0,
             stream_ordinal: 0,
             face_ordinal: 0,
-            stream: &cadmpeg_ir::stream_name!("test:shared-endpoint"),
         },
         &mut annotations,
         &mut constraints,
-    )
-    .expect("project endpoint constraints");
+    );
     assert_eq!(constraints.len(), 1);
 }
 

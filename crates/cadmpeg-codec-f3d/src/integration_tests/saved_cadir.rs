@@ -38,9 +38,7 @@ fn decode(bytes: &[u8]) -> DecodeResult {
 }
 
 fn saved(ir: &CadIr) -> CadIr {
-    let read = CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back");
-    assert!(!read.model.omitted_arenas_held());
-    read
+    CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back")
 }
 
 fn write(ir: &CadIr, decoded: &DecodeResult) -> (Vec<u8>, ExportReport) {

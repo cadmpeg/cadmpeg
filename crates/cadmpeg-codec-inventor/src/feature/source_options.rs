@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Source-record identities retained by a design feature.
+
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+
+pub(super) fn record_ids(
+    records: impl IntoIterator<Item = (CodecName, String)>,
+) -> Result<NativeOptions, CodecError> {
+    let mut options = NativeOptions::new();
+    for (key, id) in records {
+        let id = NonBlankString::new(id)
+            .ok_or_else(|| CodecError::malformed("Inventor source record id is blank"))?;
+        options.insert(key, NativeOption::Text(Dimension::Literal(id)));
+    }
+    Ok(options)
+}
+
+/// The stored controls of a typed operation, read from its property slots.
+pub(crate) fn controls<'a>(
+    operation: &super::operation::Operation,
+    source: &super::PmDcFeature,
+    property: impl Fn(u32) -> Option<&'a super::PmDcFeatureProperty>,
+) -> NativeOptions {
+    use super::operation::Operation;
+    use super::{PmDcFeatureEnumFamily, PmDcFeaturePropertyKind};
+    let slots: &[usize] = match operation {
+        Operation::Extrude { .. } => &[20, 22],
+        Operation::Thread { .. } => &[1, 2, 6],
+        Operation::Fillet { .. } => &[2, 3, 4, 5, 8],
+        Operation::Chamfer { .. } => &[6, 9],
+        Operation::Thicken { .. } | Operation::OffsetFaces { .. } => &[2, 3, 4, 7, 10, 16, 17],
+        Operation::Trim { .. }
+        | Operation::TrimAtPlane { .. }
+        | Operation::SplitBody { .. }
+        | Operation::SplitFace { .. } => &[6],
+        Operation::Stitch { .. } => &super::stitch::CONTROL_SLOTS,
+        Operation::Sweep { .. } | Operation::Loft { .. } => &[2, 9],
+        Operation::MoveBody { .. } | Operation::MoveFaces { .. } => &[11],
+        _ => &[],
+    };
+    let at = |slot: usize| {
+        let ordinal = source.properties.references().get(slot)?.record_ordinal()?;
+        Some(&property(ordinal)?.kind)
+    };
+    let mut options = NativeOptions::new();
+    for slot in slots {
+        if let Some(PmDcFeaturePropertyKind::Boolean { value, .. }) = at(*slot) {
+            let name = format!("property_{slot}_boolean");
+            if let Some(key) = CodecName::new(&cadmpeg_core::codec_id!("inventor"), &name) {
+                options.insert(key, NativeOption::Bool(Dimension::Literal(*value)));
+            }
+        }
+    }
+    if matches!(operation, Operation::Hole(_))
+        && matches!(
+            at(0),
+            Some(PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Hole,
+                value: 3,
+                ..
+            })
+        )
+    {
+        options.insert(
+            cadmpeg_ir::codec_name!("inventor:hole_form"),
+            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
+                "spotface"
+            ))),
+        );
+    }
+    options
+}

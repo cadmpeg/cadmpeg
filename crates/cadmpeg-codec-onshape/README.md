@@ -58,9 +58,7 @@ retains unsupported expressions in source syntax with
 `onshape/parameter.expression-text`. Sketch constraints are design relations, on point
 entities for the curve ends and centres they name, and a curve end takes
 the point id Onshape stores as its native name.
-A thin extrude keeps a Native model operation, and
-`onshape/extrude.thin-model-not-supported` names the gap; a thin design
-feature that the projection refuses keeps its family and reports
+A thin design feature that the projection refuses keeps its family and reports
 `onshape/extrude.thin-not-supported`. The root Assembly states its scope: a
 Joint feature for each mate, and a grounded entry for each fixed occurrence.
 Session resource limits propagate to the caller. Feature annotations use the

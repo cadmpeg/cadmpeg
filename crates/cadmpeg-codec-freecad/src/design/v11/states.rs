@@ -35,6 +35,7 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use serde_json::{Map, Value};
 
@@ -127,7 +128,12 @@ impl Design {
             .design
             .features
             .iter()
-            .filter_map(|feature| Some((feature.native_ref.clone()?, feature.id.clone())))
+            .filter_map(|feature| {
+                Some((
+                    feature.native_ref.clone()?.into_string(),
+                    feature.id.clone(),
+                ))
+            })
             .collect();
         Some(Self {
             scope: scope.definition.clone(),
@@ -296,7 +302,7 @@ pub(crate) fn state(
                             ..StateDelta::default()
                         },
                     }),
-                    native_ref: Some(payload.payload.id.clone()),
+                    native_ref: native_record_id(payload.payload.id.clone()),
                 });
                 base = Some(Base {
                     reference: StateBase::Evaluation(id),
@@ -331,7 +337,7 @@ pub(crate) fn state(
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: Some(payload.payload.id.clone()),
+                native_ref: native_record_id(payload.payload.id.clone()),
             });
         }
     }

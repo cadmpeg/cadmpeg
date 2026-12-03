@@ -59,12 +59,7 @@ pub(crate) fn edges(selection: &EdgeSelection) -> EdgeRead {
                 .collect(),
             native: native.to_string(),
         },
-        EdgeSelection::Historical {
-            state,
-            edges,
-            native,
-        } => EdgeRead::Historical {
-            state: state.clone(),
+        EdgeSelection::Historical { edges, native, .. } => EdgeRead::Historical {
             edges: edges
                 .iter()
                 .map(|id| InputEdge {
@@ -87,23 +82,17 @@ pub(crate) fn faces(selection: &FaceSelection) -> FaceRead {
     match selection {
         FaceSelection::Native(native) => FaceRead::Native(native.clone()),
         FaceSelection::Faces(faces) if faces.is_empty() => FaceRead::Empty,
-        FaceSelection::Historical {
-            state,
-            faces,
-            native,
-        } => FaceRead::Historical {
-            state: state.clone(),
+        FaceSelection::Historical { faces, native, .. } => FaceRead::Historical {
             faces: faces.iter().map(input).collect(),
             unresolved: Vec::new(),
             native: native.to_string(),
         },
         FaceSelection::HistoricalPartial {
-            state,
             faces,
             unresolved,
             native,
+            ..
         } => FaceRead::Historical {
-            state: state.clone(),
             faces: faces.iter().map(input).collect(),
             unresolved: unresolved.iter().map(ToString::to_string).collect(),
             native: native.to_string(),
