@@ -1548,3 +1548,11 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** An edge vector lists the two faces beside its edge and the faces at its ends. Each entry carries an instance cell and a local identifier. Mark records also carry edge vectors. The decoder uses vectors outside mark records as operands when these are present. When all vectors lie inside mark records, it retains them as operands and charges `feature.blend-mark-references-assumed`.
 
 **Need.** A rectangular extrusion with one vertical edge filleted, saved before and after adding a second edge to the selection; compare the edge vectors inside and outside the mark records. Repeat with one top edge chamfered.
+
+### EV-196. Complete generator joins for blend operands
+
+**Question.** How does a blend operand name a sketch generator when a side-face local identifier has no unique profile-line join?
+
+**Known.** An extrusion edge path stores its adjacent faces followed by its endpoint faces. The side-face and end-face classes distinguish equal local identifiers. A side-face local identifier joins to a profile line through the line record's next-side field. An unread line handle supplies no typed sketch entity. The decoder retains the face identifier and reports the selection and unresolved component position with `feature.blend-edge-generator-unstated`.
+
+**Need.** Save a polygon extrusion with each blend operand selected separately. Replace each line handle with a full line record while the profile stays fixed. Compare the side-face identities, next-side fields, and operand paths.

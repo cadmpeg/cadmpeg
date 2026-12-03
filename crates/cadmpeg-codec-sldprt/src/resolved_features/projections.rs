@@ -777,13 +777,13 @@ pub(crate) fn note_blend_edge_generators(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let history = crate::records::HistoryFeatures::new(histories);
-    let settled = |feature: &cadmpeg_ir::design::feature::Feature| -> bool {
+    let unresolved = |feature: &cadmpeg_ir::design::feature::Feature| -> Vec<String> {
         let Some(native) = feature
             .native_ref
             .as_ref()
             .map(cadmpeg_ir::ids::Identity::as_str)
         else {
-            return false;
+            return vec!["native feature owner is unresolved".into()];
         };
         let owned = lanes
             .iter()
@@ -791,20 +791,32 @@ pub(crate) fn note_blend_edge_generators(
             .filter(|selection| selection.feature_ref == native)
             .collect::<Vec<_>>();
         let operands = operand_selections(&owned);
-        !operands.is_empty()
-            && operands.iter().all(|selection| {
-                let classes = lanes
-                    .iter()
-                    .find(|lane| lane.id == selection.parent)
-                    .and_then(super::side_generators::SurfaceClasses::of);
-                let source = selection
-                    .terminal_feature_ref
-                    .as_deref()
-                    .and_then(|record| history.get(record))
-                    .and_then(crate::records::Feature::source_value);
-                matches!((classes, source), (Some(classes), Some(source))
-                    if generators.settle(selection, &classes, source))
-            })
+        if operands.is_empty() {
+            return vec!["native edge operands are unresolved".into()];
+        }
+        let mut reasons = Vec::new();
+        for selection in operands {
+            let classes = lanes
+                .iter()
+                .find(|lane| lane.id == selection.parent)
+                .and_then(super::side_generators::SurfaceClasses::of);
+            let source = selection
+                .terminal_feature_ref
+                .as_deref()
+                .and_then(|record| history.get(record))
+                .and_then(crate::records::Feature::source_value);
+            let details = match (classes, source) {
+                (Some(classes), Some(source)) => {
+                    generators.unresolved_components(selection, &classes, source)
+                }
+                (None, _) => vec!["surface identity classes are unresolved".into()],
+                (_, None) => vec!["terminal producer source is unresolved".into()],
+            };
+            for detail in details {
+                reasons.push(format!("selection {}: {detail}", selection.id));
+            }
+        }
+        reasons
     };
     for feature in features {
         let named = match &feature.definition.operation {
@@ -847,7 +859,12 @@ pub(crate) fn note_blend_edge_generators(
                 )),
             );
         }
-        if named && !settled(feature) {
+        let reasons = if named {
+            unresolved(feature)
+        } else {
+            Vec::new()
+        };
+        if !reasons.is_empty() {
             let name = feature
                 .name
                 .as_deref()
@@ -859,7 +876,8 @@ pub(crate) fn note_blend_edge_generators(
             losses.push(
                 crate::loss::SldprtLossCode::FeatureBlendEdgeGeneratorUnstated.note(format!(
                     "the edges of {name} are named by feature-local component paths; the sketch \
-                     entities that generate some of them are not established"
+                     entities that generate some of them are not established: {}",
+                    reasons.join("; ")
                 )),
             );
         }

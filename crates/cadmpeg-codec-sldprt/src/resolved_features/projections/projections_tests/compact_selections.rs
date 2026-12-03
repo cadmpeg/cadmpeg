@@ -516,4 +516,17 @@ fn a_blend_whose_path_faces_all_have_generators_charges_no_loss() {
     assert_eq!(settled(&both), 0);
     let one = SideGenerators::default().with_face(45, 4, entity("four"));
     assert_eq!(settled(&one), 1);
+    let mut losses = Vec::new();
+    super::super::note_blend_edge_generators(
+        &[design_fillet(true)],
+        &[lane],
+        &histories,
+        &one,
+        &mut losses,
+    );
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0]
+        .message
+        .contains("component 1: side face 2 has no unique sketch generator"));
+    assert!(!losses[0].message.contains("component 0:"));
 }

@@ -3182,6 +3182,11 @@ on the end face with local identifier 1 lists that face, the side face beside
 the edge, then the two side faces at the edge's ends.
 A side-face name carries its sketch-entity generator when the profile join
 resolves it. Otherwise its index carries the local side-face identifier.
+An unresolved blend generator loss names the selection and the zero-based
+component position. It identifies a side face without a unique sketch
+generator, an unresolved face class or local identifier, or an incomplete
+four-face path. An unresolved surface-class table or terminal producer
+source is reported at selection scope.
 
 Wrapping classes are `moLPatternSurfIdRep_c` (57: two instance indices),
 `moCirPatternSurfIdRep2_c` (124: instance, 0), `moCurvePatternSurfIdRep_c` (54:

@@ -420,25 +420,32 @@ impl SideGenerators {
         }
     }
 
-    /// Whether every side face that the path of `selection` names has a
-    /// generator, where the path lists its four entries and each names a
-    /// side face or an end face of `classes`. `source` is the source
-    /// identifier of the feature that holds the terminal component.
-    pub(crate) fn settle(
+    pub(crate) fn unresolved_components(
         &self,
         selection: &FeatureInputEdgeSelection,
         classes: &SurfaceClasses,
         source: u32,
-    ) -> bool {
-        selection.references.is_empty()
-            && selection.components.len() == 4
-            && selection.components.iter().all(|entry| {
-                match classes.face(entry.instance, entry.local_id) {
-                    Some(PathFace::Side(face)) => self.generator(source, face).is_some(),
-                    Some(PathFace::End) => true,
-                    None => false,
+    ) -> Vec<String> {
+        let mut reasons = Vec::new();
+        if !selection.references.is_empty() || selection.components.len() != 4 {
+            reasons.push("component path does not have four face entries".into());
+        }
+        for (index, entry) in selection.components.iter().enumerate() {
+            let reason = match classes.face(entry.instance, entry.local_id) {
+                Some(PathFace::Side(face)) if self.generator(source, face).is_none() => {
+                    Some(format!("side face {face} has no unique sketch generator"))
                 }
-            })
+                None => Some(format!(
+                    "unresolved face class or local identifier (instance {:?}, local {:?})",
+                    entry.instance, entry.local_id
+                )),
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                reasons.push(format!("component {index}: {reason}"));
+            }
+        }
+        reasons
     }
 
     #[cfg(test)]
