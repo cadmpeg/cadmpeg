@@ -189,7 +189,7 @@ fn custom_first_keeps_the_face_sketch_and_extrude() {
         super::bundle::design_kinds(&model),
         ["stored", "sketch", "extrude"]
     );
-    let operation = crate::test_support::review::design_operation(&model.ir, "Custom base");
+    let operation = crate::test_support::review::design_operation(&model.ir, "custom-base");
     assert_eq!(operation["value"]["origin"]["kind"], "snapshot");
     assert!(operation["value"]["bodies"].is_null());
     let stored = &operation["value"]["native_options"]["onshape:bodydetails"];
