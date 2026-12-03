@@ -18,6 +18,8 @@ use crate::layout::coil_compact_placement_owner_identity_frame as coil_owner_ide
 use crate::layout::coil_compact_scope_discriminators as coil_compact;
 use crate::layout::coil_legacy_placement_identity_frame as coil_legacy_identity;
 use crate::layout::coil_long_scope_fixed_prologue as coil_long;
+use crate::layout::coil_matrix_boolean_section as coil_boolean_section;
+use crate::layout::coil_matrix_new_body_section as coil_new_body_section;
 use crate::layout::coil_modern_placement_matrix_frame as coil_modern_matrix;
 use crate::layout::coil_short_ten_reference_compact_scope as coil_short;
 use crate::layout::coil_ten_reference_compact_prologue as coil_ten;
@@ -742,17 +744,57 @@ fn exact_long_coil_discriminators(
         (578, 2) if matrix_form => DesignExtrudeOperation::NewBody,
         _ => return None,
     };
+    let (section, section_offset, section_placement, section_placement_offset) = if matrix_form {
+        let (placement_at, shape_at) = if frame_length == 572 {
+            (
+                coil_boolean_section::SECTION_PLACEMENT,
+                coil_boolean_section::SECTION_SHAPE,
+            )
+        } else {
+            (
+                coil_new_body_section::SECTION_PLACEMENT,
+                coil_new_body_section::SECTION_SHAPE,
+            )
+        };
+        let placement_at = start.checked_add(placement_at)?;
+        let shape_at = start.checked_add(shape_at)?;
+        let placement = match View::u32_le_at(bytes, placement_at)? {
+            1 => DesignCoilSectionPlacement::Inside,
+            2 => DesignCoilSectionPlacement::Center,
+            3 => DesignCoilSectionPlacement::Outside,
+            _ => return None,
+        };
+        let section = match View::u32_le_at(bytes, shape_at)? {
+            1 => DesignCoilSection::Circular,
+            2 => DesignCoilSection::Square,
+            3 => DesignCoilSection::ExternalTriangle,
+            4 => DesignCoilSection::InternalTriangle,
+            _ => return None,
+        };
+        (
+            section,
+            Some(u64_from_index(shape_at)),
+            placement,
+            Some(u64_from_index(placement_at)),
+        )
+    } else {
+        (
+            DesignCoilSection::Circular,
+            None,
+            DesignCoilSectionPlacement::Inside,
+            None,
+        )
+    };
     Some(CoilDiscriminators {
         operation,
         operation_offset: u64::try_from(start.checked_add(coil_long::OPERATION)?).ok()?,
         // The long form has no extent selector. Its exact owned parameter set
         // supplies the mode after the scope is parsed.
         extent: None,
-        // The long form fixes these settings in its dialect envelope.
-        section: DesignCoilSection::Circular,
-        section_offset: None,
-        section_placement: DesignCoilSectionPlacement::Inside,
-        section_placement_offset: None,
+        section,
+        section_offset,
+        section_placement,
+        section_placement_offset,
         clockwise: false,
         clockwise_offset: None,
     })
