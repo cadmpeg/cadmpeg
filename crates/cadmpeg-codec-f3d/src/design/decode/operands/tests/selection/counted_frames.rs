@@ -22,18 +22,17 @@ use crate::records::sketch_relations::SketchRelationOperand;
 use crate::records::topology::construction::DesignConstructionOperandIdentity;
 use crate::records::topology::construction::DesignConstructionPersistentIdentity;
 
+use crate::design::sketches::Sketch;
+use crate::design::sketches::SketchEntity;
+use crate::design::sketches::SketchEntityUse;
+use crate::design::sketches::SketchGeometry;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::sketches::Sketch;
-use cadmpeg_ir::sketches::SketchEntity;
 use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchEntityUse;
-use cadmpeg_ir::sketches::SketchGeometry;
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
 use cadmpeg_ir::sketches::SketchId;
 
 #[test]
@@ -580,19 +579,17 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         let sketch = Sketch {
             id: sketch_id.clone(),
             name: None,
-            configuration: None,
             visible: None,
-            placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+            frame: crate::design::sketches::SketchFrame::new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![SketchEntityUse {
+            profiles: vec![vec![SketchEntityUse {
                 entity: neutral_sketch_curve_id(&sketch_id, 586, 0),
                 reversed: false,
-            }]])
-            .unwrap(),
+            }]],
             native_ref: None,
         };
         let profile_work = ProfileGeometryWork::new();
@@ -609,7 +606,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     ctx: decode_ctx,
                 }
                 .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false }).unwrap(),
-            cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::SketchProfiles {
+            crate::design::profiles::ProfileRef::Planar(crate::design::profiles::PlanarProfileRef::SketchProfiles {
                 sketch: ref actual_sketch,
                 ref profiles,
             }) if actual_sketch == &sketch_id && profiles.as_slice() == [0]
@@ -633,35 +630,24 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         group.try_set_members(all_members).unwrap();
         let mut sketch = sketch;
         let second_profile_id = SketchEntityId::mint("synthetic:test:id#second-profile").unwrap();
-        sketch.profiles.push_single(SketchEntityUse {
+        sketch.profiles.push(vec![SketchEntityUse {
             entity: second_profile_id.clone(),
             reversed: false,
-        });
+        }]);
         let point_entity = SketchEntity::new(
             neutral_sketch_point_id(&sketch_id, 587),
             sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.5, 1.0),
-            })
-            .unwrap(),
+            SketchGeometry::point(Point2::new(0.5, 1.0)).unwrap(),
         );
         let line_entity = SketchEntity::new(
             neutral_sketch_curve_id(&sketch_id, 586, 0),
             sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end: Point2::new(1.0, 0.0),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
         );
         let second_profile_entity = SketchEntity::new(
             second_profile_id,
             sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 1.0),
-                end: Point2::new(1.0, 1.0),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(0.0, 1.0), Point2::new(1.0, 1.0)).unwrap(),
         );
         let profile_entities = [line_entity, second_profile_entity, point_entity];
         assert!(matches!(
@@ -677,7 +663,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     ctx: decode_ctx,
                 }
                 .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false }).unwrap(),
-            cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::SketchProfiles {
+            crate::design::profiles::ProfileRef::Planar(crate::design::profiles::PlanarProfileRef::SketchProfiles {
                 sketch: ref actual_sketch,
                 ref profiles,
             }) if actual_sketch == &sketch_id && profiles.as_slice() == [0, 1]
@@ -696,16 +682,13 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     ctx: decode_ctx,
                 }
                 .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false }).unwrap(),
-            cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::SketchSelection {
+            crate::design::profiles::ProfileRef::Planar(crate::design::profiles::PlanarProfileRef::SketchSelection {
                 sketch: ref actual_sketch,
                 selections: ref actual_selections,
             }) if actual_sketch == &sketch_id && actual_selections.as_slice() == [group.id.clone()]
         ));
         let mut single_profile_sketch = sketch.clone();
-        single_profile_sketch
-            .profiles
-            .edit(|profiles| profiles.truncate(1))
-            .unwrap();
+        single_profile_sketch.profiles.truncate(1);
         assert!(matches!(
             resolved_extrude_profile_selection(&sketch_id, &group, std::slice::from_ref(&member), &single_profile_sketch, crate::design::profile_select::ExtrudeProfileResolution {
                     entities: &[],
@@ -719,7 +702,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     ctx: decode_ctx,
                 }
                 .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false }).unwrap(),
-            cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::SketchProfiles {
+            crate::design::profiles::ProfileRef::Planar(crate::design::profiles::PlanarProfileRef::SketchProfiles {
                 sketch: ref actual_sketch,
                 ref profiles,
             }) if actual_sketch == &sketch_id && profiles.as_slice() == [0]

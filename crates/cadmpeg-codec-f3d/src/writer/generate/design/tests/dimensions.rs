@@ -19,10 +19,8 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::ParameterValue;
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::sketches::SketchConstraintDefinitionInput as Kind;
 
 use super::roster::{segment, Segment};
 use super::sketch::{constraint_id, fixed_clock_tables, frame, picked, point2, principal, Source};
@@ -210,7 +208,7 @@ fn dimensioned(plane: PrincipalEntity, x: [f64; 3], y: [f64; 3]) -> CadIr {
         neutral(number(30.0, Some(UnitSymbol::Deg))),
         Some(TILT),
     );
-    tilt.kind = ValueKind::Quantity(Quantity::ANGLE);
+    tilt.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     ir.design.parameters.extend([
         length("side", "Side", diagonal()),
         length("gap", "Gap", 20.0),
@@ -229,37 +227,76 @@ pub(super) fn on_xy() -> CadIr {
 }
 
 /// The kind of a decoded constraint and the parameter it binds.
-fn binding(kind: &Kind) -> Option<(&'static str, &cadmpeg_ir::features::ParameterId)> {
-    Some(match kind {
-        Kind::Distance { parameter, .. } => ("distance", parameter),
-        Kind::DistanceLoci { parameter, .. } => ("distance_loci", parameter),
-        Kind::HorizontalDistance { parameter, .. } => ("horizontal_distance", parameter),
-        Kind::VerticalDistance { parameter, .. } => ("vertical_distance", parameter),
-        Kind::Radius { parameter, .. } => ("radius", parameter),
-        Kind::Diameter { parameter, .. } => ("diameter", parameter),
-        Kind::Angle { parameter, .. } => ("angle", parameter),
-        Kind::Native {
-            parameter: Some(parameter),
+fn binding<'a>(
+    decoded: &CadIr,
+    relation: &'a SketchRelation<Planar>,
+) -> Option<(&'static str, &'a cadmpeg_ir::features::ParameterId)> {
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand};
+    let point = |operand: &Operand<Planar>| match operand {
+        Operand::Entity(id) => decoded
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| &entity.id == id)
+            .is_some_and(|entity| {
+                matches!(
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Point(_))
+                )
+            }),
+        Operand::Frame(_) => true,
+        Operand::Model(_) => false,
+    };
+    Some(match relation {
+        SketchRelation::Distance {
+            a,
+            b,
+            along,
+            value: Dimension::Parameter(id),
             ..
-        } => ("native", parameter),
+        } => {
+            let kind = match along {
+                Some(DistanceAxis::Horizontal) => "horizontal_distance",
+                Some(DistanceAxis::Vertical) => "vertical_distance",
+                _ if point(a) && point(b) => "distance_loci",
+                _ => "distance",
+            };
+            (kind, id)
+        }
+        SketchRelation::Radial {
+            measure,
+            value: Dimension::Parameter(id),
+            ..
+        } => (
+            match measure {
+                RadialMeasure::Radius => "radius",
+                RadialMeasure::Diameter => "diameter",
+                _ => return None,
+            },
+            id,
+        ),
+        SketchRelation::Angle {
+            value: Dimension::Parameter(id),
+            ..
+        } => ("angle", id),
         _ => return None,
     })
 }
 
-/// The kinds of the decoded constraints bound to each parameter, by the
-/// parameter's name.
+/// The kinds of the decoded constraints bound to each parameter, by name.
 fn bound_kinds(decoded: &CadIr) -> BTreeMap<String, BTreeSet<&'static str>> {
     let mut out = BTreeMap::<String, BTreeSet<&'static str>>::new();
-    for constraint in &decoded.model.sketch_constraints {
-        let Some((kind, id)) = binding(constraint.definition.kind()) else {
+    for constraint in &decoded.design.sketch_constraints {
+        let Some((kind, id)) = binding(decoded, &constraint.relation) else {
             continue;
         };
         let name = decoded
-            .model
+            .design
             .parameters
             .iter()
             .find(|parameter| &parameter.id == id)
-            .map_or_else(|| id.to_string(), |parameter| parameter.name.clone());
+            .and_then(|parameter| parameter.name.as_ref())
+            .map_or_else(|| id.to_string(), |name| name.as_str().to_owned());
         out.entry(name).or_default().insert(kind);
     }
     out
@@ -335,70 +372,64 @@ fn dimensions_decode_back_by_kind() {
 fn a_dimension_parameter_is_owned_by_its_sketch() {
     let (_, decoded) = write(&on_xy());
     let sketch = decoded
-        .model
+        .design
         .features
         .iter()
         .find(|feature| {
             matches!(
-                feature.evaluation.definition(),
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::Sketch { .. }
-                )
+                feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Sketch(_)
             )
         })
         .expect("the decoded sketch");
     for (_, name) in DIMENSIONS {
         let parameter = decoded
-            .model
+            .design
             .parameters
             .iter()
-            .find(|parameter| parameter.name == name)
-            .unwrap_or_else(|| panic!("{name}: {:#?}", decoded.model.parameters));
-        assert_eq!(parameter.owner.as_ref(), Some(&sketch.id), "{name}");
+            .find(|parameter| parameter.name.as_ref().is_some_and(|n| n.as_str() == name))
+            .unwrap_or_else(|| panic!("{name}: {:#?}", decoded.design.parameters));
+        assert_eq!(
+            parameter.owner,
+            Some(ParameterOwner::Feature(sketch.id.clone())),
+            "{name}"
+        );
     }
     let hole = decoded
-        .model
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == "Hole")
-        .expect("Hole");
-    assert_eq!(
-        hole.display,
-        Some(cadmpeg_ir::features::parameters::DimensionDisplay::Diameter)
-    );
-    let design_hole = decoded
         .design
         .parameters
         .iter()
-        .find(|parameter| parameter.id == hole.id)
-        .expect("Hole in the design");
-    assert_eq!(design_hole.display, None);
-    assert!(decoded.design.sketch_constraints.iter().any(|constraint| {
-        matches!(
-            &constraint.relation,
-            SketchRelation::Radial {
-                measure: RadialMeasure::Diameter,
-                value: Dimension::Parameter(parameter),
-                ..
-            } if parameter == &hole.id
-        )
-    }));
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Hole")
+        })
+        .expect("Hole");
+    assert_eq!(hole.display, None);
+    assert!(decoded.design.sketch_constraints.iter().any(|constraint| matches!(&constraint.relation,
+        SketchRelation::Radial { measure: RadialMeasure::Diameter, value: Dimension::Parameter(parameter), .. } if parameter == &hole.id)));
     assert_cadir_carries_parameter_field(&decoded, hole.id.as_str(), "display");
     let tilt = decoded
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.name == "Tilt")
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Tilt")
+        })
         .expect("Tilt");
     assert!(
-        matches!(&tilt.value, Some(ParameterValue::Angle(angle)) if (angle.get() - TILT).abs() <= TOLERANCE),
+        matches!(&tilt.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(angle)) if (angle.get() - TILT).abs() <= TOLERANCE),
         "{tilt:#?}"
     );
-    assert!(decoded
-        .model
-        .parameters
-        .iter()
-        .any(|parameter| parameter.name == "Width" && parameter.owner.is_none()));
+    assert!(decoded.design.parameters.iter().any(|parameter| parameter
+        .name
+        .as_ref()
+        .is_some_and(|name| name.as_str() == "Width")
+        && parameter.owner.is_none()));
 }
 
 /// One dimension frame read from the Design segment.
@@ -490,11 +521,11 @@ fn a_frame_stores_its_text_and_prefix() {
         masks,
         BTreeSet::from([0x4000, 0x40_0000, 0x80_0000, 0x1_0000, 0x2_0000, 0x8000])
     );
-    let expressions = decoded
-        .model
-        .parameters
+    let native = super::f3d_native(&decoded);
+    let expressions = native
+        .design_parameters
         .iter()
-        .map(|parameter| parameter.expression.as_str())
+        .map(crate::records::parameters::DesignParameter::expression)
         .collect::<BTreeSet<_>>();
     for frame in &frames {
         assert!(
@@ -576,10 +607,15 @@ fn a_referenced_parameter_stays_a_user_parameter() {
         });
     let (_, decoded, bytes) = write_bytes(&ir);
     let gap = decoded
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.name == "Gap")
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Gap")
+        })
         .expect("Gap");
     assert!(gap.owner.is_none(), "{gap:#?}");
     let kinds = bound_kinds(&decoded);
@@ -590,13 +626,13 @@ fn a_referenced_parameter_stays_a_user_parameter() {
             "{name}: {kinds:#?}"
         );
     }
-    let owned = decoded
-        .model
-        .parameters
+    let native = super::f3d_native(&decoded);
+    let owned = native
+        .design_parameters
         .iter()
-        .find(|parameter| parameter.name == "d2")
+        .find(|parameter| parameter.name() == "d2")
         .expect("d2");
-    assert_eq!(owned.expression, "Gap");
+    assert_eq!(owned.expression(), "Gap");
     let frames = written_frames(&segment(&bytes, "FusionDesignSegmentType1"));
     let formula = frames
         .iter()
@@ -627,13 +663,18 @@ fn a_dimension_that_disagrees_with_its_geometry_is_omitted() {
         "{omitted}"
     );
     let side = decoded
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.name == "Side")
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Side")
+        })
         .expect("Side");
     assert!(side.owner.is_none());
-    assert_eq!(decoded.model.sketches.len(), 1);
+    assert_eq!(decoded.design.sketches.len(), 1);
     assert!(bound_kinds(&decoded).contains_key("Gap"));
 }
 
@@ -699,7 +740,7 @@ fn the_container_scope_and_collections_list_the_dimensions() {
     };
     assert_eq!(
         usize::try_from(u32_at(design.record(collection), 30)).expect("count"),
-        decoded.model.parameters.len()
+        super::f3d_native(&decoded).design_parameters.len()
     );
 
     let context = design.record(198);
@@ -725,7 +766,7 @@ fn the_fixed_clock_note_names_each_dimension_table() {
 fn a_failure_in_the_dimension_records_keeps_the_sketches() {
     super::super::FAIL_NEXT_DIMENSIONS.with(|fail| fail.set(true));
     let (report, decoded) = write(&on_xy());
-    assert_eq!(decoded.model.sketches.len(), 1);
+    assert_eq!(decoded.design.sketches.len(), 1);
     assert!(
         bound_kinds(&decoded).is_empty(),
         "{:#?}",
@@ -742,11 +783,11 @@ fn a_failure_in_the_dimension_records_keeps_the_sketches() {
             "{omitted}"
         );
     }
-    assert!(decoded
-        .model
-        .parameters
-        .iter()
-        .any(|parameter| parameter.name == "Side" && parameter.owner.is_none()));
+    assert!(decoded.design.parameters.iter().any(|parameter| parameter
+        .name
+        .as_ref()
+        .is_some_and(|name| name.as_str() == "Side")
+        && parameter.owner.is_none()));
 }
 
 #[test]
@@ -772,19 +813,21 @@ fn the_residual_note_names_the_ordinals_suffixes_and_angular_point_order() {
 /// parameter's name.
 fn driving(decoded: &CadIr) -> BTreeMap<String, Option<bool>> {
     decoded
-        .model
+        .design
         .sketch_constraints
         .iter()
         .filter_map(|constraint| {
-            let (_, id) = binding(constraint.definition.kind())?;
-            let name = decoded
-                .model
+            let (_, id) = binding(decoded, &constraint.relation)?;
+            let parameter = decoded
+                .design
                 .parameters
                 .iter()
-                .find(|parameter| &parameter.id == id)?
-                .name
-                .clone();
-            Some((name, constraint.driving))
+                .find(|parameter| &parameter.id == id)?;
+            let name = parameter.name.as_ref()?.as_str().to_owned();
+            Some((
+                name,
+                matches!(parameter.definition, ParameterDefinition::Driven).then_some(false),
+            ))
         })
         .collect()
 }
@@ -887,14 +930,14 @@ fn driven_and_driving_dimensions_read_back_with_their_state() {
         assert_eq!(states.get(name), Some(&expected), "{name}: {states:#?}");
     }
     for (name, millimetres) in [("Gap", 20.0), ("Hole", 8.0)] {
-        let parameter = decoded
-            .model
-            .parameters
+        let native = super::f3d_native(&decoded);
+        let parameter = native
+            .design_parameters
             .iter()
-            .find(|parameter| parameter.name == name)
+            .find(|parameter| parameter.name() == name)
             .unwrap_or_else(|| panic!("{name}"));
         assert_eq!(
-            Some(parameter.expression.as_str()),
+            Some(parameter.expression()),
             super::super::expression::quantity_literal(millimetres, Some(UnitSymbol::Mm))
                 .as_deref(),
             "{name}"
@@ -972,14 +1015,14 @@ fn a_driven_parameter_without_a_cached_value_states_the_measurement() {
     drive(&mut ir, "gap");
     parameter_mut(&mut ir, "gap").value = None;
     let (_, decoded) = write(&ir);
-    let gap = decoded
-        .model
-        .parameters
+    let native = super::f3d_native(&decoded);
+    let gap = native
+        .design_parameters
         .iter()
-        .find(|parameter| parameter.name == "Gap")
+        .find(|parameter| parameter.name() == "Gap")
         .expect("Gap");
     assert_eq!(
-        Some(gap.expression.as_str()),
+        Some(gap.expression()),
         super::super::expression::quantity_literal(20.0, Some(UnitSymbol::Mm)).as_deref()
     );
     assert_eq!(driving(&decoded).get("Gap"), Some(&Some(false)));
@@ -1004,18 +1047,17 @@ fn a_driven_parameter_keeps_the_literal_its_source_record_stores() {
         .source_settings
         .insert(cadmpeg_ir::codec_name!("f3d:literal"), literal());
     let (_, decoded, bytes) = write_bytes(&ir);
-    let gap = decoded
-        .model
-        .parameters
+    let native = super::f3d_native(&decoded);
+    let gap = native
+        .design_parameters
         .iter()
-        .find(|parameter| parameter.name == "Gap")
+        .find(|parameter| parameter.name() == "Gap")
         .expect("Gap");
-    assert_eq!(gap.expression, "21 mm");
+    assert_eq!(gap.expression(), "21 mm");
     assert!(
-        matches!(gap.value, Some(ParameterValue::Length(length))
-            if (length.get() - 21.0).abs() < TOLERANCE),
+        (gap.evaluated_value().get() * 10.0 - 21.0).abs() < TOLERANCE,
         "{:?}",
-        gap.value
+        gap.evaluated_value()
     );
     let frames = written_frames(&segment(&bytes, "FusionDesignSegmentType1"));
     let driven = frames
@@ -1057,32 +1099,39 @@ fn a_driven_parameter_keeps_the_literal_its_source_record_stores() {
 
 fn assert_cadir_carries_parameter_field(decoded: &CadIr, id: &str, field: &str) {
     use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
-
-    let export = CadirEncoder
+    let mut bytes = Vec::new();
+    CadirEncoder
         .plan(EncodeInput::new(decoded, None))
-        .expect("CADIR write plan");
-    for loss in &export.report().losses {
-        if loss.code.local_code() != "arena.omitted"
-            || !loss.message.contains("model arena `parameters`")
-        {
-            continue;
+        .expect("CADIR write plan")
+        .write_to(&mut bytes)
+        .expect("CADIR write");
+    let read =
+        CadIr::from_json(std::str::from_utf8(&bytes).expect("CADIR UTF-8")).expect("CADIR read");
+    let original = decoded
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.id.as_str() == id)
+        .expect("parameter");
+    let carried = read
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.id.as_str() == id)
+        .expect("written parameter");
+    match field {
+        "value" => {
+            assert_eq!(carried.value, original.value);
+            assert_eq!(carried.source_settings, original.source_settings);
         }
-        let (omitted, partial) = loss
-            .message
-            .split_once(" stated in part: ")
-            .unwrap_or((loss.message.as_str(), ""));
-        assert!(
-            !omitted.split([' ', ',']).any(|token| token == id),
-            "{}",
-            loss.message
-        );
-        if let Some((_, fields)) = partial.split_once(&format!("{id} (")) {
-            let (fields, _) = fields.split_once(')').expect("field list");
-            assert!(
-                !fields.split(", ").any(|found| found == field),
-                "{id}: {fields}"
-            );
+        "display" => {
+            let diameter = |ir: &CadIr| {
+                ir.design.sketch_constraints.iter().any(|constraint| matches!(&constraint.relation,
+                SketchRelation::Radial { measure: RadialMeasure::Diameter, value: Dimension::Parameter(parameter), .. } if parameter.as_str() == id))
+            };
+            assert!(diameter(decoded) && diameter(&read));
         }
+        _ => panic!("unexpected field {field}"),
     }
 }
 
@@ -1090,7 +1139,7 @@ fn assert_cadir_carries_parameter_field(decoded: &CadIr, id: &str, field: &str) 
 fn a_driven_parameter_of_another_quantity_is_named_with_its_dimension() {
     let mut ir = on_xy();
     drive(&mut ir, "gap");
-    parameter_mut(&mut ir, "gap").kind = ValueKind::Quantity(Quantity::ANGLE);
+    parameter_mut(&mut ir, "gap").kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     let (report, decoded) = write(&ir);
     let omitted = omitted(&report);
     assert!(
@@ -1201,7 +1250,7 @@ fn a_failure_in_one_dimension_drops_that_dimension_alone() {
     let gap = constraint_id(SKETCH, "gap");
     let _failing = super::fail_records([gap.as_str()]);
     let (report, decoded) = write(&on_xy());
-    assert_eq!(decoded.model.sketches.len(), 1);
+    assert_eq!(decoded.design.sketches.len(), 1);
     let bound = bound_kinds(&decoded);
     for (_, name) in DIMENSIONS {
         assert_eq!(
@@ -1226,11 +1275,11 @@ fn a_failure_in_one_dimension_drops_that_dimension_alone() {
             "{omitted}"
         );
     }
-    assert!(decoded
-        .model
-        .parameters
-        .iter()
-        .any(|parameter| parameter.name == "Gap" && parameter.owner.is_none()));
+    assert!(decoded.design.parameters.iter().any(|parameter| parameter
+        .name
+        .as_ref()
+        .is_some_and(|name| name.as_str() == "Gap")
+        && parameter.owner.is_none()));
 }
 
 #[test]

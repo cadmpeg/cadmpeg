@@ -36,7 +36,7 @@ use crate::surfaces::DecodedSurface;
 use crate::wire::Uuid;
 
 mod objects;
-mod options;
+pub(crate) mod options;
 
 pub(crate) use objects::{NativeObject, PendingNative};
 pub(crate) use options::is_unset;
@@ -150,6 +150,7 @@ pub(crate) fn project(
         }
         roots.push(group.clone());
         containers.push(Container::Unordered {
+            name: None,
             id: group,
             kind: UnorderedKind::Group,
             members,
@@ -187,6 +188,7 @@ pub(crate) fn project(
         }
         roots.push(group.clone());
         containers.push(Container::Unordered {
+            name: None,
             id: group,
             kind: UnorderedKind::Group,
             members,
@@ -820,7 +822,7 @@ fn native_feature(
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(native_ref),
+        native_ref: cadmpeg_ir::native::native_record_id(native_ref),
     }
 }
 

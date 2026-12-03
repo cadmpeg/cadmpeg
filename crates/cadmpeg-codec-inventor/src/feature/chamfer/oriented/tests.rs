@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::node::Node;
+use crate::feature::operation::operands::{ChamferSize, EdgeRead, UnreadChamfer};
+use crate::feature::operation::{Operation, Operations};
 use crate::feature::{
     edge_selection::{geometry::EdgeGeometry, historical::SelectedEdge},
     face_selection::{SelectedFace, Surface},
     tests::{test_feature, test_property},
     PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
 };
-use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferGroup};
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::NonEmptyMembers;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -42,7 +42,13 @@ fn token(inventory: &FeatureInventory) -> String {
 
 /// An unequal two-distance chamfer of form 2 with one edge selector and one
 /// support-face selector, both joined, and the native oriented group.
-fn fixture() -> (FeatureInventory, Feature) {
+#[derive(Clone)]
+struct TestFeature {
+    node: Node,
+    operation: Operation,
+}
+
+fn fixture() -> (FeatureInventory, TestFeature) {
     let (original, mut properties) = crate::feature::chamfer::tests::fixture(2);
     let mut slots = original
         .properties
@@ -83,20 +89,20 @@ fn fixture() -> (FeatureInventory, Feature) {
         &slots,
     );
     let label = crate::feature::fillet::tests::label(true);
-    let mut feature =
-        crate::feature::native_feature(&context(), &source.identity, Some(&label), source.id())
-            .expect("feature");
-    feature.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Chamfer {
-            groups: NonEmptyMembers::one(ChamferGroup {
-                edges: EdgeSelection::Native(source.id()),
-                spec: ChamferSpec::Unresolved {
-                    form: Some(ChamferForm::TwoDistances),
+    let feature = TestFeature {
+        node: Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("feature"),
+        operation: Operation::Chamfer {
+            edges: EdgeRead::Native(source.id()),
+            size: ChamferSize::Unread {
+                values: UnreadChamfer::TwoDistances {
+                    first: length(SLOT_FIRST),
+                    second: length(SLOT_SECOND),
                 },
-            }),
-            flip_direction: true,
+                support: "support".to_owned(),
+            },
+            flip: true,
         },
-    ));
+    };
     let mut inventory = FeatureInventory {
         features: vec![source],
         properties,
@@ -140,12 +146,12 @@ fn fixture() -> (FeatureInventory, Feature) {
     (inventory, feature)
 }
 
-fn run(inventory: &FeatureInventory, feature: &Feature) -> (Feature, Vec<FeatureInputTopology>) {
-    let mut features = vec![feature.clone()];
-    let mut operations = crate::test_support::records::records(&features);
-    let states = project(
+fn run(inventory: &FeatureInventory, feature: &TestFeature) -> TestFeature {
+    let mut operations =
+        Operations::from([(feature.node.record.clone(), feature.operation.clone())]);
+    project(
         &context(),
-        &mut features,
+        std::slice::from_ref(&feature.node),
         &mut operations,
         inventory,
         |token, reference| {
@@ -161,16 +167,17 @@ fn run(inventory: &FeatureInventory, feature: &Feature) -> (Feature, Vec<Feature
         },
     )
     .expect("projection");
-    (features.remove(0), states)
+    TestFeature {
+        node: feature.node.clone(),
+        operation: operations.remove(&feature.node.record).expect("operation"),
+    }
 }
 
-fn group(feature: &Feature) -> &ChamferGroup {
-    let FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) =
-        feature.evaluation.definition()
-    else {
+fn group(feature: &TestFeature) -> (&EdgeRead, &ChamferSize) {
+    let Operation::Chamfer { edges, size, .. } = &feature.operation else {
         panic!("chamfer")
     };
-    &groups.as_slice()[0]
+    (edges, size)
 }
 
 fn length(value: f64) -> PositiveLength {
@@ -180,39 +187,23 @@ fn length(value: f64) -> PositiveLength {
 #[test]
 fn the_first_distance_is_slot_two_on_the_support_face_and_the_second_is_slot_three() {
     let (inventory, feature) = fixture();
-    let (projected, states) = run(&inventory, &feature);
-    // The slot-2 length is the larger one, so a swap of the slots changes the result.
-    assert_eq!(
-        group(&projected).spec,
-        ChamferSpec::TwoDistances {
-            first: length(SLOT_FIRST),
-            second: length(SLOT_SECOND),
-        }
-    );
+    let projected = run(&inventory, &feature);
+    let (edges, size) = group(&projected);
     let token = token(&inventory);
-    let collection = inventory.properties[0].id();
-    let EdgeSelection::Historical {
-        state,
-        edges,
-        native,
-    } = &group(&projected).edges
-    else {
+    let face = face_selection::face_id(&token, FACE_SOURCE).expect("face");
+    assert!(
+        matches!(size, ChamferSize::TwoDistances { first, second, support }
+        if *first == length(SLOT_FIRST) && *second == length(SLOT_SECOND) && support.id == face)
+    );
+    let EdgeRead::Historical { edges, native } = edges else {
         panic!("historical edges")
     };
-    assert_eq!(native.as_str(), collection);
+    assert_eq!(native, &inventory.properties[0].id());
     assert_eq!(
-        edges.as_slice(),
-        [historical::edge_id(&token, EDGE_SOURCE).expect("edge")]
+        edges[0].id,
+        historical::edge_id(&token, EDGE_SOURCE).expect("edge")
     );
-    let [row] = states.as_slice() else {
-        panic!("one state")
-    };
-    assert_eq!(row.id, *state);
-    assert_eq!(row.input_of, projected.id);
-    let face = face_selection::face_id(&token, FACE_SOURCE).expect("face");
-    assert_eq!(row.faces.as_slice(), std::slice::from_ref(&face));
-    assert_eq!(row.edge_geometry[0].faces.as_slice(), [face]);
-    assert_eq!(row.edge_geometry[0].interior, point(1.0));
+    assert_eq!(edges[0].sample.interior, point(1.0));
 }
 
 #[test]
@@ -225,17 +216,16 @@ fn the_support_face_may_be_either_face_of_the_edge() {
         .get_mut(&key)
         .expect("face")
         .owners = vec![5, EDGE_FACES[1]];
-    let (projected, states) = run(&inventory, &feature);
+    let projected = run(&inventory, &feature);
     assert!(matches!(
-        group(&projected).spec,
-        ChamferSpec::TwoDistances { .. }
+        group(&projected).1,
+        ChamferSize::TwoDistances { .. }
     ));
-    assert_eq!(states.len(), 1);
 }
 
 #[test]
 fn every_missing_proof_of_the_support_side_keeps_the_native_group() {
-    type Edit = fn(&mut FeatureInventory, &mut Feature);
+    type Edit = fn(&mut FeatureInventory, &mut TestFeature);
     let edits: [(&str, Edit); 17] = [
         ("face selector stores state 2", |inventory, _| {
             let key = (token(inventory), FACE_SOURCE);
@@ -367,15 +357,9 @@ fn every_missing_proof_of_the_support_side_keeps_the_native_group() {
             });
         }),
         ("direction control is false", |_, feature| {
-            feature.evaluation.edit(|definition, _| {
-                if let FeatureDefinition::Operation(FeatureOperation::Chamfer {
-                    flip_direction,
-                    ..
-                }) = definition
-                {
-                    *flip_direction = false;
-                }
-            });
+            if let Operation::Chamfer { flip, .. } = &mut feature.operation {
+                *flip = false;
+            }
         }),
         ("edge control is false", |inventory, _| {
             let control = inventory
@@ -403,14 +387,16 @@ fn every_missing_proof_of_the_support_side_keeps_the_native_group() {
     for (label, edit) in edits {
         let (mut inventory, mut feature) = fixture();
         edit(&mut inventory, &mut feature);
-        let (projected, states) = run(&inventory, &feature);
-        assert!(states.is_empty(), "{label}");
-        assert_eq!(group(&projected).edges, group(&feature).edges, "{label}");
-        assert_eq!(
-            group(&projected).spec,
-            ChamferSpec::Unresolved {
-                form: Some(ChamferForm::TwoDistances)
-            },
+        let projected = run(&inventory, &feature);
+        assert_eq!(group(&projected).0, group(&feature).0, "{label}");
+        assert!(
+            matches!(
+                group(&projected).1,
+                ChamferSize::Unread {
+                    values: UnreadChamfer::TwoDistances { .. },
+                    ..
+                }
+            ),
             "{label}"
         );
     }
@@ -419,91 +405,11 @@ fn every_missing_proof_of_the_support_side_keeps_the_native_group() {
 #[test]
 fn a_chamfer_with_resolved_dimensions_is_not_rewritten() {
     let (inventory, mut feature) = fixture();
-    feature.evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) = definition {
-            for group in groups.iter_mut() {
-                group.spec = ChamferSpec::TwoDistances {
-                    first: length(1.0),
-                    second: length(1.0),
-                };
-            }
-        }
-    });
-    let (projected, states) = run(&inventory, &feature);
-    assert!(states.is_empty());
+    if let Operation::Chamfer { size, .. } = &mut feature.operation {
+        *size = ChamferSize::Equal(length(1.0));
+    }
+    let projected = run(&inventory, &feature);
     assert_eq!(group(&projected), group(&feature));
-}
-
-fn operands_of(inventory: &FeatureInventory) -> Operands<'_> {
-    crate::feature::chamfer::operands(
-        &inventory.features[0],
-        |reference| {
-            inventory.properties.iter().find(|property| {
-                Some(property.identity.record_ordinal) == reference.record_ordinal()
-            })
-        },
-        |slot| match slot {
-            2 => Length::new(SLOT_FIRST),
-            3 => Length::new(SLOT_SECOND),
-            _ => None,
-        },
-        |_| None,
-    )
-    .expect("operands")
-}
-
-#[test]
-fn the_validator_accepts_the_projection_and_rejects_each_departure() {
-    let (inventory, feature) = fixture();
-    let (projected, states) = run(&inventory, &feature);
-    let expected = operands_of(&inventory);
-    let source = &inventory.features[0];
-    let flat = [group(&projected).clone()];
-    assert!(crate::feature::chamfer::matches(
-        &expected, source, &flat, true
-    ));
-    assert!(valid(&projected, source, &expected, &states));
-    // The first and second distances keep their slots.
-    let mut swapped = flat.clone();
-    swapped[0].spec = ChamferSpec::TwoDistances {
-        first: length(SLOT_SECOND),
-        second: length(SLOT_FIRST),
-    };
-    assert!(!crate::feature::chamfer::matches(
-        &expected, source, &swapped, true
-    ));
-    // The edges of a resolved group belong to the slot-0 collection.
-    let mut native = flat.clone();
-    native[0].edges = EdgeSelection::Native(source.id());
-    assert!(!crate::feature::chamfer::matches(
-        &expected, source, &native, true
-    ));
-    let mut other = flat.clone();
-    other[0].edges = EdgeSelection::historical(
-        historical::state_id(source).expect("state"),
-        vec![historical::edge_id(&token(&inventory), EDGE_SOURCE).expect("edge")],
-        inventory.properties[1].id(),
-    )
-    .expect("selection");
-    assert!(!crate::feature::chamfer::matches(
-        &expected, source, &other, true
-    ));
-    // The state holds the support face once and nothing else.
-    let mut tampered = states.clone();
-    tampered[0].faces = DistinctMembers::default();
-    assert!(!valid(&projected, source, &expected, &tampered));
-    let mut tampered = states.clone();
-    tampered[0].edge_geometry[0].faces = DistinctMembers::default();
-    assert!(!valid(&projected, source, &expected, &tampered));
-    let mut tampered = states.clone();
-    tampered[0].faces =
-        vec![face_selection::face_id(&token(&inventory), FACE_SOURCE + 1).expect("face")]
-            .try_into()
-            .expect("faces");
-    assert!(!valid(&projected, source, &expected, &tampered));
-    assert!(!valid(&projected, source, &expected, &[]));
-    // A native group needs no state.
-    assert!(valid(&feature, source, &expected, &[]));
 }
 
 /// Projects the fixture through the whole feature projection, with the
@@ -528,9 +434,16 @@ fn whole_projection(inventory: FeatureInventory) -> crate::feature::FeatureProje
     crate::feature::fillet::tests::project_inventory_fixture(inventory, raw, &neutral)
 }
 
-fn chamfer_group(projection: &crate::feature::FeatureProjection) -> &ChamferGroup {
-    assert_eq!(projection.features.len(), 1);
-    group(&projection.features[0])
+fn chamfer_group(projection: &crate::feature::FeatureProjection) -> (&EdgeRead, &ChamferSize) {
+    let [node] = projection.nodes.as_slice() else {
+        panic!("one feature")
+    };
+    let Operation::Chamfer { edges, size, .. } =
+        projection.operations.get(&node.record).expect("operation")
+    else {
+        panic!("chamfer")
+    };
+    (edges, size)
 }
 
 #[test]
@@ -538,10 +451,13 @@ fn the_whole_projection_charges_no_orientation_note_for_a_joined_chamfer() {
     let (inventory, _) = fixture();
     let projection = whole_projection(inventory);
     assert!(matches!(
-        chamfer_group(&projection).spec,
-        ChamferSpec::TwoDistances { .. }
+        chamfer_group(&projection).1,
+        ChamferSize::TwoDistances { .. }
     ));
-    assert_eq!(projection.input_topologies.len(), 1);
+    assert!(matches!(
+        chamfer_group(&projection).0,
+        EdgeRead::Historical { .. }
+    ));
     assert!(projection.edge_treatment_losses.is_empty());
     assert_eq!(projection.unresolved_features, 0);
 }
@@ -562,13 +478,14 @@ fn the_whole_projection_charges_the_orientation_note_for_a_chamfer_that_stays_na
             inventory.edge_inputs.historical.clear();
         }
         let projection = whole_projection(inventory);
-        assert_eq!(
-            chamfer_group(&projection).spec,
-            ChamferSpec::Unresolved {
-                form: Some(ChamferForm::TwoDistances)
+        assert!(matches!(
+            chamfer_group(&projection).1,
+            ChamferSize::Unread {
+                values: UnreadChamfer::TwoDistances { .. },
+                ..
             }
-        );
-        assert!(projection.input_topologies.is_empty());
+        ));
+        assert!(matches!(chamfer_group(&projection).0, EdgeRead::Native(_)));
         let [loss] = projection.edge_treatment_losses.as_slice() else {
             panic!("one orientation note")
         };

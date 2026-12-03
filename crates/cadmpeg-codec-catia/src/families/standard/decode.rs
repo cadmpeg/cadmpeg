@@ -1188,7 +1188,7 @@ fn attach_free_vertices(
             annotations,
             &key,
             "MainDataStream+SurfacicReps",
-            0,
+            None,
             "unbound_point_owner",
             Exactness::Inferred,
         )?;
@@ -1234,7 +1234,7 @@ fn standard_extrusion_support_id(
         annotations,
         &id,
         "object_stream_b5_03",
-        0,
+        None,
         format_args!("surface:{surface_object_id:08x}"),
         Exactness::ByteExact,
     )?;
@@ -1276,7 +1276,7 @@ fn emit_standard_extrusion_definition(
                 annotations,
                 &directrix_id,
                 "object_stream_surface_curve",
-                0,
+                None,
                 "support_pcurve_lift",
                 Exactness::Derived,
             )?;
@@ -1304,7 +1304,7 @@ fn emit_standard_extrusion_definition(
                 annotations,
                 &source_id,
                 "object_stream_surface_curve",
-                0,
+                None,
                 "support_pcurve_lift",
                 Exactness::Derived,
             )?;
@@ -1319,7 +1319,7 @@ fn emit_standard_extrusion_definition(
                 annotations,
                 &directrix_id,
                 "object_stream_b5_03_14",
-                0,
+                None,
                 "fixed_direction_offset_curve",
                 Exactness::Unknown,
             )?;
@@ -1342,7 +1342,7 @@ fn emit_standard_extrusion_definition(
                 annotations,
                 &procedure_id,
                 "object_stream_b5_03_14",
-                0,
+                None,
                 "fixed_direction_offset_curve",
                 Exactness::ByteExact,
             )?;
@@ -1758,12 +1758,9 @@ fn retain_standard_population_model(ir: &mut CadIr) {
         spatial_sketches,
         spatial_sketch_entities,
         spatial_sketch_constraints,
-        spreadsheets,
         product_definitions,
         occurrences,
-        assembly_joints,
         drawings,
-        semantic_annotations,
         tessellations,
         appearances,
         appearance_bindings,
@@ -2442,7 +2439,7 @@ fn try_decode_standard_population(
                                     "procedural-support"
                                 ),
                                 support_object_id, SurfaceId::mint));
-                            admitted!(annotate(&mut annotations, &id, "object_stream_b5_03", 0, format_args!("surface:{support_object_id:08x}"), Exactness::ByteExact));
+                            admitted!(annotate(&mut annotations, &id, "object_stream_b5_03", None, format_args!("surface:{support_object_id:08x}"), Exactness::ByteExact));
                             admitted!(admission.charge());
                             surfaces.push(Surface {
                                 id: id.clone(),
@@ -2462,7 +2459,7 @@ fn try_decode_standard_population(
                                 "procedural-support"
                             ),
                             support_object_id, SurfaceId::mint));
-                        admitted!(annotate(&mut annotations, &support_id, "object_stream_b5_03_2c", 0, format_args!("surface:{support_object_id:08x}"), Exactness::ByteExact));
+                        admitted!(annotate(&mut annotations, &support_id, "object_stream_b5_03_2c", None, format_args!("surface:{support_object_id:08x}"), Exactness::ByteExact));
                         admitted!(admission.charge());
                         surfaces.push(Surface {
                             id: support_id.clone(),
@@ -2548,7 +2545,7 @@ fn try_decode_standard_population(
                 let directrix_id = admitted!(crate::resource::compose_u32_id(
                     &cadmpeg_ir::identity_namespace!("catia", "standard", "revolution-profile"),
                     tag, CurveId::mint));
-                admitted!(annotate(&mut annotations, &directrix_id, "object_stream_b5_03_2d", 0, "profile_curve", Exactness::Derived));
+                admitted!(annotate(&mut annotations, &directrix_id, "object_stream_b5_03_2d", None, "profile_curve", Exactness::Derived));
                 admitted!(annotations.derived(&directrix_id, "geometry").map_err(cadmpeg_core::CodecError::from));
                 admitted!(admission.charge());
                 ir.geometry.curves.push(Curve {
@@ -2598,7 +2595,7 @@ fn try_decode_standard_population(
         } else {
             false
         };
-        admitted!(annotate(&mut annotations, &procedural_id, source, 0, format_args!("face_object_id:{tag:08x}:result_carrier:{carrier:08x}"), exactness));
+        admitted!(annotate(&mut annotations, &procedural_id, source, None, format_args!("face_object_id:{tag:08x}:result_carrier:{carrier:08x}"), exactness));
         if attached {
             admitted!(admission.charge());
             ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -2628,7 +2625,7 @@ fn try_decode_standard_population(
         let point_id = admitted!(crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "standard", "pt"),
             i, PointId::mint));
-        admitted!(annotate(&mut annotations, &point_id, "MainDataStream+SurfacicReps", 0, "vertex_05_08_01", Exactness::ByteExact));
+        admitted!(annotate(&mut annotations, &point_id, "MainDataStream+SurfacicReps", None, "vertex_05_08_01", Exactness::ByteExact));
         admitted!(admission.charge());
         let source_object = match vertex_roster.as_ref() {
             Some(roster) => Some(admitted!(cgm_source( "vertex", roster[i]))),
@@ -2642,7 +2639,7 @@ fn try_decode_standard_population(
         let vertex_id = admitted!(crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "standard", "v"),
             i, VertexId::mint));
-        admitted!(annotate(&mut annotations, &vertex_id, "MainDataStream+SurfacicReps", 0, "vertex_05_08_01", Exactness::ByteExact));
+        admitted!(annotate(&mut annotations, &vertex_id, "MainDataStream+SurfacicReps", None, "vertex_05_08_01", Exactness::ByteExact));
         admitted!(annotations.derived(&vertex_id, "point").map_err(cadmpeg_core::CodecError::from));
         admitted!(admission.charge());
         ir.geometry.vertices.push(Vertex {
@@ -3975,7 +3972,7 @@ fn attach_standard_faces(
         annotations,
         &body_id,
         "MainDataStream+SurfacicReps",
-        0,
+        None,
         "standard_body",
         Exactness::Inferred,
     )?;
@@ -3994,7 +3991,7 @@ fn attach_standard_faces(
         annotations,
         &region_id,
         "MainDataStream+SurfacicReps",
-        0,
+        None,
         "derived_region",
         Exactness::Inferred,
     )?;
@@ -4009,7 +4006,7 @@ fn attach_standard_faces(
         annotations,
         &shell_id,
         "MainDataStream+SurfacicReps",
-        0,
+        None,
         "derived_shell",
         Exactness::Inferred,
     )?;
@@ -4084,7 +4081,7 @@ fn partition_standard_face_components(
                 annotations,
                 &key,
                 "MainDataStream+SurfacicReps",
-                0,
+                None,
                 tag,
                 Exactness::Inferred,
             )?;
@@ -6644,7 +6641,7 @@ refusal)?
                     annotations,
                     &id,
                     "MainDataStream+SurfacicReps",
-                    0,
+                    None,
                     "trim_mesh_boundary_run",
                     Exactness::ByteExact,
                 )?;
@@ -6689,7 +6686,7 @@ refusal)?
                 annotations,
                 &loop_id,
                 "MainDataStream+SurfacicReps",
-                0,
+                None,
                 "trim_mesh_boundary_cycle",
                 Exactness::ByteExact,
             )?;

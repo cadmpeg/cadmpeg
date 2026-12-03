@@ -8,7 +8,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
-use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendPosition, BendSet, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, Hem, HemForm,
     HemSide, NormalSide, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
@@ -20,6 +19,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::Exactness;
@@ -52,7 +52,7 @@ pub(super) fn rules(
     let mut rules = BTreeMap::new();
     for settings in &records.design_sheet_metal_settings {
         let Some((id, definition)) = native_stream(settings.id()).and_then(|stream| {
-            let definition = definitions.get(super::timeline::document_prefix(stream))?;
+            let definition = definitions.get(crate::ids::document_prefix(stream))?;
             let id = crate::ids::neutral_sheet_metal_rule_id(
                 definition,
                 stream,
@@ -83,7 +83,7 @@ pub(super) fn rules(
                 allowance: None,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
-                native_ref: Some(settings.id().to_owned()),
+                native_ref: native_record_id(settings.id().to_owned()),
             });
         }
     }
@@ -116,7 +116,7 @@ fn positive(value: f64) -> Option<PositiveLength> {
 }
 
 /// The positive length whose owner record is `record`.
-fn length(record: u32, source: &Source<'_>) -> Option<Dimension<PositiveLength>> {
+fn length(record: u32, source: &mut Source<'_>) -> Option<Dimension<PositiveLength>> {
     source.scalar(record, Quantity::LENGTH, positive)
 }
 
@@ -148,7 +148,12 @@ fn wall_thickness(
             record,
         ))
     });
-    if thickness.is_none() {
+    if thickness.is_some() {
+        source.assume(
+            F3dLossCode::SheetThicknessUnruled,
+            "the thickness is the copy that the scope stores, because its sheet-metal rule states no readable thickness",
+        );
+    } else {
         source.unstated("the thickness");
     }
     thickness
@@ -172,7 +177,12 @@ pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
         stored.map(|stored| (stored.thickness.get(), stored.thickness_record_index)),
         source,
     );
-    if stored.is_none() {
+    if stored.is_some() {
+        source.assume(
+            F3dLossCode::BaseFlangeSideAssumed,
+            "the sheet is assumed to lie along the normal of its profile, because the operation frame stores no readable side (DR-67)",
+        );
+    } else {
         source.unstated("the material side");
     }
     sheet_metal(
@@ -416,8 +426,9 @@ fn classed_width(
 fn offset_option(
     owners: Vec<Option<u32>>,
     native_options: &mut NativeOptions,
-    source: &Source<'_>,
+    source: &mut Source<'_>,
 ) {
+    let assumed = source.assumed.len();
     let offsets = owners
         .into_iter()
         .map(|owner| {
@@ -433,6 +444,12 @@ fn offset_option(
             cadmpeg_ir::codec_name!("f3d:flange_boundary_offsets"),
             NativeOption::List(offsets),
         );
+        source.assume(
+            F3dLossCode::EdgeSignedOffsetsAssumed,
+            "the signed EdgeOffset values are read as pairs in the order of the edges",
+        );
+    } else {
+        source.assumed.truncate(assumed);
     }
 }
 
@@ -469,7 +486,7 @@ fn bounded_width(
 fn bend_radius(
     stored: Option<f64>,
     source: &mut Source<'_>,
-) -> Result<Option<Dimension<PositiveLength>>, ParameterId> {
+) -> Result<Option<Dimension<NonNegativeLength>>, ParameterId> {
     let parameter = source.role("BendRadius", &ValueKind::Quantity(Quantity::LENGTH));
     if let Some(parameter) = parameter {
         return if states(parameter, |value| value == 0.0) {
@@ -478,7 +495,10 @@ fn bend_radius(
             Ok(Some(Dimension::Parameter(parameter.id.clone())))
         };
     }
-    let radius = stored.and_then(PositiveLength::new).map(Dimension::Literal);
+    let radius = stored
+        .filter(|value| *value > 0.0)
+        .and_then(NonNegativeLength::new)
+        .map(Dimension::Literal);
     if radius.is_none() {
         source.unstated("the bend radius");
     }
@@ -505,7 +525,13 @@ pub(super) fn edge_flange(
     let height_datum = match stored.datum {
         Some(DesignSheetMetalHeightDatum::InnerFaces) => Some(HeightDatum::InnerSharp),
         Some(DesignSheetMetalHeightDatum::OuterFaces) => Some(HeightDatum::OuterSharp),
-        Some(DesignSheetMetalHeightDatum::Unknown(3)) => Some(HeightDatum::TangentToBend),
+        Some(DesignSheetMetalHeightDatum::Unknown(3)) => {
+            source.assume(
+                F3dLossCode::EdgeTangentDatumAssumed,
+                "height datum 3 is read as the tangent of the bend",
+            );
+            Some(HeightDatum::TangentToBend)
+        }
         Some(DesignSheetMetalHeightDatum::Unknown(_)) | None => {
             source.unstated("the height datum");
             None
@@ -541,8 +567,15 @@ pub(super) fn edge_flange(
     };
     let resolved = matches!(stored.frame,
         Frame::Classed(stored) if stored.resolved_bend_radius.is_some());
-    if resolved && matches!(radius, Some(Dimension::Literal(_))) {
-        source.mark("value.kind.value.bend.radius", Exactness::Derived);
+    if matches!(radius, Some(Dimension::Literal(_))) {
+        if resolved {
+            source.mark("value.kind.value.bend.radius", Exactness::Derived);
+        } else {
+            source.assume(
+                F3dLossCode::EdgeStoredRadiusInsideAssumed,
+                "the positive scalar of the scope is read as the inside bend radius in database centimetres (DR-161)",
+            );
+        }
     }
     sheet_metal(
         SheetMetalKind::Flange(Flange {
@@ -583,7 +616,14 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
             let gap = value(gap_owner_record_index, "the gap");
             let length = value(length_owner_record_index, "the length");
             match stored.gap_form {
-                Some(DesignHemGapForm::Flat) => HemForm::Flat { length, gap },
+                Some(DesignHemGapForm::Flat) => HemForm::Flat {
+                    length,
+                    gap: gap.map(|gap| match gap {
+                        Dimension::Literal(gap) => Dimension::Literal(gap.into()),
+                        Dimension::Parameter(gap) => Dimension::Parameter(gap),
+                        Dimension::Negated(gap) => Dimension::Negated(gap),
+                    }),
+                },
                 Some(DesignHemGapForm::Open) => HemForm::Open { length, gap },
                 None => {
                     for (name, value) in [
@@ -660,11 +700,6 @@ pub(super) fn contour_flange(
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
-    let mut insert = |name: CodecName, value: Option<NativeOption>| {
-        if let Some(value) = value {
-            native_options.insert(name, value);
-        }
-    };
     let role = |role: &str, source: &Source<'_>| {
         source
             .role(role, &ValueKind::Quantity(Quantity::LENGTH))
@@ -683,51 +718,116 @@ pub(super) fn contour_flange(
             .map(NativeOption::Length),
         None => role("AlongDistance", source),
     };
-    insert(
-        cadmpeg_ir::codec_name!("f3d:contour_flange_distance"),
-        distance,
-    );
-    let against = role("AgainstDistance", source);
-    insert(
-        cadmpeg_ir::codec_name!("f3d:contour_flange_against_distance"),
-        against,
-    );
-    insert(
-        cadmpeg_ir::codec_name!("f3d:contour_flange_direction"),
-        travel.map(|travel| NativeOption::Vector(FiniteVector3::from(travel.direction.value))),
-    );
-    let radius = role("BendRadius", source);
-    let ruled = stored.and_then(|stored| stored.rule.as_ref());
-    if radius.is_none() {
-        insert(
-            cadmpeg_ir::codec_name!("f3d:contour_flange_rule_radius"),
-            ruled.and_then(|rule| literal(rule.first_value.value.get())),
+    if travel.is_some_and(|travel| travel.owner_role_assumed) && distance.is_some() {
+        source.assume(
+            F3dLossCode::ContourVectorOwnerDistanceRoleAssumed,
+            "the one registered owner reference after a unit vector is read as the AlongDistance owner",
         );
     }
-    insert(cadmpeg_ir::codec_name!("f3d:bend_radius"), radius);
+    let against = role("AgainstDistance", source);
+    if travel.is_some() {
+        source.assume(
+            F3dLossCode::ContourOwnerVectorDirectionAssumed,
+            "the unit vector before the AlongDistance owner is read as the direction of travel",
+        );
+    }
+    let radius = role("BendRadius", source);
+    let ruled = stored.and_then(|stored| stored.rule.as_ref());
+    let rule_radius = match &radius {
+        Some(_) => None,
+        None => ruled.and_then(|rule| literal(rule.first_value.value.get())),
+    };
+    if rule_radius.is_some() {
+        source.assume(
+            F3dLossCode::ContourRuleFirstRadiusAssumed,
+            "the first value of the linked rule is read as the inside bend radius in database centimetres",
+        );
+    } else if radius.is_none() {
+        source.unstated("the bend radius");
+    }
+    if let Some(rule) = ruled {
+        if rule.reference_assumed {
+            source.assume(
+                F3dLossCode::ContourSettingsRuleReferenceAssumed,
+                format_args!(
+                    "the one registered rule {} before the settings tail is read as the linked rule",
+                    rule.record_index
+                ),
+            );
+        }
+        source.assume(
+            F3dLossCode::ContourMaterialScalarFactorAssumed,
+            "the material scalar of the linked rule is read as the neutral-axis factor",
+        );
+    }
+    let inline = stored.and_then(|stored| stored.inline_thickness.as_ref());
+    if ruled.is_none() && inline.is_some() {
+        source.assume(
+            F3dLossCode::ContourInlineThicknessAssumed,
+            "the positive scalar after the source-carrier reference is read as the thickness in database centimetres",
+        );
+    }
     let thickness = ruled
         .map(|rule| rule.thickness.value)
-        .or_else(|| stored?.inline_thickness.as_ref().map(|value| value.value));
-    insert(
-        cadmpeg_ir::codec_name!("f3d:contour_flange_thickness"),
-        thickness.and_then(|value| literal(value.get())),
-    );
-    insert(
-        cadmpeg_ir::codec_name!("f3d:contour_flange_rule_k_factor"),
-        ruled.map(|rule| real(rule.material_scalar.value)),
-    );
-    insert(
-        cadmpeg_ir::codec_name!("f3d:contour_flange_operation"),
-        stored.map(|stored| {
-            NativeOption::Integer(Dimension::Literal(i64::from(stored.operation.value)))
-        }),
-    );
-    insert(
-        cadmpeg_ir::codec_name!("f3d:contour_flange_profile"),
-        stored
-            .and_then(|stored| stored.carrier.as_ref())
-            .map(|carrier| NativeOption::Selection(read::record(carrier.value))),
-    );
+        .or(inline.map(|value| value.value))
+        .and_then(|value| literal(value.get()));
+    let profile = stored.and_then(|stored| stored.carrier.as_ref());
+    let frame =
+        stored.is_some_and(|stored| stored.settings.is_some() && stored.profile_control.is_some());
+    for (held, operand) in [
+        (frame, "a control of the operation frame"),
+        (profile.is_some(), "the profile"),
+        (distance.is_some(), "the distance"),
+        (travel.is_some(), "the direction"),
+        (thickness.is_some(), "the thickness"),
+        (ruled.is_some(), "the sheet-metal rule"),
+        (stored.is_some(), "the result operation"),
+    ] {
+        if !held {
+            source.unstated(operand);
+        }
+    }
+    for (name, value) in [
+        (
+            cadmpeg_ir::codec_name!("f3d:contour_flange_distance"),
+            distance,
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:contour_flange_against_distance"),
+            against,
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:contour_flange_direction"),
+            travel.map(|travel| NativeOption::Vector(FiniteVector3::from(travel.direction.value))),
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:contour_flange_rule_radius"),
+            rule_radius,
+        ),
+        (cadmpeg_ir::codec_name!("f3d:bend_radius"), radius),
+        (
+            cadmpeg_ir::codec_name!("f3d:contour_flange_thickness"),
+            thickness,
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:contour_flange_rule_k_factor"),
+            ruled.map(|rule| real(rule.material_scalar.value)),
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:contour_flange_operation"),
+            stored.map(|stored| {
+                NativeOption::Integer(Dimension::Literal(i64::from(stored.operation.value)))
+            }),
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:contour_flange_profile"),
+            profile.map(|carrier| NativeOption::Selection(read::record(carrier.value))),
+        ),
+    ] {
+        if let Some(value) = value {
+            native_options.insert(name, value);
+        }
+    }
     sheet_metal(
         SheetMetalKind::Native(cadmpeg_core::nonblank_literal!("f3d:ContourFlange")),
         native_options,
@@ -767,17 +867,42 @@ pub(super) fn unfold(
         native_options.insert(
             cadmpeg_ir::codec_name!("f3d:unfold_all_bends"),
             match stored.control.value {
-                0 => NativeOption::Bool(Dimension::Literal(false)),
-                1 => NativeOption::Bool(Dimension::Literal(true)),
+                value @ 0..=1 => {
+                    source.assume(
+                        F3dLossCode::UnfoldAllBendsFlagAssumed,
+                        format_args!("control {value} is read as the all-bends flag"),
+                    );
+                    NativeOption::Bool(Dimension::Literal(value == 1))
+                }
                 value => NativeOption::Integer(Dimension::Literal(i64::from(value))),
             },
         );
         if let Some(factor) = &stored.rule_material_scalar {
+            if stored.rule_reference_assumed {
+                source.assume(
+                    F3dLossCode::UnfoldSettingsRuleReferenceAssumed,
+                    "the one registered rule before the settings tail is read as the linked rule",
+                );
+            }
             native_options.insert(
                 cadmpeg_ir::codec_name!("f3d:unfold_k_factor"),
                 NativeOption::Real(Dimension::Literal(factor.value)),
             );
+            source.assume(
+                F3dLossCode::UnfoldMaterialScalarFactorAssumed,
+                "the material scalar of the linked rule is read as the neutral-axis factor",
+            );
+        } else {
+            source.unstated("the neutral-axis factor");
         }
+    } else {
+        source.unstated("the operation frame");
+    }
+    if stored.is_some() {
+        source.assume(
+            F3dLossCode::UnfoldSelectionSlotsAssumed,
+            "the stationary and bend groups are read from their stored slot order",
+        );
     }
     let fixed = stored.map(|stored| stored.stationary_group.value);
     let bends = stored.map(|stored| stored.bend_group.value);
@@ -872,6 +997,12 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
         cadmpeg_ir::codec_name!("f3d:bend_stationary"),
         NativeOption::Selection(source.members(stationary, "the stationary face")),
     );
+    if stationary.is_some() {
+        source.assume(
+            F3dLossCode::BendStationaryRoleAssumed,
+            "the group of role 0x10 is read as the stationary face",
+        );
+    }
     sheet_metal(
         SheetMetalKind::Bend {
             line,

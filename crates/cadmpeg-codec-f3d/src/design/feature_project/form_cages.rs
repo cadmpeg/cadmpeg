@@ -10,6 +10,7 @@ use crate::layout::{
     form_class_328_metadata_group, form_class_328_reference_entry, form_class_328_scope,
     form_class_350_member_owner_tail, form_serializer_frame_132,
 };
+use crate::records::feature::form_evidence as native;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -25,28 +26,9 @@ use cadmpeg_ir::features::form::{
     FormResourceAssociation, FormResourceAvailability, FormResourceStateEvidence,
 };
 use cadmpeg_ir::features::selections::NonEmptyMembers;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::{NativeId, SubdId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
-
-pub(super) fn unresolved(
-    scope: &DesignParameterScope,
-    parameters: &[(u32, &crate::records::parameters::DesignParameter)],
-) -> Result<FeatureDefinition, CodecError> {
-    let mut inputs = form_inputs(scope)?;
-    inputs.parameters =
-        crate::design::feature_project::scope_properties::scope_parameter_expressions(
-            scope, parameters,
-        )?;
-    FormConstruction::try_new(
-        inputs,
-        Vec::new(),
-        FormConstruction::default().membership().clone(),
-    )
-    .map(|construction| FeatureDefinition::Operation(FeatureOperation::Form(construction)))
-    .map_err(CodecError::malformed)
-}
 
 fn record_id(
     scope: &DesignParameterScope,
@@ -297,61 +279,6 @@ impl ReferenceGroups {
             label,
         })
     }
-
-    fn check(
-        &self,
-        ctx: &DecodeContext<'_>,
-        construction: &FormConstruction,
-        witness: Option<&HashSet<Vec<u8>>>,
-        fresh: bool,
-    ) -> Result<(), CodecError> {
-        for reference in &construction.inputs().reference_evidence {
-            let Some(label) = reference.group else {
-                continue;
-            };
-            let witnessed = if fresh {
-                let key = GroupKey {
-                    lane: ReferenceLane {
-                        source: NativeId::mint(group_string(ctx, reference.source.as_str())?)
-                            .map_err(CodecError::malformed)?,
-                        role: reference.role,
-                    },
-                    label,
-                };
-                self.active.contains(&key)
-            } else if let Some(facts) = witness {
-                facts.contains(&group_json_key(ctx, reference)?)
-            } else {
-                false
-            };
-            if !witnessed {
-                return Err(CodecError::malformed("Form group origin is unavailable"));
-            }
-        }
-        Ok(())
-    }
-}
-
-fn published_facts(
-    ctx: &DecodeContext<'_>,
-    construction: &FormConstruction,
-) -> Result<HashSet<Vec<u8>>, CodecError> {
-    let references = &construction.inputs().reference_evidence;
-    let count = references
-        .iter()
-        .filter(|reference| reference.group.is_some())
-        .count();
-    let mut facts = HashSet::new();
-    facts
-        .try_reserve(count)
-        .map_err(|_| group_allocation_error::<Vec<u8>>(ctx, count))?;
-    for reference in references
-        .iter()
-        .filter(|reference| reference.group.is_some())
-    {
-        facts.insert(group_json_key(ctx, reference)?);
-    }
-    Ok(facts)
 }
 
 fn sort_reference_evidence(
@@ -376,9 +303,6 @@ fn sort_reference_evidence(
 pub(crate) struct FormProjection<'scan> {
     scan: &'scan ContainerScan<'scan>,
     groups: ReferenceGroups,
-    published: HashMap<String, HashSet<Vec<u8>>>,
-    /// The cages of each form whose every cage is read, by scope.
-    pub(crate) cages: HashMap<String, Vec<SubdId>>,
 }
 
 impl<'scan> FormProjection<'scan> {
@@ -386,342 +310,374 @@ impl<'scan> FormProjection<'scan> {
         Self {
             scan,
             groups: ReferenceGroups::default(),
-            published: HashMap::new(),
-            cages: HashMap::new(),
         }
     }
 
-    pub(crate) fn project(
+    /// The construction and native evidence that the records of the Form
+    /// `scope` state, or `None` where its Design payload is not available.
+    pub(crate) fn read(
         &mut self,
         ctx: &DecodeContext<'_>,
+        scope: &DesignParameterScope,
         scopes: &[DesignParameterScope],
-        features: &mut [Feature],
         cages: &[SubdSurface],
         losses: &mut Vec<LossNote>,
-    ) -> Result<(), CodecError> {
+    ) -> Result<
+        Option<(
+            FormConstruction,
+            crate::records::feature::form_evidence::DesignFormEvidence,
+        )>,
+        CodecError,
+    > {
         if let Some(limit) = ctx.resource_refusal() {
             return Err(CodecError::ResourceLimit(limit));
         }
-        for feature in features {
-            let mut retained = match feature.evaluation.definition() {
-                FeatureDefinition::Operation(FeatureOperation::Form(construction)) => {
-                    construction.clone()
-                }
-                FeatureDefinition::Operation(FeatureOperation::Native { kind, parameters })
-                    if kind.as_str() == "Form" =>
-                {
-                    FormConstruction::try_new(
-                        FormInputs {
-                            parameters: parameters.clone(),
-                            ..FormInputs::default()
-                        },
-                        Vec::new(),
-                        FormConstruction::default().membership().clone(),
-                    )
-                    .map_err(CodecError::malformed)?
-                }
-                _ => continue,
-            };
-            let witness = self.published.get(feature.id.as_str());
-            self.groups.check(ctx, &retained, witness, false)?;
-            let scan = self.scan;
-            let scope = scopes.iter().find(|scope| {
-                NativeId::mint(scope.id.clone()).is_ok()
-                    && scope.kind() == crate::records::feature::scope::DesignFeatureKind::Form
-                    && match feature.native_ref.as_deref() {
-                        Some(native_ref) => native_ref == scope.id.as_str(),
-                        None => feature.id == crate::ids::neutral_feature_id(scope),
-                    }
-            });
-            if let Some(scope) = scope {
-                let mut inputs = retained.inputs().clone();
-                merge_reference_runs(&mut inputs, &form_inputs(scope)?.references, &[]);
-                retained = FormConstruction::try_new(
-                    inputs,
-                    retained.observations().to_vec(),
-                    retained.membership().clone(),
-                )
-                .map_err(CodecError::malformed)?;
-            }
-            let entry = scope
-                .and_then(|scope| native_stream(&scope.id))
-                .and_then(|stream| {
-                    scan.design_stream_entry_for_scope(
-                        cadmpeg_core::container::ContainerRole::Bulkstream,
-                        stream,
-                    )
-                });
-            if let (Some(scope), Some(entry), Some(bytes)) = (
-                scope,
-                entry,
-                entry.and_then(|entry| scan.entry_view(&entry.name)),
-            ) {
-                let records = scan.design_record_offsets(&entry.name)?;
-                let mut inputs = form_inputs(scope)?;
-                inputs.parameters = retained.inputs().parameters.clone();
-                let mut facts = FormFacts {
-                    inputs,
-                    observations: Vec::new(),
-                };
-                let source = FormSource {
-                    bytes: bytes.window(),
-                    records: &records,
-                    scope,
-                    cages,
-                    stream: &entry.name,
-                };
-                self.groups.active.clear();
-                let membership = collect_membership(
-                    ctx,
-                    scan,
-                    source,
-                    scopes,
-                    &mut facts,
-                    &mut self.groups,
-                    losses,
-                )?;
-                let compacted = facts.prepare_resources();
-                let mut membership = remap_membership(membership, &compacted);
-                if membership_has_duplicate_members(&membership) {
-                    membership = facts.reconcile(membership.clone(), membership);
-                }
-                let membership = facts.enforce_resource_membership(membership);
-                sort_reference_evidence(ctx, &mut facts.inputs)?;
-                let construction =
-                    FormConstruction::try_new(facts.inputs, facts.observations, membership)
-                        .map_err(CodecError::malformed)?;
-                if let Some(cages) = every_cage(&construction) {
-                    self.cages.insert(scope.id.clone(), cages);
-                }
-                retained = retain_knowledge(ctx, &retained, &construction, &self.groups, witness)?;
-                if membership_evidence_conflicts(retained.inputs()) {
-                    note(
-                        losses,
-                        F3dLossCode::FeatureFormMembershipConflict,
-                        &scope.id,
-                        "source membership counts or positions cannot be reconciled",
-                    );
-                }
-                if retained.observations().iter().any(|observation| {
-                    matches!(
-                        &observation.binding,
-                        FormCageBinding::Undecoded {
-                            availability: FormResourceAvailability::Ambiguous,
-                            ..
-                        }
-                    )
-                }) {
-                    note(
-                        losses,
-                        F3dLossCode::FeatureFormCageBindingAmbiguous,
-                        &scope.id,
-                        "resource association remains ambiguous",
-                    );
-                }
-                if !retained.membership_is_complete() {
-                    note(
-                        losses,
-                        F3dLossCode::FeatureFormMembershipUnresolved,
-                        &scope.id,
-                        "cage membership or identity joins remain incomplete",
-                    );
-                }
-            } else {
-                note(
-                    losses,
-                    F3dLossCode::FeatureFormSourceUnavailable,
-                    feature.id.as_str(),
-                    "source scope or Design payload is unavailable",
-                );
-            }
-            let published = published_facts(ctx, &retained)?;
-            if published.is_empty() {
-                self.published.remove(feature.id.as_str());
-            } else {
-                self.published
-                    .try_reserve(1)
-                    .map_err(|_| group_allocation_error::<(String, HashSet<Vec<u8>>)>(ctx, 1))?;
-                let feature_id = group_string(ctx, feature.id.as_str())?;
-                self.published.insert(feature_id, published);
-            }
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(FeatureOperation::Form(
-                    retained,
-                )));
+        let scan = self.scan;
+        let entry = native_stream(&scope.id).and_then(|stream| {
+            scan.design_stream_entry_for_scope(
+                cadmpeg_core::container::ContainerRole::Bulkstream,
+                stream,
+            )
+        });
+        let (Some(entry), Some(bytes)) =
+            (entry, entry.and_then(|entry| scan.entry_view(&entry.name)))
+        else {
+            note(
+                losses,
+                F3dLossCode::FeatureFormSourceUnavailable,
+                crate::ids::neutral_feature_id(scope).as_str(),
+                "source scope or Design payload is unavailable",
+            );
+            return Ok(None);
+        };
+        let records = scan.design_record_offsets(&entry.name)?;
+        let mut facts = FormFacts {
+            inputs: form_inputs(scope)?,
+            observations: Vec::new(),
+        };
+        let source = FormSource {
+            bytes: bytes.window(),
+            records: &records,
+            scope,
+            cages,
+            stream: &entry.name,
+        };
+        self.groups.active.clear();
+        let membership = collect_membership(
+            ctx,
+            scan,
+            source,
+            scopes,
+            &mut facts,
+            &mut self.groups,
+            losses,
+        )?;
+        let compacted = facts.prepare_resources();
+        let mut membership = remap_membership(membership, &compacted);
+        if membership_has_duplicate_members(&membership) {
+            membership = facts.reconcile(membership.clone(), membership);
         }
-        Ok(())
+        let membership = facts.enforce_resource_membership(membership);
+        sort_reference_evidence(ctx, &mut facts.inputs)?;
+        let construction = FormConstruction::try_new(facts.inputs, facts.observations, membership)
+            .map_err(CodecError::malformed)?;
+        if membership_evidence_conflicts(construction.inputs()) {
+            note(
+                losses,
+                F3dLossCode::FeatureFormMembershipConflict,
+                &scope.id,
+                "source membership counts or positions cannot be reconciled",
+            );
+        }
+        if construction.observations().iter().any(|observation| {
+            matches!(
+                &observation.binding,
+                FormCageBinding::Undecoded {
+                    availability: FormResourceAvailability::Ambiguous,
+                    ..
+                }
+            )
+        }) {
+            note(
+                losses,
+                F3dLossCode::FeatureFormCageBindingAmbiguous,
+                &scope.id,
+                "resource association remains ambiguous",
+            );
+        }
+        if !construction.membership_is_complete() {
+            note(
+                losses,
+                F3dLossCode::FeatureFormMembershipUnresolved,
+                &scope.id,
+                "cage membership or identity joins remain incomplete",
+            );
+        }
+
+        let resource = |value: &FormResource| native::DesignFormResource {
+            source: value.source.clone(),
+            entry: value.entry.as_str().to_owned(),
+        };
+        let count = construction.inputs().reference_evidence.len();
+        let mut references = Vec::new();
+        references
+            .try_reserve_exact(count)
+            .map_err(|_| group_allocation_error::<native::DesignFormReference>(ctx, count))?;
+        for reference in &construction.inputs().reference_evidence {
+            let role = match reference.role {
+                FormReferenceRole::Body => native::DesignFormReferenceRole::Body,
+                FormReferenceRole::TrackingOwner => native::DesignFormReferenceRole::TrackingOwner,
+                FormReferenceRole::TrackingMember => {
+                    native::DesignFormReferenceRole::TrackingMember
+                }
+                FormReferenceRole::TrackingMemberFixedAssumed => {
+                    native::DesignFormReferenceRole::TrackingMemberFixedAssumed
+                }
+                FormReferenceRole::SerializerSurface => {
+                    native::DesignFormReferenceRole::SerializerSurface
+                }
+            };
+            let target = match &reference.target {
+                FormNativeReferenceTarget::Null {} => native::DesignFormTarget::Null,
+                FormNativeReferenceTarget::Unreadable {} => native::DesignFormTarget::Unreadable,
+                FormNativeReferenceTarget::Unvisited {} => native::DesignFormTarget::Unvisited,
+                FormNativeReferenceTarget::Local { target } => {
+                    native::DesignFormTarget::Local(target.clone())
+                }
+                FormNativeReferenceTarget::Segment {
+                    target,
+                    segment,
+                    asset_guid,
+                } => native::DesignFormTarget::Segment(native::DesignFormSegment {
+                    target: *target,
+                    segment: *segment,
+                    asset_guid: asset_guid.clone(),
+                }),
+                FormNativeReferenceTarget::Document {
+                    target,
+                    segment,
+                    asset_guid,
+                    target_type_guid,
+                    link_name,
+                    version,
+                } => native::DesignFormTarget::Document(native::DesignFormDocument {
+                    target: *target,
+                    segment: *segment,
+                    asset_guid: asset_guid.clone(),
+                    target_type_guid: target_type_guid.clone(),
+                    link_name: link_name.clone(),
+                    version: version.as_ref().map(|version| native::DesignFormVersion {
+                        key: version.key.clone(),
+                        urn: version.urn.clone(),
+                    }),
+                }),
+            };
+            let group = reference.group.map(FormReferenceGroup::label);
+            references.push(native::DesignFormReference {
+                source: reference.source.clone(),
+                role,
+                ordinal: reference.ordinal,
+                group,
+                inline_type_guid: reference.inline_type_guid.clone(),
+                target,
+                resource: reference.resource.as_ref().map(resource),
+            });
+        }
+        let observations = construction
+            .observations()
+            .iter()
+            .map(|observation| {
+                let binding = match &observation.binding {
+                    FormCageBinding::Decoded {
+                        cage,
+                        resource: entry,
+                    } => native::DesignFormBinding::Decoded(native::DesignFormDecoded {
+                        cage: cage.clone(),
+                        resource: entry.as_ref().map(resource),
+                    }),
+                    FormCageBinding::Undecoded {
+                        resource: entry,
+                        availability,
+                    } => native::DesignFormBinding::Undecoded(native::DesignFormUndecoded {
+                        resource: resource(entry),
+                        availability: match availability {
+                            FormResourceAvailability::ActiveUndecoded => {
+                                native::DesignFormAvailability::ActiveUndecoded
+                            }
+                            FormResourceAvailability::Inactive => {
+                                native::DesignFormAvailability::Inactive
+                            }
+                            FormResourceAvailability::Unknown => {
+                                native::DesignFormAvailability::Unknown
+                            }
+                            FormResourceAvailability::Ambiguous => {
+                                native::DesignFormAvailability::Ambiguous
+                            }
+                        },
+                    }),
+                    FormCageBinding::Unresolved {} => native::DesignFormBinding::Unresolved,
+                };
+                native::DesignFormObservation {
+                    paths: observation
+                        .paths
+                        .iter()
+                        .map(|path| path.references.iter().cloned().collect())
+                        .collect(),
+                    binding,
+                }
+            })
+            .collect();
+        let associations = construction
+            .inputs()
+            .resource_associations
+            .iter()
+            .map(|association| native::DesignFormAssociation {
+                cage: association.cage.clone(),
+                resource: resource(&association.resource),
+            })
+            .collect();
+        let known_order = |order| match order {
+            FormKnownOrder::Source => native::DesignFormKnownOrder::Source,
+            FormKnownOrder::Assumed => native::DesignFormKnownOrder::Assumed,
+        };
+        let membership = match construction.membership() {
+            FormMembership::Complete {
+                members,
+                order,
+                certainty,
+            } => native::DesignFormMembership::Complete(native::DesignFormComplete {
+                members: members.iter().map(|member| member.0).collect(),
+                order: known_order(*order),
+                certainty: known_order(*certainty),
+            }),
+            FormMembership::Partial {
+                cardinality,
+                order,
+                members,
+            } => native::DesignFormMembership::Partial(native::DesignFormPartial {
+                cardinality: *cardinality,
+                order: match order {
+                    FormOrder::Source => native::DesignFormOrder::Source,
+                    FormOrder::Assumed => native::DesignFormOrder::Assumed,
+                    FormOrder::Unknown => native::DesignFormOrder::Unknown,
+                },
+                members: members
+                    .iter()
+                    .map(|member| native::DesignFormMember {
+                        observation: member.observation.0,
+                        ordinal: member.ordinal,
+                    })
+                    .collect(),
+            }),
+        };
+        let inputs = construction.inputs();
+        let lists = inputs
+            .lists
+            .iter()
+            .map(|list| native::DesignFormList {
+                source: list.source.references.iter().cloned().collect(),
+                role: match list.role {
+                    FormListRole::CageObjects => native::DesignFormListRole::CageObjects,
+                    FormListRole::TrackingSelection => {
+                        native::DesignFormListRole::TrackingSelection
+                    }
+                    FormListRole::TrackingSelectionFixedAssumed => {
+                        native::DesignFormListRole::TrackingSelectionFixedAssumed
+                    }
+                    FormListRole::CageCatalog => native::DesignFormListRole::CageCatalog,
+                    FormListRole::CageCatalogCompanions => {
+                        native::DesignFormListRole::CageCatalogCompanions
+                    }
+                },
+                declared_count: list.declared_count,
+                members: list
+                    .members
+                    .iter()
+                    .map(|member| native::DesignFormListMember {
+                        ordinal: member.ordinal,
+                        reference: member.reference.clone(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let positions = inputs
+            .position_evidence
+            .iter()
+            .map(|claim| native::DesignFormPosition {
+                source: claim
+                    .source
+                    .as_ref()
+                    .map(|path| path.references.iter().cloned().collect()),
+                observation: claim.observation.0,
+                ordinal: claim.ordinal,
+            })
+            .collect();
+        let orders = inputs
+            .order_evidence
+            .iter()
+            .map(|claim| native::DesignFormOrderClaim {
+                order: known_order(claim.order),
+                members: claim.members.iter().map(|member| member.0).collect(),
+            })
+            .collect();
+        let closures = inputs
+            .closure_evidence
+            .iter()
+            .map(|claim| native::DesignFormClosure {
+                members: claim.members.iter().map(|member| member.0).collect(),
+                order: known_order(claim.order),
+                certainty: known_order(claim.certainty),
+            })
+            .collect();
+        let resource_states = inputs
+            .resource_state_evidence
+            .iter()
+            .map(|state| native::DesignFormResourceState {
+                resource: resource(&state.resource),
+                availability: match state.availability {
+                    FormResourceAvailability::ActiveUndecoded => {
+                        native::DesignFormAvailability::ActiveUndecoded
+                    }
+                    FormResourceAvailability::Inactive => native::DesignFormAvailability::Inactive,
+                    FormResourceAvailability::Unknown => native::DesignFormAvailability::Unknown,
+                    FormResourceAvailability::Ambiguous => {
+                        native::DesignFormAvailability::Ambiguous
+                    }
+                },
+            })
+            .collect();
+        let evidence = native::DesignFormEvidence {
+            direct_references: inputs.references.clone(),
+            reference_runs: inputs.reference_runs.clone(),
+            lists,
+            positions,
+            orders,
+            cardinalities: inputs.cardinality_evidence.clone(),
+            closures,
+            resources: inputs.resource_evidence.iter().map(resource).collect(),
+            resource_states,
+            references,
+            observations,
+            associations,
+            membership,
+        };
+        let bytes = serde_json::to_vec(&evidence).map_err(CodecError::malformed)?;
+        ctx.retain_bytes(
+            cadmpeg_core::decode::u64_from_index(bytes.len()),
+            "retain F3D Form source evidence",
+        )?;
+        Ok(Some((construction, evidence)))
     }
 }
 
 /// The cages of a form in the order of its body records, where every one is
 /// read.
-fn every_cage(construction: &FormConstruction) -> Option<Vec<SubdId>> {
+pub(crate) fn every_cage(construction: &FormConstruction) -> Option<Vec<SubdId>> {
     let FormMembership::Complete { members, .. } = construction.membership() else {
         return None;
     };
     let cages = construction.committed_cages().cloned().collect::<Vec<_>>();
     (cages.len() == members.len()).then_some(cages)
-}
-
-fn retain_knowledge(
-    ctx: &DecodeContext<'_>,
-    old: &FormConstruction,
-    new: &FormConstruction,
-    groups: &ReferenceGroups,
-    witness: Option<&HashSet<Vec<u8>>>,
-) -> Result<FormConstruction, CodecError> {
-    groups.check(ctx, old, witness, false)?;
-    groups.check(ctx, new, None, true)?;
-    let mut facts = FormFacts {
-        inputs: old.inputs().clone(),
-        observations: old.observations().to_vec(),
-    };
-    if facts.inputs.parameters.is_empty() {
-        facts.inputs.parameters = new.inputs().parameters.clone();
-    }
-    merge_reference_runs(
-        &mut facts.inputs,
-        &new.inputs().references,
-        &new.inputs().reference_runs,
-    );
-    for list in &new.inputs().lists {
-        if !facts.inputs.lists.contains(list) {
-            facts.inputs.lists.push(list.clone());
-        }
-    }
-    for reference in &new.inputs().reference_evidence {
-        if !facts.inputs.reference_evidence.contains(reference) {
-            facts.inputs.reference_evidence.push(reference.clone());
-        }
-    }
-    for old_observation in old.observations() {
-        for new_observation in new.observations() {
-            let (Some((old_resource, old_state)), Some((new_resource, new_state))) = (
-                resource_state(&old_observation.binding),
-                resource_state(&new_observation.binding),
-            ) else {
-                continue;
-            };
-            if old_resource.entry != new_resource.entry
-                || (old_state != Some(FormResourceAvailability::Inactive)
-                    && new_state != Some(FormResourceAvailability::Inactive))
-                || old_state == new_state
-            {
-                continue;
-            }
-            for (resource, availability) in [(old_resource, old_state), (new_resource, new_state)] {
-                if let Some(availability) = availability {
-                    if availability != FormResourceAvailability::Ambiguous {
-                        let state = FormResourceStateEvidence {
-                            resource: resource.clone(),
-                            availability,
-                        };
-                        if !facts.inputs.resource_state_evidence.contains(&state) {
-                            facts.inputs.resource_state_evidence.push(state);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut mapping = new
-        .observations()
-        .iter()
-        .map(|observation| facts.observe(observation.clone()))
-        .collect::<Vec<_>>();
-    for evidence in &new.inputs().position_evidence {
-        let mut evidence = evidence.clone();
-        evidence.observation = mapping[evidence.observation.0];
-        if !facts.inputs.position_evidence.contains(&evidence) {
-            facts.inputs.position_evidence.push(evidence);
-        }
-    }
-    for evidence in &new.inputs().order_evidence {
-        let mut evidence = evidence.clone();
-        for member in &mut evidence.members {
-            *member = mapping[member.0];
-        }
-        if !facts.inputs.order_evidence.contains(&evidence) {
-            facts.inputs.order_evidence.push(evidence);
-        }
-    }
-    for &count in &new.inputs().cardinality_evidence {
-        if !facts.inputs.cardinality_evidence.contains(&count) {
-            facts.inputs.cardinality_evidence.push(count);
-        }
-    }
-    for claim in &new.inputs().closure_evidence {
-        let mut claim = claim.clone();
-        for member in &mut claim.members {
-            *member = mapping[member.0];
-        }
-        if !facts.inputs.closure_evidence.contains(&claim) {
-            facts.inputs.closure_evidence.push(claim);
-        }
-    }
-    for resource in &new.inputs().resource_evidence {
-        if !facts.inputs.resource_evidence.contains(resource) {
-            facts.inputs.resource_evidence.push(resource.clone());
-        }
-    }
-    for association in &new.inputs().resource_associations {
-        facts.remember_association(association.cage.clone(), association.resource.clone());
-    }
-    for state in &new.inputs().resource_state_evidence {
-        if !facts.inputs.resource_state_evidence.contains(state) {
-            facts.inputs.resource_state_evidence.push(state.clone());
-        }
-    }
-    let compacted = facts.prepare_resources();
-    for index in &mut mapping {
-        *index = compacted[index.0];
-    }
-    let old_membership = remap_membership(old.membership().clone(), &compacted);
-    let new_membership = remap_membership(new.membership().clone(), &mapping);
-    let old_empty = old.observations().is_empty()
-        && old.inputs().lists.is_empty()
-        && old.inputs().reference_evidence.is_empty()
-        && old.inputs().position_evidence.is_empty()
-        && old.inputs().order_evidence.is_empty()
-        && old.inputs().cardinality_evidence.is_empty()
-        && old.inputs().closure_evidence.is_empty()
-        && membership_unknown(old.membership());
-    let new_empty = new.observations().is_empty()
-        && new.inputs().lists.is_empty()
-        && new.inputs().reference_evidence.is_empty()
-        && new.inputs().position_evidence.is_empty()
-        && new.inputs().order_evidence.is_empty()
-        && new.inputs().cardinality_evidence.is_empty()
-        && new.inputs().closure_evidence.is_empty()
-        && membership_unknown(new.membership());
-    let mut membership = if old_empty && !membership_has_duplicate_members(&new_membership) {
-        new_membership
-    } else if new_empty && !membership_has_duplicate_members(&old_membership) {
-        old_membership
-    } else {
-        facts.reconcile(old_membership, new_membership)
-    };
-    membership = facts.enforce_resource_membership(membership);
-    sort_reference_evidence(ctx, &mut facts.inputs)?;
-    FormConstruction::try_new(facts.inputs, facts.observations, membership)
-        .map_err(CodecError::malformed)
-}
-
-fn resource_state(
-    binding: &FormCageBinding,
-) -> Option<(&FormResource, Option<FormResourceAvailability>)> {
-    match binding {
-        FormCageBinding::Decoded {
-            resource: Some(resource),
-            ..
-        } => Some((resource, None)),
-        FormCageBinding::Undecoded {
-            resource,
-            availability,
-        } => Some((resource, Some(*availability))),
-        _ => None,
-    }
 }
 
 fn merge_resource_availability(
@@ -735,35 +691,6 @@ fn merge_resource_availability(
         }
         _ => FormResourceAvailability::Ambiguous,
     }
-}
-
-fn merge_reference_runs(
-    inputs: &mut FormInputs,
-    fresh: &[NativeId],
-    alternatives: &[Vec<NativeId>],
-) {
-    let mut runs = std::mem::take(&mut inputs.reference_runs);
-    if !inputs.references.is_empty() {
-        runs.push(std::mem::take(&mut inputs.references));
-    }
-    for run in std::iter::once(fresh).chain(alternatives.iter().map(Vec::as_slice)) {
-        if run.is_empty() || runs.iter().any(|old| old.starts_with(run)) {
-            continue;
-        }
-        runs.retain(|old| !run.starts_with(old));
-        runs.push(run.to_vec());
-    }
-    if runs.len() == 1 {
-        inputs.references = runs.pop().unwrap_or_default();
-    } else {
-        runs.sort();
-        runs.dedup();
-        inputs.reference_runs = runs;
-    }
-}
-
-fn membership_unknown(membership: &FormMembership) -> bool {
-    matches!(membership, FormMembership::Partial { cardinality: None, order: FormOrder::Unknown, members } if members.is_empty())
 }
 
 fn membership_evidence_conflicts(inputs: &FormInputs) -> bool {

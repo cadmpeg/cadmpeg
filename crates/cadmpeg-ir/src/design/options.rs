@@ -377,11 +377,6 @@ pub enum BooleanOp {
     /// Joins with no material interaction. It occurs only in `Combine`.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Compound,
-    /// Joins the target and the tool, then removes each piece of one operand
-    /// that lies outside the other operand's material and that the other
-    /// operand encloses in some plane.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    UnionTrim,
     /// A source combination whose meaning is not established.
     Native(NonBlankString),
 }

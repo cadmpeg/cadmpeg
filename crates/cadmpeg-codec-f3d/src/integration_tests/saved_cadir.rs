@@ -38,9 +38,7 @@ fn decode(bytes: &[u8]) -> DecodeResult {
 }
 
 fn saved(ir: &CadIr) -> CadIr {
-    let read = CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back");
-    assert!(!read.model.omitted_arenas_held());
-    read
+    CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back")
 }
 
 fn write(ir: &CadIr, decoded: &DecodeResult) -> (Vec<u8>, ExportReport) {
@@ -192,10 +190,10 @@ fn a_saved_design_patches_from_one_read_of_the_archive() {
         ..cadmpeg_core::decode::ResourceLimits::default()
     };
     let plan = F3dCodec
-        .plan(EncodeInput {
-            limits: within(cadmpeg_core::decode::u64_from_index(source.len())),
-            ..EncodeInput::new(&read, Some(decoded.source_fidelity()))
-        })
+        .plan(
+            EncodeInput::new(&read, Some(decoded.source_fidelity()))
+                .with_limits(within(cadmpeg_core::decode::u64_from_index(source.len()))),
+        )
         .expect("the write reads the archive once");
     assert!(
         matches!(plan.report().write_path(), WritePath::Patched { .. }),

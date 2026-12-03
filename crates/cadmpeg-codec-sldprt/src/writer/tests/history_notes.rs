@@ -95,13 +95,16 @@ fn assert_names(charges: &[(String, String)], code: &str, named: &str, unnamed: 
 #[test]
 fn a_history_note_is_a_presentation_without_a_placement() {
     let decoded = decoded(&note_and_swift_fixture());
-    assert!(decoded.ir().model.semantic_annotations.is_empty());
     let [note, dimension] = &decoded.ir().model.pmi[..] else {
         panic!("a note and a dimension");
     };
     assert_eq!(dimension.id.as_str(), DIMENSION);
     let mut note = note.clone();
-    let native_ref = note.native_ref.as_deref().unwrap();
+    let native_ref = note
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        .unwrap();
     let key = native_ref.strip_prefix("sldprt:history:feature#").unwrap();
     assert_eq!(note.id.as_str(), format!("{NOTE}{key}"));
     assert_eq!(note.name.as_deref(), Some("Note1"));

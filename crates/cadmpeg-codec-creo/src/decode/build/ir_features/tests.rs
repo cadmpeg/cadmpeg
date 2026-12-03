@@ -1,20 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    commit_regeneration_edges, compose_feature_id, emit_model_features, listings,
-    refresh_feature_outputs, Listing,
-};
+use super::{compose_feature_id, emit_model_features, listings, Listing};
 use crate::container::ContainerScan;
-use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::Operation;
 use crate::decode::source_carriers::SourceUnitCarriers;
-
-fn feature_record(id: &str) -> FeatureRecord {
-    FeatureRecord::new(
-        cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar"),
-        Operation::StoredGeometry,
-    )
-}
 
 fn emitted_features(scan: &ContainerScan<'_>) -> SourceUnitCarriers {
     let mut carriers = SourceUnitCarriers::default();
@@ -35,42 +24,6 @@ fn emitted_features(scan: &ContainerScan<'_>) -> SourceUnitCarriers {
 fn model_feature_identity_composes_model_namespace() {
     let id = compose_feature_id(40).expect("model feature identity");
     assert_eq!(id.as_str(), "creo:model:feature#40");
-}
-
-#[test]
-fn regeneration_edge_commit_installs_feature_parent() {
-    let parent = feature_record("creo:model:feature#40");
-    let mut child = feature_record("creo:model:feature#41");
-    child.copy.ordinal = 1;
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    for feature in [&parent, &child] {
-        ir.model
-            .features
-            .push(feature.arena().expect("feature copy"));
-    }
-    let refused = commit_regeneration_edges(&mut ir, vec![(child.id.clone(), parent.id.clone())]);
-    assert_eq!(ir.model.feature_parent(&child.id), Some(&parent.id));
-    assert!(refused.is_empty());
-}
-
-#[test]
-fn feature_output_refresh_preserves_feature_order() {
-    let scan = crate::test_support::empty_container_scan();
-    let mut carriers = SourceUnitCarriers::default();
-    let mut feature = feature_record("creo:model:feature#40");
-    feature.copy.ordinal = 3;
-    carriers.admit_feature(feature).expect("feature admission");
-    crate::decode::with_service_context(|ctx| {
-        refresh_feature_outputs(
-            ctx,
-            &scan,
-            &cadmpeg_ir::document::CadIr::empty(),
-            &mut carriers,
-        )
-    })
-    .expect("output update");
-    assert_eq!(carriers.features()[0].copy.ordinal, 3);
-    assert!(carriers.features()[0].outputs.is_empty());
 }
 
 #[test]
@@ -115,40 +68,6 @@ fn native_row_feature_records_native_kind() {
         }
     );
     assert!(feature.parameters.is_empty());
-}
-
-#[test]
-fn native_row_feature_derives_name() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features.rows.push(one_feature_row());
-    let carriers = emitted_features(&scan);
-    assert_eq!(
-        carriers.features()[0].copy.label.as_deref(),
-        Some("Native Feature id 40")
-    );
-}
-
-#[test]
-fn recipe_source_tag_names_recipe() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features
-        .operations
-        .push(crate::feature::operations::FeatureOperation {
-            feature_id: 40,
-            kind: crate::feature::operations::OperationKind::Extrude,
-            name: crate::feature::operations::OperationName::Derived,
-            recipe: crate::feature::operations::RecipeResolution::Resolved(
-                crate::feature::operations::FeatureRecipe::ProtrudeExtrude,
-            ),
-            display_state_conflict: false,
-            depdb: None,
-            offset: 0,
-        });
-    let carriers = emitted_features(&scan);
-    assert_eq!(
-        carriers.features()[0].copy.source_tag.as_deref(),
-        Some("protextrude")
-    );
 }
 
 fn row(feature_id: u32) -> crate::feature::rows::FeatureRow {

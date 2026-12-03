@@ -22,9 +22,7 @@ use crate::feature::operation::operands::{
     Bend, BendRelief, ChamferSize, EdgeRead, FaceRead, FilletSet, GeneratedEdge, InputEdge,
     InputFace, PlateSide, UnreadChamfer,
 };
-use crate::feature::operation::{
-    ContourSide, Operation, Operations, PatternLaw, Seed, SplitTool, TrimSide,
-};
+use crate::feature::operation::{Operation, Operations, PatternLaw, Seed, SplitTool, TrimSide};
 
 /// The source index at the end of a joined input id, which is
 /// `<segment token>-<source index>`.
@@ -61,12 +59,7 @@ pub(crate) fn edges(selection: &EdgeSelection) -> EdgeRead {
                 .collect(),
             native: native.to_string(),
         },
-        EdgeSelection::Historical {
-            state,
-            edges,
-            native,
-        } => EdgeRead::Historical {
-            state: state.clone(),
+        EdgeSelection::Historical { edges, native, .. } => EdgeRead::Historical {
             edges: edges
                 .iter()
                 .map(|id| InputEdge {
@@ -89,23 +82,17 @@ pub(crate) fn faces(selection: &FaceSelection) -> FaceRead {
     match selection {
         FaceSelection::Native(native) => FaceRead::Native(native.clone()),
         FaceSelection::Faces(faces) if faces.is_empty() => FaceRead::Empty,
-        FaceSelection::Historical {
-            state,
-            faces,
-            native,
-        } => FaceRead::Historical {
-            state: state.clone(),
+        FaceSelection::Historical { faces, native, .. } => FaceRead::Historical {
             faces: faces.iter().map(input).collect(),
             unresolved: Vec::new(),
             native: native.to_string(),
         },
         FaceSelection::HistoricalPartial {
-            state,
             faces,
             unresolved,
             native,
+            ..
         } => FaceRead::Historical {
-            state: state.clone(),
             faces: faces.iter().map(input).collect(),
             unresolved: unresolved.iter().map(ToString::to_string).collect(),
             native: native.to_string(),
@@ -348,14 +335,13 @@ fn record(operation: &FeatureOperation) -> Option<Operation> {
             distance: PositiveLength::new(1.0).expect("distance"),
             thickness: PositiveLength::new(1.0).expect("thickness"),
             inside_radius: NonNegativeLength::new(1.0).expect("radius"),
-            side: ContourSide::Centered,
             neutral: None,
         },
         _ => return None,
     })
 }
 
-fn body_operand(selection: &BodySelection) -> BodyOperand {
+pub(crate) fn body_operand(selection: &BodySelection) -> BodyOperand {
     match selection {
         BodySelection::Native(native) => BodyOperand::one(native.clone()),
         BodySelection::NativeSet(names) => {
@@ -377,7 +363,7 @@ fn body_operand(selection: &BodySelection) -> BodyOperand {
 }
 
 /// The history nodes of the features.
-fn nodes(features: &[Feature]) -> Vec<Node> {
+pub(crate) fn nodes(features: &[Feature]) -> Vec<Node> {
     let held = |feature: &Feature, key: &str, value: &str| {
         feature
             .source_properties
@@ -412,9 +398,11 @@ fn nodes(features: &[Feature]) -> Vec<Node> {
                     .unwrap_or_else(|| feature.id.to_string()),
                 ordinal: feature.ordinal,
                 name: feature.name.clone(),
-                suppressed: feature
-                    .suppressed
-                    .map(|_| held(feature, "suppressed", "true")),
+                placed: feature.suppressed.is_some(),
+                suppressed: feature.suppressed.map(|suppressed| {
+                    held(feature, "suppressed", "true")
+                        || (suppressed && !held(feature, "end_of_part", "below"))
+                }),
                 below_end: held(feature, "end_of_part", "below"),
                 flat_pattern: kind == NodeKind::FlatPattern
                     || feature.source_tag.as_deref() == Some("flat_pattern")
@@ -468,6 +456,16 @@ pub(crate) fn read_parameters(
             }
         })
         .collect()
+}
+
+/// The value that the read of `parameter` states.
+pub(crate) fn value(
+    parameter: &cadmpeg_ir::features::parameters::DesignParameter,
+) -> Option<crate::design::ParameterValue> {
+    parameter.value.as_ref()?;
+    read_parameters(std::slice::from_ref(parameter))
+        .first()?
+        .value()
 }
 
 /// The records of the features, keyed by the record id of each feature.

@@ -449,9 +449,7 @@ pub(super) fn emit_topology(
         }
 
         if shell_faces.is_empty() {
-            return Err(cadmpeg_core::CodecError::Malformed(
-                cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
-            ));
+            return Err(cadmpeg_core::CodecError::malformed("NX shell has no faces"));
         }
         ir.geometry
             .shells
@@ -1564,7 +1562,6 @@ pub(super) fn emit_topology(
                     ir,
                     annotations,
                     &scope,
-                    source_stream,
                     face_node,
                     &pending.id,
                     &sphere,
@@ -2163,7 +2160,6 @@ fn whole_sphere_pole_loops(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     scope: &IdScope,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
     node: Option<&Node>,
     face: &FaceId,
     sphere: &cadmpeg_ir::geometry::analytic::SphereSurface,
@@ -2189,10 +2185,7 @@ fn whole_sphere_pole_loops(
         let vertex: VertexId =
             scope.id_from_display(&cadmpeg_ir::identity_component!("vertex"), &label)?;
         let id: LoopId = scope.id_from_display(&cadmpeg_ir::identity_component!("loop"), &label)?;
-        let offset = cadmpeg_core::decode::u64_from_index(node.pos());
-        annotations.note(&point, source_stream, offset, Some("SPHERE_POLE_POINT"));
         annotations.exactness(&point, Exactness::Inferred);
-        annotations.note(&vertex, source_stream, offset, Some("SPHERE_POLE_VERTEX"));
         annotations.exactness(&vertex, Exactness::Inferred);
         ir.geometry
             .points

@@ -8,7 +8,6 @@ use crate::resolved_features::{
     reference_geometry::{coordinate_systems, resolved_coordinate_system},
     NAME_MARKER,
 };
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::BTreeMap;
 
@@ -195,21 +194,6 @@ fn solved_coordinate_system_projects_orthogonalized_flipped_frame() {
         Vector3::new(0.0, 0.0, 1.0),
     );
     assert_eq!(datums.frames["coordinate-system"], axes);
-    let features = crate::history::project::project_features(&histories, &datums).unwrap();
-    let FeatureDefinition::Operation(FeatureOperation::DatumCoordinateSystem { frame }) =
-        features[0].evaluation.definition()
-    else {
-        panic!("a coordinate system");
-    };
-    assert_eq!(
-        (
-            frame.origin().get(),
-            *frame.x_axis().as_raw(),
-            *frame.y_axis().as_raw(),
-            *frame.z_axis().as_raw(),
-        ),
-        axes
-    );
 }
 
 #[test]

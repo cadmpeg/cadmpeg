@@ -942,7 +942,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -1161,7 +1160,20 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#ConicWitness names output bodies fcstd:model:body#ConicWitness:Shape:ConicWitness.Shape.brp:23%40location1 that no design state identifies as its results.",
+        "severity": "warning"
+      }
+    ],
     "notes": [
       "SchemaVersion=4",
       "FileVersion=1",

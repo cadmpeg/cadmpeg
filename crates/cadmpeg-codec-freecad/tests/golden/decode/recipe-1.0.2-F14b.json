@@ -20,6 +20,7 @@
                 "value": "fcstd:design:feature#Sketch"
               }
             ],
+            "name": "Body",
             "rollback": {
               "kind": "before",
               "value": {
@@ -1809,7 +1810,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

@@ -3,8 +3,6 @@
 
 #![allow(clippy::default_trait_access)]
 
-use cadmpeg_test_support::edit;
-
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -149,29 +147,6 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
         )
         .expect("valid asset"),
     );
-    ir.model
-        .semantic_annotations
-        .push(cadmpeg_ir::semantic_annotations::SemanticAnnotation {
-            text: vec!["inspection note".into()],
-            references: std::collections::BTreeMap::new(),
-            value: None,
-            format: None,
-            position: None,
-            parameters: std::collections::BTreeMap::new(),
-            assets: Vec::new(),
-            ..cadmpeg_ir::semantic_annotations::SemanticAnnotation::new(
-                cadmpeg_ir::semantic_annotations::SemanticAnnotationId::mint(
-                    "test:model:semantic#note",
-                )
-                .expect("identity grammar"),
-                "test:source:object#note"
-                    .try_into()
-                    .expect("identity grammar"),
-                cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
-                Some("TextNote".into()),
-                Some("native-note".into()),
-            )
-        });
     let mut bom_properties = std::collections::BTreeMap::new();
     bom_properties.insert(cadmpeg_core::nonblank_literal!("stock_code"), "A-1".into());
     ir.model
@@ -213,10 +188,6 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::DocumentAssetOmitted.kind()
             && loss.message.contains("1 document asset")
-    }));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::SemanticAnnotationOmitted.kind()
-            && loss.message.contains("1 semantic annotation")
     }));
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::ProductNonPartKind.kind()
@@ -1222,6 +1193,7 @@ fn ap203e1_reports_hidden_presentation_layer_visibility_loss() {
 
 #[test]
 fn step_writer_rejects_unknown_datum_reference_modifiers() {
+    use cadmpeg_ir::pmi::modifiers::DatumModifier;
     use cadmpeg_ir::pmi::PmiDefinition;
 
     let mut ir = StepCodec::default()
@@ -1243,15 +1215,9 @@ fn step_writer_rejects_unknown_datum_reference_modifiers() {
     let PmiDefinition::DatumSystem { references } = &mut system.definition else {
         unreachable!()
     };
-    let mut edited = references.as_slice().to_vec();
-    edited[0].modifiers.push("unknown_modifier".into());
-    {
-        let replacement = edited;
-        edit::replace(references, |_| {
-            cadmpeg_ir::pmi::DatumReferences::try_from(replacement)
-        })
-    }
-    .expect("unchanged datum compartments");
+    references[0].modifiers.push(DatumModifier::Native(
+        crate::pmi_words::native("unknown_modifier").expect("a name"),
+    ));
 
     let mut output = Vec::new();
     let report = write_step(
@@ -1261,9 +1227,10 @@ fn step_writer_rejects_unknown_datum_reference_modifiers() {
         &StepWriteOptions::default(),
     )
     .expect("report-mode STEP write");
-    assert!(report.losses.iter().any(|loss| loss.code
-        == StepLossCode::PmiAnnotationNotWritten.kind()
-        || loss.code == StepLossCode::SemanticAnnotationOmitted.kind()));
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
     assert!(!String::from_utf8_lossy(&output).contains(".UNKNOWN_MODIFIER."));
     assert!(!String::from_utf8_lossy(&output).contains("DATUM_REFERENCE_MODIFIER_WITH_VALUE"));
 }

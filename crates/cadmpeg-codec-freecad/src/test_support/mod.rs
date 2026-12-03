@@ -5,6 +5,14 @@ use cadmpeg_core::serde_erase::json;
 
 pub(crate) mod test_archive;
 
+/// Whether `feature` is the design feature of the object named `name`.
+pub(crate) fn of_object(feature: &cadmpeg_ir::design::feature::Feature, name: &str) -> bool {
+    feature
+        .native_ref
+        .as_ref()
+        .is_some_and(|object| object.as_str() == crate::native::native_id("object", name))
+}
+
 /// Decodes `bytes` once per process and shares the immutable result across
 /// read-only fixture checks inside this test binary.
 pub(crate) fn cached_full_decode(
@@ -111,10 +119,10 @@ pub(crate) fn assert_native_feature_losses(
         .map(|name| {
             result
                 .ir()
-                .model
+                .design
                 .features
                 .iter()
-                .find(|feature| feature.name.as_deref() == Some(name))
+                .find(|feature| crate::test_support::of_object(feature, name))
                 .expect("feature")
         })
         .collect::<Vec<_>>();
@@ -135,7 +143,10 @@ pub(crate) fn assert_native_feature_losses(
                         .provenance
                         .as_ref()
                         .and_then(|provenance| provenance.tag.as_deref())
-                        == feature.native_ref.as_deref())
+                        == feature
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str))
                 .count(),
             1,
             "{losses:?}"
@@ -149,7 +160,10 @@ pub(crate) fn assert_native_feature_losses(
                 .provenance
                 .as_ref()
                 .and_then(|provenance| provenance.tag.as_deref())
-                == feature.native_ref.as_deref()));
+                == feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)));
         } else {
             assert_eq!(loss.code.local_code(), "feature.native-value-omitted");
             assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
@@ -174,11 +188,13 @@ pub(crate) fn state_of(
 ) -> Option<cadmpeg_ir::CadIr> {
     use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
     let native = format!("fcstd:native:object#{object}");
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.native_ref.as_deref() == Some(native.as_str()))?;
+    let feature = ir.design.features.iter().find(|feature| {
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(native.as_str())
+    })?;
     let of = if tool {
         Evaluated::Tool(feature.id.clone())
     } else {
@@ -214,32 +230,58 @@ pub(crate) fn state_of(
     Some(state)
 }
 
-/// The model that holds the result of legacy feature `feature` and that
-/// result's bodies: a free feature's outputs in the current model, or the
-/// state after a Body member ([`state_of`]).
-pub(crate) fn result_of(
+/// The presentation of the annotation object `name`.
+pub(crate) fn presentation<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    name: &str,
+) -> (
+    &'a cadmpeg_ir::pmi::PmiAnnotation,
+    &'a cadmpeg_ir::pmi::Presentation,
+) {
+    let annotation = pmi(ir, &format!("#{name}:presentation"));
+    match &annotation.definition {
+        cadmpeg_ir::pmi::PmiDefinition::Presentation(presentation) => (annotation, presentation),
+        other => panic!("{name} is {other:?}"),
+    }
+}
+
+/// The dimension of the dimension object `name`.
+pub(crate) fn dimension<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    name: &str,
+) -> (
+    &'a cadmpeg_ir::pmi::PmiAnnotation,
+    &'a cadmpeg_ir::pmi::PmiDimension,
+) {
+    let annotation = pmi(ir, &format!("#{name}:dimension"));
+    match &annotation.definition {
+        cadmpeg_ir::pmi::PmiDefinition::Dimension(dimension) => (annotation, dimension),
+        other => panic!("{name} is {other:?}"),
+    }
+}
+
+/// The value that the dimension of `name` states, with its display.
+pub(crate) fn value_and_anchors(
     ir: &cadmpeg_ir::CadIr,
-    feature: &cadmpeg_ir::features::Feature,
-) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::ids::BodyId>) {
-    let outputs = feature.evaluation.outputs();
-    if !outputs.is_empty() {
-        return (ir.clone(), outputs.clone());
-    }
-    let object = feature
-        .native_ref
-        .as_deref()
-        .and_then(|native| native.split_once('#'))
-        .map_or("", |(_, object)| object);
-    match state_of(ir, object, false) {
-        Some(state) => {
-            let bodies = state
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect();
-            (state, bodies)
+    name: &str,
+) -> (Option<f64>, Vec<[f64; 2]>) {
+    let value = dimension(ir, name)
+        .1
+        .literal_nominal()
+        .map(|nominal| nominal.value.get());
+    let anchors = match &presentation(ir, name).1.form {
+        Some(cadmpeg_ir::pmi::PresentationForm::Dimension(display)) => {
+            display.anchors.iter().map(|point| point.get()).collect()
         }
-        None => (ir.clone(), Vec::new()),
-    }
+        other => panic!("{name} is drawn as {other:?}"),
+    };
+    (value, anchors)
+}
+
+fn pmi<'a>(ir: &'a cadmpeg_ir::CadIr, suffix: &str) -> &'a cadmpeg_ir::pmi::PmiAnnotation {
+    ir.model
+        .pmi
+        .iter()
+        .find(|annotation| annotation.id.as_str().ends_with(suffix))
+        .unwrap_or_else(|| panic!("{suffix}"))
 }

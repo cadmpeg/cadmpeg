@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Length, angle, vector, and parameter-literal parse/format helpers.
 
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::parameters::{DimensionDisplay, ParameterValue};
+use crate::design_read::parameters::{DimensionDisplay, ParameterValue};
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveAngle, PositiveLength};
 
@@ -72,21 +71,6 @@ pub(crate) fn parse_positive_dimension_length_mm(value: &str) -> Option<Positive
             .ok()
             .and_then(PositiveLength::new)
     })
-}
-
-/// The one parameter of a feature record, with its length, when the record
-/// holds exactly one and it is a positive length. An extrusion record that
-/// holds no `Depth` or `D1` states its first depth there: the projection
-/// reads the depth from it, and the encoder writes the depth to it.
-pub(crate) fn sole_length_parameter(
-    parameters: &std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-) -> Option<(&cadmpeg_core::text::NonBlankString, PositiveLength)> {
-    let mut entries = parameters.iter();
-    let (name, value) = entries.next()?;
-    if entries.next().is_some() {
-        return None;
-    }
-    Some((name, parse_positive_dimension_length_mm(value)?))
 }
 
 pub(crate) fn parse_dimension_length_mm(value: &str) -> Option<Length> {
@@ -175,15 +159,6 @@ pub(crate) fn parse_point3_mm(value: &str) -> Option<FinitePoint3> {
     ))
 }
 
-pub(super) fn parse_vector3_mm(value: &str) -> Option<FiniteVector3> {
-    let [x, y, z] = parse_length_components_mm(value)?;
-    Some(FiniteVector3::from_components(
-        x.magnitude(),
-        y.magnitude(),
-        z.magnitude(),
-    ))
-}
-
 fn parse_length_components_mm(value: &str) -> Option<[Length; 3]> {
     let mut components = value.split(',');
     let x = parse_length_mm(components.next()?.trim())?;
@@ -198,36 +173,6 @@ pub(crate) fn parse_vector3(value: &str) -> Option<Vector3> {
     let y = components.next()?.trim().parse::<f64>().ok()?;
     let z = components.next()?.trim().parse::<f64>().ok()?;
     components.next().is_none().then(|| Vector3::new(x, y, z))
-}
-
-pub(super) fn parse_valid_direction(
-    value: &str,
-) -> Option<cadmpeg_ir::features::geometry::FeatureDirection3> {
-    parse_vector3(value)
-        .filter(|value| valid_direction(*value))
-        .and_then(cadmpeg_ir::features::geometry::FeatureDirection3::new)
-}
-
-pub(super) fn parse_boolean_op(value: &str) -> Option<BooleanOp> {
-    if value.eq_ignore_ascii_case("join") {
-        Some(BooleanOp::Join)
-    } else if value.eq_ignore_ascii_case("cut") {
-        Some(BooleanOp::Cut)
-    } else if value.eq_ignore_ascii_case("intersect") {
-        Some(BooleanOp::Intersect)
-    } else if value.eq_ignore_ascii_case("newbody") || value.eq_ignore_ascii_case("new_body") {
-        Some(BooleanOp::NewBody)
-    } else {
-        None
-    }
-}
-
-pub(super) fn parse_bool(value: &str) -> Option<bool> {
-    match value {
-        "1" | "true" | "True" => Some(true),
-        "0" | "false" | "False" => Some(false),
-        _ => None,
-    }
 }
 
 pub(crate) fn parse_parameter_literal(expression: &str) -> Option<ParameterValue> {
@@ -340,7 +285,14 @@ pub(crate) fn format_parameter_value(value: &ParameterValue) -> String {
 
 #[cfg(test)]
 mod direction_tests {
-    use super::parse_valid_direction;
+    use super::{parse_vector3, valid_direction};
+    fn parse_valid_direction(
+        value: &str,
+    ) -> Option<cadmpeg_ir::features::geometry::FeatureDirection3> {
+        parse_vector3(value)
+            .filter(|value| valid_direction(*value))
+            .and_then(cadmpeg_ir::features::geometry::FeatureDirection3::new)
+    }
     use cadmpeg_ir::math::Vector3;
 
     #[test]

@@ -133,7 +133,6 @@ fn empty_model_body_ownership_is_final_without_sketch_wire_ownership() {
             mesh_projection: super::super::MeshProjection {
                 count: 0,
                 unjoined: 0,
-                tessellations_by_scope: std::collections::HashMap::new(),
             },
         });
         let bodies = path.component_bodies(&decoded.ir().geometry.bodies, false);
@@ -173,11 +172,6 @@ fn component_body_coverage_uses_saved_edge_origin_and_keeps_ordinary_bodies() {
     let path = super::super::FinalizePath::Geometry(super::super::GeometryIndex {
         primary_model_brep_name: "BREP.source.smbh".to_owned(),
         annotation_records: Vec::new(),
-        mesh_projection: super::super::MeshProjection {
-            count: 0,
-            unjoined: 0,
-            tessellations_by_scope: std::collections::HashMap::new(),
-        },
     });
     let required = path.component_bodies(&bodies, true).unwrap();
     let expected = bodies[..3]
@@ -493,7 +487,7 @@ fn a_bodyless_design_reports_its_body_history_tails() {
     let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep/panel.smbh/brep:entity#1").unwrap();
     let feature = cadmpeg_ir::features::FeatureId::mint("test:model:feature#1").unwrap();
     let mut design = crate::decode::design_intent::DesignNative::default();
-    design.history_body_consumers.tails.unread = vec![(body.clone(), feature.clone())];
+    design.body_history_tails.unread = vec![(body.clone(), feature.clone())];
     let bytes =
         crate::test_support::assembly_fixture::f3d_without_brep("assembly", "root.f3d", &[]);
     crate::test_support::with_decode_context(|ctx| {
@@ -502,8 +496,16 @@ fn a_bodyless_design_reports_its_body_history_tails() {
         let mut native = crate::native::F3dNative::default();
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         let mut losses = Vec::new();
-        crate::decode::store_bodyless_design(ctx, &scan, design, &mut native, &mut ir, &mut losses)
-            .unwrap();
+        crate::decode::store_bodyless_design(
+            ctx,
+            &scan,
+            design,
+            &mut native,
+            &crate::design::sketches::Sketches::default(),
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
         let loss = losses
             .iter()
             .find(|loss| loss.code == F3dLossCode::FeatureBodyHistoryUnread.kind())
@@ -513,18 +515,17 @@ fn a_bodyless_design_reports_its_body_history_tails() {
     });
 }
 
-/// The bodyless finalization arm appends the body history tails collected for
-/// the design: the retained interval becomes an unprojected body history
-/// feature with its incomplete-history loss.
+/// The bodyless finalization arm reports the body history tails collected for
+/// the design.
 #[test]
-fn bodyless_finalization_retains_the_body_history_tails() {
+fn bodyless_finalization_reports_the_body_history_tails() {
     use crate::decode::{
         DecodeSessionState, DeferredBodylessInputs, DesignState, F3dDecodeSession, FinalizePath,
         ModelBrepOutcome, SessionPath,
     };
     let (tails, body) = crate::history::body_history_tail::tests::one_tail();
     let mut design = crate::decode::design_intent::DesignNative::default();
-    design.history_body_consumers.tails = tails;
+    design.body_history_tails = tails;
     let bytes =
         crate::test_support::assembly_fixture::f3d_without_brep("assembly", "root.f3d", &[]);
     crate::test_support::with_decode_context(|ctx| {
@@ -563,14 +564,7 @@ fn bodyless_finalization_retains_the_body_history_tails() {
                 DesignState::Projected(Box::new(design)),
             )
             .unwrap();
-        let feature = decoded
-            .ir
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some("Unprojected body history"))
-            .expect("unprojected body history feature");
-        assert_eq!(feature.evaluation.outputs(), std::slice::from_ref(&body));
+        assert!(decoded.ir.model.features.is_empty());
         let loss = decoded
             .body
             .losses

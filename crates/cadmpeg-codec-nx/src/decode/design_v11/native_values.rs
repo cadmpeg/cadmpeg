@@ -11,6 +11,7 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::Sketch;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -32,6 +33,37 @@ pub(super) fn bind(
         Some(sketch) => Some(&mut sketch.native_options),
         None => native_options(&mut stated.operation),
     };
+    if !operation.parents.is_empty() {
+        let picks = operation
+            .parents
+            .iter()
+            .cloned()
+            .map(|parent| Picked {
+                target: PickTarget::Feature(parent),
+                context: None,
+                native: None,
+                domain: None,
+                witness: None,
+                resolved: None,
+            })
+            .collect();
+        match (Members::new(picks), options.as_deref_mut()) {
+            (Ok(picks), Some(options)) => {
+                options.insert(
+                    cadmpeg_ir::codec_name!("nx:parents"),
+                    NativeOption::OrderedSelection(Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(picks),
+                        native: None,
+                    }),
+                );
+            }
+            _ => losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(
+                "feature {}: its feature dependencies are not stated in the design operation.",
+                operation.id
+            ))),
+        }
+    }
     for parameter_use in &operation.uses {
         if stated.bound.contains(&parameter_use.id) {
             continue;
@@ -60,7 +92,7 @@ fn key(id: &str) -> Option<CodecName> {
 
 fn option(parameter: &DesignParameter) -> Option<NativeOption> {
     let id = parameter.id.clone();
-    Some(match &parameter.kind {
+    Some(match parameter.kind.as_ref()? {
         ValueKind::Quantity(Quantity::LENGTH) => NativeOption::Length(Dimension::Parameter(id)),
         ValueKind::Quantity(Quantity::ANGLE) => NativeOption::Angle(Dimension::Parameter(id)),
         ValueKind::Quantity(Quantity::REAL) => NativeOption::Real(Dimension::Parameter(id)),

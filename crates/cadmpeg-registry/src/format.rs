@@ -10,6 +10,7 @@ use cadmpeg_ir::codec::FormatId;
 /// the dialect half. [`Format::from_name`] resolves the writable subset of the
 /// registry-owned format vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Format {
     /// CADIR JSON. Also spelled `json`.
     Cadir,

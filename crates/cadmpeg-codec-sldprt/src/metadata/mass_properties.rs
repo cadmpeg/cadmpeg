@@ -11,6 +11,7 @@ use cadmpeg_ir::ids::DeclaredMeasureId;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::CadIr;
 
+use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
 
 const PROPERTY_PREFIX: &str = "SW-MassProp-Config-";
@@ -35,6 +36,7 @@ struct SavedMeasures {
 pub(crate) fn append(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    configurations: &[Configuration],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let has_mass_property = ir.model.attributes.iter().any(|attribute| {
@@ -45,9 +47,7 @@ pub(crate) fn append(
         return Ok(());
     }
 
-    let mut active_configurations = ir
-        .model
-        .configurations
+    let mut active_configurations = configurations
         .iter()
         .filter(|configuration| configuration.active);
     let Some(configuration) = active_configurations.next() else {
@@ -127,7 +127,6 @@ pub(crate) fn append(
         bodies: vec![body_id.clone()],
     };
     let property_name = attribute.name.as_str();
-    let native_ref = attribute.id.to_string();
     let volume_id = DeclaredMeasureId::mint(format!(
         "sldprt:data:declared_measure#saved-mass-property-config-{configuration_index}-volume"
     ))
@@ -148,17 +147,12 @@ pub(crate) fn append(
         .ok_or_else(|| CodecError::malformed("SolidWorks cached area precision is not finite"))?;
     let volume_label = format!("Saved mass-property cache: {property_name} volume");
     let area_label = format!("Saved mass-property cache: {property_name} area");
-    let native_ref_bytes = native_ref
-        .len()
-        .checked_mul(2)
-        .ok_or_else(|| CodecError::malformed("SolidWorks native reference size overflow"))?;
     let measure_bytes = std::mem::size_of::<DeclaredMeasure>()
         .checked_mul(2)
         .ok_or_else(|| CodecError::malformed("SolidWorks declared measure size overflow"))?;
     let retained = [
         volume_id.as_str().len(),
         area_id.as_str().len(),
-        native_ref_bytes,
         volume_label.len(),
         area_label.len(),
         measure_bytes,
@@ -181,8 +175,7 @@ pub(crate) fn append(
         )
         .with_basis(MeasureBasis::Cache)
         .with_precision(volume_error)
-        .with_label(volume_label)
-        .with_native_ref(native_ref.clone()),
+        .with_label(volume_label),
         DeclaredMeasure::new(
             area_id,
             target,
@@ -190,8 +183,7 @@ pub(crate) fn append(
         )
         .with_basis(MeasureBasis::Cache)
         .with_precision(area_error)
-        .with_label(area_label)
-        .with_native_ref(native_ref),
+        .with_label(area_label),
     ]);
     Ok(())
 }

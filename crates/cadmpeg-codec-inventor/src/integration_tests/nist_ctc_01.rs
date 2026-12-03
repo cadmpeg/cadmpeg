@@ -80,45 +80,81 @@ fn nist_ctc_01_transfers_its_annotations() {
 }
 
 fn native_sketch_relation_operands(result: &DecodeResult) {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
-    use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
+    use cadmpeg_ir::design::options::NativeOption;
     let ir = result.ir();
+    let namespace = ir.native.namespace("inventor").expect("native namespace");
+    let constraints: Vec<crate::sketch::PmDcSketchConstraint> = namespace
+        .arena_as("pm_dc_sketch_constraints")
+        .expect("native constraints");
+    let entities: Vec<crate::sketch::PmDcSketchEntity> = namespace
+        .arena_as("pm_dc_sketch_entities")
+        .expect("native entities");
     let mut checked = false;
-    for source in &ir.model.sketch_constraints {
-        let SketchConstraintDefinitionInput::Native { operands, .. } = source.definition.kind()
-        else {
+    for target in &ir.design.sketch_constraints {
+        let SketchRelation::Native { operands, .. } = &target.relation else {
             continue;
         };
         if operands.len() != 2 {
             continue;
         }
-        let expected: Option<Vec<_>> = operands
-            .iter()
-            .map(|operand| {
-                let native = operand.native_ref.as_deref()?;
-                let mut entities = ir.model.sketch_entities.iter().filter(|entity| {
-                    entity.sketch == source.sketch && entity.native_ref.as_deref() == Some(native)
+        let Some(source) = constraints.iter().find(|source| {
+            target
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(source.id().as_str())
+        }) else {
+            continue;
+        };
+        let source_json = json::to_value(source).expect("native constraint");
+        let expected = (0..2)
+            .map(|position| {
+                let key = |name| {
+                    CodecName::new(
+                        &cadmpeg_ir::codec_id!("inventor"),
+                        &format!("operand.{position}.{name}"),
+                    )
+                    .expect("option key")
+                };
+                let NativeOption::Text(Dimension::Literal(field)) =
+                    target.native_options.get(&key("field"))?
+                else {
+                    return None;
+                };
+                let NativeOption::Integer(Dimension::Literal(index)) =
+                    target.native_options.get(&key("index"))?
+                else {
+                    return None;
+                };
+                let index = u32::try_from(*index).ok()?;
+                if source_json["kind"][field.as_str()]["index"].as_u64()? != u64::from(index) {
+                    return None;
+                }
+                let raw = entities.iter().find(|entity| {
+                    entity.identity.segment_token == source.identity.segment_token
+                        && entity.identity.record_ordinal.checked_add(1) == Some(index)
+                })?;
+                let mut matches = ir.design.sketch_entities.iter().filter(|entity| {
+                    entity.sketch == target.sketch
+                        && entity
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
+                            == Some(raw.id().as_str())
                 });
-                match (entities.next(), entities.next()) {
-                    (Some(entity), None) => Some(Operand::Entity(entity.id().clone())),
+                match (matches.next(), matches.next()) {
+                    (Some(entity), None) => Some(Operand::Entity(entity.id.clone())),
                     _ => None,
                 }
             })
-            .collect();
-        let Some(expected) = expected else {
-            continue;
-        };
-        let target = ir
-            .design
-            .sketch_constraints
-            .iter()
-            .find(|target| target.id == source.id)
-            .expect("projected constraint");
-        let SketchRelation::Native { operands, .. } = &target.relation else {
-            panic!("native relation");
-        };
-        assert_eq!(operands, &expected);
-        checked = true;
+            .collect::<Option<Vec<_>>>();
+        if let Some(expected) = expected {
+            assert_eq!(operands, &expected);
+            checked = true;
+        }
     }
     assert!(checked, "a native relation with two matching operands");
 }
@@ -302,7 +338,7 @@ fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
             } => Some((
                 annotation,
                 tolerance,
-                magnitude.get().value.get(),
+                magnitude.as_ref()?.get().value.get(),
                 datum_system,
             )),
             _ => None,

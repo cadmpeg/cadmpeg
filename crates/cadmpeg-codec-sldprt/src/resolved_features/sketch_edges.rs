@@ -1,15 +1,15 @@
 //! Sketch entity projection from B-rep edges.
 
+use crate::design_read::relations::{
+    SketchConstraint, SketchConstraintDefinitionInput, SketchLocus,
+};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId, SketchEntity,
-    SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus,
-};
-use cadmpeg_ir::Exactness;
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchId};
 use std::collections::{BTreeMap, HashMap};
 
 const EPS_SKETCH_EDGES_PROJECT_EDGE_E9: f64 = 1.0e-9;
@@ -54,21 +54,19 @@ pub(super) struct EndpointConstraintSource<'a> {
     pub(super) block_offset: usize,
     pub(super) stream_ordinal: usize,
     pub(super) face_ordinal: usize,
-    pub(super) stream: &'a cadmpeg_ir::StreamName,
 }
 
 pub(super) fn project_endpoint_constraints(
     source: EndpointConstraintSource<'_>,
     annotations: &mut Annotations,
     constraints: &mut Vec<SketchConstraint>,
-) -> Result<(), cadmpeg_core::CodecError> {
+) {
     let EndpointConstraintSource {
         sketch,
         entities,
         block_offset,
         stream_ordinal,
         face_ordinal,
-        stream,
     } = source;
     let mut loci_by_endpoint =
         BTreeMap::<&str, Vec<(bool, &cadmpeg_ir::sketches::SketchEntityId)>>::new();
@@ -104,36 +102,20 @@ pub(super) fn project_endpoint_constraints(
                 }
             })
             .collect();
-        let Ok(definition) = cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(
+        let Ok(definition) = crate::design_read::relations::SketchConstraintDefinition::try_from(
             SketchConstraintDefinitionInput::CoincidentLoci { loci },
         ) else {
             continue;
         };
-        crate::annotations::note(
-            annotations,
-            &id,
-            stream,
-            0,
-            "feature_input_shared_endpoint",
-            Exactness::Derived,
-        )?;
+        crate::annotations::derived(annotations, &id);
         constraints.push(SketchConstraint {
             id,
             sketch: sketch.clone(),
             definition,
-            name: None,
             driving: None,
-            active: None,
-            virtual_space: None,
-            visible: None,
-            orientation: None,
-            label_distance: None,
-            label_position: None,
-            metadata: None,
             native_ref: None,
         });
     }
-    Ok(())
 }
 
 /// The sketch plane a projection maps model space onto.
@@ -551,7 +533,7 @@ pub(super) fn project_edge(
                 SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
                     center,
                     major_angle: cadmpeg_ir::scalar::Angle::new(major_angle)?,
-                    radii: cadmpeg_ir::sketches::EllipseRadii {
+                    radii: crate::design_read::sketches::EllipseRadii {
                         major_radius: cadmpeg_ir::scalar::Length::from(
                             ellipse_curve.major_radius(),
                         ),

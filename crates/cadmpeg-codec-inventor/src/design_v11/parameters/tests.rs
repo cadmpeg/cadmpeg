@@ -35,7 +35,6 @@ fn project_parameters(parameters: &[ReadParameter]) -> CadIr {
         super::super::ParameterRecords::default(),
     )
     .expect("projection");
-    assert!(ir.model.parameters.is_empty());
     ir
 }
 
@@ -52,7 +51,7 @@ fn numeric_expression_keeps_authored_unit_and_canonical_cache() {
     let ir = project_parameters(&[parameter("width", "(0.5 in) + (2 mm)", Some(14.7))]);
     let p = &ir.design.parameters[0];
     assert_eq!(text(p).text, "0.5[in] + 2[mm]");
-    assert_eq!(p.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(p.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         p.value,
         Some(ParameterValue::Number(
@@ -180,7 +179,7 @@ fn declared_unit_joins_native_parameter_and_unit_records() {
     assert_eq!(ir.design.parameters[0].unit, unit("in"));
     assert_eq!(
         ir.design.parameters[0].kind,
-        ValueKind::Quantity(Quantity::LENGTH)
+        Some(ValueKind::Quantity(Quantity::LENGTH))
     );
     assert_eq!(
         ir.design.parameters[0].value,
@@ -279,4 +278,30 @@ fn a_parameter_is_placed_by_its_table_member_list() {
     };
     assert_eq!(positions(&[table(9, &[6, 5])]), (Some(1), Some(0)));
     assert_eq!(positions(&[table(9, &[6]), table(10, &[5])]), (None, None));
+}
+
+#[test]
+fn non_part_read_parameters_without_design_records_are_reported() {
+    let reads = [
+        parameter("first", "1", Some(1.0)),
+        parameter("second", "2", Some(2.0)),
+    ];
+    let input = crate::design_v11::Reads {
+        parameters: &reads,
+        ..crate::design_v11::Reads::EMPTY
+    };
+    let mut losses = Vec::new();
+    crate::design_v11::omissions::charge_unprojected(&root_part_ir(), input, &mut losses);
+    assert_eq!(losses.len(), 2);
+    let code = crate::loss::InventorLossCode::DesignRecordsNotStated
+        .note("")
+        .code;
+    assert!(losses.iter().all(|loss| loss.code == code));
+    losses.clear();
+    crate::design_v11::omissions::charge_unprojected(
+        &project_parameters(&reads),
+        input,
+        &mut losses,
+    );
+    assert!(losses.is_empty());
 }

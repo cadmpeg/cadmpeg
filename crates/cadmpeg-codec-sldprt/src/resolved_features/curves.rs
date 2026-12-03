@@ -14,19 +14,17 @@ use super::reference_geometry::reference_plane_frame_key;
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjectNames;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
+use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
+use crate::design_read::sketches::{
+    SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+};
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-    SketchId,
-};
-use cadmpeg_ir::{
-    features::{FeatureDefinition, FeatureOperation},
-    scalar::{Angle, Length},
-};
+use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
@@ -34,9 +32,6 @@ const EPS_CURVE_POSITION: f64 = 1.0e-8;
 const EPS_CURVE_GEOMETRY: f64 = 1.0e-9;
 const EPS_CURVES_STORED_OFFSET_PLANE_NORMAL: f64 = 1.0e-8;
 const EPS_CURVES_STORED_OFFSET_PLANE_U_AXIS: f64 = 1.0e-9;
-
-pub(super) const REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY: &str =
-    crate::records::REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY;
 
 #[derive(Clone, Copy, Debug)]
 struct CircularArcWitness<'a> {
@@ -92,19 +87,6 @@ impl SketchPlaneFrame {
 
     pub(crate) fn as_tuple(self) -> (Point3, Vector3, Vector3) {
         (self.origin, self.normal, self.u_axis)
-    }
-}
-
-fn feature_u_axis_source(feature: &cadmpeg_ir::features::Feature) -> SketchPlaneUAxisSource {
-    if feature
-        .source_properties
-        .get(REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY)
-        .map(String::as_str)
-        == Some(crate::records::CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE)
-    {
-        SketchPlaneUAxisSource::ConstructedMidPlane
-    } else {
-        SketchPlaneUAxisSource::Native
     }
 }
 
@@ -1273,34 +1255,23 @@ pub(super) fn fitted_marker_circle(points: &[Point2], tolerance: f64) -> Option<
     None
 }
 
-/// The first neutral feature of each native reference.
-fn features_by_native_ref(
-    features: &[cadmpeg_ir::features::Feature],
-) -> HashMap<&str, &cadmpeg_ir::features::Feature> {
-    let mut by_native = HashMap::new();
-    for feature in features {
-        if let Some(native) = feature.native_ref.as_deref() {
-            by_native.entry(native).or_insert(feature);
-        }
+/// The first node of each record.
+fn nodes_by_record(nodes: &[Node]) -> HashMap<&str, &Node> {
+    let mut by_record = HashMap::new();
+    for node in nodes {
+        by_record.entry(node.native_ref.as_str()).or_insert(node);
     }
-    by_native
+    by_record
 }
 
-/// The `UAxis` an offset reference plane stores with its own frame
-/// (`sldprt.md` §2, offset reference planes). The decoder takes it only when
-/// the stored `Normal` points the way of the normal the plane inherits and the
-/// axis lies in that plane, so that the derived frame stays admissible.
+/// The u axis that an offset plane stores with its own frame (`sldprt.md` §2,
+/// offset reference planes). The decoder takes it only when the stored normal
+/// points the way of the normal the plane inherits and the axis lies in that
+/// plane, so that the derived frame stays admissible.
 fn stored_offset_plane_u_axis(
-    feature: &cadmpeg_ir::features::Feature,
+    (normal, u_axis): (Vector3, Vector3),
     inherited_normal: Vector3,
 ) -> Option<Vector3> {
-    let stored = |key: &str| {
-        feature
-            .source_properties
-            .get(key)
-            .and_then(|value| crate::history::literals::parse_vector3(value))
-    };
-    let (normal, u_axis) = (stored("Normal")?, stored("UAxis")?);
     let lengths = [inherited_normal.norm(), normal.norm(), u_axis.norm()];
     if !lengths
         .iter()
@@ -1315,103 +1286,102 @@ fn stored_offset_plane_u_axis(
     (codirectional && in_plane).then_some(u_axis)
 }
 
+/// The frame that the node states for its plane.
+fn stated_plane_frame(node: &Node) -> Option<SketchPlaneFrame> {
+    match &node.role {
+        Role::Plane(Plane::Principal(plane)) => Some(SketchPlaneFrame::principal(*plane)),
+        Role::Plane(Plane::Placed { frame, constructed }) => Some(SketchPlaneFrame::from_frame(
+            (
+                frame.origin().get(),
+                frame.normal().get(),
+                frame.u_axis().get(),
+            ),
+            if *constructed {
+                SketchPlaneUAxisSource::ConstructedMidPlane
+            } else {
+                SketchPlaneUAxisSource::Native
+            },
+        )),
+        _ => None,
+    }
+}
+
 pub(super) fn sketch_plane_frames(
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
 ) -> HashMap<u32, SketchPlaneFrame> {
-    let neutral_features = features_by_native_ref(features);
-    let mut source_by_feature = HashMap::new();
+    let by_record = nodes_by_record(nodes);
+    let mut source_by_node = HashMap::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
-        let Some((neutral_id, source)) = neutral_features
+        let Some((id, source)) = by_record
             .get(feature.id.as_str())
-            .and_then(|neutral| Some((neutral.id.as_str(), feature.source_value()?)))
+            .and_then(|node| Some((node.id.as_str(), feature.source_value()?)))
         else {
             continue;
         };
-        source_by_feature.entry(neutral_id).or_insert(source);
+        source_by_node.entry(id).or_insert(source);
     }
-    let mut frames_by_feature = HashMap::new();
-    for feature in features {
-        let frame = (|| {
-            let frame = match feature.evaluation.definition() {
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::DatumPrincipalPlane { plane },
-                ) => SketchPlaneFrame::principal(*plane),
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::DatumPlane { frame },
-                ) => SketchPlaneFrame::from_frame(
+    let mut frames_by_node = HashMap::new();
+    for node in nodes {
+        if let Some(frame) = stated_plane_frame(node) {
+            frames_by_node.insert(node.id.as_str(), frame);
+        }
+    }
+    loop {
+        let mut derived = Vec::new();
+        for node in nodes
+            .iter()
+            .filter(|node| !frames_by_node.contains_key(node.id.as_str()))
+        {
+            let Role::Plane(Plane::Offset {
+                reference: Some(reference),
+                distance,
+                stored,
+            }) = &node.role
+            else {
+                continue;
+            };
+            let frame = match reference {
+                PlaneReference::Feature(plane) => frames_by_node.get(plane.as_str()).copied(),
+                PlaneReference::Support(frame) => Some(SketchPlaneFrame::from_frame(
                     (
                         frame.origin().get(),
                         frame.normal().get(),
                         frame.u_axis().get(),
                     ),
-                    feature_u_axis_source(feature),
-                ),
-                _ => return None,
+                    SketchPlaneUAxisSource::ResolvedSupportPlane,
+                )),
+                PlaneReference::Face => None,
             };
-            Some(frame)
-        })();
-        let Some(frame) = frame else {
-            continue;
-        };
-        frames_by_feature.insert(feature.id.as_str(), frame);
-    }
-    loop {
-        let mut derived = Vec::new();
-        for feature in features
-            .iter()
-            .filter(|feature| !frames_by_feature.contains_key(feature.id.as_str()))
-        {
-            let Some(frame) = (|| {
-                let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                    reference: Some(reference),
-                    distance,
-                }) = feature.evaluation.definition()
-                else {
-                    return None;
-                };
-                let frame = match reference {
-                    cadmpeg_ir::features::datums::DatumPlaneReference::Feature { feature } => {
-                        *frames_by_feature.get(feature.as_str())?
-                    }
-                    cadmpeg_ir::features::datums::DatumPlaneReference::ResolvedPlane { frame } => {
-                        SketchPlaneFrame::from_frame(
-                            (
-                                frame.origin().get(),
-                                frame.normal().get(),
-                                frame.u_axis().get(),
-                            ),
-                            SketchPlaneUAxisSource::ResolvedSupportPlane,
-                        )
-                    }
-                    cadmpeg_ir::features::datums::DatumPlaneReference::Face { .. } => return None,
-                };
-                Some(SketchPlaneFrame {
+            let Some(frame) = frame else {
+                continue;
+            };
+            derived.push((
+                node.id.as_str(),
+                SketchPlaneFrame {
                     origin: Point3::new(
                         frame.origin.x + frame.normal.x * distance.get(),
                         frame.origin.y + frame.normal.y * distance.get(),
                         frame.origin.z + frame.normal.z * distance.get(),
                     ),
-                    u_axis: stored_offset_plane_u_axis(feature, frame.normal)
+                    u_axis: stored
+                        .and_then(|stored| stored_offset_plane_u_axis(stored, frame.normal))
                         .unwrap_or(frame.u_axis),
                     principal: None,
                     ..frame
-                })
-            })() else {
-                continue;
-            };
-            derived.push((feature.id.as_str(), frame));
+                },
+            ));
         }
         if derived.is_empty() {
             break;
         }
         for (id, frame) in derived {
-            frames_by_feature.insert(id, frame);
+            frames_by_node.insert(id, frame);
         }
     }
     let mut frames = HashMap::new();
-    for (feature, source) in source_by_feature {
-        let Some(frame) = frames_by_feature.get(feature).copied() else {
+    for (node, source) in source_by_node {
+        let Some(frame) = frames_by_node.get(node).copied() else {
             continue;
         };
         frames.insert(source, frame);
@@ -1420,12 +1390,12 @@ pub(super) fn sketch_plane_frames(
 }
 
 pub(crate) fn lane_sketch_plane_frames(
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
 ) -> HashMap<u32, SketchPlaneFrame> {
-    let mut frames = sketch_plane_frames(features, histories);
-    let neutral_features = features_by_native_ref(features);
+    let mut frames = sketch_plane_frames(nodes, histories);
+    let by_record = nodes_by_record(nodes);
     let mut lane_candidates = HashMap::<u32, Vec<SketchPlaneFrame>>::new();
     let names = FeatureObjectNames::new(&lane.names);
     for native in histories.iter().flat_map(|history| &history.features) {
@@ -1435,24 +1405,11 @@ pub(crate) fn lane_sketch_plane_frames(
         else {
             continue;
         };
-        let Some(&feature) = neutral_features.get(native.id.as_str()) else {
+        let Some(frame) = by_record
+            .get(native.id.as_str())
+            .and_then(|node| stated_plane_frame(node))
+        else {
             continue;
-        };
-        let frame = match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane { plane }) => {
-                SketchPlaneFrame::principal(*plane)
-            }
-            FeatureDefinition::Operation(FeatureOperation::DatumPlane { frame }) => {
-                SketchPlaneFrame::from_frame(
-                    (
-                        frame.origin().get(),
-                        frame.normal().get(),
-                        frame.u_axis().get(),
-                    ),
-                    feature_u_axis_source(feature),
-                )
-            }
-            _ => continue,
         };
         let candidates = lane_candidates.entry(source).or_default();
         candidates.push(frame);

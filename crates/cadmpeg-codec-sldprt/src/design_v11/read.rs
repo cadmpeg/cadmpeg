@@ -5,8 +5,10 @@ pub(super) mod objects;
 pub(super) mod selections;
 
 use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::options::BooleanOp;
 
 use crate::classification::{classify, FeatureClass};
+use crate::history::classify::joins_by_default;
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::projections::VariableFilletObjects;
@@ -20,9 +22,8 @@ pub(super) struct Read<'a> {
     pub(super) histories: &'a [FeatureHistory],
     pub(super) lanes: &'a [FeatureInputLane],
     pub(super) datums: &'a Datums,
-    /// The datums of each configuration that is not active, read from its own
-    /// lane.
-    pub(super) configured: Vec<&'a Datums>,
+    /// The datums that every lane of the document states.
+    pub(super) document: &'a Datums,
     hops: Hops,
     pub(super) objects: Objects<'a>,
     /// The document's angular tolerance.
@@ -36,7 +37,7 @@ impl<'a> Read<'a> {
         histories: &'a [FeatureHistory],
         lanes: &'a [FeatureInputLane],
         datums: &'a Datums,
-        configured: Vec<&'a Datums>,
+        document: &'a Datums,
         hops: Hops,
         objects: Objects<'a>,
         angular: f64,
@@ -45,7 +46,7 @@ impl<'a> Read<'a> {
             histories,
             lanes,
             datums,
-            configured,
+            document,
             hops,
             objects,
             angular,
@@ -56,7 +57,7 @@ impl<'a> Read<'a> {
 
     /// The history record of `feature`.
     pub(super) fn record(&self, feature: &Feature) -> Option<&'a records::Feature> {
-        self.records.get(feature.native_ref.as_deref()?)
+        self.records.get(feature.native_ref.as_ref()?.as_str())
     }
 
     /// The history record whose id is `id`.
@@ -76,8 +77,14 @@ impl<'a> Read<'a> {
             .collect()
     }
 
-    /// The record of the profile of the extrusion or the revolution `owner`.
+    /// The record of the profile of `owner`, where the history or its lanes
+    /// name one unambiguously.
     pub(super) fn profile(&self, owner: &records::Feature) -> Option<&str> {
+        if owner.properties.contains_key("Profile") {
+            let profile = self.property_record(owner, "Profile")?;
+            return (classify(profile) == Some(FeatureClass::Sketch))
+                .then_some(profile.id.as_str());
+        }
         if let [profile] = self.children(owner)[..] {
             return Some(&profile.id);
         }
@@ -91,6 +98,38 @@ impl<'a> Read<'a> {
             record.source_value().or(assigned) == Some(source)
         })?;
         Some(&profile.id)
+    }
+
+    /// The uniquely named record of an individual source-id property, in
+    /// the same history as its owner.
+    pub(super) fn property_record(
+        &self,
+        owner: &records::Feature,
+        property: &str,
+    ) -> Option<&'a records::Feature> {
+        let source = owner.properties.get(property)?.trim().parse::<u32>().ok()?;
+        let mut records = self
+            .histories
+            .iter()
+            .filter(|history| history.id == owner.parent)
+            .flat_map(|history| &history.features)
+            .filter(|record| record.source_value() == Some(source));
+        let record = records.next()?;
+        records.next().is_none().then_some(record)
+    }
+
+    /// The operation of the extrusion `record`: the one that it or its lanes
+    /// state, else a join by default.
+    pub(super) fn extrusion_operation(&self, record: &records::Feature) -> Option<BooleanOp> {
+        self.objects
+            .operations
+            .get(&record.id)
+            .cloned()
+            .or_else(|| {
+                let mut histories = self.histories.iter();
+                let history = histories.find(|history| history.id == record.parent)?;
+                joins_by_default(record, &history.features).then_some(BooleanOp::Join)
+            })
     }
 
     /// The other sketch, where the two records after `hole` are `profile` and

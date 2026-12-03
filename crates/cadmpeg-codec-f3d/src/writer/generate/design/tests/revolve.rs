@@ -21,7 +21,7 @@ use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOptions, SolidOutput,
 };
-use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
@@ -30,8 +30,6 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::parameters::ParameterValue as V10Value;
-use cadmpeg_ir::features::revolve::{RevolveConstruction, RevolveExtent};
 use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -245,6 +243,7 @@ fn design(mut ir: CadIr, profile: Source, revolve: Revolve) -> CadIr {
     let revolve = feature_id("revolve");
     let timeline = ContainerId::mint("test:design:container#timeline").expect("identity grammar");
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: timeline.clone(),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(sketch), Member::Feature(revolve.clone())],
@@ -317,21 +316,14 @@ fn reference_at(bytes: &[u8], at: usize) -> u64 {
     u64_at(bytes, at + 1)
 }
 
-/// The decoded v10 `Revolve`: its construction and its operation.
-fn decoded_revolve(
-    decoded: &CadIr,
-) -> (
-    &RevolveConstruction,
-    &cadmpeg_ir::features::operation_settings::BooleanOp,
-) {
+/// The decoded Revolve operation in the design.
+fn decoded_revolve(decoded: &CadIr) -> &Revolve {
     decoded
-        .model
+        .design
         .features
         .iter()
-        .find_map(|feature| match feature.evaluation.definition() {
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Revolve { construction, op },
-            ) => Some((construction, op)),
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Revolve(revolve) => Some(revolve.as_ref()),
             _ => None,
         })
         .expect("a decoded Revolve")
@@ -343,23 +335,27 @@ fn a_rectangle_beside_a_centreline_is_a_revolve_of_four_sides() {
     let (report, decoded, bytes) = write_bytes(&tube_design());
     let missing = loss(&report, EVALUATION_MISSING).join("\n");
     assert!(!missing.contains("feature#revolve"), "{missing}");
-    let (construction, op) = decoded_revolve(&decoded);
-    assert_eq!(
-        *op,
-        cadmpeg_ir::features::operation_settings::BooleanOp::NewBody
+    let revolve = decoded_revolve(&decoded);
+    assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
+    let Some(Span::Between { start, end }) = &revolve.span else {
+        panic!("one-sided span: {:?}", revolve.span)
+    };
+    assert!(matches!(**start, Limit::AtOrigin));
+    let Limit::Amount(Dimension::Parameter(parameter)) = &**end else {
+        panic!("angle: {end:?}")
+    };
+    let parameter = decoded
+        .design
+        .parameters
+        .iter()
+        .find(|row| &row.id == parameter)
+        .expect("angle parameter");
+    assert!(
+        matches!(&parameter.value, Some(ParameterValue::Number(angle)) if (angle.get() - TAU).abs() <= TOLERANCE)
     );
-    let RevolveConstruction::Resolved { extent, axis, .. } = construction else {
-        panic!("a resolved revolve: {construction:?}");
-    };
-    let RevolveExtent::OneSided { termination } = extent else {
-        panic!("one side: {extent:?}");
-    };
-    let cadmpeg_ir::features::extents::AngularTermination::Angle { angle } = termination else {
-        panic!("an angle: {termination:?}");
-    };
-    assert!((angle.get() - TAU).abs() <= TOLERANCE, "{angle:?}");
-    assert!(axis.reference.is_some(), "{axis:?}");
-    let direction = cadmpeg_ir::features::geometry::FiniteVector3::from(axis.direction).get();
+    let axis = revolve.axis.as_ref().expect("axis");
+    assert!(!axis.inputs.is_empty(), "{axis:?}");
+    let direction = Vector3::from(axis.resolved.as_ref().expect("resolved axis").direction);
     assert!((direction.z.abs() - 1.0).abs() <= TOLERANCE, "{axis:?}");
 
     let design = segment(&bytes, "FusionDesignSegmentType1");
@@ -784,7 +780,7 @@ fn turn_parameter(degrees: f64) -> DesignParameter {
         neutral(number(degrees, Some(UnitSymbol::Deg))),
         Some(degrees.to_radians()),
     );
-    turn.kind = ValueKind::Quantity(Quantity::ANGLE);
+    turn.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     turn
 }
 
@@ -821,28 +817,23 @@ fn planned_angle(ir: &CadIr) -> Result<OwnedParameter, String> {
 fn decoded_parameter<'a>(
     decoded: &'a CadIr,
     name: &str,
-) -> (
-    &'a cadmpeg_ir::features::parameters::DesignParameter,
-    &'a cadmpeg_ir::features::FeatureId,
-) {
+) -> (&'a DesignParameter, &'a cadmpeg_ir::features::FeatureId) {
     let revolve = decoded
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::Revolve { .. }
-                )
-            )
-        })
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Revolve(_)))
         .expect("a decoded Revolve");
     let parameter = decoded
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.name == name)
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|value| value.as_str() == name)
+        })
         .unwrap_or_else(|| panic!("a decoded parameter {name}"));
     (parameter, &revolve.id)
 }
@@ -860,8 +851,12 @@ fn an_angle_bound_to_a_full_turn_parameter_is_owned_by_the_revolve() {
     let missing = loss(&report, EVALUATION_MISSING).join("\n");
     assert!(!missing.contains("feature#revolve"), "{missing}");
     let (turn, revolve) = decoded_parameter(&decoded, "Turn");
-    assert_eq!(turn.owner.as_ref(), Some(revolve), "{turn:#?}");
-    let Some(V10Value::Angle(value)) = &turn.value else {
+    assert_eq!(
+        turn.owner,
+        Some(ParameterOwner::Feature(revolve.clone())),
+        "{turn:#?}"
+    );
+    let Some(ParameterValue::Number(value)) = &turn.value else {
         panic!("Turn is an angle: {turn:#?}");
     };
     assert!((value.get() - TAU).abs() <= TOLERANCE, "{turn:#?}");
@@ -870,7 +865,7 @@ fn an_angle_bound_to_a_full_turn_parameter_is_owned_by_the_revolve() {
 #[test]
 fn an_angle_bound_to_a_parameter_another_names_is_named_by_its_own_parameter() {
     let mut again = parameter("again", "Again", neutral(reference("turn")), Some(TAU));
-    again.kind = ValueKind::Quantity(Quantity::ANGLE);
+    again.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     let ir = bound_to(vec![turn_parameter(360.0), again]);
     let angle = planned_angle(&ir).expect("a Revolve");
     assert_eq!(angle.expression, "Turn", "{angle:?}");
@@ -883,7 +878,11 @@ fn an_angle_bound_to_a_parameter_another_names_is_named_by_its_own_parameter() {
     let (turn, _) = decoded_parameter(&decoded, "Turn");
     assert_eq!(turn.owner, None, "{turn:#?}");
     let (owned, revolve) = decoded_parameter(&decoded, &angle.name);
-    assert_eq!(owned.owner.as_ref(), Some(revolve), "{owned:#?}");
+    assert_eq!(
+        owned.owner,
+        Some(ParameterOwner::Feature(revolve.clone())),
+        "{owned:#?}"
+    );
 }
 
 #[test]
@@ -940,11 +939,8 @@ fn a_sketch_on_xy_stores_the_axis_carrier_without_a_matrix() {
     );
     assert_eq!(decided(&ir), Ok(4));
     let (_, decoded, bytes) = write_bytes(&ir);
-    let (construction, _) = decoded_revolve(&decoded);
-    let RevolveConstruction::Resolved { axis, .. } = construction else {
-        panic!("a resolved revolve: {construction:?}");
-    };
-    let direction = cadmpeg_ir::features::geometry::FiniteVector3::from(axis.direction).get();
+    let axis = decoded_revolve(&decoded).axis.as_ref().expect("axis");
+    let direction = Vector3::from(axis.resolved.as_ref().expect("resolved axis").direction);
     assert!((direction.y.abs() - 1.0).abs() <= TOLERANCE, "{axis:?}");
 
     let design = segment(&bytes, "FusionDesignSegmentType1");
@@ -985,19 +981,24 @@ fn a_rolled_back_revolve_follows_the_marker_with_its_definition() {
     *rollback = Some(Rollback::Before(Member::Feature(second_id.clone())));
 
     let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    let mut features = decoded.model.features.iter().collect::<Vec<_>>();
-    features.sort_by_key(|feature| feature.ordinal);
-    let revolves = features
+    let Container::Ordered { members, .. } = &decoded.design.containers[0] else {
+        panic!("timeline")
+    };
+    let revolves = members
         .iter()
-        .filter(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::Revolve { .. }
-                )
-            )
+        .filter_map(|member| {
+            let Member::Feature(id) = member else {
+                return None;
+            };
+            let feature = decoded
+                .design
+                .features
+                .iter()
+                .find(|feature| &feature.id == id)?;
+            matches!(feature.definition.operation, FeatureOperation::Revolve(_))
+                .then_some(feature.name.as_deref())
+                .flatten()
         })
-        .filter_map(|feature| feature.name.as_deref())
         .collect::<Vec<_>>();
     assert_eq!(revolves, ["Revolve1", "Revolve2"], "{:#?}", report.losses);
     let [Container::Ordered {

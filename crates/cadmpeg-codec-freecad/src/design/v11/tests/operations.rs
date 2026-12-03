@@ -65,11 +65,10 @@ fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
         base["fcstd:Length"],
         NativeOption::Length(Dimension::Parameter(length.id.clone()))
     );
-    assert!(ir
-        .model
-        .parameters
-        .iter()
-        .any(|parameter| parameter.id == length.id && parameter.expression == "6 mm * 2"));
+    let definition = json::to_value(&length.definition).unwrap();
+    assert_eq!(definition["kind"], "expression");
+    assert_eq!(definition["value"]["kind"], "neutral");
+    assert_eq!(definition["value"]["value"]["text"], "6[mm] * 2");
     assert_eq!(
         base["fcstd:Enabled"],
         NativeOption::Bool(Dimension::Literal(true))
@@ -1278,7 +1277,7 @@ fn part_revolution_float_angle_binds_as_an_angle() {
         panic!("{:?}", value.span);
     };
     let parameter = ir.design.parameters.iter().find(|p| p.id == *id).unwrap();
-    assert_eq!(parameter.kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     assert!(
         matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - 225.0_f64.to_radians()).abs() < 1e-12)
     );

@@ -69,7 +69,6 @@ impl RewriteIdentities for AttributeTarget {
             "product_definition" => ProductDefinition,
             "occurrence" => Occurrence,
             "pmi" => Pmi,
-            "semantic_annotation" => SemanticAnnotation,
             "drawing" => Drawing,
             "configuration" => Configuration,
             "tessellation" => Tessellation,
@@ -102,7 +101,6 @@ impl RewriteIdentities for AttributeTarget {
             Self::Occurrence(id) => id.visit_identity_references(ctx, visitor),
             Self::Tessellation(id) => id.visit_identity_references(ctx, visitor),
             Self::Pmi(id) => id.visit_identity_references(ctx, visitor),
-            Self::SemanticAnnotation(id) => id.visit_identity_references(ctx, visitor),
             Self::Drawing(id) => id.visit_identity_references(ctx, visitor),
             Self::Configuration(id) => id.visit_identity_references(ctx, visitor),
             Self::Record { arena, id } => {
@@ -140,9 +138,6 @@ impl RewriteIdentities for AttributeTarget {
             Self::Occurrence(id) => Self::Occurrence(id.rewrite_identities(ctx, map)?),
             Self::Tessellation(id) => Self::Tessellation(id.rewrite_identities(ctx, map)?),
             Self::Pmi(id) => Self::Pmi(id.rewrite_identities(ctx, map)?),
-            Self::SemanticAnnotation(id) => {
-                Self::SemanticAnnotation(id.rewrite_identities(ctx, map)?)
-            }
             Self::Drawing(id) => Self::Drawing(id.rewrite_identities(ctx, map)?),
             Self::Configuration(id) => Self::Configuration(id.rewrite_identities(ctx, map)?),
             Self::Record { arena, id } => Self::Record {

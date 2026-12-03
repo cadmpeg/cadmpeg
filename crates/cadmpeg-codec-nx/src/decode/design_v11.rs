@@ -17,12 +17,12 @@ use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
@@ -61,34 +61,11 @@ pub(super) fn project(
         Ok(()) => {
             ir.design = design;
             losses.append(&mut raised);
-            restate(ir, history);
         }
         Err(error) => losses
             .push(Cause::Undecoded.note(format!("nx v11 design layer is not stated: {error}"))),
     }
     Ok(())
-}
-
-/// Names the records of `history` that the stated design holds to the writers
-/// of the model arenas.
-fn restate(ir: &mut CadIr, history: &History) {
-    if !ir.design.features.is_empty() {
-        results::restate(ir, &history.results);
-    }
-    for arrangement in &history.arrangements {
-        let id = arrangement.id.as_str();
-        let cut = [
-            ("name", arrangement.name.trim().is_empty()),
-            ("properties", arrangement.active_use.is_some()),
-            ("ordinal", history.arrangements.len() > 1),
-        ];
-        ir.model.restated_mut().record(
-            id,
-            Restater::Record(id.to_owned()),
-            cut.into_iter()
-                .filter_map(|(field, cut)| cut.then_some(field)),
-        );
-    }
 }
 
 fn state(
@@ -108,13 +85,13 @@ fn state(
     let lengths = parameters
         .stated
         .iter()
-        .filter(|parameter| parameter.kind == ValueKind::Quantity(Quantity::LENGTH))
+        .filter(|parameter| parameter.kind == Some(ValueKind::Quantity(Quantity::LENGTH)))
         .map(|parameter| &parameter.id)
         .collect::<BTreeSet<_>>();
     let mut unread = unread::Unread::default();
     let mut features = Vec::with_capacity(history.operations.len());
     for operation in &history.operations {
-        let mut stated = operation::state(operation, &lengths)?;
+        let mut stated = operation::state(operation, &lengths, &ir.tolerances)?;
         let mut sketch = match &operation.definition {
             Definition::Sketch(record) => {
                 let (sketch, entities) = sketches::state(&operation.id, record)?;
@@ -161,11 +138,12 @@ fn state(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(operation.native_ref.clone()),
+            native_ref: native_record_id(operation.native_ref.clone()),
         });
     }
     unread.charge(history, &parameters, losses);
     let parameters = parameters.stated;
+    let initial = initial_unproduced(ir, history)?;
     if features.is_empty() && history.arrangements.is_empty() && parameters.is_empty() {
         return Ok(());
     }
@@ -187,7 +165,14 @@ fn state(
     if features.is_empty() {
         scope.unproduced = bodies.into_iter().collect();
     } else {
-        let (container, current) = timeline(&features, bodies)?;
+        scope.unproduced = initial;
+        let (container, current) = timeline(
+            &features,
+            bodies
+                .into_iter()
+                .filter(|body| !scope.unproduced.contains(body))
+                .collect(),
+        )?;
         scope.roots.push(container.id().clone());
         scope.current = current;
         design.containers.push(container);
@@ -209,7 +194,7 @@ fn state(
                 appearances: Vec::new(),
                 moves: Vec::new(),
                 nested: Vec::new(),
-                native_ref: Some(arrangement.native_ref.clone()),
+                native_ref: native_record_id(arrangement.native_ref.clone()),
                 // The arrangement in force is the stored default, which states no
                 // overrides (§5.11).
                 unstated: arrangement
@@ -228,6 +213,62 @@ fn state(
     design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
     design.arrangements.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(())
+}
+
+/// Segment-backed bodies with no retained operation that names them as a
+/// result or a resolved operand. Such bodies stand outside the timeline.
+fn initial_unproduced(
+    ir: &CadIr,
+    history: &History,
+) -> Result<BTreeSet<BodyId>, cadmpeg_ir::native::NativeConvertError> {
+    let (bindings, written) = match ir.native.namespace("nx") {
+        Some(namespace) => {
+            let bindings = namespace
+                .arena_as::<crate::native::segments::SegmentBodyBinding>("segment_body_bindings")?;
+            let written = crate::native::segments::written_bindings(namespace, &bindings)?;
+            (bindings, written)
+        }
+        None => (Vec::new(), BTreeSet::new()),
+    };
+    let streams = bindings
+        .iter()
+        .filter(|binding| !written.contains(&binding.id))
+        .map(|binding| binding.stream_ordinal.to_string())
+        .collect::<BTreeSet<_>>();
+    let written_streams = bindings
+        .iter()
+        .filter(|binding| written.contains(&binding.id))
+        .map(|binding| binding.stream_ordinal.to_string())
+        .collect::<BTreeSet<_>>();
+    let used = history
+        .operations
+        .iter()
+        .flat_map(|operation| {
+            operation.outputs.iter().chain(
+                operation
+                    .definition
+                    .bodies()
+                    .into_iter()
+                    .flat_map(|operand| operand.current().iter().map(|(_, body)| body)),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    Ok(ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| {
+            body.id
+                .as_str()
+                .strip_prefix("nx:s")
+                .and_then(|rest| rest.split_once(':'))
+                .is_some_and(|(stream, _)| {
+                    streams.contains(stream) && !written_streams.contains(stream)
+                })
+                && !used.contains(&body.id)
+        })
+        .map(|body| body.id.clone())
+        .collect())
 }
 
 /// States the exactness of each design record of `ir` that `history` and the
@@ -268,6 +309,7 @@ pub(super) fn exactness(
             ("definition", true),
             ("kind", true),
             ("native_ref", true),
+            ("native_options", !parameter.native_options.is_empty()),
             ("owner", parameter.owner.is_some()),
             ("position", parameter.position.is_some()),
             ("unit", parameter.unit.is_some()),
@@ -342,6 +384,7 @@ fn timeline(
         .collect::<Vec<_>>();
     let at = Position::After(Member::Container(id.clone()));
     let container = Container::Ordered {
+        name: None,
         id,
         kind: OrderedKind::Timeline,
         members,

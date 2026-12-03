@@ -6,6 +6,7 @@ use crate::grouping::group_pairs;
 
 use crate::loss::NxLossCode;
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, DecodeParts, GivenUpPart, Part};
@@ -19,17 +20,9 @@ use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::evaluation::FeatureResultTopology;
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
-use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent,
-    ParameterId,
-};
-use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, AttributeId, BodyId, FeatureResultTopologyId, UnknownId,
-};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, AttributeId, BodyId, UnknownId};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -50,14 +43,13 @@ use body_selection::{
 use feature_projection::{
     blind_hole_axis_placements_for_operations, blind_hole_body_projection, blind_hole_operations,
     block_placement, body_writing_definition, counterbore_axis_placements_for_operations,
-    counterbore_body_projection, counterbore_operations, expressions_by_id, feature_source_content,
+    counterbore_body_projection, counterbore_operations, expressions_by_id,
     hole_axis_placements_for_operations, hole_body_projection, hole_package_projection,
     label_definition, makes_new_body, native_feature_parameters, non_modeling_history_definition,
     offset_surface_definition, primary_hole_outputs, recognition_tolerances,
-    selection_indices_native, simple_hole_chamfers, simple_hole_native_properties,
-    simple_hole_operations, sphere_body_projection, stored_brep_definition, thicken_definition,
-    FeatureProjectionIndex, HolePackageSources, HoleProjection, LabelSources, NewBodyEvidence,
-    ProjectionArenas,
+    selection_indices_native, simple_hole_chamfers, simple_hole_operations, sphere_body_projection,
+    stored_brep_definition, thicken_definition, FeatureProjectionIndex, HolePackageSources,
+    HoleProjection, LabelSources, NewBodyEvidence, ProjectionArenas,
 };
 
 fn push_native_unknown(
@@ -74,9 +66,7 @@ fn push_native_unknown(
 use crate::container::EntryContent;
 use crate::decode::ids::{extended_id, native_entity_key, IdScope};
 use crate::decode::Scan;
-use crate::native::history::{
-    BodyWriterHistory, FeatureDependencies, NATIVE_PRIMARY_BODY_OBJECT_INDEX,
-};
+use crate::native::history::BodyWriterHistory;
 use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, Definition, Extrude, ExtrudeForm, History,
@@ -565,7 +555,6 @@ fn attach_records(
     );
     let mut history = History::default();
     attach_configurations(
-        ir,
         &mut history.arrangements,
         model.om.configurations.iter().map(|configuration| {
             (
@@ -578,23 +567,8 @@ fn attach_records(
         annotations,
         &annotation_stream,
     )?;
-    expressions::attach_expression_parameters(
-        ctx,
-        ir,
-        &model.om.expressions,
-        &model.om.expression_declarations,
-        &model.features.feature_parameter_uses,
-        annotations,
-    )?;
+    expressions::note_expression_parameters(&model.om.expressions, annotations);
     attach_feature_operations(ctx, ir, &mut history, model, annotations, losses)?;
-    expressions::attach_block_dimension_parameters(
-        ir,
-        &model.features.feature_block_dimensions,
-        annotations,
-    )?;
-    ir.model
-        .features
-        .sort_by(|first, second| first.id.cmp(&second.id));
     let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
     NATIVE_CATALOGUE
         .emit_all(ctx, model, namespace)
@@ -652,7 +626,6 @@ fn first_configuration_attribute_uses<'a>(
 }
 
 fn attach_configurations<'a>(
-    ir: &mut CadIr,
     arrangements: &mut Vec<ArrangementRecord>,
     configurations: impl IntoIterator<Item = (&'a str, &'a str, u64, Option<&'a str>)>,
     annotations: &mut AnnotationBuilder,
@@ -663,29 +636,13 @@ fn attach_configurations<'a>(
     {
         let id: ArrangementId = IdScope::native(cadmpeg_ir::identity_component!("arrangements"))
             .id(&cadmpeg_ir::identity_component!("arrangement"), ordinal);
-        let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
-            CodecError::malformed(format_args!(
-                "NX configuration ordinal {ordinal} exceeds u32"
-            ))
-        })?;
         annotations.note(&id, annotation_stream, source_offset, Some("Arrangement"));
-        annotations
-            .derived(&id, "ordinal")
-            .map_err(cadmpeg_core::CodecError::from)?;
+        let native =
+            cadmpeg_ir::ids::Identity::new(configuration_id).map_err(CodecError::malformed)?;
+        annotations.derived(&native, "source_index")?;
         if active_attribute_use.is_some() {
-            annotations
-                .derived(&id, "active")
-                .map_err(cadmpeg_core::CodecError::from)?;
+            annotations.derived(&native, "active_attribute_use")?;
         }
-        annotations
-            .derived(&id, "source_index")
-            .map_err(cadmpeg_core::CodecError::from)?;
-        annotations
-            .derived(&id, "name")
-            .map_err(cadmpeg_core::CodecError::from)?;
-        annotations
-            .derived(&id, "native_ref")
-            .map_err(cadmpeg_core::CodecError::from)?;
 
         let arrangement = ArrangementRecord {
             id,
@@ -693,9 +650,6 @@ fn attach_configurations<'a>(
             native_ref: configuration_id.to_owned(),
             active_use: active_attribute_use.map(str::to_owned),
         };
-        ir.model
-            .configurations
-            .push(arrangement.arena(ordinal_u32)?);
         arrangements.push(arrangement);
     }
     Ok(())
@@ -1002,16 +956,16 @@ fn attach_jpeg_preview_assets(
         else {
             continue;
         };
-        let native_ref: UnknownId =
+        let preview: UnknownId =
             IdScope::container().id(&cadmpeg_ir::identity_component!("jpeg-preview"), ordinal);
         if crate::decode::jpeg::jpeg_dimensions(bytes).is_none() {
             annotations.note(
-                &native_ref,
+                &preview,
                 &stream,
                 source_offset,
                 Some("JPEG_PREVIEW_INVALID"),
             );
-            annotations.exactness(&native_ref, Exactness::ByteExact);
+            annotations.exactness(&preview, Exactness::ByteExact);
             ctx.retain_bytes(
                 cadmpeg_core::decode::u64_from_index(bytes.len()),
                 "retain NX invalid JPEG preview",
@@ -1019,11 +973,11 @@ fn attach_jpeg_preview_assets(
             push_native_unknown(
                 ctx,
                 unknowns,
-                UnknownRecord::retained(native_ref, source_offset, bytes.to_vec(), Vec::new()),
+                UnknownRecord::retained(preview, source_offset, bytes.to_vec(), Vec::new()),
             )?;
             continue;
         }
-        let id: AssetId = extended_id(native_ref.as_str(), &cadmpeg_ir::identity_key!("asset"))
+        let id: AssetId = extended_id(preview.as_str(), &cadmpeg_ir::identity_key!("asset"))
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("NX JPEG preview id is not an identity"))
             })?;
@@ -1037,9 +991,6 @@ fn attach_jpeg_preview_assets(
             .map_err(cadmpeg_core::CodecError::from)?;
         annotations
             .derived(&id, "media_type")
-            .map_err(cadmpeg_core::CodecError::from)?;
-        annotations
-            .derived(&id, "native_ref")
             .map_err(cadmpeg_core::CodecError::from)?;
 
         ctx.retain_bytes(
@@ -1060,7 +1011,7 @@ fn attach_jpeg_preview_assets(
                         CodecError::Malformed("asset data must not be empty".into())
                     })?,
                 },
-                Some(native_ref.into_string()),
+                None,
             )
             .map_err(CodecError::Malformed)?,
         );
@@ -1118,7 +1069,7 @@ fn attach_material_texture_assets(
                         CodecError::Malformed("asset data must not be empty".into())
                     })?,
                 },
-                Some(texture.id.clone()),
+                native_record_id(texture.id.clone()),
             )
             .map_err(CodecError::Malformed)?,
         );
@@ -1145,103 +1096,6 @@ fn attach_material_texture_assets(
 
     ir.model.assets.extend(assets);
     Ok(())
-}
-
-/// Materialize the exact body set present when retained feature replay begins.
-fn attach_initial_segment_bodies(
-    ir: &mut CadIr,
-    body_bindings: &[crate::native::segments::SegmentBodyBinding],
-    annotations: &mut AnnotationBuilder,
-    stream: &cadmpeg_ir::annotations::StreamHandle,
-) -> Result<Option<FeatureId>, CodecError> {
-    let mut bindings_by_stream = BTreeMap::<String, Vec<_>>::new();
-    for binding in body_bindings {
-        bindings_by_stream
-            .entry(binding.stream_ordinal.to_string())
-            .or_default()
-            .push(binding);
-    }
-    let stream_bindings = |body: &cadmpeg_ir::topology::Body| {
-        body.id
-            .as_str()
-            .strip_prefix("nx:s")
-            .and_then(|rest| rest.split_once(':'))
-            .and_then(|(stream, _)| bindings_by_stream.get(stream))
-            .map_or(&[][..], Vec::as_slice)
-    };
-    let has_binding = ir
-        .geometry
-        .bodies
-        .iter()
-        .any(|body| !stream_bindings(body).is_empty());
-    if !has_binding {
-        return Ok(None);
-    }
-
-    let mut sorted_bodies = ir.geometry.bodies.iter().collect::<Vec<_>>();
-    sorted_bodies.sort_by(|first, second| first.id.cmp(&second.id));
-
-    let id: FeatureId = IdScope::native(cadmpeg_ir::identity_component!("feature-history")).id(
-        &cadmpeg_ir::identity_component!("feature"),
-        cadmpeg_ir::identity_key!("initial-bodies"),
-    );
-    let mut selection_bodies = Vec::new();
-    let mut feature_outputs = Vec::new();
-    let mut source_properties = BTreeMap::new();
-    let mut binding_ordinal = 0usize;
-
-    for (position, body) in sorted_bodies.iter().enumerate() {
-        if sorted_bodies
-            .get(position + 1)
-            .is_some_and(|next| next.id == body.id)
-        {
-            continue;
-        }
-        let bindings = stream_bindings(body);
-        for binding in bindings {
-            source_properties.insert(
-                cadmpeg_core::nonblank_literal!("segment_body_binding.{binding_ordinal}"),
-                binding.id.clone(),
-            );
-            binding_ordinal += 1;
-        }
-        if !bindings.is_empty() {
-            selection_bodies.push(body.id.clone());
-            feature_outputs.push(body.id.clone());
-        }
-    }
-
-    annotations.note(&id, stream, 0, Some("FEATURE_HISTORY_INPUT"));
-    annotations
-        .derived(&id, "definition")
-        .map_err(cadmpeg_core::CodecError::from)?;
-    ir.model.features.push(Feature {
-        id: id.clone(),
-        ordinal: cadmpeg_core::decode::u64_from_index(ir.model.features.len()),
-        name: Some("Retained history input".to_string()),
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties,
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                bodies: BodySelection::Resolved {
-                    bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                        selection_bodies,
-                    )
-                    .map_err(cadmpeg_core::CodecError::from)?,
-                    native: "nx:segment-body-bindings".to_string(),
-                },
-            }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(feature_outputs)
-                .map_err(cadmpeg_core::CodecError::from)?,
-        ),
-        native_ref: None,
-        product_definition: None,
-    });
-    Ok(Some(id))
 }
 
 /// The loss of a decode whose hole or block recognisers run, and so compare
@@ -1288,98 +1142,12 @@ fn attach_feature_operations(
     let body_data_block_uses = features.feature_body_data_block_uses.as_slice();
     let body_reference_occurrences = features.feature_body_reference_occurrences.as_slice();
     let input_blocks = features.feature_input_blocks.as_slice();
-    let input_block_identity_groups = features.feature_input_block_identity_groups.as_slice();
-    let input_column_row_uses = features.feature_input_column_row_uses.as_slice();
-    let input_column_targets = features.feature_input_column_targets.as_slice();
-    let datum_csys_constructions = features.feature_datum_csys_constructions.as_slice();
-    let datum_csys_column_row_uses = features.feature_datum_csys_column_row_uses.as_slice();
-    let datum_csys_payloads = features.feature_datum_csys_payloads.as_slice();
-    let datum_csys_payload_scalar_pairs =
-        features.feature_datum_csys_payload_scalar_pairs.as_slice();
-    let datum_csys_payload_fixed_pairs = features.feature_datum_csys_payload_fixed_pairs.as_slice();
-    let datum_csys_payload_scalars = features.feature_datum_csys_payload_scalars.as_slice();
-    let datum_csys_descriptors = features.feature_datum_csys_descriptors.as_slice();
-    let datum_csys_block_uses = features.feature_datum_csys_block_uses.as_slice();
-    let datum_plane_headers = features.feature_datum_plane_headers.as_slice();
-    let datum_plane_block_uses = features.feature_datum_plane_block_uses.as_slice();
-    let datum_plane_payloads = features.feature_datum_plane_payloads.as_slice();
-    let datum_plane_payload_scalar_pairs =
-        features.feature_datum_plane_payload_scalar_pairs.as_slice();
-    let datum_plane_descriptors = features.feature_datum_plane_descriptors.as_slice();
-    let datum_plane_csys_identity_uses = features.feature_datum_plane_csys_identity_uses.as_slice();
-    let sketch_datum_csys_dependencies = features.feature_sketch_datum_csys_dependencies.as_slice();
-    let sketch_references = features.feature_sketch_references.as_slice();
-    let projected_curve_references = features.feature_projected_curve_references.as_slice();
-    let projected_curve_construction_payloads = features
-        .feature_projected_curve_construction_payloads
-        .as_slice();
-    let projected_curve_construction_strings = features
-        .feature_projected_curve_construction_strings
-        .as_slice();
-    let fset_reference_graphs = features.feature_fset_reference_graphs.as_slice();
-    let fset_construction_payloads = features.feature_fset_construction_payloads.as_slice();
-    let delete_reference_fields = features.feature_delete_reference_fields.as_slice();
-    let delete_construction_payloads = features.feature_delete_construction_payloads.as_slice();
-    let pattern_references = features.feature_pattern_references.as_slice();
-    let pattern_counted_reference_lanes =
-        features.feature_pattern_counted_reference_lanes.as_slice();
-    let pattern_construction_payloads = features.feature_pattern_construction_payloads.as_slice();
-    let pattern_construction_strings = features.feature_pattern_construction_strings.as_slice();
-    let pattern_construction_binary64_lanes = features
-        .feature_pattern_construction_binary64_lanes
-        .as_slice();
-    let pattern_transform_lanes = features.feature_pattern_transform_lanes.as_slice();
-    let multi_instance_output_lanes = features.feature_multi_instance_output_lanes.as_slice();
-    let identical_instance_output_lanes =
-        features.feature_identical_instance_output_lanes.as_slice();
-    let point_construction_headers = features.feature_point_construction_headers.as_slice();
-    let point_construction_scalar_lanes =
-        features.feature_point_construction_scalar_lanes.as_slice();
-    let draft_construction_references = features.feature_draft_construction_references.as_slice();
-    let draft_construction_index_lanes = features.feature_draft_construction_index_lanes.as_slice();
-    let draft_construction_payloads = features.feature_draft_construction_payloads.as_slice();
-    let draft_construction_graph_payloads = features
-        .feature_draft_construction_graph_payloads
-        .as_slice();
-    let draft_construction_binary64_lanes = features
-        .feature_draft_construction_binary64_lanes
-        .as_slice();
-    let draft_construction_binary32_lanes = features
-        .feature_draft_construction_binary32_lanes
-        .as_slice();
-    let draft_construction_graph_strings =
-        features.feature_draft_construction_graph_strings.as_slice();
-    let draft_construction_identity_frames = features
-        .feature_draft_construction_identity_frames
-        .as_slice();
-    let draft_construction_terminal_lanes = features
-        .feature_draft_construction_terminal_lanes
-        .as_slice();
-    let surface_construction_references =
-        features.feature_surface_construction_references.as_slice();
-    let surface_construction_payloads = features.feature_surface_construction_payloads.as_slice();
-    let surface_construction_scalar_pairs = features
-        .feature_surface_construction_scalar_pairs
-        .as_slice();
-    let surface_construction_strings = features.feature_surface_construction_strings.as_slice();
-    let surface_construction_branches = features.feature_surface_construction_branches.as_slice();
-    let sketch_named_point_block_uses = features.feature_sketch_named_point_block_uses.as_slice();
-    let sketch_preceding_named_point_uses = features
-        .feature_sketch_preceding_named_point_uses
-        .as_slice();
     let sketch_point_uses = features.feature_sketch_point_uses.as_slice();
     let sketch_point_groups = features.feature_sketch_point_groups.as_slice();
-    let extrude_profile_references = features.feature_extrude_profile_references.as_slice();
     let extrude_construction_profiles = features.feature_extrude_construction_profiles.as_slice();
     let operation_body_operands = features.feature_operation_body_operands.as_slice();
-    let sketch_construction_inputs = features.feature_sketch_construction_inputs.as_slice();
-    let sketch_records = features.feature_sketch_records.as_slice();
-    let sketch_construction_payloads = features.feature_sketch_construction_payloads.as_slice();
     let sketch_coordinate_pairs = features.feature_sketch_payload_coordinate_pairs.as_slice();
-    let sketch_fixed_pairs = features.feature_sketch_payload_fixed_pairs.as_slice();
-    let sketch_mixed_pairs = features.feature_sketch_payload_mixed_pairs.as_slice();
     let sketch_payload_scalars = features.feature_sketch_payload_scalars.as_slice();
-    let sketch_payload_scalar_lanes = features.feature_sketch_payload_scalar_lanes.as_slice();
     let sketch_fixed_points = features.feature_sketch_fixed_points.as_slice();
     let sketch_points = features.feature_sketch_points.as_slice();
     let block_constructions = features.feature_block_constructions.as_slice();
@@ -1388,14 +1156,7 @@ fn attach_feature_operations(
     let block_payload_points = features.feature_block_payload_points.as_slice();
     let block_payload_point_groups = features.feature_block_payload_point_groups.as_slice();
     let extrude_32_constructions = features.feature_extrude_32_constructions.as_slice();
-    let extrude_payload_headers = features.feature_extrude_payload_headers.as_slice();
-    let extrude_payload_32_branches = features.feature_extrude_payload_32_branches.as_slice();
     let operation_body_scalar_triples = features.feature_operation_body_scalar_triples.as_slice();
-    let operation_body_members = features.feature_operation_body_members.as_slice();
-    let operation_body_11_continuations =
-        features.feature_operation_body_11_continuations.as_slice();
-    let operation_body_reference_lanes = features.feature_operation_body_reference_lanes.as_slice();
-    let parameter_bindings = features.feature_parameter_bindings.as_slice();
     let parameter_uses = features.feature_parameter_uses.as_slice();
     let operation_records = features.feature_operation_records.as_slice();
     let operation_body_writes = features.feature_operation_body_writes.as_slice();
@@ -1408,21 +1169,11 @@ fn attach_feature_operations(
     let operation_body_partition_uses = features.feature_operation_body_partition_uses.as_slice();
     let body_write_group_partition_uses =
         features.feature_body_write_group_partition_uses.as_slice();
-    let operation_common_frames = features.feature_operation_common_frames.as_slice();
     let operation_terminal_frames = features.feature_operation_terminal_frames.as_slice();
     let payload_strings = features.feature_payload_strings.as_slice();
     let simple_hole_templates = features.feature_simple_hole_templates.as_slice();
-    let simple_hole_repeated_scalar_lanes = features
-        .feature_simple_hole_repeated_scalar_lanes
-        .as_slice();
-    let simple_hole_repeated_scalar_lane_block_references = features
-        .feature_simple_hole_repeated_scalar_lane_block_references
-        .as_slice();
     let simple_hole_construction_groups =
         features.feature_simple_hole_construction_groups.as_slice();
-    let hole_package_construction_group_lanes = features
-        .feature_hole_package_construction_group_lanes
-        .as_slice();
     let hole_package_construction_group_uses = features
         .feature_hole_package_construction_group_uses
         .as_slice();
@@ -1434,8 +1185,7 @@ fn attach_feature_operations(
         data_blocks,
     );
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    let initial_body_id = attach_initial_segment_bodies(ir, body_bindings, annotations, &stream)?;
-    let base_ordinal = cadmpeg_core::decode::u64_from_index(ir.model.features.len());
+    let related_operations = related_operations(features);
     let booleans = booleans
         .iter()
         .map(|operation| (operation.operation_label.as_str(), operation))
@@ -1444,18 +1194,6 @@ fn attach_feature_operations(
         .iter()
         .map(|reference| (reference.id.as_str(), reference))
         .collect::<BTreeMap<_, _>>();
-    let body_segment_uses_by_reference = group_pairs(
-        body_segment_uses
-            .iter()
-            .map(|use_| (use_.feature_body_reference.as_str(), use_)),
-    );
-    let body_data_block_uses_by_reference = group_pairs(
-        body_data_block_uses
-            .iter()
-            .map(|use_| (use_.feature_body_reference.as_str(), use_)),
-    );
-    let body_writer_references_by_operation =
-        crate::native::features::unique_feature_body_references(body_references);
     let offset_store_bodies_by_operation =
         group_pairs(body_data_block_uses.iter().filter_map(|body_use| {
             let reference = body_references_by_id.get(body_use.feature_body_reference.as_str())?;
@@ -1471,101 +1209,9 @@ fn attach_feature_operations(
             .map(|reference| (reference.operation_label.as_str(), reference)),
     );
     let mut body_writer_history = BodyWriterHistory::default();
-    if let Some(feature) = initial_body_id
-        .as_ref()
-        .and_then(|id| ir.model.features.iter().find(|feature| feature.id == *id))
-    {
-        body_writer_history.record_writer(None, None, feature.evaluation.outputs(), &feature.id);
-    }
     let body_alias_roots = crate::native::segments::body_alias_roots(body_bindings);
     let canonical_body =
         |identity: u32| body_alias_roots.get(&identity).copied().unwrap_or(identity);
-    let input_blocks_by_operation = group_pairs(
-        input_blocks
-            .iter()
-            .map(|input| (input.operation_label.as_str(), input)),
-    );
-    let input_column_row_uses_by_operation = group_pairs(
-        input_column_row_uses
-            .iter()
-            .map(|use_| (use_.operation_label.as_str(), use_)),
-    );
-    let input_column_targets_by_operation = group_pairs(
-        input_column_targets
-            .iter()
-            .map(|target| (target.operation_label.as_str(), target)),
-    );
-    let input_block_identity_group_by_input = input_block_identity_groups
-        .iter()
-        .flat_map(|group| {
-            group
-                .members
-                .iter()
-                .map(move |member| (member.input_block.as_str(), group.id.as_str()))
-        })
-        .collect::<BTreeMap<_, _>>();
-    let datum_csys_constructions_by_operation = datum_csys_constructions
-        .iter()
-        .map(|construction| (construction.operation_label.as_str(), construction))
-        .collect::<BTreeMap<_, _>>();
-    let datum_csys_payloads_by_operation = group_pairs(
-        datum_csys_payloads
-            .iter()
-            .map(|payload| (payload.operation_label.as_str(), payload)),
-    );
-    let datum_csys_payload_scalar_pairs_by_operation = group_pairs(
-        datum_csys_payload_scalar_pairs
-            .iter()
-            .map(|pair| (pair.operation_label.as_str(), pair)),
-    );
-    let datum_csys_payload_fixed_pairs_by_operation = group_pairs(
-        datum_csys_payload_fixed_pairs
-            .iter()
-            .map(|pair| (pair.operation_label.as_str(), pair)),
-    );
-    let datum_csys_payload_scalars_by_operation = group_pairs(
-        datum_csys_payload_scalars
-            .iter()
-            .map(|scalar| (scalar.operation_label.as_str(), scalar)),
-    );
-    let datum_csys_descriptors_by_operation = group_pairs(
-        datum_csys_descriptors
-            .iter()
-            .map(|descriptor| (descriptor.operation_label.as_str(), descriptor)),
-    );
-    let datum_csys_column_row_uses_by_operation = group_pairs(
-        datum_csys_column_row_uses
-            .iter()
-            .map(|use_| (use_.operation_label.as_str(), use_)),
-    );
-    let datum_csys_uses_by_input_operation = group_pairs(
-        datum_csys_block_uses
-            .iter()
-            .map(|block_use| (block_use.input_operation_label.as_str(), block_use)),
-    );
-    let datum_plane_headers_by_operation = datum_plane_headers
-        .iter()
-        .map(|header| (header.operation_label.as_str(), header))
-        .collect::<BTreeMap<_, _>>();
-    let datum_plane_payloads_by_operation = datum_plane_payloads
-        .iter()
-        .map(|payload| (payload.operation_label.as_str(), payload))
-        .collect::<BTreeMap<_, _>>();
-    let datum_plane_payload_scalar_pairs_by_operation = group_pairs(
-        datum_plane_payload_scalar_pairs
-            .iter()
-            .map(|pair| (pair.operation_label.as_str(), pair)),
-    );
-    let datum_plane_descriptors_by_operation = group_pairs(
-        datum_plane_descriptors
-            .iter()
-            .map(|descriptor| (descriptor.operation_label.as_str(), descriptor)),
-    );
-    let datum_plane_uses_by_input_operation = group_pairs(
-        datum_plane_block_uses
-            .iter()
-            .map(|block_use| (block_use.input_operation_label.as_str(), block_use)),
-    );
     let chronological_labels =
         crate::native::features::feature_operation_chronological_labels(labels);
     let operation_positions = chronological_labels
@@ -1573,218 +1219,10 @@ fn attach_feature_operations(
         .enumerate()
         .map(|(position, label)| (label.id.as_str(), position))
         .collect::<BTreeMap<_, _>>();
-    let sketch_datum_csys_dependencies = sketch_datum_csys_dependencies
-        .iter()
-        .map(|dependency| (dependency.datum_csys_operation_label.as_str(), dependency))
-        .collect::<BTreeMap<_, _>>();
-    let datum_identity_uses_by_operation = group_pairs(
-        datum_plane_csys_identity_uses
-            .iter()
-            .flat_map(|identity_use| {
-                [
-                    (
-                        identity_use.datum_plane_operation_label.as_str(),
-                        identity_use,
-                    ),
-                    (
-                        identity_use.datum_csys_operation_label.as_str(),
-                        identity_use,
-                    ),
-                ]
-            }),
-    );
-    let sketch_references_by_operation = group_pairs(
-        sketch_references
-            .iter()
-            .map(|reference| (reference.operation_label.as_str(), reference)),
-    );
-    let projected_curve_references_by_operation = group_pairs(
-        projected_curve_references
-            .iter()
-            .map(|reference| (reference.operation_label.as_str(), reference)),
-    );
-    let projected_curve_construction_payloads_by_operation = group_pairs(
-        projected_curve_construction_payloads
-            .iter()
-            .map(|payload| (payload.operation_label.as_str(), payload)),
-    );
-    let projected_curve_construction_strings_by_operation = group_pairs(
-        projected_curve_construction_strings
-            .iter()
-            .map(|value| (value.operation_label.as_str(), value)),
-    );
-    let fset_reference_graphs_by_operation = group_pairs(
-        fset_reference_graphs
-            .iter()
-            .map(|graph| (graph.operation_label.as_str(), graph)),
-    );
-    let fset_construction_payloads_by_operation = group_pairs(
-        fset_construction_payloads
-            .iter()
-            .map(|payload| (payload.operation_label.as_str(), payload)),
-    );
-    let delete_reference_fields_by_operation = group_pairs(
-        delete_reference_fields
-            .iter()
-            .map(|field| (field.operation_label.as_str(), field)),
-    );
-    let delete_construction_payloads_by_operation = group_pairs(
-        delete_construction_payloads
-            .iter()
-            .map(|payload| (payload.operation_label.as_str(), payload)),
-    );
-    let pattern_references_by_operation = group_pairs(
-        pattern_references
-            .iter()
-            .map(|reference| (reference.operation_label.as_str(), reference)),
-    );
-    let pattern_counted_reference_lanes_by_operation = group_pairs(
-        pattern_counted_reference_lanes
-            .iter()
-            .map(|lane| (lane.operation_label.as_str(), lane)),
-    );
-    let pattern_construction_payloads_by_operation = group_pairs(
-        pattern_construction_payloads
-            .iter()
-            .map(|payload| (payload.operation_label.as_str(), payload)),
-    );
-    let pattern_construction_strings_by_operation = group_pairs(
-        pattern_construction_strings
-            .iter()
-            .map(|value| (value.operation_label.as_str(), value)),
-    );
-    let pattern_construction_binary64_lanes_by_operation = (pattern_construction_binary64_lanes
-        .iter()
-        .map(|lane| (lane.operation_label.as_str(), lane)))
-    .fold(
-        std::collections::BTreeMap::<_, Vec<_>>::new(),
-        |mut groups, (key, value)| {
-            groups.entry(key).or_default().push(value);
-            groups
-        },
-    );
-    let pattern_transform_lanes_by_operation = group_pairs(
-        pattern_transform_lanes
-            .iter()
-            .map(|lane| (lane.operation_label.as_str(), lane)),
-    );
-    let multi_instance_output_lanes_by_operation = group_pairs(
-        multi_instance_output_lanes
-            .iter()
-            .map(|lane| (lane.operation_label.as_str(), lane)),
-    );
-    let identical_instance_output_lanes_by_operation = group_pairs(
-        identical_instance_output_lanes
-            .iter()
-            .map(|lane| (lane.operation_label.as_str(), lane)),
-    );
-    let point_construction_headers_by_operation = point_construction_headers
-        .iter()
-        .map(|header| (header.operation_label.as_str(), header))
-        .collect::<BTreeMap<_, _>>();
-    let point_construction_scalar_lanes_by_operation = point_construction_scalar_lanes
-        .iter()
-        .map(|lane| (lane.operation_label.as_str(), lane))
-        .collect::<BTreeMap<_, _>>();
-    let draft_construction_references_by_operation = group_pairs(
-        draft_construction_references
-            .iter()
-            .map(|reference| (reference.operation_label.as_str(), reference)),
-    );
-    let draft_construction_index_lanes_by_operation = group_pairs(
-        draft_construction_index_lanes
-            .iter()
-            .map(|lane| (lane.operation_label.as_str(), lane)),
-    );
-    let draft_construction_payloads_by_operation = group_pairs(
-        draft_construction_payloads
-            .iter()
-            .map(|payload| (payload.operation_label.as_str(), payload)),
-    );
-    let draft_construction_graph_payloads_by_operation = group_pairs(
-        draft_construction_graph_payloads
-            .iter()
-            .map(|payload| (payload.operation_label.as_str(), payload)),
-    );
-    let draft_construction_binary64_lanes_by_operation = (draft_construction_binary64_lanes
-        .iter()
-        .map(|lane| (lane.operation_label.as_str(), lane)))
-    .fold(
-        std::collections::BTreeMap::<_, Vec<_>>::new(),
-        |mut groups, (key, value)| {
-            groups.entry(key).or_default().push(value);
-            groups
-        },
-    );
-    let draft_construction_binary32_lanes_by_operation = group_pairs(
-        draft_construction_binary32_lanes
-            .iter()
-            .map(|lane| (lane.operation_label.as_str(), lane)),
-    );
-    let draft_construction_graph_strings_by_operation = group_pairs(
-        draft_construction_graph_strings
-            .iter()
-            .map(|value| (value.operation_label.as_str(), value)),
-    );
-    let draft_construction_identity_frames_by_operation = group_pairs(
-        draft_construction_identity_frames
-            .iter()
-            .map(|frame| (frame.operation_label.as_str(), frame)),
-    );
-    let draft_construction_terminal_lanes_by_operation = group_pairs(
-        draft_construction_terminal_lanes
-            .iter()
-            .map(|lane| (lane.operation_label.as_str(), lane)),
-    );
-    let surface_construction_references_by_operation = group_pairs(
-        surface_construction_references
-            .iter()
-            .map(|reference| (reference.operation_label.as_str(), reference)),
-    );
-    let surface_construction_payloads_by_operation = group_pairs(
-        surface_construction_payloads
-            .iter()
-            .map(|payload| (payload.operation_label.as_str(), payload)),
-    );
-    let surface_construction_scalar_pairs_by_operation = group_pairs(
-        surface_construction_scalar_pairs
-            .iter()
-            .map(|pair| (pair.operation_label.as_str(), pair)),
-    );
-    let surface_construction_strings_by_operation = group_pairs(
-        surface_construction_strings
-            .iter()
-            .map(|value| (value.operation_label.as_str(), value)),
-    );
-    let surface_construction_branches_by_operation = group_pairs(
-        surface_construction_branches
-            .iter()
-            .map(|branch| (branch.operation_label.as_str(), branch)),
-    );
-    let sketch_named_point_uses_by_operation = group_pairs(
-        sketch_named_point_block_uses
-            .iter()
-            .map(|block_use| (block_use.operation_label.as_str(), block_use)),
-    );
-    let sketch_preceding_named_point_uses_by_operation = group_pairs(
-        sketch_preceding_named_point_uses
-            .iter()
-            .map(|point_use| (point_use.operation_label.as_str(), point_use)),
-    );
     let sketch_point_uses_by_operation = group_pairs(
         sketch_point_uses
             .iter()
             .map(|point_use| (point_use.operation_label.as_str(), point_use)),
-    );
-    let sketch_point_groups_by_operation = group_pairs(
-        sketch_point_groups
-            .iter()
-            .map(|group| (group.operation_label.as_str(), group)),
-    );
-    let extrude_profile_references_by_operation = group_pairs(
-        extrude_profile_references
-            .iter()
-            .map(|reference| (reference.operation_label.as_str(), reference)),
     );
     let extrude_construction_profiles_by_operation = extrude_construction_profiles
         .iter()
@@ -1795,45 +1233,10 @@ fn attach_feature_operations(
             .iter()
             .map(|operand| (operand.operation_label.as_str(), operand)),
     );
-    let segment_body_operands_by_operation = group_pairs(
-        operation_body_operands
-            .iter()
-            .filter(|operand| !operand.segment_body_bindings.is_empty())
-            .map(|operand| (operand.operation_label.as_str(), operand)),
-    );
-    let sketch_construction_inputs_by_operation = sketch_construction_inputs
-        .iter()
-        .map(|inputs| (inputs.operation_label.as_str(), inputs))
-        .collect::<BTreeMap<_, _>>();
-    let sketch_records_by_operation = group_pairs(
-        sketch_records
-            .iter()
-            .map(|record| (record.operation_label.as_str(), record)),
-    );
-    let sketch_construction_payloads_by_operation = group_pairs(
-        sketch_construction_payloads
-            .iter()
-            .map(|payload| (payload.operation_label.as_str(), payload)),
-    );
     let sketch_coordinate_pairs_by_operation = group_pairs(
         sketch_coordinate_pairs
             .iter()
             .map(|pair| (pair.operation_label.as_str(), pair)),
-    );
-    let sketch_fixed_pairs_by_operation = group_pairs(
-        sketch_fixed_pairs
-            .iter()
-            .map(|pair| (pair.operation_label.as_str(), pair)),
-    );
-    let sketch_mixed_pairs_by_operation = group_pairs(
-        sketch_mixed_pairs
-            .iter()
-            .map(|pair| (pair.operation_label.as_str(), pair)),
-    );
-    let sketch_payload_scalar_lanes_by_operation = group_pairs(
-        sketch_payload_scalar_lanes
-            .iter()
-            .map(|lane| (lane.operation_label.as_str(), lane)),
     );
     let sketch_fixed_points_by_operation = group_pairs(
         sketch_fixed_points
@@ -1873,20 +1276,6 @@ fn attach_feature_operations(
         .iter()
         .map(|construction| (construction.operation_label.as_str(), construction)))
     .collect::<std::collections::BTreeMap<_, _>>();
-    let extrude_payload_headers_by_operation = (extrude_payload_headers
-        .iter()
-        .map(|header| (header.operation_label.as_str(), header)))
-    .collect::<std::collections::BTreeMap<_, _>>();
-    let extrude_payload_32_branches_by_operation = (extrude_payload_32_branches
-        .iter()
-        .map(|branch| (branch.operation_label.as_str(), branch)))
-    .fold(
-        std::collections::BTreeMap::<_, Vec<_>>::new(),
-        |mut groups, (key, value)| {
-            groups.entry(key).or_default().push(value);
-            groups
-        },
-    );
     let mut operation_body_scalar_triples_by_operation = group_pairs(
         operation_body_scalar_triples
             .iter()
@@ -1898,21 +1287,6 @@ fn attach_feature_operations(
                 .cmp(&right.body_reference_ordinal)
         });
     }
-    let operation_body_members_by_operation = group_pairs(
-        operation_body_members
-            .iter()
-            .map(|member| (member.operation_label.as_str(), member)),
-    );
-    let operation_body_11_continuations_by_operation = group_pairs(
-        operation_body_11_continuations
-            .iter()
-            .map(|continuation| (continuation.operation_label.as_str(), continuation)),
-    );
-    let operation_body_reference_lanes_by_operation = group_pairs(
-        operation_body_reference_lanes
-            .iter()
-            .map(|lane| (lane.operation_label.as_str(), lane)),
-    );
     let SegmentBindingBodyIndexes {
         by_object: bodies_by_object_index,
         by_binding: bodies_by_segment_binding,
@@ -1938,7 +1312,6 @@ fn attach_feature_operations(
             .and_modify(|value| *value = None)
             .or_insert(Some(label));
     }
-    let mut operation_body_ids = BTreeMap::new();
     let mut body_id_candidates = BTreeMap::new();
 
     for record in operation_records {
@@ -1993,7 +1366,6 @@ fn attach_feature_operations(
                 let owned = body.id.clone();
                 body_id_candidates.insert(write.id.as_str(), owned);
             }
-            operation_body_ids.insert(write.id.as_str(), matched);
         }
     }
     merge_operation_body_outputs(
@@ -2097,11 +1469,6 @@ fn attach_feature_operations(
         };
         feature_ids_by_operation.insert(label.id.as_str(), id);
     }
-    let parameter_bindings_by_operation = group_pairs(
-        parameter_bindings
-            .iter()
-            .map(|binding| (binding.operation_label.as_str(), binding)),
-    );
     let parameter_uses_by_operation = group_pairs(
         parameter_uses
             .iter()
@@ -2116,18 +1483,11 @@ fn attach_feature_operations(
             .iter()
             .filter_map(|write| write.operation_label.as_deref().map(|label| (label, write))),
     );
-    let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
     let payload_strings_by_operation = group_pairs(payload_strings.iter().filter_map(|value| {
         operation_labels_by_record
             .get(value.operation_record.as_str())
             .map(|operation| (*operation, value))
     }));
-    let mut parameter_owners = BTreeMap::new();
-    for parameter in &ir.model.parameters {
-        let key = parameter.id.clone();
-        let owner = parameter.owner.clone();
-        parameter_owners.insert(key, owner);
-    }
     let projection_index = FeatureProjectionIndex::new(ProjectionArenas {
         bodies: &ir.geometry.bodies,
         regions: &ir.geometry.regions,
@@ -2136,7 +1496,37 @@ fn attach_feature_operations(
         surfaces: &ir.geometry.surfaces,
         procedural_surfaces: &ir.geometry.procedural_surfaces,
     });
-    for (ordinal, label) in chronological_labels.into_iter().enumerate() {
+    let mut dependency_sources = BTreeMap::<&str, Vec<&str>>::new();
+    for relation in &features.feature_datum_plane_block_uses {
+        dependency_sources
+            .entry(&relation.input_operation_label)
+            .or_default()
+            .push(&relation.construction_operation_label);
+    }
+    for relation in &features.feature_datum_csys_block_uses {
+        dependency_sources
+            .entry(&relation.input_operation_label)
+            .or_default()
+            .push(&relation.construction_operation_label);
+    }
+    for relation in &features.feature_datum_plane_csys_identity_uses {
+        dependency_sources
+            .entry(&relation.datum_plane_operation_label)
+            .or_default()
+            .push(&relation.datum_csys_operation_label);
+        dependency_sources
+            .entry(&relation.datum_csys_operation_label)
+            .or_default()
+            .push(&relation.datum_plane_operation_label);
+    }
+    for relation in &features.feature_sketch_datum_csys_dependencies {
+        dependency_sources
+            .entry(&relation.datum_csys_operation_label)
+            .or_default()
+            .push(&relation.sketch_operation_label);
+    }
+    let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
+    for label in chronological_labels {
         if !projects_neutral_feature(&label.value)
             || hole_packages.internal_operations.contains(&label.id)
         {
@@ -2160,7 +1550,6 @@ fn attach_feature_operations(
                     &bodies_by_object_index,
                 )
             });
-        let mut dependencies = FeatureDependencies::default();
         let retained_operation_body_writes = body_writes_by_operation
             .get(label.id.as_str())
             .map_or([].as_slice(), Vec::as_slice);
@@ -2172,9 +1561,30 @@ fn attach_feature_operations(
         } else {
             &[]
         };
+        let mut parents = Vec::new();
         for write in operation_body_writes {
             if let Some(writer) = body_identity_writers.get(&write.frame.body_identity()) {
-                dependencies.push(writer);
+                if !parents.contains(writer) {
+                    parents.push(writer.clone());
+                }
+            }
+        }
+        if let Some(position) = operation_positions.get(label.id.as_str()) {
+            for related in dependency_sources
+                .get(label.id.as_str())
+                .into_iter()
+                .flatten()
+            {
+                if operation_positions
+                    .get(related)
+                    .is_some_and(|other| other < position)
+                {
+                    if let Some(parent) = feature_ids_by_operation.get(related) {
+                        if !parents.contains(parent) {
+                            parents.push(parent.clone());
+                        }
+                    }
+                }
             }
         }
         if let (
@@ -2187,311 +1597,30 @@ fn attach_feature_operations(
             boolean_definition.as_ref(),
         ) {
             if !matches!(resolution, BooleanOffsetStoreResolution::Unresolved) {
-                let offset_store_body_blocks = match resolution {
+                let blocks = match resolution {
                     BooleanOffsetStoreResolution::Complete(blocks) => Some(blocks),
-                    BooleanOffsetStoreResolution::None
-                    | BooleanOffsetStoreResolution::Unresolved => None,
+                    _ => None,
                 };
-                if let Some(writer) = boolean_participant_writer(
-                    target,
-                    operation.target.token.value(),
-                    offset_store_body_blocks,
-                    &body_alias_roots,
-                    &body_writer_history,
-                ) {
-                    dependencies.push(writer);
-                }
-                for body in &operation.tools {
+                for (operand, index) in std::iter::once((target, operation.target.token.value()))
+                    .chain(
+                        operation
+                            .tools
+                            .iter()
+                            .map(|body| (tools, body.token.value())),
+                    )
+                {
                     if let Some(writer) = boolean_participant_writer(
-                        tools,
-                        body.token.value(),
-                        offset_store_body_blocks,
+                        operand,
+                        index,
+                        blocks,
                         &body_alias_roots,
                         &body_writer_history,
                     ) {
-                        dependencies.push(writer);
+                        if !parents.contains(writer) {
+                            parents.push(writer.clone());
+                        }
                     }
                 }
-            }
-        }
-        for operand in segment_body_operands_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            if let Some(writer) =
-                body_writer_history.native_writer(canonical_body(operand.operand.atom.value()))
-            {
-                dependencies.push(writer);
-            }
-        }
-        for operand in operation_body_operands_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            let Some(data_block) = operand.operand_data_block.as_deref() else {
-                continue;
-            };
-            let Some(writer) = body_writer_history.offset_store_writer(data_block) else {
-                continue;
-            };
-            dependencies.push(writer);
-        }
-        for block_use in datum_plane_uses_by_input_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            let Some(dependency) = preceding_operation_dependency(
-                block_use.construction_operation_label.as_str(),
-                ordinal,
-                &operation_positions,
-                &feature_ids_by_operation,
-            ) else {
-                continue;
-            };
-            dependencies.push(dependency);
-        }
-        for block_use in datum_csys_uses_by_input_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            let Some(dependency) = preceding_operation_dependency(
-                block_use.construction_operation_label.as_str(),
-                ordinal,
-                &operation_positions,
-                &feature_ids_by_operation,
-            ) else {
-                continue;
-            };
-            dependencies.push(dependency);
-        }
-        for identity_use in datum_identity_uses_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            let other = if identity_use.datum_plane_operation_label == label.id {
-                identity_use.datum_csys_operation_label.as_str()
-            } else {
-                identity_use.datum_plane_operation_label.as_str()
-            };
-            let Some(dependency) = preceding_operation_dependency(
-                other,
-                ordinal,
-                &operation_positions,
-                &feature_ids_by_operation,
-            ) else {
-                continue;
-            };
-            dependencies.push(dependency);
-        }
-        if let Some(dependency) = sketch_datum_csys_dependencies.get(label.id.as_str()) {
-            if let Some(feature) =
-                feature_ids_by_operation.get(dependency.sketch_operation_label.as_str())
-            {
-                dependencies.push(feature);
-            }
-        }
-        let mut source_properties = BTreeMap::new();
-        for write in retained_operation_body_writes {
-            let ordinal = write.ordinal;
-            insert_source_property(
-                &mut source_properties,
-                format_args!("body_write.{ordinal}"),
-                format_args!("{}", write.id),
-            );
-            insert_source_property(
-                &mut source_properties,
-                format_args!("body_write.{ordinal}.body_identity"),
-                format_args!("{}", write.frame.body_identity()),
-            );
-            insert_source_property(
-                &mut source_properties,
-                format_args!("body_write.{ordinal}.group_node"),
-                format_args!("{}", write.frame.group_node().value()),
-            );
-            insert_source_property(
-                &mut source_properties,
-                format_args!("body_write.{ordinal}.endpoint_class_index"),
-                format_args!("{}", write.frame.endpoint_class_index().get()),
-            );
-            insert_source_property(
-                &mut source_properties,
-                format_args!("body_write.{ordinal}.body_image_object_index"),
-                format_args!("{}", write.frame.body_image().value()),
-            );
-            if let Some(matched) = operation_body_ids.get(write.id.as_str()) {
-                for (field, value) in [
-                    ("definition", matched.definition),
-                    ("attribute_record", matched.entity),
-                    ("value_record", matched.value_record),
-                ] {
-                    insert_source_property(
-                        &mut source_properties,
-                        format_args!("body_write.{ordinal}.body_id.{field}"),
-                        format_args!("{value}"),
-                    );
-                }
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("body_write.{ordinal}.body_id.stream_ordinal"),
-                    format_args!("{}", matched.stream),
-                );
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("body_write.{ordinal}.body_id.body_xmt"),
-                    format_args!("{}", matched.body_xmt),
-                );
-            }
-            if let Some(use_) = operation_body_image_segment_uses
-                .iter()
-                .find(|use_| use_.operation_body_write == write.id)
-            {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("body_write.{ordinal}.body_image_segment_use"),
-                    format_args!("{}", use_.id),
-                );
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("body_write.{ordinal}.segment_body_binding"),
-                    format_args!("{}", use_.segment_body_binding),
-                );
-            }
-            if let Some(use_) = operation_body_identity_segment_uses
-                .iter()
-                .find(|use_| use_.operation_body_write == write.id)
-            {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("body_write.{ordinal}.body_identity_segment_use"),
-                    format_args!("{}", use_.id),
-                );
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("body_write.{ordinal}.body_identity_segment_binding"),
-                    format_args!("{}", use_.segment_body_binding),
-                );
-            }
-            if let Some(use_) = operation_body_partition_uses
-                .iter()
-                .find(|use_| use_.operation_body_write == write.id)
-            {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("body_write.{ordinal}.partition_use"),
-                    format_args!("{}", use_.id),
-                );
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("body_write.{ordinal}.partition_stream_ordinal"),
-                    format_args!("{}", use_.partition_stream_ordinal),
-                );
-                for (group_ordinal, group) in use_.parasolid_group_records.iter().enumerate() {
-                    insert_source_property(
-                        &mut source_properties,
-                        format_args!("body_write.{ordinal}.parasolid_group.{group_ordinal}"),
-                        format_args!("{group}"),
-                    );
-                }
-                for (member_ordinal, member) in use_.parasolid_group_members.iter().enumerate() {
-                    insert_source_property(
-                        &mut source_properties,
-                        format_args!(
-                            "body_write.{ordinal}.parasolid_group_member.{member_ordinal}"
-                        ),
-                        format_args!("{member}"),
-                    );
-                }
-            }
-            if let Some(use_) = body_write_group_partition_uses
-                .iter()
-                .find(|use_| use_.body_write == write.id)
-            {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("body_write.{ordinal}.group_partition_use"),
-                    format_args!("{}", use_.id),
-                );
-            }
-        }
-        operation_source_properties(
-            &mut source_properties,
-            &label.id,
-            operation_records,
-            operation_common_frames,
-            operation_terminal_frames,
-        );
-        if let Some(stable_identity) = &label.stable_identity {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("operation_stable_identity"),
-                format_args!("{stable_identity}"),
-            );
-        }
-        for (use_ordinal, block_use) in datum_csys_uses_by_input_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_csys_block_use.{use_ordinal}"),
-                format_args!("{}", block_use.id),
-            );
-        }
-        if let Some(dependency) = sketch_datum_csys_dependencies.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_point_dependency_use"),
-                format_args!("{}", dependency.sketch_point_use),
-            );
-            match &dependency.block_relation {
-                crate::native::features::FeatureSketchDatumCsysBlockRelation::Shared {
-                    data_block,
-                } => {
-                    insert_source_property(
-                        &mut source_properties,
-                        format_args!("sketch_point_dependency_shared_block"),
-                        format_args!("{data_block}"),
-                    );
-                }
-                crate::native::features::FeatureSketchDatumCsysBlockRelation::Consecutive {
-                    point_data_block,
-                    construction_data_block,
-                } => {
-                    insert_source_property(
-                        &mut source_properties,
-                        format_args!("sketch_point_dependency_point_block"),
-                        format_args!("{point_data_block}"),
-                    );
-                    insert_source_property(
-                        &mut source_properties,
-                        format_args!("sketch_point_dependency_construction_block"),
-                        format_args!("{construction_data_block}"),
-                    );
-                }
-            }
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_datum_csys_dependency"),
-                format_args!("{}", dependency.id),
-            );
-            for (alias_ordinal, alias) in dependency.scalar_aliases.iter().enumerate() {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("sketch_point_dependency_scalar.{alias_ordinal}"),
-                    format_args!("{}", alias.datum_csys_scalar),
-                );
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("sketch_point_dependency_coordinate.{alias_ordinal}"),
-                    format_args!("{}", alias.sketch_coordinate_ordinal),
-                );
             }
         }
         let deletes_body = label.value == "DELETE";
@@ -2536,1104 +1665,6 @@ fn attach_feature_operations(
                 [(_, data_block)] => Some(data_block.as_str()),
                 _ => None,
             });
-        if let Some(body) = body_references.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("{NATIVE_PRIMARY_BODY_OBJECT_INDEX}"),
-                format_args!("{body}"),
-            );
-        }
-        if let Some(reference) = body_writer_references_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("primary_body_reference"),
-                format_args!("{}", reference.id),
-            );
-            if let Some(uses) = body_segment_uses_by_reference.get(reference.id.as_str()) {
-                if let [use_] = uses.as_slice() {
-                    insert_source_property(
-                        &mut source_properties,
-                        format_args!("primary_body_segment_use"),
-                        format_args!("{}", use_.id),
-                    );
-                    insert_source_property(
-                        &mut source_properties,
-                        format_args!("primary_body_segment_binding"),
-                        format_args!("{}", use_.segment_body_binding),
-                    );
-                }
-            }
-            if let Some(uses) = body_data_block_uses_by_reference.get(reference.id.as_str()) {
-                if let [use_] = uses.as_slice() {
-                    insert_source_property(
-                        &mut source_properties,
-                        format_args!("primary_body_data_block_use"),
-                        format_args!("{}", use_.id),
-                    );
-                    insert_source_property(
-                        &mut source_properties,
-                        format_args!("primary_body_data_block"),
-                        format_args!("{}", use_.data_block),
-                    );
-                }
-            }
-        }
-        for (reference, ordinal) in body_reference_occurrences_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .filter_map(|reference| reference.ordinal.map(|ordinal| (reference, ordinal)))
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("body_reference.{ordinal}"),
-                format_args!("{}", reference.body.value()),
-            );
-            insert_source_property(
-                &mut source_properties,
-                format_args!("body_reference_occurrence.{ordinal}"),
-                format_args!("{}", reference.id),
-            );
-        }
-        if let Some(inputs) = sketch_construction_inputs_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_construction_inputs"),
-                format_args!("{}", inputs.id),
-            );
-        }
-        for (ordinal, record) in sketch_records_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_record.{ordinal}"),
-                format_args!("{}", record.id),
-            );
-        }
-        for (ordinal, payload) in sketch_construction_payloads_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_construction_payload.{ordinal}"),
-                format_args!("{}", payload.id),
-            );
-        }
-        for pair in sketch_coordinate_pairs_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_coordinate_pair.{}", pair.ordinal),
-                format_args!("{}", pair.id),
-            );
-        }
-        for pair in sketch_fixed_pairs_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_fixed_pair.{}", pair.ordinal),
-                format_args!("{}", pair.id),
-            );
-        }
-        for pair in sketch_mixed_pairs_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_mixed_pair.{}", pair.ordinal),
-                format_args!("{}", pair.id),
-            );
-        }
-        for lane in sketch_payload_scalar_lanes_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_scalar_lane.{}", lane.ordinal),
-                format_args!("{}", lane.id),
-            );
-        }
-        for (ordinal, point) in sketch_fixed_points_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_fixed_point.{ordinal}"),
-                format_args!("{}", point.id),
-            );
-        }
-        if let Some(construction) = block_constructions_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("block_construction"),
-                format_args!("{}", construction.id),
-            );
-        }
-        for (ordinal, payload) in block_construction_payloads_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("block_construction_payload.{ordinal}"),
-                format_args!("{}", payload.id),
-            );
-        }
-        if let Some(dimensions) = block_dimensions_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("block_dimensions"),
-                format_args!("{}", dimensions.id),
-            );
-            for (dimension_ordinal, dimension) in dimensions.dimensions.iter().enumerate() {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("block_dimension_declaration.{dimension_ordinal}"),
-                    format_args!("{}", dimension.declaration),
-                );
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("block_dimension_expression.{dimension_ordinal}"),
-                    format_args!("{}", dimension.expression),
-                );
-            }
-        }
-        for (ordinal, point) in block_payload_points_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("block_payload_point.{ordinal}"),
-                format_args!("{}", point.id),
-            );
-        }
-        for (ordinal, group) in block_payload_point_groups_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("block_payload_point_group.{ordinal}"),
-                format_args!("{}", group.id),
-            );
-        }
-        if let Some(construction) = extrude_32_constructions_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("extrude_32_construction"),
-                format_args!("{}", construction.id),
-            );
-        }
-        if let Some(header) = extrude_payload_headers_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("extrude_payload_header"),
-                format_args!("{}", header.id),
-            );
-        }
-        for (ordinal, branch) in extrude_payload_32_branches_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("extrude_payload_32_branch.{ordinal}"),
-                format_args!("{}", branch.id),
-            );
-        }
-        for triple in operation_body_scalar_triples_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!(
-                    "operation_body_scalar_triple.{}",
-                    triple.body_reference_ordinal
-                ),
-                format_args!("{}", triple.id),
-            );
-        }
-        for member in operation_body_members_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!(
-                    "operation_body_member.{}.{}",
-                    member.body_reference_ordinal, member.ordinal
-                ),
-                format_args!("{}", member.id),
-            );
-        }
-        for continuation in operation_body_11_continuations_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!(
-                    "operation_body_11_continuation.{}",
-                    continuation.body_reference_ordinal
-                ),
-                format_args!("{}", continuation.id),
-            );
-        }
-        for lane in operation_body_reference_lanes_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!(
-                    "operation_body_reference_lane.{}",
-                    lane.body_reference_ordinal
-                ),
-                format_args!("{}", lane.id),
-            );
-        }
-        if let Some(construction) = datum_csys_constructions_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_csys_construction"),
-                format_args!("{}", construction.id),
-            );
-        }
-        for (ordinal, use_) in datum_csys_column_row_uses_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_csys_column_row_use.{ordinal}"),
-                format_args!("{}", use_.id),
-            );
-        }
-        for (ordinal, payload) in datum_csys_payloads_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_csys_payload.{ordinal}"),
-                format_args!("{}", payload.id),
-            );
-        }
-        for (ordinal, pair) in datum_csys_payload_scalar_pairs_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_csys_payload_scalar_pair.{ordinal}"),
-                format_args!("{}", pair.id),
-            );
-        }
-        for (ordinal, pair) in datum_csys_payload_fixed_pairs_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_csys_payload_fixed_pair.{ordinal}"),
-                format_args!("{}", pair.id),
-            );
-        }
-        for (ordinal, scalar) in datum_csys_payload_scalars_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_csys_payload_scalar.{ordinal}"),
-                format_args!("{}", scalar.id),
-            );
-        }
-        for (ordinal, descriptor) in datum_csys_descriptors_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_csys_descriptor.{ordinal}"),
-                format_args!("{}", descriptor.id),
-            );
-        }
-        if let Some(header) = datum_plane_headers_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_plane_header"),
-                format_args!("{}", header.id),
-            );
-        }
-        if let Some(payload) = datum_plane_payloads_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_plane_payload"),
-                format_args!("{}", payload.id),
-            );
-        }
-        for (ordinal, pair) in datum_plane_payload_scalar_pairs_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_plane_payload_scalar_pair.{ordinal}"),
-                format_args!("{}", pair.id),
-            );
-        }
-        for (ordinal, descriptor) in datum_plane_descriptors_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_plane_descriptor.{ordinal}"),
-                format_args!("{}", descriptor.id),
-            );
-        }
-        for (ordinal, identity_use) in datum_identity_uses_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_identity_use.{ordinal}"),
-                format_args!("{}", identity_use.id),
-            );
-        }
-        for (use_ordinal, block_use) in datum_plane_uses_by_input_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("datum_plane_block_use.{use_ordinal}"),
-                format_args!("{}", block_use.id),
-            );
-        }
-        simple_hole_native_properties(
-            &mut source_properties,
-            &label.id,
-            simple_hole_templates,
-            simple_hole_repeated_scalar_lanes,
-            simple_hole_repeated_scalar_lane_block_references,
-            simple_hole_construction_groups,
-        );
-        for lane in hole_package_construction_group_lanes
-            .iter()
-            .filter(|lane| lane.operation_label == label.id)
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("hole_package_construction_group_lane"),
-                format_args!("{}", lane.id),
-            );
-        }
-        for group_use in hole_package_construction_group_uses {
-            let group = simple_hole_construction_groups
-                .iter()
-                .find(|group| group.id == group_use.simple_hole_construction_group);
-            if group_use.operation_label == label.id {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("hole_package_construction_group_use"),
-                    format_args!("{}", group_use.id),
-                );
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("simple_hole_construction_group"),
-                    format_args!("{}", group_use.simple_hole_construction_group),
-                );
-            } else if group.is_some_and(|group| {
-                group
-                    .members
-                    .iter()
-                    .any(|member| member.operation_label == label.id)
-            }) {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("hole_package_construction_group_use"),
-                    format_args!("{}", group_use.id),
-                );
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("hole_package_operation"),
-                    format_args!("{}", group_use.operation_label),
-                );
-            }
-        }
-        for (slot, value) in label.objects.0.iter().enumerate() {
-            if let Some(value) = value {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("object_index.{slot}"),
-                    format_args!("{}", value.value()),
-                );
-            } else {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("object_index.{slot}"),
-                    format_args!("null"),
-                );
-            }
-        }
-        for input in input_blocks_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("input_block_record.{}", input.input_slot),
-                format_args!("{}", input.id),
-            );
-            insert_source_property(
-                &mut source_properties,
-                format_args!("input_block.{}", input.input_slot),
-                format_args!("{}", input.data_block),
-            );
-            if let Some(group) = input_block_identity_group_by_input.get(input.id.as_str()) {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("input_block_identity_group.{}", input.input_slot),
-                    format_args!("{}", (*group)),
-                );
-            }
-        }
-        for (ordinal, use_) in input_column_row_uses_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("input_column_row_use.{ordinal}"),
-                format_args!("{}", use_.id),
-            );
-        }
-        for (ordinal, target) in input_column_targets_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("input_column_target.{ordinal}"),
-                format_args!("{}", target.id),
-            );
-        }
-        for reference in sketch_references_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_reference_record.{}", reference.position.ordinal()),
-                format_args!("{}", reference.id),
-            );
-            insert_source_property_reference(
-                &mut source_properties,
-                format_args!("sketch_reference.{}", reference.position.ordinal()),
-                reference.data_block.as_deref(),
-                reference.token.value(),
-            );
-        }
-        for reference in projected_curve_references_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("projected_curve_reference_record.{}", reference.ordinal),
-                format_args!("{}", reference.id),
-            );
-            insert_source_property_reference(
-                &mut source_properties,
-                format_args!("projected_curve_reference.{}", reference.ordinal),
-                reference.data_block.as_deref(),
-                reference.token.value(),
-            );
-        }
-        for payload in projected_curve_construction_payloads_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("projected_curve_construction_payload"),
-                format_args!("{}", payload.id),
-            );
-        }
-        for value in projected_curve_construction_strings_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("projected_curve_construction_string.{}", value.ordinal),
-                format_args!("{}", value.id),
-            );
-        }
-        for graph in fset_reference_graphs_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("fset_reference_graph"),
-                format_args!("{}", graph.id),
-            );
-        }
-        for payload in fset_construction_payloads_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            let crate::native::features::FeatureConstructionOwner::Fset { group, .. } =
-                &payload.owner
-            else {
-                continue;
-            };
-            let group = match group {
-                crate::native::features::fset::FeatureFsetReferenceGroup::First => "first",
-                crate::native::features::fset::FeatureFsetReferenceGroup::Second => "second",
-            };
-            insert_source_property(
-                &mut source_properties,
-                format_args!("fset_construction_payload.{group}"),
-                format_args!("{}", payload.id),
-            );
-        }
-        for field in delete_reference_fields_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("delete_reference_field"),
-                format_args!("{}", field.id),
-            );
-        }
-        for payload in delete_construction_payloads_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("delete_construction_payload"),
-                format_args!("{}", payload.id),
-            );
-        }
-        for reference in pattern_references_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("pattern_reference_record.{}", reference.ordinal),
-                format_args!("{}", reference.id),
-            );
-            insert_source_property_reference(
-                &mut source_properties,
-                format_args!("pattern_reference.{}", reference.ordinal),
-                reference.data_block.as_deref(),
-                reference.token.value(),
-            );
-        }
-        for payload in pattern_construction_payloads_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("pattern_construction_payload"),
-                format_args!("{}", payload.id),
-            );
-        }
-        for lane in pattern_counted_reference_lanes_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("pattern_counted_reference_lane"),
-                format_args!("{}", lane.id),
-            );
-        }
-        for value in pattern_construction_strings_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("pattern_construction_string.{}", value.ordinal),
-                format_args!("{}", value.id),
-            );
-        }
-        for lane in pattern_construction_binary64_lanes_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("pattern_construction_binary64_lane.{}", lane.ordinal),
-                format_args!("{}", lane.id),
-            );
-        }
-        for lane in pattern_transform_lanes_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("pattern_transform_lane"),
-                format_args!("{}", lane.id),
-            );
-        }
-        for lane in multi_instance_output_lanes_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("multi_instance_output_lane"),
-                format_args!("{}", lane.id),
-            );
-        }
-        for lane in identical_instance_output_lanes_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("identical_instance_output_lane"),
-                format_args!("{}", lane.id),
-            );
-        }
-        if let Some(header) = point_construction_headers_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("point_construction_header"),
-                format_args!("{}", header.id),
-            );
-            insert_source_property_reference(
-                &mut source_properties,
-                format_args!("point_construction_reference"),
-                header.data_block.as_deref(),
-                header.token.value(),
-            );
-            insert_source_property(
-                &mut source_properties,
-                format_args!("point_construction_mode"),
-                format_args!("{:02x}", u8::from(header.mode)),
-            );
-        }
-        if let Some(lane) = point_construction_scalar_lanes_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("point_construction_scalar_lane"),
-                format_args!("{}", lane.id),
-            );
-        }
-        for reference in draft_construction_references_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("draft_construction_reference_record.{}", reference.ordinal),
-                format_args!("{}", reference.id),
-            );
-            insert_source_property_reference(
-                &mut source_properties,
-                format_args!("draft_construction_reference.{}", reference.ordinal),
-                reference.data_block.as_deref(),
-                reference.token.value(),
-            );
-        }
-        for lane in draft_construction_index_lanes_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("draft_construction_index_lane"),
-                format_args!("{}", lane.id),
-            );
-        }
-        for payload in draft_construction_payloads_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("draft_construction_payload"),
-                format_args!("{}", payload.id),
-            );
-        }
-        for payload in draft_construction_graph_payloads_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("draft_construction_graph_payload"),
-                format_args!("{}", payload.id),
-            );
-        }
-        for lane in draft_construction_binary64_lanes_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("draft_construction_binary64_lane.{}", lane.ordinal),
-                format_args!("{}", lane.id),
-            );
-        }
-        for lane in draft_construction_binary32_lanes_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("draft_construction_binary32_lane.{}", lane.ordinal),
-                format_args!("{}", lane.id),
-            );
-        }
-        for value in draft_construction_graph_strings_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("draft_construction_graph_string.{}", value.ordinal),
-                format_args!("{}", value.id),
-            );
-        }
-        for frame in draft_construction_identity_frames_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("draft_construction_identity_frame.{}", frame.ordinal),
-                format_args!("{}", frame.id),
-            );
-        }
-        for lane in draft_construction_terminal_lanes_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("draft_construction_terminal_lane"),
-                format_args!("{}", lane.id),
-            );
-        }
-        for reference in surface_construction_references_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!(
-                    "surface_construction_reference_record.{}",
-                    reference.ordinal
-                ),
-                format_args!("{}", reference.id),
-            );
-            insert_source_property_reference(
-                &mut source_properties,
-                format_args!("surface_construction_reference.{}", reference.ordinal),
-                reference.data_block.as_deref(),
-                reference.token.value(),
-            );
-        }
-        for payload in surface_construction_payloads_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("surface_construction_payload"),
-                format_args!("{}", payload.id),
-            );
-        }
-        for pair in surface_construction_scalar_pairs_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("surface_construction_scalar_pair.{}", pair.ordinal),
-                format_args!("{}", pair.id),
-            );
-        }
-        for value in surface_construction_strings_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("surface_construction_string.{}", value.ordinal),
-                format_args!("{}", value.id),
-            );
-        }
-        for branch in surface_construction_branches_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            for (ordinal, (token, data_block)) in
-                branch.references.members().as_slice().iter().enumerate()
-            {
-                insert_source_property_reference(
-                    &mut source_properties,
-                    format_args!(
-                        "surface_construction_branch.{}.member.{}",
-                        branch.ordinal(),
-                        ordinal
-                    ),
-                    data_block.as_deref(),
-                    token.value(),
-                );
-            }
-            let (token, data_block) = branch.references.terminal();
-            insert_source_property_reference(
-                &mut source_properties,
-                format_args!("surface_construction_branch.{}.terminal", branch.ordinal()),
-                data_block.as_deref(),
-                token.value(),
-            );
-        }
-        for (ordinal, block_use) in sketch_named_point_uses_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_named_point_block_use.{ordinal}"),
-                format_args!("{}", block_use.id),
-            );
-        }
-        for (ordinal, point_use) in sketch_preceding_named_point_uses_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_preceding_named_point_use.{ordinal}"),
-                format_args!("{}", point_use.id),
-            );
-        }
-        for (ordinal, point_use) in sketch_point_uses_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_point_use.{ordinal}"),
-                format_args!("{}", point_use.id),
-            );
-        }
-        for (ordinal, group) in sketch_point_groups_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("sketch_point_group.{ordinal}"),
-                format_args!("{}", group.id),
-            );
-        }
-        for reference in extrude_profile_references_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("extrude_profile_reference_record.{}", reference.ordinal),
-                format_args!("{}", reference.id),
-            );
-            insert_source_property_reference(
-                &mut source_properties,
-                format_args!("extrude_profile_reference.{}", reference.ordinal),
-                reference.data_block.as_deref(),
-                reference.token.value(),
-            );
-        }
-        if let Some(profile) = extrude_construction_profiles_by_operation.get(label.id.as_str()) {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("extrude_construction_profile"),
-                format_args!("{}", profile.id),
-            );
-        }
-        for operand in operation_body_operands_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property_reference(
-                &mut source_properties,
-                format_args!(
-                    "operation_body_operand.{}.{}",
-                    operand.body_reference_ordinal, operand.ordinal
-                ),
-                operand.operand_data_block.as_deref(),
-                operand.operand.atom.value(),
-            );
-            insert_source_property(
-                &mut source_properties,
-                format_args!(
-                    "operation_body_operand_record.{}.{}",
-                    operand.body_reference_ordinal, operand.ordinal
-                ),
-                format_args!("{}", operand.id),
-            );
-            for (binding_ordinal, binding) in operand.segment_body_bindings.iter().enumerate() {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!(
-                        "operation_body_operand_segment_binding.{}.{}.{}",
-                        operand.body_reference_ordinal, operand.ordinal, binding_ordinal
-                    ),
-                    format_args!("{binding}"),
-                );
-            }
-        }
-        for binding in parameter_bindings_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!(
-                    "input_parameter_declaration.{}.{}",
-                    binding.input_slot, binding.reference_ordinal
-                ),
-                format_args!("{}", binding.expression_declaration),
-            );
-            if let Some(expression) = &binding.expression {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!(
-                        "input_parameter_expression.{}.{}",
-                        binding.input_slot, binding.reference_ordinal
-                    ),
-                    format_args!("{expression}"),
-                );
-            }
-        }
-        for (ordinal, parameter_use) in parameter_uses_by_operation
-            .get(label.id.as_str())
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            insert_source_property(
-                &mut source_properties,
-                format_args!("parameter_use.{ordinal}"),
-                format_args!("{}", parameter_use.id),
-            );
-        }
         let record = operation_record(label.id.as_str(), operation_records);
         let operation_payload_string_records = payload_strings_by_operation
             .get(label.id.as_str())
@@ -3699,7 +1730,6 @@ fn attach_feature_operations(
                 }),
             outputs: &outputs,
             body_reference_count,
-            provisional_feature: initial_body_id.as_ref(),
             native_primary_body,
             offset_store_primary_body,
             history: &body_writer_history,
@@ -3710,7 +1740,6 @@ fn attach_feature_operations(
                 has_complete_primitive_construction: true,
                 outputs: sphere_outputs,
                 body_reference_count,
-                provisional_feature: initial_body_id.as_ref(),
                 native_primary_body,
                 offset_store_primary_body,
                 history: &body_writer_history,
@@ -3720,34 +1749,39 @@ fn attach_feature_operations(
                 outputs.push(body.clone());
             }
         }
-        if block_new_body || sphere_new_body {
-            if let Some(initial_feature) = initial_body_id.as_ref().and_then(|id| {
-                ir.model
-                    .features
-                    .iter_mut()
-                    .find(|feature| feature.id == *id)
-            }) {
-                initial_feature
-                    .evaluation
-                    .edit(|definition, initial_outputs| {
-                        initial_outputs.retain(|body| !outputs.contains(body));
-                        if let FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                            bodies: BodySelection::Resolved { bodies, .. },
-                        }) = definition
-                        {
-                            bodies.retain(|body| !outputs.contains(body));
-                        }
-                    });
-                body_writer_history.retract_outputs(&initial_feature.id, &outputs);
-            }
-        }
-        body_writer_history.extend_primary_dependencies(
-            initial_body_id.as_ref(),
+        for writer in body_writer_history.primary_writers(
             native_primary_body,
             offset_store_primary_body,
             &outputs,
-            &mut dependencies,
-        );
+        ) {
+            if !parents.contains(writer) {
+                parents.push(writer.clone());
+            }
+        }
+        for operand in operation_body_operands_by_operation
+            .get(label.id.as_str())
+            .into_iter()
+            .flatten()
+        {
+            if !operand.segment_body_bindings.is_empty() {
+                if let Some(writer) =
+                    body_writer_history.native_writer(canonical_body(operand.operand.atom.value()))
+                {
+                    if !parents.contains(writer) {
+                        parents.push(writer.clone());
+                    }
+                }
+            }
+            if let Some(writer) = operand
+                .operand_data_block
+                .as_deref()
+                .and_then(|body| body_writer_history.offset_store_writer(body))
+            {
+                if !parents.contains(writer) {
+                    parents.push(writer.clone());
+                }
+            }
+        }
         let block = Block {
             size: block_dimensions_by_operation
                 .get(label.id.as_str())
@@ -3801,29 +1835,11 @@ fn attach_feature_operations(
         } else {
             None
         };
-        if let Some((_, supports)) = &offset_projection {
-            for (support_ordinal, support) in supports.iter().enumerate() {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("offset_support_surface.{support_ordinal}"),
-                    format_args!("{}", support.as_str()),
-                );
-            }
-        }
         let thicken_projection = if label.value == "THICKEN_SHEET" {
             thicken_definition(&projection_index, &outputs)
         } else {
             None
         };
-        if let Some((_, supports)) = &thicken_projection {
-            for (support_ordinal, support) in supports.iter().enumerate() {
-                insert_source_property(
-                    &mut source_properties,
-                    format_args!("thicken_support_surface.{support_ordinal}"),
-                    format_args!("{}", support.as_str()),
-                );
-            }
-        }
         let extrude_projection = if label.value == "EXTRUDE" {
             let mut output_kinds = Vec::new();
             for output in &outputs {
@@ -3949,11 +1965,6 @@ fn attach_feature_operations(
         let definition = if let Some(definition) = primary_definition.or(brep_projection) {
             definition
         } else if let Some(sketch) = sketch {
-            if !sketch.entities.is_empty() {
-                let (arena, entities) = sketch.arena(&label.value)?;
-                ir.model.sketches.push(arena);
-                ir.model.sketch_entities.extend(entities);
-            }
             Definition::Sketch(sketch)
         } else {
             let history_definition = non_modeling_history_definition(
@@ -3967,11 +1978,13 @@ fn attach_feature_operations(
                     .get(label.id.as_str())
                     .map_or(0, Vec::len),
                 operation_payload_string_records.len(),
-                &source_properties,
+                record.is_some_and(|record| {
+                    one_terminal_frame(&record.id, operation_terminal_frames)
+                }) && !related_operations.contains(label.id.as_str()),
             );
             let fallback_definition = match history_definition {
                 Some(definition) => Some(definition),
-                None => body_writing_definition(&label.value, &source_properties, mode),
+                None => body_writing_definition(&label.value, retained_operation_body_writes, mode),
             };
             if let Some(definition) = fallback_definition {
                 definition
@@ -4027,33 +2040,11 @@ fn attach_feature_operations(
         };
         annotations.note(&id, &stream, label.source_offset, Some("FEATURE_OPERATION"));
         annotations.exactness(&id, Exactness::Derived);
-        let source_content = feature_source_content(operation_payload_string_records)?;
-        let mut referenced_parameters = Vec::new();
-        for parameter_use in operation_parameter_uses {
-            push_referenced_parameter(&mut referenced_parameters, &parameter_use.expression);
-        }
-        if let Some(dimensions) = block_dimensions_by_operation.get(label.id.as_str()) {
-            for dimension in &dimensions.dimensions {
-                push_referenced_parameter(&mut referenced_parameters, &dimension.expression);
-            }
-        }
-        for owner in parameter_owner_dependencies(&parameter_owners, &referenced_parameters) {
-            dependencies.push(&owner);
-        }
-        if !source_content.is_empty() {
-            annotations
-                .derived(&id, "source_content")
-                .map_err(cadmpeg_core::CodecError::from)?;
-        }
         let native_output = (!deletes_body).then_some(native_primary_body).flatten();
         let offset_store_output = (!deletes_body)
             .then_some(offset_store_primary_body)
             .flatten();
         body_writer_history.record_writer(native_output, offset_store_output, &outputs, &id);
-        for write in operation_body_writes {
-            let writer = id.clone();
-            body_identity_writers.insert(write.frame.body_identity(), writer);
-        }
         if let Some(operation) = (!deletes_body)
             .then(|| booleans.get(label.id.as_str()))
             .flatten()
@@ -4071,12 +2062,16 @@ fn attach_feature_operations(
                 body_writer_history.record_writer(native_target, offset_store_target, &[], &id);
             }
         }
+        for write in operation_body_writes {
+            body_identity_writers.insert(write.frame.body_identity(), id.clone());
+        }
         let operation = Operation {
             id: id.clone(),
             label: label.value.clone(),
             native_ref: label.id.clone(),
             definition,
             outputs,
+            parents,
             uses: operation_parameter_uses
                 .iter()
                 .map(|parameter_use| ParameterUse {
@@ -4085,63 +2080,17 @@ fn attach_feature_operations(
                 })
                 .collect(),
         };
-        ir.model.features.push(Feature {
-            id: id.clone(),
-            ordinal: base_ordinal + cadmpeg_core::decode::u64_from_index(ordinal),
-            name: Some(label.value.clone()),
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                dependencies.into_vec(),
-            )
-            .map_err(cadmpeg_core::CodecError::from)?,
-            source_properties: cadmpeg_core::text::named_entries(&label.id, source_properties)?,
-            source_tag: Some(label.value.clone()),
-            source_text: None,
-            source_content,
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-                operation.arena()?,
-                DistinctMembers::try_from(operation.outputs.clone()).map_err(CodecError::from)?,
-            ),
-            native_ref: Some(label.id.clone()),
-            product_definition: None,
-        });
         history.operations.push(operation);
         if !deletes_body && !operation_body_writes.is_empty() {
-            let key = label
-                .id
-                .strip_prefix("nx:feature-history:operation-label#")
-                .unwrap_or(label.id.as_str());
-            let first_write = operation_body_writes[0];
-            let result_id = result_topology_id(key, Some(first_write.ordinal))?;
-            let mut bodies = Vec::new();
             let mut members = ResultMembers::default();
             let mut members_valid = true;
             for write in operation_body_writes {
-                const BODY_PREFIX: &str = "nx:feature-history:body-identity#";
                 let result_members = operation_body_write_result_group_members(
                     write.id.as_str(),
                     operation_body_partition_uses,
                     body_write_group_partition_uses,
                     &parasolid_group_members,
                 )?;
-                let _body_len = BODY_PREFIX.len() + 10;
-
-                let mut body_text = String::new();
-
-                std::fmt::Write::write_fmt(
-                    &mut body_text,
-                    format_args!("{BODY_PREFIX}{:010}", write.frame.body_identity()),
-                )
-                .map_err(|_| {
-                    CodecError::malformed("NX feature result body identity formatting failed")
-                })?;
-                let body = cadmpeg_core::text::NonBlankString::new(body_text).ok_or_else(|| {
-                    CodecError::malformed("NX feature result body identity is blank")
-                })?;
-                if !bodies.contains(&body) {
-                    bodies.push(body);
-                }
                 for (target, incoming) in [
                     (&mut members.faces, result_members.faces),
                     (&mut members.edges, result_members.edges),
@@ -4150,68 +2099,15 @@ fn attach_feature_operations(
                     members_valid &= append_distinct_result_members(ctx, target, incoming);
                 }
             }
-            let native = if operation_body_writes.len() == 1 {
-                first_write.id.as_str()
-            } else {
-                label.id.as_str()
-            };
             if members_valid {
-                let mut native_ref = String::new();
-                native_ref.push_str(native);
-                append_feature_result_topology(
-                    &mut ir.model.feature_result_topologies,
-                    &mut history.results,
-                    ResultState {
-                        id: result_id,
-                        feature: id.clone(),
-                        bodies,
-                        members,
-                        native_ref,
-                    },
-                    losses,
-                );
+                history.results.push(ResultState {
+                    feature: id.clone(),
+                    members,
+                });
             } else {
-                let message = format!("Feature result {result_id} has repeated GROUP member claims; native operation {} is retained", label.id);
+                let message = format!("The result of feature {id} has repeated GROUP member claims; native operation {} is retained", label.id);
                 losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(message));
             }
-        } else if !deletes_body {
-            let result_body = native_result_body_identity(
-                body_writer_references_by_operation
-                    .get(label.id.as_str())
-                    .copied(),
-                booleans.get(label.id.as_str()).copied(),
-            );
-            if let Some((local_id, native_ref)) = result_body {
-                let key = label
-                    .id
-                    .strip_prefix("nx:feature-history:operation-label#")
-                    .unwrap_or(label.id.as_str());
-                append_feature_result_topology(
-                    &mut ir.model.feature_result_topologies,
-                    &mut history.results,
-                    ResultState {
-                        id: result_topology_id(key, None)?,
-                        feature: id.clone(),
-                        bodies: vec![local_id],
-                        members: ResultMembers::default(),
-                        native_ref,
-                    },
-                    losses,
-                );
-            }
-        }
-    }
-    if let Some(initial_body_id) = initial_body_id {
-        let has_outputs = ir
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.id == initial_body_id)
-            .is_some_and(|feature| !feature.evaluation.outputs().is_empty());
-        if has_outputs {
-            annotations
-                .derived(&initial_body_id, "outputs")
-                .map_err(cadmpeg_core::CodecError::from)?;
         }
     }
     Ok(())
@@ -4236,40 +2132,6 @@ fn append_distinct_result_members(
         }
     }
     true
-}
-
-fn result_topology_id(
-    key: &str,
-    ordinal: Option<u32>,
-) -> Result<FeatureResultTopologyId, CodecError> {
-    let owned_key = match ordinal {
-        Some(ordinal) => format!("{key}-{ordinal:010}"),
-        None => key.to_owned(),
-    };
-    IdScope::native(cadmpeg_ir::identity_component!("feature-history"))
-        .try_id::<FeatureResultTopologyId>(
-            &cadmpeg_ir::identity_component!("result-topology"),
-            owned_key,
-        )
-        .ok_or_else(|| CodecError::malformed("NX operation label key is not identity key text"))
-}
-
-fn append_feature_result_topology(
-    feature_result_topologies: &mut Vec<FeatureResultTopology>,
-    results: &mut Vec<ResultState>,
-    result: ResultState,
-    losses: &mut Vec<LossNote>,
-) {
-    match result.arena() {
-        Ok(topology) => {
-            feature_result_topologies.push(topology);
-            results.push(result);
-        }
-        Err(error) => losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(format!(
-            "Feature result {} has unusable member claims: {error}; native result {} is retained",
-            result.id, result.native_ref
-        ))),
-    }
 }
 
 fn operation_body_write_result_group_members(
@@ -4354,23 +2216,6 @@ fn feature_result_group_members(
         output.push(identity);
     }
     Ok(result)
-}
-
-/// Select the exact native writer identity for one intermediate body result.
-/// A primary-body writer is canonical when both native forms are present. The
-/// Boolean target is independently sufficient when the primary form is absent.
-fn native_result_body_identity(
-    primary: Option<&crate::native::features::FeatureBodyReference>,
-    boolean: Option<&crate::native::features::FeatureBooleanOperation>,
-) -> Option<(cadmpeg_core::text::NonBlankString, String)> {
-    let (native, suffix) = if let Some(primary) = primary {
-        (primary.id.as_str(), "")
-    } else {
-        let boolean = boolean?;
-        (boolean.id.as_str(), ":target")
-    };
-    let local = cadmpeg_core::text::NonBlankString::new(format!("{native}{suffix}"))?;
-    Some((local, native.to_owned()))
 }
 
 /// Return primary body fields that are proven to use the segment-object
@@ -4832,87 +2677,94 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
     })
 }
 
-fn operation_source_properties(
-    properties: &mut BTreeMap<String, String>,
-    operation_label: &str,
-    records: &[crate::native::features::operation_record::FeatureOperationRecord],
-    common_frames: &[crate::native::features::FeatureOperationCommonFrame],
-    terminal_frames: &[crate::native::features::FeatureOperationTerminalFrame],
-) {
-    let Some(record) = operation_record(operation_label, records) else {
-        return;
-    };
-
-    properties.insert(("operation_record").to_owned(), record.id.clone());
-    if let Some((key, mode)) = record
-        .core
-        .as_ref()
-        .and_then(crate::om::operation_core::OperationCore::boolean_property)
-    {
-        properties.insert((key).to_owned(), (mode).to_owned());
-    }
-    if let Some([_, face, wave]) = linked_face_tables(record) {
-        for (key, value) in [
-            ("linked_face.source_part", face[2]),
-            ("linked_face.source_face_handle", face[5]),
-            ("linked_face.source_face_definition", face[7]),
-            ("linked_face.source_part_specification", face[8]),
-            ("linked_face.destination_part", wave[1]),
-            ("linked_face.interpart_link_type", wave[3]),
-            ("linked_face.assembly_context", wave[4]),
-            ("linked_face.arrangement", wave[6]),
-        ] {
-            properties.insert((key).to_owned(), (value).to_owned());
-        }
-    }
-    let contiguous_common_frames = common_frames
+/// Whether exactly one terminal frame belongs to the operation record `record`.
+fn one_terminal_frame(
+    record: &str,
+    frames: &[crate::native::features::FeatureOperationTerminalFrame],
+) -> bool {
+    let mut owned = frames
         .iter()
-        .filter(|frame| frame.operation_record == record.id)
-        .enumerate()
-        .all(|(ordinal, frame)| {
-            u64::from(frame.ordinal) == cadmpeg_core::decode::u64_from_index(ordinal)
-        });
-    if contiguous_common_frames {
-        for frame in common_frames
+        .filter(|frame| frame.operation_record == record);
+    owned.next().is_some() && owned.next().is_none()
+}
+
+/// The operations that a relation or a value lane names. Of an operation that
+/// is not among them the file stores its label, its record, and the terminal
+/// frame of its record.
+fn related_operations(features: &crate::native::model::FeatureRecords) -> BTreeSet<&str> {
+    let mut related = BTreeSet::new();
+    features.visit_operation_records(|label, _, _| {
+        related.insert(label);
+    });
+    related.extend(
+        features
+            .feature_operation_body_writes
             .iter()
-            .filter(|frame| frame.operation_record == record.id)
-        {
-            const PREFIX: &str = "operation_common_frame.";
-            properties.insert(format!("{PREFIX}{}", frame.ordinal), frame.id.clone());
-        }
+            .filter_map(|write| write.operation_label.as_deref()),
+    );
+    for uses in [
+        features
+            .feature_datum_csys_block_uses
+            .iter()
+            .map(|block_use| block_use.input_operation_label.as_str())
+            .collect::<Vec<_>>(),
+        features
+            .feature_datum_plane_block_uses
+            .iter()
+            .map(|block_use| block_use.input_operation_label.as_str())
+            .collect(),
+        features
+            .feature_sketch_datum_csys_dependencies
+            .iter()
+            .map(|dependency| dependency.datum_csys_operation_label.as_str())
+            .collect(),
+        features
+            .feature_datum_plane_csys_identity_uses
+            .iter()
+            .flat_map(|identity_use| {
+                [
+                    identity_use.datum_plane_operation_label.as_str(),
+                    identity_use.datum_csys_operation_label.as_str(),
+                ]
+            })
+            .collect(),
+        features
+            .feature_simple_hole_construction_groups
+            .iter()
+            .flat_map(|group| group.members.iter())
+            .map(|member| member.operation_label.as_str())
+            .collect(),
+        features
+            .feature_operation_labels
+            .iter()
+            .filter(|label| label.stable_identity.is_some())
+            .map(|label| label.id.as_str())
+            .collect(),
+    ] {
+        related.extend(uses);
     }
-    let mut matching_frames = terminal_frames
+    let framed = features
+        .feature_operation_common_frames
         .iter()
-        .filter(|frame| frame.operation_record == record.id);
-    let Some(frame) = matching_frames.next() else {
-        return;
-    };
-    if matching_frames.next().is_some() {
-        return;
-    }
-    properties.insert("operation_terminal_frame".to_owned(), frame.id.clone());
+        .map(|frame| frame.operation_record.as_str())
+        .collect::<BTreeSet<_>>();
+    related.extend(
+        features
+            .feature_operation_records
+            .iter()
+            .filter(|record| {
+                framed.contains(record.id.as_str())
+                    || linked_face_tables(record).is_some()
+                    || record
+                        .core
+                        .as_ref()
+                        .and_then(crate::om::operation_core::OperationCore::boolean_property)
+                        .is_some()
+            })
+            .map(|record| record.operation_label.as_str()),
+    );
+    related
 }
-
-fn insert_source_property(
-    properties: &mut BTreeMap<String, String>,
-    key: std::fmt::Arguments<'_>,
-    value: std::fmt::Arguments<'_>,
-) {
-    properties.insert(std::fmt::format(key), std::fmt::format(value));
-}
-
-fn insert_source_property_reference(
-    properties: &mut BTreeMap<String, String>,
-    key: std::fmt::Arguments<'_>,
-    data_block: Option<&str>,
-    fallback: impl std::fmt::Display,
-) {
-    match data_block {
-        Some(data_block) => insert_source_property(properties, key, format_args!("{data_block}")),
-        None => insert_source_property(properties, key, format_args!("{fallback}")),
-    }
-}
-
 struct ParasolidStringAttributeSources<'a> {
     string_uses: &'a [crate::native::parasolid::ParasolidEntity51StringUse],
     strings: &'a [crate::native::parasolid::ParasolidEntity54StringRecord],
@@ -5602,41 +3454,8 @@ fn attach_parasolid_topology_structured_attributes(
     Ok(())
 }
 
-fn push_referenced_parameter(referenced: &mut Vec<ParameterId>, expression: &str) {
-    if let Some(id) = expressions::expression_parameter_id(expression) {
-        referenced.push(id);
-    }
-}
-
-fn preceding_operation_dependency<'a>(
-    operation: &str,
-    consumer_position: usize,
-    operation_positions: &BTreeMap<&str, usize>,
-    feature_ids: &'a BTreeMap<&str, FeatureId>,
-) -> Option<&'a FeatureId> {
-    let position = operation_positions.get(operation)?;
-    if *position >= consumer_position {
-        return None;
-    }
-    feature_ids.get(operation)
-}
-
 fn projects_neutral_feature(label: &str) -> bool {
     label != "Container"
-}
-
-pub(super) fn parameter_owner_dependencies(
-    parameter_owners: &BTreeMap<ParameterId, Option<FeatureId>>,
-    parameter_references: &[ParameterId],
-) -> Vec<FeatureId> {
-    let mut dependencies = FeatureDependencies::default();
-    for parameter_id in parameter_references {
-        let Some(owner) = parameter_owners.get(parameter_id).and_then(Option::as_ref) else {
-            continue;
-        };
-        dependencies.push(owner);
-    }
-    dependencies.into_vec()
 }
 
 fn extrude_definition(
@@ -5681,7 +3500,7 @@ fn extrude_makes_new_body(
 ) -> bool {
     let has_previous_writer =
         if native_primary_body.is_some() || offset_store_primary_body.is_some() {
-            history.has_preceding_writer(None, native_primary_body, offset_store_primary_body, &[])
+            history.has_preceding_writer(native_primary_body, offset_store_primary_body, &[])
         } else {
             true
         };

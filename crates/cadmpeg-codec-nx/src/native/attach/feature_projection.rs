@@ -12,7 +12,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::{FeatureId, FeatureSourceContent};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -324,18 +323,6 @@ pub(super) fn selection_indices_native(indices: impl Iterator<Item = u32>) -> St
     text
 }
 
-pub(super) fn insert_parameter_property(
-    properties: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-    key: std::fmt::Arguments<'_>,
-    value: String,
-) -> Result<(), CodecError> {
-    let key = cadmpeg_core::text::NonBlankString::new(std::fmt::format(key)).ok_or_else(|| {
-        cadmpeg_core::CodecError::malformed(format_args!("NX parameter property key is blank"))
-    })?;
-    properties.insert(key, value);
-    Ok(())
-}
-
 pub(super) fn offset_surface_definition(
     index: &FeatureProjectionIndex<'_>,
     outputs: &[BodyId],
@@ -561,62 +548,6 @@ pub(super) fn thicken_side(distance: NonZeroLength, sense: Sense) -> ThickenSide
 pub(super) fn uniform_face_sense(senses: &[Sense]) -> Option<Sense> {
     let (first, rest) = senses.split_first()?;
     rest.iter().all(|sense| sense == first).then_some(*first)
-}
-
-pub(in crate::native) fn feature_source_content(
-    payload_strings: &[&crate::native::features::FeaturePayloadString],
-) -> Result<cadmpeg_ir::features::FeatureContent, CodecError> {
-    let mut sorted = payload_strings.to_vec();
-    sorted.sort_by_key(|first| first.source_offset);
-    let content = sorted
-        .into_iter()
-        .map(|value| FeatureSourceContent::Text(value.value.as_str().to_owned()))
-        .collect::<Vec<_>>();
-    cadmpeg_ir::features::FeatureContent::try_from(content).map_err(CodecError::from)
-}
-
-pub(super) fn simple_hole_native_properties(
-    properties: &mut BTreeMap<String, String>,
-    operation_label: &str,
-    templates: &[crate::native::features::holes::FeatureSimpleHoleTemplate],
-    repeated_lanes: &[crate::native::features::holes::FeatureSimpleHoleRepeatedScalarLane],
-    block_references: &[crate::native::features::holes::FeatureSimpleHoleRepeatedScalarLaneBlockReferences],
-    construction_groups: &[crate::native::features::holes::FeatureSimpleHoleConstructionGroup],
-) {
-    fn insert_property(properties: &mut BTreeMap<String, String>, key: &'static str, value: &str) {
-        properties.insert(key.to_owned(), value.to_owned());
-    }
-    if let Some(template) = templates
-        .iter()
-        .find(|template| template.operation_label == operation_label)
-    {
-        insert_property(properties, "simple_hole_template", &template.id);
-    }
-    if let Some(pair) = repeated_lanes
-        .iter()
-        .find(|pair| pair.operation_label == operation_label)
-    {
-        insert_property(properties, "simple_hole_repeated_scalar_lane", &pair.id);
-    }
-    if let Some(references) = block_references
-        .iter()
-        .find(|references| references.operation_label == operation_label)
-    {
-        insert_property(
-            properties,
-            "simple_hole_repeated_scalar_lane_block_references",
-            &references.id,
-        );
-    }
-    if let Some(group) = construction_groups.iter().find(|group| {
-        group
-            .members
-            .iter()
-            .map(|member| &member.operation_label)
-            .any(|label| label == operation_label)
-    }) {
-        insert_property(properties, "simple_hole_construction_group", &group.id);
-    }
 }
 
 /// The linear bound (millimetres) below which evaluated B-rep geometry carries
@@ -917,7 +848,6 @@ pub(super) struct NewBodyEvidence<'a> {
     pub(super) has_complete_primitive_construction: bool,
     pub(super) outputs: &'a [BodyId],
     pub(super) body_reference_count: usize,
-    pub(super) provisional_feature: Option<&'a FeatureId>,
     pub(super) native_primary_body: Option<u32>,
     pub(super) offset_store_primary_body: Option<&'a str>,
     pub(super) history: &'a BodyWriterHistory,
@@ -940,24 +870,20 @@ pub(super) fn makes_new_body(evidence: &NewBodyEvidence<'_>) -> bool {
     evidence.has_complete_projection
         && matches!(evidence.outputs, [_])
         && !evidence.history.has_preceding_writer(
-            evidence.provisional_feature,
             evidence.native_primary_body,
             evidence.offset_store_primary_body,
             evidence.outputs,
         )
 }
 
-/// The definition of an operation whose label identifies its construction
-/// only where the operation writes a body.
+/// The definition of a body-writing operation whose label identifies its
+/// construction only where the operation writes a body.
 pub(super) fn body_writing_definition(
     kind: &str,
-    source_properties: &BTreeMap<String, String>,
+    writes: &[&crate::native::features::FeatureOperationBodyWrite],
     mode: Option<PrimitiveMode>,
 ) -> Option<Definition> {
-    if !source_properties
-        .keys()
-        .any(|key| key.starts_with("body_write."))
-    {
+    if writes.is_empty() {
         return None;
     }
     Some(match kind {
@@ -985,25 +911,15 @@ pub(super) fn non_modeling_history_definition(
     body_reference_count: usize,
     body_operand_count: usize,
     payload_string_count: usize,
-    source_properties: &BTreeMap<String, String>,
+    record_only: bool,
 ) -> Option<Definition> {
-    let operation_identity_only = source_properties.keys().all(|key| {
-        matches!(
-            key.as_str(),
-            "operation_record" | "operation_terminal_frame"
-        ) || (key
-            .strip_prefix("object_index.")
-            .is_some_and(|slot| matches!(slot, "0" | "1" | "2" | "3")))
-    });
     (kind == "EXTRACT_STRING"
         && object_indices.iter().all(Option::is_none)
         && outputs.is_empty()
         && body_reference_count == 0
         && body_operand_count == 0
         && payload_string_count == 0
-        && source_properties.contains_key("operation_record")
-        && source_properties.contains_key("operation_terminal_frame")
-        && operation_identity_only)
+        && record_only)
         .then_some(Definition::HistoryNode)
 }
 

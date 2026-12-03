@@ -1,5 +1,4 @@
 //! Line reference directions and revolution axis inputs.
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
 
 use super::component_paths::is_profile_feature_object;
 use super::curves::compact_bounded_curve_tangent;
@@ -10,7 +9,7 @@ use super::endpoints::{
 };
 use super::grid::quantize;
 use super::scalars::FeatureObjectNames;
-use super::transforms::{frame_marker_transform, local_markers, Frame, MarkerTransform};
+use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
 use crate::layout::revolution_line_reference_nested_end as nested_end;
@@ -28,15 +27,11 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchId};
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::units::{SumSquaresUnitVector3, UnitVector3};
-use cadmpeg_ir::{
-    features::{FeatureDefinition, FeatureOperation},
-    scalar::PositiveLength,
-};
 use std::collections::{HashMap, HashSet};
 
-const EPS_AXES_BIND_PROFILE_REVOLUTION_AXES_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_CONSTRUCTION_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_ORIGIN_AXIS_ENDPOINTS_E9: f64 = 1e-9;
@@ -380,21 +375,6 @@ pub(super) fn typed_linear_pattern_dimensions<'a>(
         crate::history::literals::parse_positive_dimension_length_mm(text)?,
     );
     Some(TypedRun { count, spacing })
-}
-
-#[cfg(test)]
-pub(super) fn compact_line_reference_direction(
-    payload: &[u8],
-    object_start: usize,
-    object_end: usize,
-    excluded_handles: &[usize],
-) -> Option<UnitVector3> {
-    let directions =
-        compact_line_reference_directions(payload, object_start, object_end, excluded_handles);
-    let [direction] = directions.as_slice() else {
-        return None;
-    };
-    Some(*direction)
 }
 
 pub(super) fn compact_line_reference_directions(
@@ -973,7 +953,7 @@ pub(super) fn temporary_axis_reference(
 
 /// What the objects of a revolution record state, where every lane that
 /// holds it agrees.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct RevolutionInput {
     /// The source id of the profile.
     pub(crate) profile: Option<u32>,
@@ -986,7 +966,7 @@ pub(crate) struct RevolutionInput {
 
 /// The `moLineRef_w` records of a revolution whose words before the scalar
 /// record no branch reads (DI-86).
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 enum Tails {
     #[default]
     Absent,
@@ -997,6 +977,14 @@ enum Tails {
 }
 
 impl RevolutionInput {
+    /// State the profile and the axis of `base` where this input states none.
+    pub(crate) fn inherit(&mut self, base: &Self) {
+        self.profile = self.profile.or(base.profile);
+        if self.axis.is_none() {
+            self.axis.clone_from(&base.axis);
+        }
+    }
+
     /// The axis, about whose direction the revolution turns.
     pub(crate) fn turned_axis(&self) -> Option<AxisValue> {
         let AxisValue { origin, direction } = self.axis.as_ref()?;
@@ -1283,141 +1271,6 @@ pub(crate) fn enrich_history_revolution_inputs(
     notes
 }
 
-/// Bind revolution axes from profile records or complete coaxial generated
-/// geometry.
-pub(crate) fn bind_profile_revolution_axes(
-    model_features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
-    sketches: &[Sketch],
-    surfaces: &[Surface],
-) {
-    let native_by_id = crate::records::HistoryFeatures::new(histories);
-    let mut model_by_id = HashMap::new();
-    for (index, feature) in model_features.iter().enumerate() {
-        model_by_id.insert(&feature.id, index);
-    }
-    let mut sketch_by_id = HashMap::new();
-    for sketch in sketches {
-        sketch_by_id.insert(&sketch.id, sketch);
-    }
-    let mut assignments = Vec::<(usize, cadmpeg_ir::features::revolve::RevolutionAxis)>::new();
-
-    for (feature_index, feature) in model_features.iter().enumerate() {
-        let FeatureDefinition::Operation(FeatureOperation::Revolve { construction, .. }) =
-            feature.evaluation.definition()
-        else {
-            continue;
-        };
-        if construction.axis().is_some() {
-            continue;
-        }
-        let Some(profile) = construction.profile() else {
-            continue;
-        };
-        let (profile_native, sketch_id) = match profile {
-            PlanarProfileRef::Feature(profile_id) => {
-                let Some(&profile_index) = model_by_id.get(profile_id) else {
-                    continue;
-                };
-                let profile_feature = &model_features[profile_index];
-                let FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-                }) = profile_feature.evaluation.definition()
-                else {
-                    continue;
-                };
-                let Some(native) = profile_feature.native_ref.as_deref() else {
-                    continue;
-                };
-                (native, sketch)
-            }
-            PlanarProfileRef::Sketch(sketch_id) => {
-                let mut owners = model_features.iter().filter(|candidate| {
-                    matches!(
-                    candidate.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Sketch {
-                        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(candidate)),
-                    }) if candidate == sketch_id
-                        )
-                });
-                let Some(owner) = owners.next() else {
-                    continue;
-                };
-                if owners.next().is_some() {
-                    continue;
-                }
-                let Some(native) = owner.native_ref.as_deref() else {
-                    continue;
-                };
-                (native, sketch_id)
-            }
-            PlanarProfileRef::Generated { .. }
-            | PlanarProfileRef::SketchProfiles { .. }
-            | PlanarProfileRef::SketchRegions { .. }
-            | PlanarProfileRef::SketchEntities { .. }
-            | PlanarProfileRef::SketchSelection { .. }
-            | PlanarProfileRef::HistoricalFaces { .. }
-            | PlanarProfileRef::Unresolved(_)
-            | PlanarProfileRef::Native(_)
-            | PlanarProfileRef::Faces(_) => continue,
-        };
-        if !native_by_id
-            .get(profile_native)
-            .is_some_and(is_profile_feature_object)
-        {
-            continue;
-        }
-        let Some(sketch) = sketch_by_id.get(sketch_id).copied() else {
-            continue;
-        };
-        let generated_axis_surfaces = if matches!(
-            construction.extent(),
-            Some(cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                termination: cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-            }) if (angle.get().abs() - std::f64::consts::TAU).abs() <= EPS_AXES_BIND_PROFILE_REVOLUTION_AXES_E9
-        ) {
-            surfaces
-        } else {
-            &[]
-        };
-        let Some(frame) = sketch.resolved_placement() else {
-            continue;
-        };
-        let placed = PlacedProfile {
-            record: profile_native,
-            sketch: sketch_id,
-            frame,
-            local: local_markers(sketch_id, model_features),
-        };
-        if let Some(axis) = profile_axis(lanes, &placed, generated_axis_surfaces) {
-            assignments.push((
-                feature_index,
-                cadmpeg_ir::features::revolve::RevolutionAxis {
-                    origin: axis.origin,
-                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(
-                        axis.direction,
-                    ),
-                    reference: None,
-                },
-            ));
-        }
-    }
-
-    for (index, axis) in assignments {
-        model_features[index].evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Revolve {
-                construction, ..
-            }) = definition
-            {
-                if construction.axis().is_none() {
-                    construction.set_axis(Some(axis));
-                }
-            }
-        });
-    }
-}
-
 /// The profile of a revolution, as its sketch is placed.
 pub(crate) struct PlacedProfile<'a> {
     /// The id of its history record.
@@ -1441,83 +1294,6 @@ pub(crate) fn profile_axis<'a>(
         .filter_map(|lane| profile_roster_construction_axis(lane, profile, surfaces));
     let axis = candidates.next()?;
     candidates.all(|other| other == axis).then_some(axis)
-}
-
-/// Name the revolutions whose axis lies outside the plane the decoder binds
-/// their profile sketch to (open item DI-85). The axis is kept: the stored record is the only
-/// axis the revolution states. The plane origin and the axis point are model
-/// positions, which coincide within the linear resolution.
-pub(crate) fn revolution_axis_off_profile_plane_note<'a>(
-    features: &'a [cadmpeg_ir::features::Feature],
-    configuration_states: impl IntoIterator<
-        Item = (&'a cadmpeg_ir::features::FeatureId, &'a FeatureDefinition),
-    >,
-    sketches: &[Sketch],
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let mut by_id = HashMap::new();
-    for feature in features {
-        by_id.insert(&feature.id, feature);
-    }
-    let mut sketch_by_id = HashMap::new();
-    for sketch in sketches {
-        sketch_by_id.insert(&sketch.id, sketch);
-    }
-    let profile_sketch = |profile: &PlanarProfileRef| {
-        let sketch_id = match profile {
-            PlanarProfileRef::Sketch(sketch_id) => sketch_id,
-            PlanarProfileRef::Feature(profile_id) => {
-                let FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id)),
-                }) = by_id.get(profile_id)?.evaluation.definition()
-                else {
-                    return None;
-                };
-                sketch_id
-            }
-            _ => return None,
-        };
-        sketch_by_id.get(sketch_id).copied()
-    };
-    let mut seen = HashSet::new();
-    let mut named = crate::loss::NamedCount::default();
-    let definitions = features
-        .iter()
-        .map(|feature| (&feature.id, feature.evaluation.definition()))
-        .chain(configuration_states);
-    for (id, definition) in definitions {
-        let FeatureDefinition::Operation(FeatureOperation::Revolve { construction, .. }) =
-            definition
-        else {
-            continue;
-        };
-        let (Some(axis), Some(profile)) = (construction.axis(), construction.profile()) else {
-            continue;
-        };
-        let Some((origin, normal, _)) =
-            profile_sketch(profile).and_then(Sketch::resolved_placement)
-        else {
-            continue;
-        };
-        let Some(in_plane) =
-            axis_in_plane(axis.origin.get(), axis.direction.into(), origin, normal)
-        else {
-            continue;
-        };
-        if !in_plane && seen.insert(id) {
-            let name = by_id
-                .get(id)
-                .and_then(|feature| feature.name.as_deref())
-                .unwrap_or(id.as_str());
-            named.push(name);
-        }
-    }
-    (!named.is_empty()).then(|| {
-        crate::loss::SldprtLossCode::FeatureRevolveAxisOffProfilePlane.note(format!(
-            "{} revolution(s) keep a stored axis that lies outside the plane the decoder \
-             binds their profile sketch to (sldprt-open-items.md DI-85): {named}.",
-            named.count(),
-        ))
-    })
 }
 
 /// Whether the axis through `point` along `direction` lies in the plane through `origin` with

@@ -4,6 +4,7 @@ use super::*;
 use crate::design_v11::body::tests::{
     group, names, scope, scope_at, Document, Stated, SCOPE, STREAM,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignScopePayload, DesignScopePayloadMut,
 };
@@ -79,7 +80,9 @@ fn each_rule_record_of_a_definition_is_one_rule() {
             assert_eq!(rule.scope, crate::tree::file_root_id());
             assert_eq!(rule.thickness, stated);
             assert_eq!(
-                rule.native_ref.as_deref(),
+                rule.native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
                 Some(records.design_sheet_metal_settings[0].id())
             );
             assert!(matches!(losses.as_slice(), [loss]
@@ -127,6 +130,7 @@ fn base_flange_document(read: bool) -> Document {
 #[test]
 fn a_base_flange_states_its_profile_side_and_rule() {
     let (stated, profile) = wall(&ruled(base_flange_document(true)));
+    assert!(stated.noted(F3dLossCode::BaseFlangeSideAssumed));
     assert!(stated.complete());
     assert_eq!(profile, [101]);
     assert!(matches!(&sheet(&stated).kind, SheetMetalKind::Wall {
@@ -150,6 +154,7 @@ fn settings_without_a_thickness_leave_the_wall_its_own() {
     let mut document = base_flange_document(true);
     document.records.design_sheet_metal_settings = vec![settings(None)];
     let (stated, _) = wall(&document);
+    assert!(stated.noted(F3dLossCode::SheetThicknessUnruled));
     assert!(stated.complete());
     assert!(
         matches!(&sheet(&stated).kind, SheetMetalKind::Wall { thickness, rule: Some(_), .. }
@@ -271,6 +276,8 @@ fn flange(stated: &Stated) -> &Flange {
 #[test]
 fn an_edge_flange_states_its_operands_in_their_roles() {
     let stated = flange_document(flange_scope(flange_operation("full_edge", 1, &[]))).stated();
+    assert!(stated.noted(F3dLossCode::EdgeStoredRadiusInsideAssumed));
+    assert!(stated.noted(F3dLossCode::EdgeCachedParameterAssumed));
     assert!(stated.complete());
     let flange = flange(&stated);
     assert_eq!(names(&flange.edges), [101]);
@@ -280,7 +287,7 @@ fn an_edge_flange_states_its_operands_in_their_roles() {
     );
     assert_eq!(flange.angle, mm(1.5, Angle::new));
     assert_eq!(flange.width, Some(FlangeWidth::Full));
-    assert_eq!(flange.bend.radius, length_mm(2.5));
+    assert_eq!(flange.bend.radius, mm(2.5, NonNegativeLength::new));
     assert_eq!(flange.bend.radius_side, Some(RadiusSide::Inside));
     assert_eq!(flange.rule, Some(rule_id()));
     assert_eq!(flange.height_datum, Some(HeightDatum::InnerSharp));
@@ -351,6 +358,24 @@ fn edge_offsets_are_a_native_option_of_a_flange() {
 }
 
 #[test]
+fn incomplete_edge_offsets_do_not_charge_discarded_cached_values() {
+    let mut value = flange_operation("two_sides_per_edge", 2, &[40, 50, 60, 70]);
+    value["width_parameter_source"] = cadmpeg_core::json!("edge_offset");
+    let mut document = flange_document(flange_scope(value));
+    document
+        .records
+        .design_parameter_owners
+        .retain(|owner| owner.record_index() != 50);
+    let stated = document.stated();
+    assert!(!sheet(&stated)
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("f3d:flange_boundary_offsets")));
+    assert!(!stated.losses.iter().any(|loss| loss.code
+        == F3dLossCode::EdgeCachedParameterAssumed.kind()
+        && loss.message.contains("owner record 40")));
+}
+
+#[test]
 fn a_flange_up_to_an_object_states_its_target_and_offset() {
     let mut value = flange_operation("full_edge", 1, &[]);
     value["height_extent"] = cadmpeg_core::json!({"kind": "to_object", "value": {
@@ -405,7 +430,10 @@ fn a_resolved_bend_radius_replaces_the_stored_one() {
     operation["resolved_bend_radius"] = cadmpeg_core::json!(1.75);
     let stated = flange_document(flange_scope(operation)).stated();
     assert!(stated.complete());
-    assert_eq!(flange(&stated).bend.radius, length_mm(1.75));
+    assert_eq!(
+        flange(&stated).bend.radius,
+        mm(1.75, NonNegativeLength::new)
+    );
     let radius = json::to_value(length_mm(1.75)).unwrap();
     assert_eq!(stated.inexact(), [(radius, Exactness::Derived)]);
 
@@ -493,6 +521,8 @@ fn a_reference_framed_flange_keeps_its_boundaries_as_options() {
     ))
     .stated();
     assert!(stated.lost("the width") && stated.marked);
+    assert!(stated.noted(F3dLossCode::EdgeSignedOffsetsAssumed));
+    assert!(stated.noted(F3dLossCode::EdgeTangentDatumAssumed));
     let flange = flange(&stated);
     assert_eq!(names(&flange.edges), [101]);
     assert_eq!(
@@ -566,7 +596,7 @@ fn a_hem_states_the_form_that_its_owners_and_bends_show() {
             DesignHemGapForm::Flat,
             HemForm::Flat {
                 length: length.clone(),
-                gap: gap.clone(),
+                gap: mm(1.0, NonNegativeLength::new),
             },
         ),
         (
@@ -647,7 +677,14 @@ fn a_contour_flange_keeps_its_values_as_options() {
     }))
     .unwrap();
     let stated = flange_document(DesignScopePayload::ContourFlange(Some(stored))).stated();
-    assert!(stated.complete());
+    assert!(stated.lost("the bend radius"));
+    for code in [
+        F3dLossCode::ContourCachedOwnerDistanceAssumed,
+        F3dLossCode::ContourOwnerVectorDirectionAssumed,
+        F3dLossCode::ContourInlineThicknessAssumed,
+    ] {
+        assert!(stated.noted(code));
+    }
     let sheet = sheet(&stated);
     assert!(
         matches!(&sheet.kind, SheetMetalKind::Native(name) if name.as_str() == "f3d:ContourFlange")
@@ -686,7 +723,9 @@ fn an_unfold_leaves_its_references_unread_and_names_their_groups() {
     }))
     .unwrap();
     let stated = flange_document(DesignScopePayload::Unfold(Some(stored))).stated();
-    assert!(!stated.marked && stated.lost("the stationary face"));
+    assert!(stated.marked && stated.lost("the neutral-axis factor"));
+    assert!(stated.noted(F3dLossCode::UnfoldAllBendsFlagAssumed));
+    assert!(stated.noted(F3dLossCode::UnfoldSelectionSlotsAssumed));
     let SheetMetalKind::Unfold {
         fixed: Some(fixed),
         bends: Some(BendSet::Selected(bends)),
@@ -705,6 +744,27 @@ fn an_unfold_leaves_its_references_unread_and_names_their_groups() {
         sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:unfold_all_bends")],
         NativeOption::Bool(Dimension::Literal(true))
     );
+}
+
+#[test]
+fn an_unfold_charges_the_rule_reference_only_when_it_states_the_factor() {
+    let mut stored: DesignUnfoldOperation = json::from_value(cadmpeg_core::json!({
+        "control": {"value": 1, "offset": 0}, "prefix_end": 80,
+        "bend_group": {"value": 100, "offset": 0},
+        "settings": {"value": SETTINGS, "offset": 0},
+        "wrapper": {"value": 90, "offset": 0},
+        "stationary_group": {"value": 110, "offset": 0},
+        "rule_record_index": 160, "rule_reference_assumed": true
+    }))
+    .unwrap();
+    let without = flange_document(DesignScopePayload::Unfold(Some(stored.clone()))).stated();
+    assert!(!without.noted(F3dLossCode::UnfoldSettingsRuleReferenceAssumed));
+    stored.rule_material_scalar = Some(Located {
+        value: real(0.4),
+        offset: 0,
+    });
+    let with = flange_document(DesignScopePayload::Unfold(Some(stored))).stated();
+    assert!(with.noted(F3dLossCode::UnfoldSettingsRuleReferenceAssumed));
 }
 
 #[test]

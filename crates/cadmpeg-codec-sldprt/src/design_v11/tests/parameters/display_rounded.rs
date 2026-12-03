@@ -42,16 +42,16 @@ fn assert_display_rounded(
     unit: cadmpeg_ir::design::units::UnitSymbol,
     expected: &[(&str, &str, f64)],
 ) {
+    use crate::design_read::parameters::ParameterValue as Stored;
     use cadmpeg_ir::design::parameter::{DimensionDisplay, ParameterOwner, ParameterValue};
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
     use cadmpeg_ir::scalar::Length;
 
     let readings = DISPLAYS.map(|(feature, number)| {
         (
             feature,
             "D1",
-            V10::Length(Length::new(number).unwrap()),
+            Stored::Length(Length::new(number).unwrap()),
             None::<&str>,
         )
     });
@@ -74,7 +74,7 @@ fn assert_display_rounded(
             .unwrap_or_else(|| panic!("{feature}: {parameters:#?}"));
         assert_eq!(
             parameter.kind,
-            ValueKind::Quantity(Quantity::LENGTH),
+            Some(ValueKind::Quantity(Quantity::LENGTH)),
             "{feature}"
         );
         assert_eq!(

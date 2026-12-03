@@ -14,7 +14,7 @@ use std::num::NonZeroI8;
 use serde_json::Value;
 
 use super::{expression, Sources};
-use crate::reader::expression::{Definition, SourceText};
+use crate::reader::expression::Definition;
 use crate::reader::parameter::{self, Kind, Parameter, Row};
 use crate::reader::{features, id};
 
@@ -111,14 +111,12 @@ fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Pa
     Some(Parameter {
         id,
         owner: Some(parameter::owner(native).ok()?),
-        ordinal: source.ordinal,
         name: name.to_owned(),
         dimension,
         value: None,
         definition: Definition {
             expression: row.get("expression")?.as_str()?.to_owned(),
             dependencies: Vec::new(),
-            text: SourceText::Untranslated,
         },
         kind: Kind::Variable {
             display_unit: None,
@@ -182,7 +180,7 @@ fn project_one<'a>(
                 .first()
                 .is_some_and(|factor| units.contains(&factor.symbol))
         }),
-        kind: ValueKind::Quantity(quantity),
+        kind: Some(ValueKind::Quantity(quantity)),
         definition: ParameterDefinition::Expression(match tree {
             Some(tree) => Expression::Neutral(Neutral(tree)),
             None => source(parameter, text),

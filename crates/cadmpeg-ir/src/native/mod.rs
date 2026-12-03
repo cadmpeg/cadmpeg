@@ -22,6 +22,13 @@ pub mod privacy;
 pub(crate) mod replay;
 pub(crate) mod view;
 
+/// The `native_ref` that names the native record `id`, or `None` where `id`
+/// does not have the form of an id and so names no record.
+#[must_use]
+pub fn native_record_id(id: impl Into<String>) -> Option<crate::ids::Identity> {
+    crate::ids::Identity::new(id).ok()
+}
+
 #[cfg(test)]
 pub(crate) fn test_ctx() -> DecodeContext<'static> {
     let arena = Box::leak(Box::new(cadmpeg_core::decode::DecodeArena::new()));
@@ -126,6 +133,7 @@ pub struct LossCount {
 
 /// Conversion failure between codec-owned typed records and generic records.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum NativeConvertError {
     /// The decode context refused a native record: a session limit, or a
     /// tree it could not parse.

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent edge operands joined through NMX matching attributes.
 
+use super::node::Node;
 use super::operation::operands::{EdgeRead, GeneratedEdge};
 use super::operation::{Operation, Operations};
+use super::result::FeatureResult;
 use super::{PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, ProjectionIndex};
 use crate::{
     kernel::ActiveCarrierState,
@@ -1003,23 +1005,6 @@ pub(crate) fn all_items_empty<'a>(
         })
 }
 
-pub(crate) fn matches_selection(
-    selection: &cadmpeg_ir::features::selections::EdgeSelection,
-    native: &str,
-    direct: bool,
-) -> bool {
-    match selection {
-        cadmpeg_ir::features::selections::EdgeSelection::Native(actual) => actual == native,
-        cadmpeg_ir::features::selections::EdgeSelection::Generated { native: actual, .. } => {
-            direct && actual.as_str() == native
-        }
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { native: actual, .. } => {
-            direct && actual.as_str() == native
-        }
-        _ => false,
-    }
-}
-
 pub(crate) fn native_losses(
     inventory: &super::FeatureInventory,
     nodes: super::node::Nodes<'_>,
@@ -1224,14 +1209,14 @@ fn empty_set_losses(
 }
 
 /// Keeps a generated edge operand only where every edge names an earlier
-/// feature. Returns whether the operand changed.
-fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<String, u64>) -> bool {
+/// feature.
+fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<String, u64>) {
     let EdgeRead::Generated {
         edges: members,
         native,
     } = edges
     else {
-        return false;
+        return;
     };
     let later = members.iter().any(|edge| {
         producers
@@ -1241,78 +1226,48 @@ fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<Stri
     if later {
         *edges = EdgeRead::Native(std::mem::take(native));
     }
-    later
 }
 
+/// Keeps the generated edges that earlier features produce, and names each on
+/// the result of its producer.
 pub(super) fn bind_generated(
-    features: &mut [cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     operations: &mut Operations,
-    results: &mut [cadmpeg_ir::features::evaluation::FeatureResultTopology],
-) -> Result<(), CodecError> {
-    use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
-    let producers = features
+    results: &mut [FeatureResult],
+) {
+    let producers = nodes
         .iter()
-        .map(|feature| (feature.id.as_str().to_owned(), feature.ordinal))
+        .map(|node| (node.id.as_str().to_owned(), node.ordinal))
         .collect::<HashMap<_, _>>();
-    let mut outputs: HashMap<String, Vec<NonBlankString>> = HashMap::new();
-    for feature in features.iter_mut() {
-        let Some(operation) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|record| operations.get_mut(record))
-        else {
+    let mut positions = HashMap::new();
+    for (position, result) in results.iter().enumerate() {
+        positions
+            .entry(result.output_of.clone())
+            .or_insert(position);
+    }
+    for node in nodes {
+        let Some(operation) = operations.get_mut(&node.record) else {
             continue;
         };
-        let mut changed = false;
         for edges in operation.edges_mut() {
-            changed |= retain_producers(edges, feature.ordinal, &producers);
-        }
-        if changed {
-            operation.copy_to(feature)?;
+            retain_producers(edges, node.ordinal, &producers);
         }
         for edges in operation.edges() {
             let EdgeRead::Generated { edges, .. } = edges else {
                 continue;
             };
             for edge in edges {
-                feature.dependencies.insert(edge.feature.clone());
-                let members = outputs.entry(edge.feature.as_str().to_owned()).or_default();
-                if !members.contains(&edge.local_id) {
-                    members.push(edge.local_id.clone());
+                let result = positions
+                    .get(&edge.feature)
+                    .and_then(|position| results.get_mut(*position));
+                if let Some(result) = result {
+                    if !result.edges.contains(&edge.local_id) {
+                        result.edges.push(edge.local_id.clone());
+                    }
                 }
             }
         }
     }
-    for feature in features {
-        let Some(selected) = outputs.remove(feature.id.as_str()) else {
-            continue;
-        };
-        if let Some(result) = results
-            .iter_mut()
-            .find(|result| result.output_of == feature.id)
-        {
-            let mut edges = result.edges().to_vec();
-            for edge in selected {
-                if !edges.contains(&edge) {
-                    edges.push(edge);
-                }
-            }
-            let members = FeatureResultMembers::new(
-                result.bodies().to_vec(),
-                result.faces().to_vec(),
-                edges,
-                result.vertices().to_vec(),
-            )
-            .map_err(CodecError::malformed)?;
-            *result = FeatureResultTopology::new(
-                result.id.clone(),
-                result.output_of.clone(),
-                members,
-                result.native_ref.clone(),
-            );
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

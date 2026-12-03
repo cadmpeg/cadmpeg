@@ -34,7 +34,6 @@ fn shallow_assembly_omits_design_and_reports_it_at_geometry_depth() {
             .unwrap();
         assert!(result.ir().design.features.is_empty());
         assert!(result.ir().design.scopes.is_empty());
-        assert!(result.ir().model.assembly_joints.is_empty());
         if depth == DecodeDepth::Geometry {
             assert!(result
                 .report()
@@ -47,7 +46,7 @@ fn shallow_assembly_omits_design_and_reports_it_at_geometry_depth() {
 }
 
 fn joint(result: &cadmpeg_ir::codec::DecodeResult, key: &str) -> serde_json::Value {
-    let wire = cadmpeg_test_support::wire::in_memory_json(result.ir());
+    let wire = cadmpeg_core::serde_erase::json::to_value(result.ir()).unwrap();
     wire["design"]["features"]
         .as_array()
         .unwrap()

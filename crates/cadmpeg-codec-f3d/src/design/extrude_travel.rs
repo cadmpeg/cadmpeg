@@ -2,7 +2,7 @@
 //! The travel of an extrusion, by the records of its scope.
 
 use crate::design::face_resolve::design_angle;
-use crate::design::feature_project::design_length;
+use crate::design::parameters::design_length;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
     DesignExtrudeStart,

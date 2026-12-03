@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, BodyKind, LoopBoundary, Shell};
@@ -22,10 +22,8 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     let ir = decoded.ir();
-    let model = &ir.model;
     let geometry = &ir.geometry;
-    let mut features = model.features.iter().collect::<Vec<_>>();
-    features.sort_by_key(|feature| feature.ordinal);
+    let features = &ir.design.features;
     let source_shapes = [
         ("Solid", BodyKind::Solid, 1, 1, 6, 12, 8),
         ("Void", BodyKind::Solid, 1, 2, 12, 24, 16),
@@ -51,32 +49,19 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
         .unwrap();
     let mut output_ids = BTreeSet::new();
     for (
-        ordinal,
-        (
-            feature,
-            (
-                name,
-                expected_kind,
-                expected_regions,
-                expected_shells,
-                expected_faces,
-                expected_edges,
-                expected_vertices,
-            ),
-        ),
-    ) in features.iter().zip(source_shapes).enumerate()
+        name,
+        expected_kind,
+        expected_regions,
+        expected_shells,
+        expected_faces,
+        expected_edges,
+        expected_vertices,
+    ) in source_shapes
     {
-        assert_eq!(
-            feature.ordinal,
-            u64::try_from(ordinal).unwrap() + 1,
-            "{name}: source ordinal"
-        );
-        assert_eq!(feature.name.as_deref(), Some(name));
-        assert_eq!(feature.source_tag.as_deref(), Some("Part::Feature"));
-        assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
-        ));
+        let feature = features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap_or_else(|| panic!("missing {name}"));
 
         let native_object = native_objects
             .iter()
@@ -84,14 +69,15 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
             .unwrap_or_else(|| panic!("{name}: native object"));
         assert_eq!(native_object.type_name, "Part::Feature", "{name}");
         assert_eq!(
-            feature.native_ref.as_deref(),
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
             Some(native_object.id().as_str()),
             "{name}: native source object"
         );
 
-        let [body_id] = feature.evaluation.outputs().as_slice() else {
-            panic!("{name}: expected one output body")
-        };
+        let body_id = stored_body(feature);
         assert!(
             output_ids.insert(body_id.as_str().to_owned()),
             "{name}: duplicate output"
@@ -140,15 +126,13 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
     assert_eq!(output_ids.len(), source_shapes.len());
 
     let feature = |name: &str| {
-        model
+        ir.design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap_or_else(|| panic!("missing {name}"))
     };
-    let [carrier_body_id] = feature("CurveCarriers").evaluation.outputs().as_slice() else {
-        panic!("CurveCarriers: expected one output body")
-    };
+    let carrier_body_id = stored_body(feature("CurveCarriers"));
     let carrier_body = geometry
         .bodies
         .iter()
@@ -179,7 +163,10 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
                         .source_object
                         .as_ref()
                         .map(|source| source.object_id.as_str()),
-                    feature("CurveCarriers").native_ref.as_deref(),
+                    feature("CurveCarriers")
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str),
                     "curve source object"
                 );
                 carrier_curves.push(curve);
@@ -276,9 +263,7 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
         .expect("the other NURBS carrier is the interpolated spline");
     assert_curve_interpolation_points(interpolated_curve);
 
-    let [surface_body_id] = feature("FreeformSurface").evaluation.outputs().as_slice() else {
-        panic!("FreeformSurface: expected one output body")
-    };
+    let surface_body_id = stored_body(feature("FreeformSurface"));
     let surface_body = geometry
         .bodies
         .iter()
@@ -311,7 +296,10 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
             .source_object
             .as_ref()
             .map(|source| source.object_id.as_str()),
-        feature("FreeformSurface").native_ref.as_deref()
+        feature("FreeformSurface")
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
     );
     let Some(SolvedSurfaceGeometry::Nurbs(nurbs_surface)) = surface.geometry.solved() else {
         panic!("FreeformSurface: expected an interpolated NURBS surface")
@@ -452,16 +440,28 @@ fn authored_closed_shapes_keep_void_shells_cylinder_seam_and_disconnected_shells
     assert_ne!(multi_shell_ids[0], multi_shell_ids[1]);
 }
 
+fn stored_body(feature: &Feature) -> &cadmpeg_ir::ids::BodyId {
+    let FeatureOperation::Stored {
+        bodies: Some(bodies),
+        ..
+    } = &feature.definition.operation
+    else {
+        panic!("stored feature")
+    };
+    let [body] = bodies.as_slice() else {
+        panic!("one output body")
+    };
+    body
+}
+
 fn body_for_feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Body {
     let feature = ir
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
+        .find(|feature| crate::test_support::of_object(feature, name))
         .unwrap_or_else(|| panic!("missing {name}"));
-    let [body_id] = feature.evaluation.outputs().as_slice() else {
-        panic!("{name}: one output body")
-    };
+    let body_id = stored_body(feature);
     ir.geometry
         .bodies
         .iter()

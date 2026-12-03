@@ -27,7 +27,6 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::assembly::{Place, PlaceSet, PlacementBase};
 use cadmpeg_ir::design::ops::body::ScaleFactors;
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
@@ -36,13 +35,13 @@ use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::design::body::ReadBody;
 use crate::design::curve::ReadCurve;
 use crate::design::feature::{ReadFeature, ReadFuzzy};
 use crate::design::operation::ReadOperation;
@@ -54,6 +53,7 @@ use crate::product::{ProductNodes, UnresolvedLink};
 
 mod joints;
 mod native_values;
+pub(crate) mod omissions;
 mod operations;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
@@ -69,8 +69,7 @@ pub(crate) struct Assembly<'a> {
 
 pub(crate) struct Document<'a> {
     pub(crate) graph: &'a crate::persistence::Graph,
-    /// Parameters and sheets read from the document's properties, before
-    /// dependency ordering of the parameter arena.
+    /// Parameters and sheets read from the document's properties.
     pub(crate) read: &'a crate::design::FileParameters,
     /// The design objects as their properties store them.
     pub(crate) features: &'a [ReadFeature],
@@ -80,9 +79,7 @@ pub(crate) struct Document<'a> {
 /// the root definition `definition`. A record the projection cannot state in
 /// full is stated as far as it is read, with a loss in `losses` (§3.3). The
 /// scope's `unproduced` bodies are stated once the root owns its bodies
-/// ([`state_unproduced`]). Each Body container restates the Body's model
-/// feature, and each design feature the model feature of its id, without
-/// the fields it does not hold.
+/// ([`state_unproduced`]).
 ///
 /// # Errors
 ///
@@ -112,11 +109,19 @@ pub(crate) fn project(
         .filter(|id| !history.contained.contains(**id))
         .map(|id| Member::Feature((*id).clone()))
         .collect::<BTreeSet<_>>();
-    let mut places = places(ir, &definition, objects, assembly.nodes, losses);
-    places.extend(unresolved_places(objects, &assembly.nodes.unresolved));
+    let mut places = places(ir, &definition, &source, assembly.nodes, losses);
+    places.extend(unresolved_places(&source, &assembly.nodes.unresolved));
     grouped.extend(places.iter().map(|place| Member::Feature(place.id.clone())));
     features.extend(places);
-    let joints = joints::project(ir, &definition, assembly, objects, properties, losses);
+    let joints = joints::project(
+        ir,
+        &definition,
+        assembly,
+        &source,
+        objects,
+        properties,
+        losses,
+    );
     grouped.extend(joints.loose);
     features.extend(joints.features);
     let mut containers = Vec::new();
@@ -124,12 +129,8 @@ pub(crate) fn project(
     let mut body_objects = HashMap::new();
     let mut roots = Vec::new();
     let mut current = Vec::new();
-    let mut restated = Vec::new();
     for body in &history.bodies {
-        let id = ContainerId::from(
-            Identity::from(body.read.id.clone())
-                .with_kind(&cadmpeg_ir::identity_component!("container")),
-        );
+        let id = body_container(&body.read.id);
         let members = body
             .members
             .iter()
@@ -167,13 +168,13 @@ pub(crate) fn project(
             bodies: body.read.outputs.clone(),
             poses: BTreeMap::default(),
             status: source.status(&body.read.object),
-            native_ref: Some(body.read.object.clone()),
+            native_ref: native_record_id(body.read.object.clone()),
         });
-        restated.push((&body.read.id, id.clone(), body.cut()));
         roots.push(id.clone());
         body_containers.insert(body.read.id.clone(), id.clone());
         body_objects.insert(body.read.object.as_str(), id.clone());
         containers.push(Container::Ordered {
+            name: source.label(&body.read.object),
             id,
             kind: OrderedKind::Body,
             members,
@@ -191,6 +192,7 @@ pub(crate) fn project(
         ));
         roots.push(id.clone());
         containers.push(Container::Unordered {
+            name: None,
             id,
             kind: UnorderedKind::Group,
             members: grouped.clone(),
@@ -299,7 +301,7 @@ pub(crate) fn project(
             bodies: read.outputs.clone(),
             poses: BTreeMap::default(),
             status: source.status(&read.object),
-            native_ref: Some(read.object.clone()),
+            native_ref: native_record_id(read.object.clone()),
         });
     }
     ir.design.scopes.push(DesignScope {
@@ -312,13 +314,6 @@ pub(crate) fn project(
         unproduced: BTreeSet::new(),
         unstated: None,
     });
-    for (body, container, cut) in restated {
-        ir.model.restated_mut().record(
-            body.as_str(),
-            Restater::Record(container.as_str().to_owned()),
-            cut,
-        );
-    }
     Ok(())
 }
 
@@ -418,7 +413,7 @@ fn spanned_definitions<'a>(
 fn places(
     ir: &CadIr,
     definition: &ProductDefinitionId,
-    objects: &[ObjectRecord],
+    source: &Source<'_>,
     nodes: &ProductNodes,
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature> {
@@ -441,7 +436,7 @@ fn places(
         .iter()
         .filter(|occurrence| owned.contains(&occurrence.id))
     {
-        if let Some(object) = occurrence.native_ref.as_deref() {
+        if let Some(object) = occurrence.native_ref.as_ref().map(Identity::as_str) {
             by_object.entry(object).or_default().push(occurrence);
         }
     }
@@ -449,11 +444,7 @@ fn places(
         .model
         .product_definitions
         .iter()
-        .filter_map(|definition| Some((&definition.id, definition.native_ref.as_deref()?)))
-        .collect::<HashMap<_, _>>();
-    let names = objects
-        .iter()
-        .map(|object| (object.id().as_str(), object.name()))
+        .filter_map(|definition| Some((&definition.id, definition.native_ref.as_ref()?.as_str())))
         .collect::<HashMap<_, _>>();
     let mut features = Vec::new();
     for link in nodes
@@ -503,9 +494,7 @@ fn places(
         features.push(Feature {
             unstated: None,
             id,
-            name: names
-                .get(link.object.as_str())
-                .map(|name| (*name).to_owned()),
+            name: source.label(&link.object),
             suppressed: None,
             definition: FeatureDefinition {
                 operation,
@@ -516,7 +505,7 @@ fn places(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(link.object.clone()),
+            native_ref: native_record_id(link.object.clone()),
         });
     }
     features
@@ -525,7 +514,7 @@ fn places(
 /// The feature of each link given up for a member or element list
 /// stored in a form the decoder cannot read: a `Place` whose operation is
 /// unresolved, at the placement the link stores (§3.3).
-fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) -> Vec<Feature> {
+fn unresolved_places(source: &Source<'_>, unresolved: &[UnresolvedLink]) -> Vec<Feature> {
     let mut features = Vec::new();
     for link in unresolved {
         let Ok(id) = FeatureId::mint(format!(
@@ -537,10 +526,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
         features.push(Feature {
             unstated: None,
             id,
-            name: objects
-                .iter()
-                .find(|object| object.id() == &link.object)
-                .map(|object| object.name().to_owned()),
+            name: source.label(&link.object),
             suppressed: None,
             definition: FeatureDefinition {
                 operation: FeatureOperation::unresolved(OperationFamily::Place),
@@ -551,7 +537,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
             placement: link.placement.and_then(fixed).map(Box::new),
             component: None,
             driven_by: None,
-            native_ref: Some(link.object.clone()),
+            native_ref: native_record_id(link.object.clone()),
         });
     }
     features
@@ -662,9 +648,16 @@ fn frame_value(frame: FiniteFrame) -> Option<FrameValue> {
     })
 }
 
+/// The container of the Body `body`.
+pub(super) fn body_container(body: &FeatureId) -> ContainerId {
+    ContainerId::from(
+        Identity::from(body.clone()).with_kind(&cadmpeg_ir::identity_component!("container")),
+    )
+}
+
 /// What the projection reads from the document's object records beside the
 /// decoded features.
-struct Source<'a> {
+pub(super) struct Source<'a> {
     /// The objects `FreeCAD` marks `Touched`, out of date.
     touched: BTreeSet<&'a str>,
     /// The properties each object stores, by object and name.
@@ -674,7 +667,7 @@ struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    fn of(objects: &'a [ObjectRecord], properties: &'a [PropertyRecord]) -> Self {
+    pub(super) fn of(objects: &'a [ObjectRecord], properties: &'a [PropertyRecord]) -> Self {
         let touched = objects
             .iter()
             .filter(|object| object.attributes.get("Touched").map(String::as_str) == Some("1"))
@@ -696,6 +689,11 @@ impl<'a> Source<'a> {
     /// The property `name` that object `object` stores.
     fn property(&self, object: &str, name: &str) -> Option<&'a PropertyRecord> {
         self.properties.get(&(object, name)).copied()
+    }
+
+    /// The `Label` that object `object` stores, its user-visible name.
+    fn label(&self, object: &str) -> Option<String> {
+        self.property(object, "Label")?.label().map(str::to_owned)
     }
 
     /// The `Placement` that object `object` stores, as a construction: `None`
@@ -748,46 +746,21 @@ fn multi_transform_stages<'a>(
 
 /// The design objects of the document and the `PartDesign::Body` objects among
 /// them.
-struct History<'a> {
+pub(super) struct History<'a> {
     features: BTreeMap<&'a FeatureId, &'a ReadFeature>,
-    bodies: Vec<BodyHistory<'a>>,
+    pub(super) bodies: Vec<BodyHistory<'a>>,
     contained: BTreeSet<FeatureId>,
 }
 
 /// A `PartDesign::Body`: its members in `Group` order and its `Tip`.
-struct BodyHistory<'a> {
-    read: &'a ReadFeature,
-    tree: &'a ReadBody,
-    members: Vec<FeatureId>,
-    tip: Option<FeatureId>,
-}
-
-impl BodyHistory<'_> {
-    /// The fields of the Body's model feature that its container does not
-    /// state.
-    fn cut(&self) -> Vec<&'static str> {
-        let mut cut = Vec::new();
-        if self.read.arena_copy.is_some()
-            || self.tree.children != self.members
-            || self.tree.tip != self.tip
-        {
-            cut.push("definition");
-            if !self.read.dependencies.is_empty() {
-                cut.push("dependencies");
-            }
-        }
-        if !self.read.name.trim().is_empty() {
-            cut.push("name");
-        }
-        if self.read.suppressed.is_some() {
-            cut.push("suppressed");
-        }
-        cut
-    }
+pub(super) struct BodyHistory<'a> {
+    pub(super) read: &'a ReadFeature,
+    pub(super) members: Vec<FeatureId>,
+    pub(super) tip: Option<FeatureId>,
 }
 
 impl<'a> History<'a> {
-    fn of(read: &'a [ReadFeature], source: &Source<'_>) -> Self {
+    pub(super) fn of(read: &'a [ReadFeature], source: &Source<'_>) -> Self {
         let mut ordered = read.iter().collect::<Vec<_>>();
         ordered.sort_by_key(|feature| (feature.ordinal, &feature.id));
         let mut features = BTreeMap::new();
@@ -811,7 +784,6 @@ impl<'a> History<'a> {
             let tip = tree.tip.clone().filter(|tip| members.contains(tip));
             bodies.push(BodyHistory {
                 read: feature,
-                tree,
                 members,
                 tip,
             });
@@ -872,7 +844,7 @@ fn feature(
     Feature {
         unstated: None,
         id: read.id.clone(),
-        name: Some(read.name.clone()),
+        name: read.name.clone(),
         suppressed: read.suppressed.map(Dimension::Literal),
         definition: FeatureDefinition {
             operation,
@@ -894,7 +866,7 @@ fn feature(
         },
         component: None,
         driven_by: None,
-        native_ref: Some(read.object.clone()),
+        native_ref: native_record_id(read.object.clone()),
     }
 }
 

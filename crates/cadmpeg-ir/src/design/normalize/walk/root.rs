@@ -151,6 +151,7 @@ impl Walk for Container {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
         match self {
             Self::Ordered {
+                name: _,
                 id: _,
                 kind: _,
                 members: _,
@@ -159,6 +160,7 @@ impl Walk for Container {
                 placement,
             } => placement.walk(into),
             Self::Unordered {
+                name: _,
                 id: _,
                 kind: _,
                 members: _,
@@ -462,7 +464,6 @@ impl Walk for ParameterProgram {
             stage: _,
             name: _,
             body,
-            native_ref: _,
         } = self;
         body.walk(into)?;
         Ok(())

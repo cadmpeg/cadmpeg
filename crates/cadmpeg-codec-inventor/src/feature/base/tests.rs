@@ -6,7 +6,6 @@ use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::loss::LossKind;
 
 use crate::feature::base::{
@@ -385,17 +384,21 @@ fn project_records_without_final_body(
     let features = crate::feature::inventory(&ctx, &document).expect("feature inventory");
     let design = crate::design::inventory(&ctx, &document).expect("design inventory");
     let sketches = crate::sketch::inventory(&ctx, &document).expect("sketch inventory");
-    let mut ir = decode(&design_recs, &base_recs);
-    ir.model.feature_result_topologies.clear();
-    for feature in &mut ir.model.features {
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: cadmpeg_ir::features::NativeFeatureKind::Other("Base".into()),
-                parameters: std::collections::BTreeMap::new(),
-            }));
-    }
+    let ir = decode(&design_recs, &base_recs);
+    let nodes = features
+        .features
+        .iter()
+        .map(|source| {
+            let label = features.labels.iter().find(|label| {
+                label.identity.segment_token == source.identity.segment_token
+                    && label.header.owner.record_ordinal() == Some(source.identity.record_ordinal)
+            });
+            crate::feature::node::Node::feature(&source.identity, source.id(), 0, label)
+                .expect("node")
+        })
+        .collect::<Vec<_>>();
     let keys: Vec<BodyNativeKey> = Vec::new();
+    let mut operations = crate::feature::operation::Operations::new();
     let projection = crate::feature::base::project(
         &ctx,
         &crate::feature::base::Inputs {
@@ -404,10 +407,11 @@ fn project_records_without_final_body(
             design: &design,
             transforms: &sketches.transforms,
             keys: &keys,
+            bodies: &ir.geometry.bodies,
+            nodes: &nodes,
             states: Some(states),
         },
-        &mut crate::feature::operation::Operations::new(),
-        &mut ir,
+        &mut operations,
     )
     .expect("Base projection");
     let codes = projection
@@ -415,23 +419,25 @@ fn project_records_without_final_body(
         .iter()
         .map(|note| note.code.clone())
         .collect();
-    if projection.transferred == 2 {
-        assert_eq!(ir.model.feature_result_topologies.len(), 2);
-        for result in &ir.model.feature_result_topologies {
-            assert_eq!(result.bodies().len(), 1);
-            assert!(result.bodies()[0].as_str().ends_with("-3"));
-        }
-        for feature in &ir.model.features {
+    if projection.results.len() == 2 {
+        for result in &projection.results {
+            assert_eq!(result.bodies.len(), 1);
+            let options = &projection.options[&result.output_of];
+            assert!(
+                options.contains_key(&cadmpeg_ir::codec_name!("inventor:base_result_body_link"))
+            );
+            assert!(result.bodies[0].as_str().ends_with("-3"));
+            let node = nodes
+                .iter()
+                .find(|node| node.id == result.output_of)
+                .expect("result node");
             assert!(matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
+                operations.get(&node.record),
+                Some(crate::feature::operation::Operation::Stored { .. })
             ));
-            assert!(feature.source_properties.contains_key("result_body_link"));
         }
-    } else {
-        assert!(ir.model.feature_result_topologies.is_empty());
     }
-    (projection.transferred, codes)
+    (projection.results.len(), codes)
 }
 
 #[test]

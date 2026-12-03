@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::super::joint::Places;
-use super::super::read::Scope;
+use super::super::read::{Index, Scope};
 use super::super::records::Records;
 use super::*;
 use crate::design::assembly::operand_keys::OperandKeys;
@@ -33,6 +33,8 @@ use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::Fraction;
+
+mod named_delete_face;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
@@ -293,7 +295,7 @@ impl Document {
             owner: Some(ParameterOwner::Feature(self.id())),
             position: None,
             name: None,
-            kind,
+            kind: Some(kind),
             unit: None,
             definition: ParameterDefinition::Unset,
             value: Some(value),
@@ -335,8 +337,15 @@ impl Document {
             spanned: &spanned,
             definitions: &definitions,
             places: &places,
+            inserted: None,
         };
-        let read = Read::new(&self.records, &self.ir, &self.sketches, &ids, &scope);
+        let index = Index::new(
+            &self.records,
+            &self.ir.model.assets,
+            None,
+            (&self.ir.geometry.bodies, &self.ir.geometry.subds),
+        );
+        let read = Read::new(&index, &self.sketches, &ids, scope);
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
@@ -351,10 +360,12 @@ impl Document {
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: Some(self.records.design_parameter_scopes[0].id.clone()),
+            native_ref: cadmpeg_ir::native::native_record_id(
+                self.records.design_parameter_scopes[0].id.clone(),
+            ),
         }];
         let mut losses = Vec::new();
-        let marks = crate::test_support::with_decode_context(|ctx| {
+        let (marks, _) = crate::test_support::with_decode_context(|ctx| {
             project(
                 ctx,
                 &mut features,
@@ -387,15 +398,30 @@ impl Stated {
         self.marks.iter().map(value).collect()
     }
 
+    /// Whether the operation states every operand.
     pub(in crate::design_v11) fn complete(&self) -> bool {
-        !self.marked && self.losses.is_empty()
+        !self.marked && !self.noted(F3dLossCode::FeatureDesignOperandOmitted)
     }
 
-    /// Whether the one loss names `operand`.
+    pub(in crate::design_v11) fn noted(&self, code: F3dLossCode) -> bool {
+        self.losses.iter().any(|loss| loss.code == code.kind())
+    }
+
+    /// Whether the note of the operands in the terms of the source names
+    /// `operand`.
+    pub(in crate::design_v11) fn native(&self, operand: &str) -> bool {
+        let native = F3dLossCode::FeatureDesignOperandNative.kind();
+        self.losses
+            .iter()
+            .any(|loss| loss.code == native && loss.message.contains(operand))
+    }
+
+    /// Whether the one loss of omitted operands names `operand`.
     pub(in crate::design_v11) fn lost(&self, operand: &str) -> bool {
-        matches!(self.losses.as_slice(), [loss]
-            if loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind()
-                && loss.message.contains(operand))
+        let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
+        let mut losses = self.losses.iter().filter(|loss| loss.code == omitted);
+        matches!((losses.next(), losses.next()), (Some(loss), None)
+            if loss.message.contains(operand))
     }
 }
 
@@ -435,6 +461,97 @@ pub(in crate::design_v11) fn datum(plane: &DesignParameterScope) -> PickTarget {
     }
 }
 
+fn combine_transition(
+    scope: &mut DesignParameterScope,
+    delete: bool,
+    incomplete: bool,
+) -> crate::history_records::AsmHistory {
+    use crate::history_records::{
+        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(1);
+            draft.previous_history_state_id = Some(0);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let mut before = AsmHistoricalTopology {
+        bodies: vec![7],
+        regions: vec![8],
+        shells: vec![9],
+        faces: vec![10],
+        loops: vec![11],
+        coedges: vec![12, 13],
+        edges: vec![14],
+        body_regions: vec![relation(7, vec![8])],
+        region_shells: vec![relation(8, vec![9])],
+        shell_faces: vec![relation(9, vec![10])],
+        face_loops: vec![relation(10, vec![11])],
+        loop_coedges: vec![relation(11, vec![12, 13])],
+        coedge_topology: vec![
+            AsmHistoricalCoedge {
+                coedge: 12,
+                owner_loop: 11,
+                edge: 14,
+                next: 13,
+                previous: 13,
+                radial_next: 13,
+            },
+            AsmHistoricalCoedge {
+                coedge: 13,
+                owner_loop: 11,
+                edge: 14,
+                next: 12,
+                previous: 12,
+                radial_next: 12,
+            },
+        ],
+        ..Default::default()
+    };
+    if incomplete {
+        before.loop_coedges.clear();
+    }
+    let after = if delete {
+        AsmHistoricalTopology::default()
+    } else {
+        before.clone()
+    };
+    let state = |state_id, next_ref, topology| {
+        (
+            AsmDeltaState {
+                id: format!("f3d:asm-delta-state#{state_id}"),
+                parent: "f3d:asm-history#1".into(),
+                byte_offset: 0,
+                state_id,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref,
+                node_index: state_id,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(topology),
+            Vec::new(),
+        )
+    };
+    crate::test_support::history::history(
+        "f3d:asm-history#1".into(),
+        0,
+        None,
+        false,
+        vec![state(1, Some(0), after), state(0, None, before)],
+    )
+}
+
 #[test]
 fn combine_names_its_body_records_and_the_tools_it_keeps() {
     use crate::records::feature::combine::{
@@ -466,8 +583,67 @@ fn combine_names_its_body_records_and_the_tools_it_keeps() {
         created_body_nodes: Vec::new(),
         consumed_body_nodes: Vec::new(),
     });
+    let mut join_scope = scope.clone();
+    let DesignScopePayloadMut::Combine(join) = join_scope.payload_mut() else {
+        panic!("combine scope")
+    };
+    join.operation.as_mut().unwrap().operation = BooleanKind::Join;
+    let join = Document::new([join_scope]).stated();
+    assert!(join.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
+    let FeatureOperation::Combine(combine) = join.operation else {
+        panic!("expected a combine")
+    };
+    assert_eq!(combine.op, Some(BooleanOp::Join));
+    assert_eq!(combine.tools_after, Some(ToolDisposition::Kept));
+
+    for (deleted, expected, loss) in [
+        (
+            false,
+            BooleanOp::Cut,
+            Some(F3dLossCode::FeatureCombineKeptToolsCutAssumed),
+        ),
+        (true, BooleanOp::Join, None),
+    ] {
+        let mut resolved_scope = scope.clone();
+        let DesignScopePayloadMut::Combine(combine) = resolved_scope.payload_mut() else {
+            panic!("combine scope")
+        };
+        combine.operation.as_mut().unwrap().operation = BooleanKind::Join;
+        let history = combine_transition(&mut resolved_scope, deleted, false);
+        let mut document = Document::new([resolved_scope]);
+        document.records.histories.push(history);
+        let stated = document.stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureCombineKeptToolsCutAssumed),
+            loss.is_some()
+        );
+        assert!(!stated.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
+        let FeatureOperation::Combine(combine) = stated.operation else {
+            panic!("expected a combine")
+        };
+        assert_eq!(combine.op, Some(expected));
+    }
+
+    let mut unread_scope = scope.clone();
+    let DesignScopePayloadMut::Combine(combine) = unread_scope.payload_mut() else {
+        panic!("combine scope")
+    };
+    combine.operation.as_mut().unwrap().operation = BooleanKind::Join;
+    let history = combine_transition(&mut unread_scope, true, true);
+    let mut document = Document::new([unread_scope]);
+    document.records.histories.push(history);
+    let unread = document.stated();
+    assert!(unread.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
+    assert!(!unread.noted(F3dLossCode::FeatureCombineKeptToolsCutAssumed));
+    let FeatureOperation::Combine(combine) = unread.operation else {
+        panic!("expected a combine")
+    };
+    assert_eq!(combine.op, Some(BooleanOp::Join));
+
     let stated = Document::new([scope]).stated();
     assert!(stated.complete());
+    assert!(stated.noted(F3dLossCode::FeatureDesignOperandNative));
+    assert!(!stated.noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed));
     let FeatureOperation::Combine(combine) = stated.operation else {
         panic!("expected a combine")
     };
@@ -475,6 +651,75 @@ fn combine_names_its_body_records_and_the_tools_it_keeps() {
     assert_eq!(names(&combine.tools), [21]);
     assert_eq!(combine.op, Some(BooleanOp::Cut));
     assert_eq!(combine.tools_after, Some(ToolDisposition::Kept));
+}
+
+#[test]
+fn only_the_operand_list_form_keeps_a_stored_join_with_kept_tools() {
+    use crate::records::feature::combine::{
+        DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
+        DesignCombineOperation, DesignCombineTools,
+    };
+    let resolved = |form, deleted: bool, operation, keep_tools| {
+        let mut scope = scope(DesignFeatureKind::Combine);
+        let DesignScopePayloadMut::Combine(slot) = scope.payload_mut() else {
+            panic!("combine scope")
+        };
+        slot.operation = Some(DesignCombineOperation {
+            form,
+            operation,
+            operation_offset: 0,
+            keep_tools,
+            keep_tools_offset: 0,
+            target_record_index: 11,
+            target_body_node: None,
+            tools: DesignCombineTools {
+                first: DesignCombineBodySelection {
+                    record_index: 12,
+                    external_identity: None,
+                    legacy_external_identity: None,
+                    body_node: None,
+                },
+                additional: Vec::new(),
+            },
+            destination: DesignCombineDestination::default(),
+            created_body_nodes: Vec::new(),
+            consumed_body_nodes: Vec::new(),
+        });
+        let history = combine_transition(&mut scope, deleted, false);
+        let mut document = Document::new([scope]);
+        document.records.histories.push(history);
+        let FeatureOperation::Combine(combine) = document.stated().operation else {
+            panic!("expected a combine")
+        };
+        combine.op
+    };
+    for (form, expected) in [
+        (DesignCombineForm::Standard, BooleanOp::Cut),
+        (DesignCombineForm::Compact, BooleanOp::Cut),
+        (DesignCombineForm::ExtendedReference, BooleanOp::Cut),
+        (DesignCombineForm::OperandLists, BooleanOp::Join),
+    ] {
+        assert_eq!(
+            resolved(form, false, BooleanKind::Join, true),
+            Some(expected),
+            "{form:?}"
+        );
+        assert_eq!(
+            resolved(form, true, BooleanKind::Join, true),
+            Some(BooleanOp::Join),
+            "{form:?}"
+        );
+        assert_eq!(
+            resolved(form, false, BooleanKind::Cut, true),
+            Some(BooleanOp::Cut),
+            "{form:?}"
+        );
+        assert_eq!(
+            resolved(form, false, BooleanKind::Join, false),
+            Some(BooleanOp::Join),
+            "{form:?}"
+        );
+    }
 }
 
 fn split_scope(extend: bool) -> DesignParameterScope {
@@ -532,6 +777,9 @@ fn body_split_names_its_plane_or_its_tool_records() {
         .source_settings
         .contains_key(&cadmpeg_ir::codec_name!("f3d:extend_splitting_tool")));
 
+    let native = Document::new([split_scope(true)]).groups(groups()).stated();
+    assert!(native.noted(F3dLossCode::FeatureDesignOperandNative));
+
     let by_geometry = split(Document::new([split_scope(true)]));
     let SplitMode::ByTools {
         tools: SplitTool::Geometry { tools, extend },
@@ -552,6 +800,7 @@ fn face_split_of_unread_method_keeps_its_operands_under_the_mark() {
             group(2, 102, &[103], DesignOperandRole::ROLE_0X10),
         ])
         .stated();
+    assert!(stated.noted(F3dLossCode::FeatureSplitFaceGroupsUnresolved));
     assert!(stated.marked && stated.lost("the split method"));
     let FeatureOperation::Split(split) = stated.operation else {
         panic!("expected a split")
@@ -588,6 +837,7 @@ fn face_deletion_states_its_faces_and_whether_the_body_heals() {
             .groups([group(0, 100, &[101, 102], DesignOperandRole::ROLE_0X10)])
             .stated();
         assert!(stated.complete());
+        assert!(stated.noted(F3dLossCode::DeleteFaceFrameControlsAssumed));
         let FeatureOperation::DeleteFaces(delete) = stated.operation else {
             panic!("expected a face deletion")
         };
@@ -634,6 +884,9 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
             outside: None,
         });
     };
+    assert!(document
+        .stated()
+        .noted(F3dLossCode::FeatureShellTableMembersAssumed));
     let closed = shell(&document);
     assert_eq!(names(closed.bodies.as_ref().unwrap()), [101]);
     assert!(picks(&closed.removed).is_empty());
@@ -646,6 +899,9 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
     );
     let mut document = document.groups([group(1, 102, &[103, 104], DesignOperandRole::ROLE_0X10)]);
     assert_eq!(names(&shell(&document).removed), [103, 104]);
+    assert!(document
+        .stated()
+        .noted(F3dLossCode::FeatureShellGroupRolesAssumed));
     // The source does not store which of the faces of a chain are its seeds.
     chained(&mut document);
     let Picks::Rule {
@@ -658,6 +914,62 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
     };
     assert!(terms.is_empty());
     assert_eq!(resolved.as_slice().len(), 2);
+}
+
+/// A shell that stores an inside wall of 0.25 cm and an outside wall of
+/// 0.5 cm states both offsets, in millimetres, and sharp corners.
+#[test]
+fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
+    let mut scope = scope(DesignFeatureKind::Shell);
+    let DesignScopePayloadMut::Shell(slot) = scope.payload_mut() else {
+        panic!("shell scope")
+    };
+    *slot = Some(crate::records::feature::direct_face::DesignShellOperation {
+        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.25).unwrap(),
+        thickness_record_index: 93,
+        thickness_offset: 0,
+        outward: false,
+        outward_offset: 0,
+        wall_slots: Some(crate::records::feature::direct_face::DesignShellWallSlots {
+            tangent_chain: false,
+            rounded_corners: false,
+            outside: Some(
+                crate::records::feature::direct_face::DesignShellOutsideWall {
+                    thickness: cadmpeg_ir::scalar::PositiveReal::new(0.5).unwrap(),
+                    thickness_record_index: 94,
+                    thickness_offset: 0,
+                },
+            ),
+        }),
+        prefix_flag: None,
+        auxiliary_references: Vec::new(),
+    });
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X10)])
+        .stated();
+    assert!(stated.complete());
+    let FeatureOperation::Shell(shell) = stated.operation else {
+        panic!("expected a shell")
+    };
+    let Picks::Rule { terms, .. } = &shell.removed.picks else {
+        panic!("expected the stored faces")
+    };
+    let [term] = terms.as_slice() else {
+        panic!("expected one term")
+    };
+    assert_eq!(term.seeds.as_slice().len(), 1);
+    assert_eq!(
+        term.propagation,
+        Some(cadmpeg_ir::design::selection::Propagation::Off)
+    );
+    assert_eq!(
+        shell.thickness,
+        Some(Thickness::Offsets {
+            outside: Length::new(5.0).map(Dimension::Literal),
+            inside: Length::new(2.5).map(Dimension::Literal),
+        })
+    );
+    assert_eq!(shell.join, Some(OffsetJoin::Sharp));
 }
 
 fn circular(symmetric: bool) -> DesignParameterScope {
@@ -700,6 +1012,7 @@ fn circular(symmetric: bool) -> DesignParameterScope {
 fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
     let seeds = || [group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)];
     let stated = Document::new([circular(false)]).groups(seeds()).stated();
+    assert!(stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
     assert!(stated.complete());
     let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
@@ -731,6 +1044,7 @@ fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
 
     let symmetric = Document::new([circular(true)]).groups(seeds()).stated();
     assert!(symmetric.marked && symmetric.lost("a suppressed instance"));
+    assert!(symmetric.lost("the count and angle on each side of the angular run"));
     let FeatureOperation::Pattern(pattern) = symmetric.operation else {
         panic!("expected a pattern")
     };
@@ -779,7 +1093,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
     use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorToleranceSource};
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
     let plane = work_plane(73);
-    for by_datum in [false, true] {
+    for (by_datum, by_assumption) in [(false, false), (true, false), (false, true)] {
         let mut scope = scope(DesignFeatureKind::Mirror);
         let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {
             panic!("mirror scope")
@@ -798,18 +1112,34 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                 offset: 0,
             }),
             plane_selection_record_index: Some(31),
-            plane: crate::records::feature::patterns::DesignPlane::from_parts(
-                origin,
-                cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0))
-                    .unwrap(),
-            ),
+            plane: (!by_assumption)
+                .then(|| {
+                    crate::records::feature::patterns::DesignPlane::from_parts(
+                        origin,
+                        cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(
+                            0.0, 0.0, 1.0,
+                        ))
+                        .unwrap(),
+                    )
+                })
+                .flatten(),
             construction_plane_scope: None,
-            assumed_plane_scope: None,
+            assumed_plane_scope: by_assumption.then_some(
+                crate::records::feature::mirror::DesignMirrorAssumedPlaneScope {
+                    scope_record_index: plane.record_index,
+                    identity_offset: 0,
+                    unusable_faces: Vec::new(),
+                },
+            ),
         });
         let stated = Document::new([scope, plane.clone()])
             .groups([group(0, 20, &[21], DesignOperandRole::BODIES_B)])
             .stated();
         assert!(stated.complete());
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureMirrorPlaneWorkPlaneAssumed),
+            by_assumption
+        );
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("expected a pattern")
         };
@@ -822,7 +1152,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         );
         let selection = reference(&mirror.plane.inputs[0]);
         let pick = &picks(selection)[0];
-        if by_datum {
+        if by_datum || by_assumption {
             assert_eq!(pick.target, datum(&plane));
             assert_eq!(
                 mirror.plane.resolved.as_ref().unwrap().origin,
@@ -854,6 +1184,10 @@ fn path_document(reordered_owners: bool) -> Document {
         settings_record_index: Some(322),
         settings_byte_offset: Some(1_000),
         total_extent: located(true),
+        start_parameter: Some(Located {
+            value: crate::test_support::real(0.0),
+            offset: 0,
+        }),
         flipped: located(true),
         path_oriented: located(false),
         path_group_record_index: Some(333),
@@ -881,7 +1215,9 @@ fn a_path_pattern_names_the_stored_identity_of_an_assumed_feature_seed() {
     seed.try_edit(|draft| draft.history_state_id = Some(3))
         .unwrap();
     document.records.design_parameter_scopes.push(seed);
-    let FeatureOperation::Pattern(pattern) = document.stated().operation else {
+    let stated = document.stated();
+    assert!(stated.noted(F3dLossCode::FeaturePathPatternFeatureSeedAssumed));
+    let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
     };
     let PatternSeeds::Features { features, .. } = &pattern.seeds else {
@@ -922,8 +1258,31 @@ fn path_pattern_states_the_extent_against_the_path() {
 }
 
 #[test]
+fn an_unread_path_frame_reports_its_start_and_controls() {
+    let mut document = path_document(false);
+    let DesignScopePayloadMut::PathPattern(slot) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("path pattern")
+    };
+    *slot = None;
+    document.parameters.clear();
+    let stated = document.stated();
+    for field in [
+        "the start of the path",
+        "the count",
+        "the distance",
+        "the side of the instances",
+        "the orientation of the instances",
+    ] {
+        assert!(stated.lost(field), "missing {field}: {:?}", stated.losses);
+    }
+}
+
+#[test]
 fn reordered_path_settings_stay_native() {
     let stated = path_pattern(true);
+    assert!(stated.noted(F3dLossCode::FeaturePathPatternReorderedSettingsAssumed));
     let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
     };
@@ -949,6 +1308,7 @@ fn reordered_path_settings_stay_native() {
             "f3d:path_distance",
             "f3d:path_flipped",
             "f3d:path_oriented",
+            "f3d:path_start",
             "f3d:path_total_extent",
         ]
     );
@@ -985,12 +1345,15 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         );
         let sweep = |stated: Stated| {
             assert_eq!(stated.marked, !guided);
+            assert!(stated.noted(F3dLossCode::FeatureSweepResultModeInferred));
             let FeatureOperation::Sweep(sweep) = stated.operation else {
                 panic!("expected a sweep")
             };
             sweep
         };
-        let joined = sweep(document.stated());
+        let stated = document.stated();
+        assert!(stated.lost("the target bodies"));
+        let joined = sweep(stated);
         let SweepSection::Profile(profile) = &joined.section else {
             panic!("expected a profile")
         };
@@ -1023,6 +1386,123 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         document.ir.geometry.bodies.push(sheet);
         assert_eq!(sweep(document.stated()).output.body, Some(BodyForm::Sheet));
     }
+}
+
+/// The face operand at `record` that resolves to the face `slot` of the state
+/// before the feature.
+pub(in crate::design_v11) fn face_operand(
+    record: u32,
+    slot: i64,
+) -> crate::records::topology::face::DesignFaceOperand {
+    crate::records::topology::face::DesignFaceOperand::try_new(
+        crate::records::topology::face::DesignFaceOperandDraft {
+            id: format!("{STREAM}:face-operand#{record}"),
+            scope_record_index: SCOPE,
+            scope_reference_ordinal: 0,
+            group: None,
+            record_index: record,
+            byte_offset: 10,
+            class_tag: "256".to_owned().try_into().unwrap(),
+            paired_byte_offset: 30,
+            paired_class_tag: "257".to_owned().try_into().unwrap(),
+            recipe_record_index: record + 3,
+            recipe_record_byte_offset: 40,
+            recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
+            recipe_prefix_offset: 51,
+            recipe_prefix_bytes: Vec::new(),
+            recipe_references: Vec::new(),
+            recipe_kind: crate::records::recipes::ConstructionRecipeKind::BoundedFace,
+            recipe_program_offset: 60,
+            recipe_program: vec![0, -1],
+            recipe_nodes: Vec::new(),
+            candidate_faces: Vec::new(),
+            unreferenced_candidate_faces: Vec::new(),
+            alternate_selector_candidate_faces: Vec::new(),
+            preceding_candidate_faces: Vec::new(),
+            changed_candidate_faces: Vec::new(),
+            historical_support_contexts: Vec::new(),
+            resolved_face_slots: vec![slot],
+            resolved_active_face: None,
+            next_record_index: record + 20,
+            next_byte_offset: 70,
+        },
+    )
+    .unwrap()
+}
+
+/// The face `slot` of a state, on the plane at height `z`.
+fn face_at(slot: i64, z: f64) -> DesignInputEntity {
+    use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, z),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    DesignInputEntity {
+        entity: DesignGroupEntity::Face,
+        slot,
+        witness: Witness {
+            surface: Some(InlineSurface::Plane(plane)),
+            ..Witness::default()
+        },
+        reversed: false,
+    }
+}
+
+#[test]
+fn face_split_picks_the_faces_that_its_tool_and_target_operands_resolve_to() {
+    let mut split = scope(DesignFeatureKind::SplitFace);
+    split
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    split.input_states = vec![state(4, vec![face_at(7, 0.0), face_at(8, 5.0)])];
+    let tool = group(0, 100, &[110], DesignOperandRole::ROLE_0X9);
+    let mut document = Document::new([split.clone()]).groups([tool.clone()]);
+    document
+        .records
+        .design_face_operands
+        .push(face_operand(110, 7));
+    let witness = |slot: usize| Some(split.input_states[0].entities[slot].witness.clone());
+
+    let without_target = document.stated();
+    assert!(without_target.lost("the target faces"));
+    let FeatureOperation::Split(held) = without_target.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        targets,
+        tools: SplitTool::Geometry { tools, .. },
+        ..
+    } = held.mode
+    else {
+        panic!("expected a split by geometry")
+    };
+    assert!(matches!(targets.unwrap().picks, Picks::Unread));
+    assert_eq!(picks(&tools)[0].witness, witness(0));
+
+    let mut document = Document::new([split.clone()])
+        .groups([tool, group(2, 200, &[210], DesignOperandRole::ROLE_0X10)]);
+    document
+        .records
+        .design_face_operands
+        .extend([face_operand(110, 7), face_operand(210, 8)]);
+    let FeatureOperation::Split(held) = document.stated().operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        targets,
+        tools: SplitTool::Geometry { tools, .. },
+        ..
+    } = held.mode
+    else {
+        panic!("expected a split by geometry")
+    };
+    assert_eq!(picks(&tools)[0].witness, witness(0));
+    assert_eq!(picks(&targets.unwrap())[0].witness, witness(1));
 }
 
 /// The state `id` before a feature, with the entities that its operands select.
@@ -1098,8 +1578,7 @@ fn pipe_whose_records_are_all_read_is_complete() {
         let mut document = Document::new([]);
         document.records = native.into();
         let stated = document.stated();
-        assert!(!stated.marked);
-        assert!(stated.losses.is_empty());
+        assert!(stated.complete());
         let FeatureOperation::Sweep(sweep) = stated.operation else {
             panic!("expected a sweep")
         };
@@ -1222,4 +1701,39 @@ fn a_pattern_without_its_construction_keeps_its_seeds_under_the_mark() {
             _ => panic!("expected the layout of the scope's kind"),
         }
     }
+}
+
+#[test]
+fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
+    let mut source = scope(DesignFeatureKind::MoveFace);
+    source
+        .try_edit(|draft| {
+            let shift = 118;
+            draft.reference_count_offset =
+                u64::try_from(crate::layout::move_face_marker_zero_prologue::REFERENCE_COUNT)
+                    .unwrap();
+            draft.reference_members = ReferenceRun::located(Vec::new());
+            draft.kind_offset = draft.reference_count_offset + 12;
+            draft.feature_ordinal_offset += shift;
+            draft.frame_length += shift;
+            draft.paired_byte_offset += shift;
+        })
+        .unwrap();
+    assert_eq!(source.reference_members().len(), 0);
+    let document = Document::new([source]);
+    let feature_id = document.id();
+    let stated = document.stated();
+    assert!(matches!(
+        stated.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    let losses = stated
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureNativeValueOmitted.kind())
+        .collect::<Vec<_>>();
+    let [loss] = losses.as_slice() else {
+        panic!("one omission: {losses:?}");
+    };
+    assert!(loss.message.contains(feature_id.as_str()));
 }

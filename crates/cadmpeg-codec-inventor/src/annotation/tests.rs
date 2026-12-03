@@ -3,6 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     Deviations, FitDeviations, LimitSide, Tolerance as DimensionTolerance,
 };
@@ -462,10 +464,7 @@ fn diameter_transfers_symmetric_tolerance_basic_modifier_and_face() {
     assert!(close(lower.get(), -0.15) && close(upper.get(), 0.15));
     assert_eq!(
         dimension.modifiers,
-        [DimensionModifier::Other(cadmpeg_core::nonblank_literal!(
-            "theoretical"
-        ))]
-        .into()
+        [DimensionModifier::TheoreticallyExact].into()
     );
     assert_eq!(
         annotation.targets,
@@ -475,6 +474,29 @@ fn diameter_transfers_symmetric_tolerance_basic_modifier_and_face() {
         .into()]
     );
     assert!(losses(&outcome).is_empty());
+}
+
+#[test]
+fn display_one_is_basic_only_where_the_record_stores_no_tolerance() {
+    let none = Fixture::dimension(0, 1, 0.0, 0.0);
+    let (annotations, _) = run(&none, OWNER_AT);
+    let dimension = dimension_of(&annotations[0]);
+    assert_eq!(dimension.tolerance, Some(DimensionTolerance::Basic));
+    assert!(dimension.modifiers.is_empty());
+    assert!(annotations[0].native_options.is_empty());
+
+    let reversed_limits = Fixture::dimension(3, 1, -0.015, 0.015);
+    let (annotations, outcome) = run(&reversed_limits, OWNER_AT);
+    let dimension = dimension_of(&annotations[0]);
+    assert_eq!(dimension.tolerance, None);
+    assert!(dimension.modifiers.is_empty());
+    assert_eq!(
+        annotations[0]
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("inventor:display")),
+        Some(&NativeOption::Integer(Dimension::Literal(1)))
+    );
+    assert!(!losses(&outcome).is_empty());
 }
 
 #[test]
@@ -881,7 +903,7 @@ fn plain_frame_transfers_with_ordered_datum_system() {
                 tolerance,
                 magnitude,
                 ..
-            } => Some((tolerance.clone(), magnitude.get().value.get())),
+            } => Some((tolerance.clone(), magnitude.as_ref()?.get().value.get())),
             _ => None,
         })
         .expect("geometric tolerance");

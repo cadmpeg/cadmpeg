@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bounded_lateral_cylinder_cap, bounded_lateral_ellipse, Piece, PlaneFrame};
+use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::profiles::PlanarProfileRef;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::test_support::extrusion::distance;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const TOLERANCE: f64 = 1.0e-6;
@@ -200,26 +204,23 @@ fn added_run(
 ) -> Option<PlanarProfileRef> {
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
+    use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
     use crate::history_records::AsmDeltaState;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-        SketchPlacement, SketchProfiles,
-    };
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     let id = SketchId::mint("synthetic:test:sketch#added-prism").unwrap();
     let sketch = Sketch {
         id: id.clone(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     };
     let corners = [
         Point2::new(0.0, 0.0),
@@ -232,11 +233,7 @@ fn added_run(
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:curve#{i}")).unwrap(),
                 id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: corners[i],
-                    end: corners[(i + 1) % 4],
-                })
-                .unwrap(),
+                SketchGeometry::line(corners[i], corners[(i + 1) % 4]).unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -462,27 +459,24 @@ fn two_sided_lateral_bounds_require_continuations_at_both_ends() {
 }
 
 fn concentric_circles() -> (
-    cadmpeg_ir::sketches::Sketch,
-    Vec<cadmpeg_ir::sketches::SketchEntity>,
+    crate::design::sketches::Sketch,
+    Vec<crate::design::sketches::SketchEntity>,
 ) {
+    use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-        SketchPlacement, SketchProfiles,
-    };
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:sketch#floor").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     };
     let entities = [("outer", 3.0), ("inner", 1.75)]
         .into_iter()
@@ -490,11 +484,8 @@ fn concentric_circles() -> (
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(radius).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
@@ -706,29 +697,26 @@ fn run_intersect_with_gaps(
     use super::super::tests::plane_faces;
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
+    use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
     use crate::history_records::{
         AsmDeltaState, AsmHistoricalTransition, AsmHistory, AsmStateSnapshot,
     };
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-        SketchPlacement, SketchProfiles,
-    };
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     use std::collections::{BTreeMap, HashSet};
 
     let id = SketchId::mint("synthetic:test:sketch#intersect").unwrap();
     let sketch = Sketch {
         id: id.clone(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     };
     let entities = lines
         .iter()
@@ -736,11 +724,8 @@ fn run_intersect_with_gaps(
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
                 id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(start.0, start.1),
-                    end: Point2::new(end.0, end.1),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -853,9 +838,9 @@ fn selected_curves(selection: Option<PlanarProfileRef>) -> Vec<String> {
 }
 
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::test_support::extrusion::distance;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
 
 /// Two unit squares side by side whose shared edge is a middle curve. A
 /// body over both squares loses the second square at the Intersect.

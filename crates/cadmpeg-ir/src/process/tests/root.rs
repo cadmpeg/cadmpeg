@@ -116,12 +116,8 @@ fn optional_fields_required_fields_and_unknown_keys() {
     refuses::<ProcessState>(&stored.to_string());
 
     let parameter = to_value(&root::process_parameters().remove(2));
-    assert!(parameter.get("value").is_none() && parameter.get("native_ref").is_none());
-    reads_strictly::<ProcessParameter>(
-        &parameter,
-        &["value", "native_ref"],
-        &["definition", "owner", "name"],
-    );
+    assert!(parameter.get("value").is_none());
+    reads_strictly::<ProcessParameter>(&parameter, &["value"], &["definition", "owner", "name"]);
     let mut unknown_kind = parameter.clone();
     unknown_kind.as_object_mut().unwrap().remove("kind");
     let read: ProcessParameter = read_desktop(&unknown_kind.to_string()).unwrap();

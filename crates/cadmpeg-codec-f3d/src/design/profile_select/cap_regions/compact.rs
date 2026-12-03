@@ -10,10 +10,10 @@ use super::{
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history_records::AsmHistoricalTopology;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{HashMap, HashSet};
 
@@ -23,7 +23,7 @@ const PERPENDICULAR_SIDE: f64 = 1.0e-9;
 const TRANSVERSE_CYLINDER: f64 = 1.0e-9;
 
 pub(in crate::design::profile_select) fn selection_agrees(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     candidate: &ProfileRef,
     state_ids: (i64, i64),
@@ -53,9 +53,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
     let Some((near, far)) = signed_interval(travel) else {
         return Ok(false);
     };
-    let Some(frame) = PlaneFrame::of_sketch(sketch) else {
-        return Ok(false);
-    };
+    let frame = PlaneFrame::of_sketch(sketch);
     let tolerance = resolution.linear_tolerance;
     for (topology, faces) in [
         (
@@ -107,7 +105,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
             if regions.iter().any(|region| {
                 matches!(
                     region,
-                    cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed { .. }
+                    crate::design::profiles::SketchProfileRegion::Trimmed { .. }
                 )
             }) =>
         {
@@ -523,14 +521,13 @@ pub(super) fn split_piece(
 }
 
 fn trimmed_indices(
-    regions: &[cadmpeg_ir::features::profiles::SketchProfileRegion],
+    regions: &[crate::design::profiles::SketchProfileRegion],
     sampled: &[super::Sampled<'_>],
     tolerance: f64,
 ) -> Option<Vec<usize>> {
     let mut selected = Vec::new();
     for region in regions {
-        let cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed { outer_boundary, .. } =
-            region
+        let crate::design::profiles::SketchProfileRegion::Trimmed { outer_boundary, .. } = region
         else {
             return None;
         };
@@ -552,7 +549,7 @@ fn trimmed_indices(
 }
 
 pub(in crate::design::profile_select) fn removed_candidate(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
     travel: &ExtrudeTravel,
@@ -665,7 +662,7 @@ fn floor_regions(
 }
 
 pub(in crate::design::profile_select) fn added_candidate(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
     travel: &ExtrudeTravel,
@@ -694,9 +691,7 @@ pub(in crate::design::profile_select) fn added_candidate(
     else {
         return Ok(None);
     };
-    let Some(frame) = PlaneFrame::of_sketch(sketch) else {
-        return Ok(None);
-    };
+    let frame = PlaneFrame::of_sketch(sketch);
     let Some((height, caps)) = super::far_caps(
         &frame,
         after,
@@ -1082,7 +1077,7 @@ fn plane_material(
 /// The curve and the ordered parameter interval of one boundary piece, which
 /// the two faces on either side of the piece share.
 fn fragment(
-    use_: &cadmpeg_ir::features::profiles::SketchProfileBoundaryUse,
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
 ) -> (&cadmpeg_ir::sketches::SketchEntityId, [u64; 2]) {
     let [first, second] = use_.parameter_range.endpoints();
     (
@@ -1177,7 +1172,7 @@ fn profile_faces(
 /// remains, when a kept face encloses an island, or when the removed regions
 /// disagree with the planes.
 pub(in crate::design::profile_select) fn intersect_candidate(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
     travel: &ExtrudeTravel,
@@ -1216,9 +1211,7 @@ pub(in crate::design::profile_select) fn intersect_candidate(
         return Ok(None);
     }
     planes.retain(|plane| within(plane.offset));
-    let Some(frame) = PlaneFrame::of_sketch(sketch) else {
-        return Ok(None);
-    };
+    let frame = PlaneFrame::of_sketch(sketch);
     for plane in &mut planes {
         let (Some(held_before), Some(held_after)) = (
             plane_material(&frame, before, plane.offset, tolerance),

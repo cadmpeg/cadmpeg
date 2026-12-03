@@ -20,6 +20,7 @@
                 "value": "fcstd:design:feature#Pad"
               }
             ],
+            "name": "Body",
             "rollback": {
               "kind": "end"
             }
@@ -1377,7 +1378,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

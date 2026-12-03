@@ -94,6 +94,10 @@ impl Serialize for DesignParameterScope {
         );
         emit_opt!("placed_occurrences", self.placed_occurrences.as_ref());
         emit_opt!("swept_selection", self.swept_selection.as_ref());
+        emit_opt!("mesh_tessellation", self.mesh_tessellation.as_ref());
+        emit_opt!("form_evidence", self.form_evidence.as_ref());
+        emit_opt!("decal_prefix", self.decal_prefix.as_ref());
+        emit_opt!("product_owner", self.product_owner.as_ref());
         macro_rules! emit_some {
             ($key:literal, $values:expr) => {
                 if !$values.is_empty() {
@@ -101,9 +105,11 @@ impl Serialize for DesignParameterScope {
                 }
             };
         }
+        emit_some!("mesh_sources", self.mesh_sources);
         emit_some!("form_cages", self.form_cages);
         emit_some!("input_states", self.input_states);
         emit_some!("output_bodies", self.output_bodies);
+        emit_opt!("configured_suppression", self.configured_suppression);
         emit_some!("profile_regions", self.profile_regions);
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);

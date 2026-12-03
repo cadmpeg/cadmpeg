@@ -2,12 +2,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::direct_edit::SplitBodyTool;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 use super::*;
 use crate::feature::body_selection::WrapperLink;
@@ -433,7 +431,6 @@ fn blank(source_index: u32) -> FeatureHistoryState {
         state_after: None,
         state_before: None,
         body_key: None,
-        history_body: None,
         binding: Binding::Bound,
     }
 }
@@ -567,28 +564,15 @@ fn source(ordinal: u32, source_index: u32, slots: &[(usize, u32)]) -> PmDcFeatur
     feature
 }
 
-fn neutral(
-    feature: &PmDcFeature,
-    tag: &str,
-    definition: FeatureDefinition,
-) -> cadmpeg_ir::features::Feature {
-    let ctx_arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &ctx_arena, &policy).expect("context");
-    let mut model = crate::feature::native_feature(&ctx, &feature.identity, None, feature.id())
-        .expect("feature");
-    model.source_tag = Some(tag.to_owned());
-    model.evaluation =
-        cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(definition);
-    model
-}
-
-fn stored(feature: &PmDcFeature, tag: &str) -> cadmpeg_ir::features::Feature {
-    neutral(
-        feature,
-        tag,
-        FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
+fn node(feature: &PmDcFeature, family: &str) -> Node {
+    Node::new(
+        &feature.identity,
+        feature.id(),
+        0,
+        None,
+        NodeKind::Feature(family.to_owned()),
     )
+    .expect("node")
 }
 
 /// The record of a Base.
@@ -636,28 +620,11 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
     let wrappers = [10, 11, 12, 13].map(wrapper_property);
     let links = [link(20, 9), link(21, 7)];
     let model = [
-        neutral(
-            &split,
-            SPLIT_TAG,
-            FeatureDefinition::Operation(FeatureOperation::SplitBody {
-                extend_tool: None,
-                targets: BodySelection::Native(wrappers[0].id()),
-                tool: SplitBodyTool::Faces(
-                    cadmpeg_ir::features::selections::FaceSelection::Native("tool".to_owned()),
-                ),
-            }),
-        ),
-        stored(&base, BASE_TAG),
-        neutral(
-            &native_base,
-            "native",
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: cadmpeg_ir::features::NativeFeatureKind::Other("Base".to_owned()),
-                parameters: std::collections::BTreeMap::new(),
-            }),
-        ),
-        stored(&plain, "extrude"),
-        stored(&untagged, "extrude"),
+        node(&split, "Split"),
+        node(&base, "Base"),
+        node(&native_base, "Base"),
+        node(&plain, "Extrude"),
+        node(&untagged, "Extrude"),
     ];
     let joins = [
         wrapper_link(&wrappers[0], &links[0]),
@@ -683,7 +650,10 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
     }
     let inputs = |wrapper_links| Inputs {
         features: &features,
-        nodes: crate::test_support::records::read_with(&model, &operations),
+        nodes: Nodes {
+            nodes: &model,
+            operations: &operations,
+        },
         kernel_links: &links,
         wrapper_links,
         properties: &wrappers,
@@ -712,7 +682,7 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
     let carrier = ActiveCarrierRecord::NotApplicable {
         id: "fixture".to_owned(),
     };
-    assert!(validate(&records, &features, &carrier, Some(&[]))
+    assert!(validate(&records, &features, &carrier)
         .iter()
         .all(|finding| finding.contains("active carrier")));
 
@@ -731,13 +701,16 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
     // A Base whose property vector is not the two-wrapper form has no result wrapper.
     let short = source(2, 5, &[(0, 11)]);
     let features = [short];
-    let model = [stored(&features[0], BASE_TAG)];
+    let model = [node(&features[0], "Base")];
     let operations = BTreeMap::from([(features[0].id(), base_record())]);
     let records = join(
         &index(),
         &Inputs {
             features: &features,
-            nodes: crate::test_support::records::read_with(&model, &operations),
+            nodes: Nodes {
+                nodes: &model,
+                operations: &operations,
+            },
             kernel_links: &links,
             wrapper_links: &joins,
             properties: &wrappers,
@@ -754,18 +727,7 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
     let split = source(1, 5, &[]);
     let wrappers = [wrapper_property(10)];
     let links = [link(20, 9)];
-    let local = BodySelection::local(vec![wrappers[0].id()], wrappers[0].id()).expect("local");
-    let model = [neutral(
-        &split,
-        SPLIT_TAG,
-        FeatureDefinition::Operation(FeatureOperation::SplitBody {
-            extend_tool: None,
-            targets: local,
-            tool: SplitBodyTool::Faces(cadmpeg_ir::features::selections::FaceSelection::Native(
-                "tool".to_owned(),
-            )),
-        }),
-    )];
+    let model = [node(&split, "Split")];
     let joins = [wrapper_link(&wrappers[0], &links[0])];
     let split_id = split.id();
     let features = [split];
@@ -787,7 +749,10 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
         &index(),
         &Inputs {
             features: &features,
-            nodes: crate::test_support::records::read_with(&model, &operations),
+            nodes: Nodes {
+                nodes: &model,
+                operations: &operations,
+            },
             kernel_links: &links,
             wrapper_links: &joins,
             properties: &wrappers,
@@ -801,10 +766,13 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
 #[test]
 fn a_validated_arena_refuses_a_forged_record() {
     let features = [source(1, 5, &[])];
-    let model = [stored(&features[0], "extrude")];
+    let model = [node(&features[0], "Extrude")];
     let inputs = Inputs {
         features: &features,
-        nodes: crate::test_support::records::read_with(&model, &BTreeMap::new()),
+        nodes: Nodes {
+            nodes: &model,
+            operations: &BTreeMap::new(),
+        },
         kernel_links: &[],
         wrapper_links: &[],
         properties: &[],
@@ -814,10 +782,10 @@ fn a_validated_arena_refuses_a_forged_record() {
         detail: "none".to_owned(),
     };
     let records = join(&index(), &inputs);
-    let ok: Vec<_> = validate(&records, &features, &carrier, Some(&[]));
+    let ok: Vec<_> = validate(&records, &features, &carrier);
     assert_eq!(ok.len(), 1, "{ok:?}");
     let selected = |records: &[FeatureHistoryState]| {
-        validate(records, &features, &carrier, Some(&[]))
+        validate(records, &features, &carrier)
             .into_iter()
             .filter(|finding| !finding.contains("active carrier"))
             .collect::<Vec<_>>()
@@ -936,41 +904,4 @@ fn losses_count_unbound_split_and_base_features_and_unread_chains() {
         bodies: crate::feature::history_bodies::Built::default(),
     })
     .is_empty());
-}
-
-#[test]
-fn a_loft_state_is_bound_only_for_a_loft_record_of_the_feature_with_a_state_after_it() {
-    let state = StateRef {
-        ordinal: 1,
-        state_id: 12,
-    };
-    let loft = |feature: &str, kind: &str| {
-        let mut record = blank(5);
-        record.feature = feature.to_owned();
-        record.kind = kind.to_owned();
-        record.state_after = Some(state);
-        record
-    };
-    let bound = loft("a", LOFT_TAG);
-    assert!(loft_state_bound(std::slice::from_ref(&bound), "a"));
-    // Another feature, or a feature without a record.
-    assert!(!loft_state_bound(std::slice::from_ref(&bound), "b"));
-    assert!(!loft_state_bound(&[], "a"));
-    // A record of another kind under the same feature is no loft state.
-    for kind in ["sweep", BASE_TAG, ""] {
-        assert!(!loft_state_bound(&[loft("a", kind)], "a"), "{kind}");
-    }
-    // No tag lists the loft: the record is unbound and holds no state.
-    let mut unlisted = loft("a", LOFT_TAG);
-    unlisted.state_after = None;
-    unlisted.binding = unbound(UnboundReason::NoTag);
-    assert!(!loft_state_bound(&[unlisted], "a"));
-    // A state after the feature does not bind it without a bound record.
-    let mut unbound_record = loft("a", LOFT_TAG);
-    unbound_record.binding = unbound(UnboundReason::NoPredecessor);
-    assert!(!loft_state_bound(&[unbound_record], "a"));
-    // Another record of the feature can still bind it.
-    let mut stray = loft("a", "sweep");
-    stray.binding = unbound(UnboundReason::NoTag);
-    assert!(loft_state_bound(&[stray, bound], "a"));
 }

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
-use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::container::Container;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::report::Severity;
 
 use crate::layout::{
@@ -31,9 +33,49 @@ fn base_inputs<'a>(
         inventory: features,
         design,
         transforms: &[],
+        bodies: &[],
+        nodes: &[],
         keys,
         states: None,
     }
+}
+
+fn project_base(
+    ctx: &DecodeContext<'_>,
+    inputs: &crate::feature::base::Inputs<'_>,
+    ir: &cadmpeg_ir::CadIr,
+) -> Result<crate::feature::base::Projection, cadmpeg_core::CodecError> {
+    let nodes = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| crate::feature::node::Node {
+            id: feature.id.clone(),
+            record: feature
+                .native_ref
+                .as_ref()
+                .expect("source record")
+                .as_str()
+                .to_owned(),
+            ordinal: 0,
+            name: None,
+            suppressed: None,
+            placed: true,
+            below_end: false,
+            flat_pattern: false,
+            kind: crate::feature::node::NodeKind::Feature("Base".into()),
+        })
+        .collect::<Vec<_>>();
+    let inputs = crate::feature::base::Inputs {
+        bodies: &ir.geometry.bodies,
+        nodes: &nodes,
+        ..*inputs
+    };
+    crate::feature::base::project(
+        ctx,
+        &inputs,
+        &mut crate::feature::operation::Operations::new(),
+    )
 }
 
 #[test]
@@ -59,39 +101,50 @@ fn stored_base_keeps_history_order_suppression_and_native_result_identity() {
         "{:?}",
         neutral.findings
     );
-    assert_eq!(ir.model.features.len(), 2);
-    assert_eq!(ir.model.feature_result_topologies.len(), 2);
-    for feature in &ir.model.features {
+    assert_eq!(ir.design.features.len(), 2);
+    for feature in &ir.design.features {
         assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
+            feature.definition.operation,
+            FeatureOperation::Stored { .. }
         ));
-        assert!(feature.source_properties.contains_key("result_body_link"));
+        assert!(feature.native_ref.is_some());
     }
-    let mut history = ir.model.features.iter().collect::<Vec<_>>();
-    history.sort_unstable_by_key(|feature| feature.ordinal);
+    let members = ir
+        .design
+        .containers
+        .iter()
+        .find_map(|container| match container {
+            Container::Ordered { members, .. } => Some(members),
+            _ => None,
+        })
+        .expect("history");
+    let history = members
+        .iter()
+        .map(|member| {
+            let Member::Feature(id) = member else {
+                panic!("feature member")
+            };
+            ir.design
+                .features
+                .iter()
+                .find(|feature| &feature.id == id)
+                .expect("history feature")
+        })
+        .collect::<Vec<_>>();
     assert!(history[0]
         .native_ref
         .as_ref()
         .expect("source")
+        .as_str()
         .ends_with("-6"));
-    assert_eq!(history[0].ordinal, 1);
-    assert_eq!(history[0].suppressed, Some(true));
+    assert_eq!(history[0].suppressed, Some(Dimension::Literal(true)));
     assert!(history[1]
         .native_ref
         .as_ref()
         .expect("source")
+        .as_str()
         .ends_with("-1"));
-    assert_eq!(history[1].ordinal, 2);
-    assert_eq!(history[1].suppressed, Some(false));
-    for result in &ir.model.feature_result_topologies {
-        assert_eq!(result.bodies().len(), 1);
-        assert_eq!(
-            result.native_ref.as_deref(),
-            Some(result.bodies()[0].as_str())
-        );
-        assert!(result.bodies()[0].as_str().ends_with("-3"));
-    }
+    assert_eq!(history[1].suppressed, Some(Dimension::Literal(false)));
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
@@ -115,25 +168,6 @@ fn stored_base_keeps_history_order_suppression_and_native_result_identity() {
             .any(|finding| finding.severity >= Severity::Error),
         "{findings:?}"
     );
-    for change in 0..2 {
-        let mut changed = ir.clone();
-        if change == 0 {
-            changed.model.features[0].source_properties.insert(
-                cadmpeg_core::nonblank_literal!("result_body_link"),
-                "inventor:pmdc:kernel-entity-link#seg-0".into(),
-            );
-        } else {
-            changed.model.features[0]
-                .source_properties
-                .remove("result_body_link");
-        }
-        let findings = InventorCodec
-            .validate_native(&ctx, &changed, None)
-            .expect("changed native validation");
-        assert!(findings
-            .iter()
-            .any(|finding| finding.message.contains("Base result")));
-    }
 }
 
 #[test]
@@ -168,12 +202,11 @@ fn base_keeps_native_operation_when_result_join_does_not_close() {
             }
         }
         let ir = decode(&design, &base);
-        assert_eq!(ir.model.features.len(), 2);
-        assert!(ir.model.features.iter().all(|feature| matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
+        assert_eq!(ir.design.features.len(), 2);
+        assert!(ir.design.features.iter().all(|feature| matches!(
+            feature.definition.operation,
+            FeatureOperation::Native { .. }
         )));
-        assert!(ir.model.feature_result_topologies.is_empty());
     }
 }
 
@@ -196,11 +229,10 @@ fn base_source_body_uses_its_local_carrier_and_independent_key() {
             0x8000_000a,
         ),
     ));
-    let mut ir = decode(&design, &base);
-    assert_eq!(ir.model.feature_result_topologies.len(), 2);
-    assert!(ir.model.features.iter().all(|feature| matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
+    let ir = decode(&design, &base);
+    assert!(ir.design.features.iter().all(|feature| matches!(
+        feature.definition.operation,
+        FeatureOperation::Stored { .. }
     )));
     let bytes = base_envelope_fixture(
         &acis_sphere_kernel_stream_with_body_key(21_800, 7),
@@ -220,28 +252,18 @@ fn base_source_body_uses_its_local_carrier_and_independent_key() {
     .expect("RSe inventory");
     let inventory = crate::feature::inventory(&ctx, &document).expect("feature inventory");
     let design_inventory = crate::design::inventory(&ctx, &document).expect("design inventory");
-    ir.model.feature_result_topologies.clear();
-    for feature in &mut ir.model.features {
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: cadmpeg_ir::features::NativeFeatureKind::Other("Base".into()),
-                parameters: BTreeMap::new(),
-            }));
-    }
     let mut policy = DecodePolicy::service();
     policy.limits.max_entities = 0;
     let (bounded, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
-    let projection = crate::feature::base::project(
+    let projection = project_base(
         &bounded,
         &base_inputs(&document, &inventory, &design_inventory, &[]),
-        &mut crate::feature::operation::Operations::new(),
-        &mut ir,
+        &ir,
     )
     .expect("Base sources can be bounded independently");
-    assert_eq!(projection.transferred, 0);
-    assert_eq!(projection.losses.len(), ir.model.features.len());
-    for feature in &ir.model.features {
+    assert_eq!(projection.results.len(), 0);
+    assert_eq!(projection.losses.len(), ir.design.features.len());
+    for feature in &ir.design.features {
         assert!(
             projection.losses.iter().any(|note| {
                 note.code == crate::loss::InventorLossCode::FeatureBaseSourceBounded.kind()
@@ -257,10 +279,9 @@ fn base_source_body_uses_its_local_carrier_and_independent_key() {
     design[8].1[link_layout::ENTITY_ID..link_layout::ENTITY_ID + 4]
         .copy_from_slice(&10_u32.to_le_bytes());
     let ir = decode(&design, &base);
-    assert!(ir.model.feature_result_topologies.is_empty());
-    assert!(ir.model.features.iter().all(|feature| matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
+    assert!(ir.design.features.iter().all(|feature| matches!(
+        feature.definition.operation,
+        FeatureOperation::Native { .. }
     )));
 }
 
@@ -283,76 +304,10 @@ fn base_result_follows_nonzero_external_revision_and_segment_indices() {
     base.references.splice(0..0, other_reference);
     design[3].1[header::LEN..header::LEN + 4].copy_from_slice(&2_u32.to_le_bytes());
     let ir = decode(&design, &base);
-    assert_eq!(ir.model.feature_result_topologies.len(), 2);
-    assert!(ir.model.features.iter().all(|feature| matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
+    assert!(ir.design.features.iter().all(|feature| matches!(
+        feature.definition.operation,
+        FeatureOperation::Stored { .. }
     )));
-}
-
-#[test]
-fn base_native_validation_rejects_ambiguous_or_invalid_result_identity() {
-    let (design, base) = fixtures();
-    let ir = decode(&design, &base);
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    for change in 0..5 {
-        let mut changed = ir.clone();
-        if change == 0 {
-            changed
-                .model
-                .feature_result_topologies
-                .push(ir.model.feature_result_topologies[0].clone());
-        } else {
-            let namespace = changed
-                .native
-                .namespace_mut(cadmpeg_ir::codec_id!("inventor"));
-            let arena_name = match change {
-                3 => "segment_meta",
-                4 => "pm_dc_feature_properties",
-                _ => "pm_dc_kernel_entity_links",
-            };
-            let mut records: Vec<serde_json::Value> =
-                namespace.arena_as(arena_name).expect("native records");
-            if change == 1 {
-                records[0]["header_value"] = 1.into();
-            } else if change == 2 {
-                let mut duplicate = records[0].clone();
-                let token = duplicate["segment_token"].as_str().expect("segment token");
-                duplicate["id"] = format!("inventor:pmdc:kernel-entity-link#{token}-2").into();
-                duplicate["record_ordinal"] = 2.into();
-                records.push(duplicate);
-            } else if change == 3 {
-                let target_id = records
-                    .iter()
-                    .find(|record| record["kind"] == "pm_brep")
-                    .expect("current carrier metadata")["segment_id"]
-                    .clone();
-                for record in &mut records {
-                    record["segment_id"] = target_id.clone();
-                }
-            } else {
-                let output = records
-                    .iter_mut()
-                    .find(|record| record["record_ordinal"] == 3)
-                    .expect("result wrapper");
-                output["kind"]["body"]["index"] = 2.into();
-            }
-            namespace
-                .set_arena(&ctx, arena_name, &records)
-                .expect("changed native records");
-        }
-        let findings = InventorCodec
-            .validate_native(&ctx, &changed, None)
-            .expect("changed native validation");
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.message.contains("Base result")),
-            "mutation {change}: {findings:?}"
-        );
-    }
 }
 
 #[test]
@@ -378,7 +333,7 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
     )
     .expect("RSe inventory");
     let features = crate::feature::inventory(&ctx, &document).expect("feature inventory");
-    let mut ir = decode(&design, &base);
+    let ir = decode(&design, &base);
     let design = crate::design::inventory(&ctx, &document).expect("design inventory");
     let keys = ir
         .native
@@ -386,25 +341,15 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
         .expect("native namespace")
         .arena_as("body_native_keys")
         .expect("body keys");
-    ir.model.feature_result_topologies.clear();
-    for feature in &mut ir.model.features {
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: cadmpeg_ir::features::NativeFeatureKind::Other("Base".into()),
-                parameters: BTreeMap::new(),
-            }));
-    }
-    let mut valid_ir = ir.clone();
     assert_eq!(
-        crate::feature::base::project(
+        project_base(
             &ctx,
             &base_inputs(&document, &features, &design, &keys),
-            &mut crate::feature::operation::Operations::new(),
-            &mut valid_ir
+            &ir
         )
         .expect("valid Base projection")
-        .transferred,
+        .results
+        .len(),
         2
     );
     let target_id = document
@@ -423,15 +368,14 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
         }
     }
     assert_eq!(
-        crate::feature::base::project(
+        project_base(
             &ctx,
             &base_inputs(&document, &features, &design, &keys),
-            &mut crate::feature::operation::Operations::new(),
-            &mut ir
+            &ir
         )
         .expect("ambiguous Base projection")
-        .transferred,
+        .results
+        .len(),
         0
     );
-    assert!(ir.model.feature_result_topologies.is_empty());
 }

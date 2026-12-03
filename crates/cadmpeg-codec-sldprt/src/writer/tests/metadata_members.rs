@@ -510,6 +510,8 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
         crate::writer::RetainedBlockPatches {
             active_configuration: false,
             edited_parameters: &HashSet::new(),
+            configurations: &[],
+            parameters: &[],
             native: None,
             source: None,
             member_reads: &crate::writer::default_properties::PropertyReads::default(),
@@ -932,17 +934,20 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
             partition,
         );
         let source = decoded.ir().clone();
+        let active = source.design.scopes[0].active_configuration.as_ref();
         let selected = source
-            .model
+            .design
             .configurations
             .iter()
-            .find(|configuration| configuration.active)
+            .find(|configuration| Some(&configuration.id) == active)
             .unwrap();
-        assert_eq!(selected.name.as_deref(), Some("Saved"));
-        assert_eq!(selected.source_index, indexed.then_some(0));
-        if selected.source_index.is_none() {
-            assert!(selected.bodies.is_none());
-        }
+        assert_eq!(
+            selected
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("Saved")
+        );
         edit_radius(&mut decoded.ir_mut());
         let mut unchanged = Vec::new();
         crate::test_support::plan_inherited_write(
@@ -963,10 +968,15 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
         // while the untouched complete Keywords bytes must still replay.
         let source_native = sldprt_native(&source);
         assert_eq!(source_native.feature_histories.len(), 1);
+        let native_configuration = &source_native.feature_histories[0].configurations[0];
         assert_eq!(
-            source_native.feature_histories[0].configurations[0].source_index,
-            selected.source_index
+            selected
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some(native_configuration.id.as_str())
         );
+        assert_eq!(native_configuration.source_index, indexed.then_some(0));
         let original_history = scan
             .blocks
             .iter()
@@ -1011,16 +1021,19 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
             let readback = SldprtCodec
                 .decode(&mut Cursor::new(renamed), &DecodeOptions::default())
                 .unwrap();
+            let ir = readback.ir();
+            let active = ir.design.scopes[0].active_configuration.as_ref();
+            let selected = ir
+                .design
+                .configurations
+                .iter()
+                .find(|configuration| Some(&configuration.id) == active)
+                .unwrap();
             assert_eq!(
-                readback
-                    .ir()
-                    .model
-                    .configurations
-                    .iter()
-                    .find(|configuration| configuration.active)
-                    .unwrap()
+                selected
                     .name
-                    .as_deref(),
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str),
                 Some("RenamedSaved")
             );
         }

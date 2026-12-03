@@ -11,7 +11,6 @@ use cadmpeg_registry::Format;
 
 use crate::application::artifact_store::FileDestination;
 use crate::application::document::LoadedDocument;
-#[cfg(any(feature = "iges", feature = "rhino", feature = "step"))]
 use crate::application::refusal::ConversionRefusal;
 
 #[cfg(any(feature = "iges", feature = "rhino", feature = "step"))]
@@ -347,6 +346,32 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
     }
 }
 
+#[test]
+fn a_writer_failure_is_a_typed_plan_refusal_with_the_completed_reports() {
+    let conversion = prepared(
+        CadIr::empty(),
+        Format::Cadir,
+        Box::new(NotImplementedEncoder),
+        StrictnessFlags::default(),
+    );
+    let Err(error) = conversion.plan() else {
+        panic!("the writer fails");
+    };
+    let refusal = error.refusal().expect("a writer failure is a refusal");
+    let report = cadmpeg_core::serde_erase::json::to_value(refusal.report()).unwrap();
+    assert_eq!(report["code"], "encode_failed");
+    assert_eq!(report["stage"], "plan");
+    assert!(
+        report["message"]
+            .as_str()
+            .unwrap()
+            .contains("writer path is not implemented"),
+        "{report}"
+    );
+    assert!(refusal.evidence().reports.check.is_some());
+    assert_eq!(error.exit_code(), 2);
+}
+
 /// A writer implementation failure is not evidence of an export loss,
 /// even when the application would reject real plan losses.
 #[test]
@@ -362,9 +387,12 @@ fn not_implemented_plan_failure_is_not_reclassified_as_export_loss() {
     };
     assert_eq!(
         error.to_string(),
-        "not implemented yet: writer path is not implemented"
+        "encode failed: not implemented yet: writer path is not implemented"
     );
-    assert!(error.refusal().is_none());
+    assert!(matches!(
+        error.refusal(),
+        Some(ConversionRefusal::EncodeFailed { .. })
+    ));
 }
 
 /// A failed plan returns its own refusal, whatever the check found and
@@ -396,9 +424,12 @@ fn a_failed_plan_returns_its_own_refusal_under_reject_errors() {
         };
         assert_eq!(
             error.to_string(),
-            "not implemented yet: writer path is not implemented"
+            "encode failed: not implemented yet: writer path is not implemented"
         );
-        assert!(error.refusal().is_none());
+        assert!(matches!(
+            error.refusal(),
+            Some(ConversionRefusal::EncodeFailed { .. })
+        ));
     }
 }
 
@@ -820,7 +851,7 @@ fn an_error_without_an_entity_refuses_a_step_export_under_reject_errors() {
     };
 
     let (document, _) = checked_design_history();
-    let feature_id = document.ir.model.features[0].id.to_string();
+    let feature_id = document.ir.design.features[0].id.to_string();
     for include_design_error in [false, true] {
         let mut conversion = prepared(
             document.ir.clone(),
@@ -876,7 +907,7 @@ fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
     };
 
     let (document, validation) = checked_design_history();
-    let feature_id = document.ir.model.features[0].id.to_string();
+    let feature_id = document.ir.design.features[0].id.to_string();
     for inject_error in [false, true] {
         let target = super::export_target(TargetSelection::new(Format::Fcstd, None));
         let mut conversion = PreparedConversion {

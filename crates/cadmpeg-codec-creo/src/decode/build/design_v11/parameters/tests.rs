@@ -137,7 +137,7 @@ fn source_unplaced(parameter: &DesignParameter) -> &[ParameterRef] {
 fn a_section_dimension_is_the_literal_of_its_stored_number() {
     let projected = project_in(&read(1, 1, length(7.62)), UnitSymbol::In);
     assert_eq!(neutral_text(&projected), "0.3[in]");
-    assert_eq!(projected.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(projected.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         projected.value,
         Some(ParameterValue::Number(
@@ -164,11 +164,40 @@ fn a_section_dimension_is_the_literal_of_its_stored_number() {
         neutral_text(&project_one(&read(4, 10, angle(0.5)))),
         "0.5[rad]"
     );
-    assert_eq!(neutral_text(&project_one(&read(5, 99, real(3.0)))), "3");
     assert_eq!(
         neutral_text(&project_one(&read(6, 1, length(0.0)))),
         "0[mm]"
     );
+}
+
+/// A dimension whose type gives no unit states its stored number, and no kind
+/// and no tree.
+#[test]
+fn a_dimension_of_a_type_with_no_unit_states_no_kind() {
+    let projected = project_one(&read(5, 99, real(3.0)));
+    assert_eq!(projected.kind, None);
+    assert_eq!(
+        projected.value,
+        Some(ParameterValue::Number(FiniteReal::new(3.0).expect("value")))
+    );
+    assert!(source_tokens(&projected).is_empty());
+
+    let unread = project_one(&read(6, 99, None));
+    assert_eq!((unread.kind, unread.value), (None, None));
+}
+
+/// A relation that is one reference to a parameter of no kind stays text.
+#[test]
+fn a_reference_between_parameters_of_no_kind_is_no_tree() {
+    let target = assignment(1, "x", "a+1", None);
+    let copy = depends(assignment(2, "y", "X", None), &[&target]);
+    let projected = project_last(&[&target, &copy]);
+    assert_eq!(projected.kind, None);
+    assert_eq!(
+        source_tokens(&projected),
+        [ExpressionToken::Text("X".to_owned())]
+    );
+    assert_eq!(source_unplaced(&projected), [reference(&target)]);
 }
 
 #[test]
@@ -194,14 +223,10 @@ fn a_negative_stored_number_is_a_negated_literal() {
 /// the quantity the dimension's type measures.
 #[test]
 fn an_unread_dimension_states_its_kind_and_no_value() {
-    for (dimension_type, quantity) in [
-        (1, Quantity::LENGTH),
-        (10, Quantity::ANGLE),
-        (99, Quantity::REAL),
-    ] {
+    for (dimension_type, quantity) in [(1, Quantity::LENGTH), (10, Quantity::ANGLE)] {
         let projected = project_one(&read(1, dimension_type, None));
         assert!(source_tokens(&projected).is_empty());
-        assert_eq!(projected.kind, ValueKind::Quantity(quantity));
+        assert_eq!(projected.kind, Some(ValueKind::Quantity(quantity)));
         assert_eq!(projected.value, None);
     }
 }
@@ -213,7 +238,7 @@ fn a_bare_relation_literal_with_no_declared_unit_stays_source_text() {
         source_tokens(&projected),
         [ExpressionToken::Text("1".to_owned())]
     );
-    assert_eq!(projected.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(projected.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
 }
 
 #[test]
@@ -235,11 +260,11 @@ fn a_bracketed_unit_and_a_declared_unit_name_the_literal_unit() {
 #[test]
 fn a_relation_without_a_value_has_the_quantity_of_its_declared_unit() {
     let projected = project_one(&declared(assignment(1, "span", "x+1", None), "inch"));
-    assert_eq!(projected.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(projected.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(projected.unit, Some(single(UnitSymbol::In)));
     assert_eq!(projected.value, None);
     let projected = project_one(&assignment(2, "count", "x+1", None));
-    assert_eq!(projected.kind, ValueKind::Quantity(Quantity::REAL));
+    assert_eq!(projected.kind, None, "a relation with no unit and no value");
 }
 
 #[test]
@@ -313,12 +338,12 @@ fn an_evaluated_quantity_states_its_exponents_and_a_temperature_is_native() {
     ));
     assert_eq!(
         projected.kind,
-        ValueKind::Quantity(Quantity {
+        Some(ValueKind::Quantity(Quantity {
             length: -1,
             mass: 1,
             angle: 0,
             time: -2
-        })
+        }))
     );
     assert_eq!(
         projected.value,
@@ -332,7 +357,7 @@ fn an_evaluated_quantity_states_its_exponents_and_a_temperature_is_native() {
         "0",
         quantity(0.0, [0, 0, 0, 0, 1]),
     ));
-    assert!(matches!(projected.kind, ValueKind::Native(_)));
+    assert!(matches!(projected.kind, Some(ValueKind::Native(_))));
     assert_eq!(projected.value, None);
     assert!(matches!(
         projected.definition,
@@ -441,7 +466,7 @@ fn the_names_a_relation_leaves_out_as_a_cycle_are_named_in_the_note() {
     let result = crate::CreoCodec
         .decode(&mut std::io::Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [r, a, _, _] = result.ir().model.parameters.as_slice() else {
+    let [r, a, _, _] = result.ir().design.parameters.as_slice() else {
         panic!("four curve-expression parameters");
     };
     let notes = result
@@ -500,4 +525,35 @@ fn a_section_dimension_is_placed_by_its_table_row() {
         [Some(1), Some(0)]
     );
     assert_eq!(positions(&[placed(1, 7, 1), placed(2, 8, 0)]), [None, None]);
+}
+
+#[test]
+fn curve_assignments_keep_source_order_not_dependency_order() {
+    let placed = |key, offset, ordinal| {
+        let mut parameter = assignment(key, &format!("p{key}"), "1", real(1.0));
+        parameter.ordinal = ordinal;
+        if let ParameterSource::Assignment { assignment, .. } = &mut parameter.source {
+            assignment.offset = offset;
+        }
+        parameter
+    };
+    let positions = |parameters: &[Parameter]| {
+        let (projected, _) = project_all(parameters, UnitSymbol::Mm);
+        projected
+            .iter()
+            .map(|parameter| parameter.position)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        positions(&[placed(1, 20, 0), placed(2, 10, 1)]),
+        [Some(1), Some(0)]
+    );
+    assert_eq!(
+        positions(&[placed(1, 10, 0), placed(2, 10, 1)]),
+        [None, None]
+    );
+    assert_eq!(
+        positions(&[placed(1, 10, 0), read(2, 1, length(1.0))]),
+        [None, None]
+    );
 }

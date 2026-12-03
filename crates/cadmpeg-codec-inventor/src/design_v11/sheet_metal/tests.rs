@@ -92,7 +92,7 @@ fn sheet_metal_style_states_literal_thickness_radius_and_k() {
     assert_eq!(
         rule.bend.radius,
         Some(Dimension::Literal(
-            PositiveLength::new(1.25).expect("radius")
+            NonNegativeLength::new(1.25).expect("radius")
         ))
     );
     assert_eq!(
@@ -103,7 +103,10 @@ fn sheet_metal_style_states_literal_thickness_radius_and_k() {
     );
     assert_eq!(rule.bend.radius_side, None);
     assert_eq!(rule.name, None);
-    assert_eq!(rule.native_ref, Some(style.id()));
+    assert_eq!(
+        rule.native_ref,
+        cadmpeg_ir::native::native_record_id(style.id())
+    );
 }
 
 #[test]
@@ -472,7 +475,7 @@ fn sheet_metal_binds_projected_length_parameters() {
         owner: None,
         position: None,
         name: cadmpeg_core::text::NonBlankString::new("Thickness"),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Inventor,
@@ -486,7 +489,7 @@ fn sheet_metal_binds_projected_length_parameters() {
         comment: None,
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
-        native_ref: Some(raw.id()),
+        native_ref: cadmpeg_ir::native::native_record_id(raw.id()),
     });
     let mut inventory = FeatureInventory::default();
     let mut style = style(20);
@@ -606,7 +609,7 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
         owner: None,
         position: None,
         name: cadmpeg_core::text::NonBlankString::new("KFactor"),
-        kind: ValueKind::Quantity(Quantity::REAL),
+        kind: Some(ValueKind::Quantity(Quantity::REAL)),
         unit: None,
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Inventor,
@@ -622,7 +625,7 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-        native_ref: Some(raw.id()),
+        native_ref: cadmpeg_ir::native::native_record_id(raw.id()),
     });
     let mut inventory = FeatureInventory::default();
     let mut style = style(20);
@@ -706,7 +709,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(fixture.plate.id()),
+        native_ref: cadmpeg_ir::native::native_record_id(fixture.plate.id()),
     });
     for control in [false, true] {
         let index = inventory
