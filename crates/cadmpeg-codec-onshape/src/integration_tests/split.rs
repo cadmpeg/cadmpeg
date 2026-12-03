@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::test_support::{fixture, review};
+use crate::test_support::{fixture, projection, review};
 use cadmpeg_core::json;
 use serde_json::Value;
 
@@ -10,6 +10,29 @@ fn bundle(kind: &str, parameters: &Value) -> Vec<u8> {
             value["features"][2]["parameters"] = parameters.clone();
         }
     })
+}
+
+fn expression_bundle(kind: &str, parameters: &Value) -> Vec<u8> {
+    projection::with_variables(
+        &bundle(kind, parameters),
+        &[projection::variable(
+            "pattern-factor",
+            "factor",
+            "NUMBER",
+            "numberValue",
+            "1",
+        )],
+        |response| {
+            for row in response["features"][2]["parameters"]
+                .as_array_mut()
+                .unwrap()
+            {
+                if let Some(expression) = row.get_mut("expression") {
+                    *expression = json!(format!("{} * #factor", expression.as_str().unwrap()));
+                }
+            }
+        },
+    )
 }
 
 fn query(key: &str, id: &str) -> Value {
@@ -53,7 +76,7 @@ fn split_maps_retained_intersection_tool_and_validates() {
 
 #[test]
 fn circular_pattern_maps_pitch_and_validates() {
-    let result = review::decode(&bundle(
+    let result = review::decode(&expression_bundle(
         "circularPattern",
         &json!([
             query("entities", "opening"), query("axis", "upright"),
@@ -123,16 +146,16 @@ fn pattern() -> Value {
     ])
 }
 
-fn set(parameters: &mut Value, key: &str, value: Value) {
+fn set(parameters: &mut Value, key: &str, value: &Value) {
     let rows = parameters.as_array_mut().unwrap();
     rows.retain(|row| row["parameterId"] != key);
-    rows.push(json!({"parameterId":key,"value":value}));
+    rows.push(json!({"parameterId":key,"value":value.clone()}));
 }
 
 #[test]
 fn unsupported_controls_keep_the_complete_native_form() {
     let mut parameters = pattern();
-    set(&mut parameters, "unmappedControl", json!(true));
+    set(&mut parameters, "unmappedControl", &json!(true));
     let result = review::decode(&bundle("circularPattern", &parameters));
     assert_eq!(
         review::design_operation(result.ir(), "Corner round")["kind"],
@@ -160,7 +183,7 @@ fn pattern_refusal_controls() {
     ] {
         for kind in ["linearPattern", "circularPattern"] {
             let mut parameters = pattern();
-            set(&mut parameters, key, value.clone());
+            set(&mut parameters, key, &value);
             let result = review::decode(&bundle(kind, &parameters));
             assert_eq!(
                 review::design_operation(result.ir(), "Corner round")["kind"],
@@ -224,7 +247,7 @@ fn split_controls_and_extension() {
         ("extendToCompletion", json!(true), true, ""),
     ] {
         let mut parameters = json!([query("targets", "target"), query("tool", "cutter"), {"parameterId":"splitType","value":"PART"}, {"parameterId":"keepTools","value":true}]);
-        set(&mut parameters, key, value);
+        set(&mut parameters, key, &value);
         let result = review::decode(&bundle("splitPart", &parameters));
         let op = review::design_operation(result.ir(), "Corner round");
         assert_eq!(op["kind"], if accepted { "split" } else { "unresolved" });
@@ -253,8 +276,12 @@ fn split_controls_and_extension() {
 fn feature_pattern_seeds_require_projected_unsuppressed_timeline_members() {
     for mode in ["outside", "suppressed", "refused", "reapply"] {
         let mut parameters = pattern();
-        set(&mut parameters, "patternType", json!("FEATURE"));
-        set(&mut parameters, "reapplyFeatures", json!(mode == "reapply"));
+        set(&mut parameters, "patternType", &json!("FEATURE"));
+        set(
+            &mut parameters,
+            "reapplyFeatures",
+            &json!(mode == "reapply"),
+        );
         let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
             if !path.ends_with("/features.json") {
                 return;
@@ -303,15 +330,15 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
     for kind in ["linearPattern", "circularPattern"] {
         for reversed in [false, true] {
             let mut parameters = pattern();
-            set(&mut parameters, "oppositeDirection", json!(reversed));
-            set(&mut parameters, "hasSecondDir", json!(true));
-            set(&mut parameters, "oppositeDirectionTwo", json!(reversed));
+            set(&mut parameters, "oppositeDirection", &json!(reversed));
+            set(&mut parameters, "hasSecondDir", &json!(true));
+            set(&mut parameters, "oppositeDirectionTwo", &json!(reversed));
             parameters.as_array_mut().unwrap().extend([
                 query("directionTwo", "upright"),
                 json!({"parameterId":"distanceTwo","expression":"16 mm"}),
                 json!({"parameterId":"instanceCountTwo","expression":"2"}),
             ]);
-            let result = review::decode(&bundle(kind, &parameters));
+            let result = review::decode(&expression_bundle(kind, &parameters));
             let op = review::design_operation(result.ir(), "Corner round");
             assert_eq!(op["kind"], "pattern");
             let layout = &op["value"]["layout"]["value"];
@@ -327,8 +354,15 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
                             .unwrap();
                     let parameters = parameters.as_array().unwrap();
                     for (field, text) in [
-                        ("pitch", if name == "first" { "8[mm]" } else { "16[mm]" }),
-                        ("count", if name == "first" { "4" } else { "2" }),
+                        (
+                            "pitch",
+                            if name == "first" {
+                                "8[mm] * $0"
+                            } else {
+                                "16[mm] * $0"
+                            },
+                        ),
+                        ("count", if name == "first" { "4 * $0" } else { "2 * $0" }),
                     ] {
                         let id = &run["run"]["spacing"]["value"][field]["value"];
                         let parameter = parameters.iter().find(|p| &p["id"] == id).unwrap();

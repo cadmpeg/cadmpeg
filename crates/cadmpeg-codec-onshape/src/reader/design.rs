@@ -551,7 +551,8 @@ pub(super) fn project(
                         thin_refused.push((source.id.clone(), refusal.reason));
                     }
                     Some((refusal, code))
-                        if !legacy.is_some_and(|legacy| legacy.covers(&refusal.cause)) =>
+                        if matches!(refusal.cause, Cause::Parameters)
+                            || !legacy.is_some_and(|legacy| legacy.covers(&refusal.cause)) =>
                     {
                         note(
                             notes,
