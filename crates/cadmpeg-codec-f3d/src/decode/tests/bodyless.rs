@@ -133,7 +133,6 @@ fn empty_model_body_ownership_is_final_without_sketch_wire_ownership() {
             mesh_projection: super::super::MeshProjection {
                 count: 0,
                 unjoined: 0,
-                tessellations_by_scope: std::collections::HashMap::new(),
             },
         });
         let bodies = path.component_bodies(&decoded.ir().geometry.bodies, false);

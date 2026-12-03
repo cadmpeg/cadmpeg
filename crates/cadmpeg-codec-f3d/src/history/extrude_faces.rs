@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::ids::FaceId;
 
 use super::extrude_target::Targets;
 use super::face_selections::extrude_selection_state;
@@ -30,19 +29,18 @@ pub(crate) struct Inputs<'a> {
 }
 
 /// State on the operands of each start and end group that selects no face yet
-/// the face that a plane shows. Returns these faces by group.
+/// the face that a plane shows.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     sketches: &[Sketch],
     inputs: &mut Inputs<'_>,
-) -> Result<HashMap<String, FaceId>, CodecError> {
+) -> Result<(), CodecError> {
     let groups = inputs.resolution.groups;
     let groups = unique(groups.iter().map(|group| (group.id.as_str(), group)));
     let held = |id: &str, role| {
         let group = groups.get(id).copied().flatten()?;
         (group.extrude_face_role() == Some(role)).then_some(group)
     };
-    let mut bound = HashMap::new();
     for extrusion in extrusions {
         let Some(sketch) = extrusion
             .profile
@@ -58,7 +56,7 @@ pub(crate) fn bind(
                     if let Some(face) =
                         extrude_start_plane_candidate(group, &inputs.resolution, sketch)
                     {
-                        inputs.retain(group, face, &mut bound);
+                        retain_face_operand_resolution(group, inputs.resolution.operands, &face);
                     }
                 }
             }
@@ -86,24 +84,11 @@ pub(crate) fn bind(
             if let Some(face) =
                 extrude_target_plane_candidate(group, &inputs.resolution, origin, sweep)
             {
-                inputs.retain(group, face, &mut bound);
+                retain_face_operand_resolution(group, inputs.resolution.operands, &face);
             }
         }
     }
-    Ok(bound)
-}
-
-impl Inputs<'_> {
-    fn retain(
-        &mut self,
-        group: &DesignConstructionOperandGroup,
-        face: FaceId,
-        bound: &mut HashMap<String, FaceId>,
-    ) {
-        if retain_face_operand_resolution(group, self.resolution.operands, &face) {
-            bound.insert(group.id.clone(), face);
-        }
-    }
+    Ok(())
 }
 
 /// Whether neither the stored caps nor the operands of `group` show the faces

@@ -1143,7 +1143,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         },
     )?;
     losses.extend(target_losses);
-    let _limit_faces = crate::history::extrude_faces::bind(
+    crate::history::extrude_faces::bind(
         &extrusions,
         &sketches.planar,
         &mut crate::history::extrude_faces::Inputs {

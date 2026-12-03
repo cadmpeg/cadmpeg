@@ -391,7 +391,6 @@ pub(crate) fn project(
             })
             .collect(),
     });
-    let mut restated = Vec::new();
     let mut root = None;
     let mut unwalked = Vec::new();
     for (prefix, (definition, mut projected)) in scopes {
@@ -399,12 +398,7 @@ pub(crate) fn project(
             definitions: spanned,
             bodies,
         } = spans.remove(&prefix).unwrap_or_default();
-        restated.extend(joint::project(
-            &mut projected.features,
-            &definition,
-            &joints,
-            losses,
-        ));
+        joint::project(&mut projected.features, &definition, &joints, losses);
         let bodiless = bodies.is_empty();
         let (current, unproduced) = match projected.containers.first() {
             Some(Container::Ordered {
@@ -527,7 +521,6 @@ pub(crate) fn project(
             ));
         }
     }
-    joint::record(&mut ir.model, restated);
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())

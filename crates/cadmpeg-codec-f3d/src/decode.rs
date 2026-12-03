@@ -3028,8 +3028,6 @@ struct MeshProjection {
     count: usize,
     /// Number of decoded mesh geometry containers that no Design mesh body joins.
     unjoined: usize,
-    /// Tessellation identities grouped by their Design stream and feature scope record.
-    tessellations_by_scope: std::collections::HashMap<(String, u32), Vec<String>>,
 }
 
 fn extend_unique_assets(
@@ -3125,32 +3123,6 @@ fn insert_mesh_texture_table(
     Ok(())
 }
 
-fn insert_mesh_scope_tessellations<'a>(
-    index: &mut std::collections::HashMap<(String, u32), Vec<String>>,
-    stream: &str,
-    record_index: u32,
-    ids: impl IntoIterator<Item = &'a str>,
-) -> Result<(), CodecError> {
-    let mut tessellations = Vec::new();
-    for id in ids {
-        let copy = id.to_owned();
-        tessellations.push(copy);
-    }
-    if tessellations.is_empty() {
-        return Ok(());
-    }
-    let stream = stream.to_owned();
-    let key = (stream, record_index);
-    if index.contains_key(&key) {
-        return Err(CodecError::Malformed(
-            "F3D Design mesh feature scope is not unique".into(),
-        ));
-    }
-
-    index.insert(key, tessellations);
-    Ok(())
-}
-
 /// Embed the archive entry of one mesh texture file as a neutral asset.
 fn mesh_texture_asset(
     ctx: &DecodeContext<'_>,
@@ -3228,7 +3200,6 @@ fn project_mesh_bodies(
             return Ok(MeshProjection {
                 count: 0,
                 unjoined: 0,
-                tessellations_by_scope: std::collections::HashMap::new(),
             });
         }
     };
@@ -3340,10 +3311,9 @@ fn project_mesh_bodies(
         given_up.extend(scan.give_up_entry(ctx, &entry_name, cause, error)?);
     }
     let mut unresolved = std::collections::BTreeMap::new();
-    let mut projection = MeshProjection {
+    let projection = MeshProjection {
         count: bodies.len(),
         unjoined,
-        tessellations_by_scope: std::collections::HashMap::new(),
     };
     for mut body in bodies {
         let texture_table = texture_tables.remove(&body.id).ok_or_else(|| {
@@ -3408,25 +3378,6 @@ fn project_mesh_bodies(
         return Err(CodecError::Malformed(
             "F3D mesh texture table has no joined tessellation body".into(),
         ));
-    }
-    for feature in &native.design_mesh_features {
-        let stream = crate::ids::native_stream(&feature.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-        for scope in feature.scopes() {
-            let mut bodies = feature
-                .bodies()
-                .iter()
-                .filter(|body| body.scope_record_index == Some(scope.record().record_index()))
-                .collect::<Vec<_>>();
-            bodies.sort_by_key(|body| body.scope_body_ordinal);
-            insert_mesh_scope_tessellations(
-                &mut projection.tessellations_by_scope,
-                stream,
-                scope.record().record_index(),
-                bodies
-                    .into_iter()
-                    .filter_map(|body| body.tessellation_id.as_deref()),
-            )?;
-        }
     }
     report_unresolved_mesh_attributes(report, &unresolved);
     Ok(projection)
