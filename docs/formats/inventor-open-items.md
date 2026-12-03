@@ -509,3 +509,11 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 **Known.** The Inventor goldens check two synthetic inputs, `structural` and `primary`, over the inspect and decode branches. The repository holds no `.ipt` or `.iam` fixture. The recorded Inventor evaluation covers 142 real files, whose bytes stay with the evaluator.
 
 **Need.** Golden coverage stays limited to constructed declarations until a committed fixture carries observed real-carrier layouts. Real-carrier behavior needs such a fixture to prove it.
+
+### Schema-41 custom generated-name prefixes
+
+**Question.** Which additional stored schema words can a schema-41 carrier use in custom generated names?
+
+**Known.** The class-chain matched attribute stores schema 41. The class-chain generated name stores the carrier schema. The custom generated-name grammar has a family string followed by 1, 44, a source-name count, source-name pairs, and a family tail. Other prefixes retain the native selection through the unresolved naming-join loss.
+
+**Need.** Save one generated edge with the class-chain naming form and with the custom naming form. Compare the stored schema words, source-name pairs, and matched owner references.

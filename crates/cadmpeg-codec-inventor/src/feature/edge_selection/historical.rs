@@ -143,7 +143,7 @@ pub(in crate::feature) struct SelectedEdge {
 }
 
 pub(crate) const fn supported_schema(schema: u32) -> bool {
-    matches!(schema, 38 | 40 | 42 | 43 | 44)
+    matches!(schema, 38 | 40 | 41 | 42 | 43 | 44)
 }
 
 pub(in crate::feature) fn selected(
