@@ -27,21 +27,36 @@ fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
             &payload,
         ));
         let result = decode(bytes);
-        let model = &result.ir().model;
+        let design = &result.ir().design;
         let geometry = &result.ir().geometry;
         assert_eq!(geometry.bodies, baseline.ir().geometry.bodies);
         assert_eq!(geometry.faces, baseline.ir().geometry.faces);
-        assert_eq!(model.sketches.len(), 2);
-        assert_eq!(model.sketch_entities.len(), 6);
-        assert!(model
-            .sketches
+        assert_eq!(design.sketches.len(), 2);
+        assert_eq!(
+            design
+                .sketch_entities
+                .iter()
+                .filter(|entity| matches!(
+                    entity.definition,
+                    cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+                        cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. }
+                    )
+                ))
+                .count(),
+            6
+        );
+        assert!(design
+            .features
             .iter()
-            .any(|sketch| sketch.name.as_deref() == Some("profile")));
-        assert!(model.sketches.iter().any(|sketch| sketch.name.is_none()));
-        assert!(model
-            .sketches
+            .any(|feature| feature.name.as_deref() == Some("profile")));
+        assert!(design.sketches.iter().any(|sketch| design
+            .features
             .iter()
-            .all(|sketch| sketch.name.as_deref() != Some(description)));
+            .any(|feature| feature.id == sketch.owner && feature.name.is_none())));
+        assert!(design
+            .features
+            .iter()
+            .all(|feature| feature.name.as_deref() != Some(description)));
         let retained = result
             .report()
             .losses
@@ -80,8 +95,8 @@ fn stock_body_partition_retains_inputs_and_current_partition_membership() {
         assert_eq!(result.ir().geometry.bodies, baseline.ir().geometry.bodies);
         assert_eq!(result.ir().geometry.faces, baseline.ir().geometry.faces);
         assert_eq!(
-            result.ir().model.configurations,
-            baseline.ir().model.configurations
+            result.ir().design.configurations,
+            baseline.ir().design.configurations
         );
         assert!(result
             .report()

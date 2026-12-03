@@ -27,8 +27,6 @@ use cadmpeg_ir::design::ops::shared::{
     JointOffset,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::projection::fields::{Field, ModelFeatureField};
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, Members, OccurrencePath, OrderedSelection, PathStep, PickContext,
     PickTarget, Picked, Picks, Selection, StepRef,
@@ -242,8 +240,7 @@ impl<'a> Inputs<'a> {
 /// Restate each joint feature of `features`, a scope's features, from the
 /// joint its scope record binds. `owner` is the scope's definition. A
 /// feature that does not restate keeps its operation, and a loss names it. A
-/// rigid group states every joint of its scope. Returns each feature that
-/// gives up its component.
+/// rigid group states every joint of its scope.
 ///
 /// A feature keeps its component. Where the connector paths do not start at
 /// a component other than the scope's definition and do start at the
@@ -255,7 +252,7 @@ pub(super) fn project(
     owner: &ProductDefinitionId,
     inputs: &Inputs<'_>,
     losses: &mut Vec<LossNote>,
-) -> Vec<FeatureId> {
+) {
     let definitions = features
         .iter()
         .map(|feature| {
@@ -272,7 +269,6 @@ pub(super) fn project(
     let mut unprojected = Vec::new();
     let mut assumed = Vec::new();
     let mut unframed = Vec::new();
-    let mut cleared_features = Vec::new();
     for feature in features.iter_mut() {
         if !matches!(
             feature.definition.operation,
@@ -284,6 +280,9 @@ pub(super) fn project(
             continue;
         }
         let Some(joint) = inputs.bound(feature) else {
+            if feature.native_ref.is_some() {
+                unprojected.push(format!("{} (no joint record binds its scope)", feature.id));
+            }
             continue;
         };
         let site = |at, context_owner| Site {
@@ -320,7 +319,6 @@ pub(super) fn project(
         };
         if cleared {
             feature.component = None;
-            cleared_features.push(feature.id.clone());
         }
         if matches!(&operation, FeatureOperation::Joint(design) if !design.connectors.iter().all(framed))
         {
@@ -358,19 +356,6 @@ pub(super) fn project(
             assumed.len(),
             assumed.join(", ")
         )));
-    }
-    cleared_features
-}
-
-/// State in `model` that each of `features`, as [`project`] returns them,
-/// gives up its component.
-pub(super) fn record(model: &mut cadmpeg_ir::document::Model, features: Vec<FeatureId>) {
-    for feature in features {
-        model.restated_mut().record(
-            feature.as_str(),
-            Restater::Record(feature.as_str().to_owned()),
-            vec![ModelFeatureField::ProductDefinition.key()],
-        );
     }
 }
 

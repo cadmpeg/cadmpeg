@@ -8,8 +8,6 @@ use cadmpeg_ir::topology::EdgeCarrier;
 fn inverse_boundary_cache_reports_distance_and_exact_isocurve_has_no_loss() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let body = crate::test_support::parasolid::triangle_body();
-    let source_stream = cadmpeg_ir::stream_name!("approximation");
-    let source_stream = StreamHandle::new(source_stream);
     for cached in [false, true] {
         let mut out = decode_body(
             &ctx,
@@ -63,13 +61,8 @@ fn inverse_boundary_cache_reports_distance_and_exact_isocurve_has_no_loss() {
             .find(|surface| surface.id == surface_id)
             .unwrap()
             .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface));
-        derive_nurbs_isoparametric_pcurves(
-            &ctx,
-            &mut out,
-            &mut AnnotationBuilder::default(),
-            &source_stream,
-        )
-        .unwrap();
+        derive_nurbs_isoparametric_pcurves(&ctx, &mut out, &mut AnnotationBuilder::default())
+            .unwrap();
         out.losses.extend(out.approximations.take_notes());
         assert_eq!(out.pcurves.len(), 1);
         assert_eq!(out.losses.len(), usize::from(cached));

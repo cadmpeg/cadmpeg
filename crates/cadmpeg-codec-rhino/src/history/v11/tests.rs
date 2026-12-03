@@ -226,6 +226,7 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
         id: group,
         kind: UnorderedKind::Group,
         members,
+        ..
     }] = ir.design.containers.as_slice()
     else {
         panic!("one unordered group");

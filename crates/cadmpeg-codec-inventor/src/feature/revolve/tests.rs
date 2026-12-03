@@ -108,46 +108,71 @@ fn dimension_annotation_data_precedes_the_parameter_tail() {
 
 mod axis_side {
     use super::*;
+    use crate::sketch::read::{frame_value, CurveUse, ReadCurve, SketchAxes};
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::units::FinitePoint2;
+
+    fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
+        let axes = SketchAxes::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(-1.0, 0.0, 0.0),
+        )
+        .expect("plane");
+        ReadSketch {
+            id: SketchId::mint("inventor:test:sketch#1").expect("sketch"),
+            owner: cadmpeg_ir::features::FeatureId::mint("inventor:test:feature#sketch")
+                .expect("feature"),
+            name: None,
+            frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+            axes,
+            profiles,
+            native_ref: None,
+        }
+    }
+
+    fn entity(index: usize, geometry: PlanarCurve) -> ReadEntity {
+        ReadEntity {
+            id: SketchEntityId::mint(format!("inventor:test:entity#{index}")).expect("entity"),
+            sketch: SketchId::mint("inventor:test:sketch#1").expect("sketch"),
+            curve: ReadCurve::geometric(geometry),
+            construction: false,
+            native_ref: None,
+            endpoint_refs: Vec::new(),
+        }
+    }
+
+    fn point(u: f64, v: f64) -> FinitePoint2 {
+        FinitePoint2::new(Point2::new(u, v)).expect("point")
+    }
 
     /// A square loop in the plane whose u axis is -X and whose v axis is +Z,
     /// with u in `[left, 4]` and v in `[0, 5]`.
-    fn square(left: f64) -> (&'static ReadSketch, &'static [ReadEntity]) {
+    fn square(left: f64) -> (ReadSketch, Vec<ReadEntity>) {
         let corners = [[left, 0.0], [4.0, 0.0], [4.0, 5.0], [left, 5.0]];
         let entities = (0..4)
             .map(|index| {
                 let (start, end) = (corners[index], corners[(index + 1) % 4]);
-                json::from_value(json!({
-                    "id": format!("inventor:test:entity#{index}"),
-                    "sketch": "inventor:test:sketch#1",
-                    "construction": false, "endpoint_refs": [],
-                    "geometry": {
-                        "kind": "line",
-                        "start": {"u": start[0], "v": start[1]},
-                        "end": {"u": end[0], "v": end[1]},
+                entity(
+                    index,
+                    PlanarCurve::Line {
+                        start: point(start[0], start[1]),
+                        end: point(end[0], end[1]),
                     },
-                }))
-                .expect("line entity")
+                )
             })
             .collect::<Vec<_>>();
-        let chain = (0..4)
-            .map(|index| json!({"entity": format!("inventor:test:entity#{index}"), "reversed": false}))
-            .collect::<Vec<_>>();
-        let sketch = json::from_value(json!({
-            "id": "inventor:test:sketch#1",
-            "placement": {"kind": "resolved", "frame": {
-                "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-                "normal": {"x": 0.0, "y": 1.0, "z": 0.0},
-                "u_axis": {"x": -1.0, "y": 0.0, "z": 0.0},
-            }},
-            "profiles": [chain],
-        }))
-        .expect("sketch");
-        (
-            crate::test_support::sketches::sketch(&sketch),
-            crate::test_support::sketches::entities(&entities),
-        )
+        let chain = entities
+            .iter()
+            .map(|entity| CurveUse {
+                entity: entity.id.clone(),
+                reversed: false,
+            })
+            .collect();
+        (sketch(vec![chain]), entities)
     }
 
     fn axis(origin: [f64; 3], direction: [f64; 3]) -> Axis {
@@ -170,8 +195,6 @@ mod axis_side {
             regions: vec![RegionRead::Loops {
                 outer: entities.iter().map(|entity| entity.id.clone()).collect(),
                 holes: Vec::new(),
-                table_outer: 1,
-                table_holes: Vec::new(),
             }],
         }
     }
@@ -179,9 +202,9 @@ mod axis_side {
     fn verdict(left: f64, axis: &Axis) -> Option<bool> {
         let (sketch, entities) = square(left);
         profile_crosses_axis(
-            &profile(entities),
+            &profile(&entities),
             axis,
-            |_| Some(sketch),
+            |_| Some(&sketch),
             |id| entities.iter().find(|entity| entity.id == *id),
         )
     }
@@ -213,46 +236,27 @@ mod axis_side {
     fn an_unevaluated_profile_has_no_verdict() {
         let (sketch, entities) = square(-1.0);
         let z = axis([0.0; 3], [0.0, 0.0, 1.0]);
-        let missing = profile_crosses_axis(&profile(entities), &z, |_| Some(sketch), |_| None);
+        let missing = profile_crosses_axis(&profile(&entities), &z, |_| Some(&sketch), |_| None);
         assert_eq!(missing, None);
         let native = ProfileRead::Native("native".into());
         assert_eq!(
-            profile_crosses_axis(&native, &z, |_| Some(sketch), |_| None),
+            profile_crosses_axis(&native, &z, |_| Some(&sketch), |_| None),
             None
         );
     }
 
     /// One curve in the same plane as [`square`], as a one-entity profile loop.
-    fn single(geometry: &serde_json::Value) -> (&'static ReadSketch, &'static [ReadEntity]) {
-        let entity = json::from_value(json!({
-            "id": "inventor:test:entity#0",
-            "sketch": "inventor:test:sketch#1",
-            "construction": false, "endpoint_refs": [],
-            "geometry": geometry,
-        }))
-        .expect("curve entity");
-        let sketch = json::from_value(json!({
-            "id": "inventor:test:sketch#1",
-            "placement": {"kind": "resolved", "frame": {
-                "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-                "normal": {"x": 0.0, "y": 1.0, "z": 0.0},
-                "u_axis": {"x": -1.0, "y": 0.0, "z": 0.0},
-            }},
-            "profiles": [[{"entity": "inventor:test:entity#0", "reversed": false}]],
-        }))
-        .expect("sketch");
-        (
-            crate::test_support::sketches::sketch(&sketch),
-            crate::test_support::sketches::entities(&[entity]),
-        )
-    }
-
-    fn single_verdict(geometry: &serde_json::Value, axis: &Axis) -> Option<bool> {
-        let (sketch, entities) = single(geometry);
+    fn single_verdict(geometry: &PlanarCurve, axis: &Axis) -> Option<bool> {
+        let entity = entity(0, geometry.clone());
+        let sketch = sketch(vec![vec![CurveUse {
+            entity: entity.id.clone(),
+            reversed: false,
+        }]]);
+        let entities = [entity];
         profile_crosses_axis(
-            &profile(entities),
+            &profile(&entities),
             axis,
-            |_| Some(sketch),
+            |_| Some(&sketch),
             |id| entities.iter().find(|entity| entity.id == *id),
         )
     }
@@ -261,7 +265,10 @@ mod axis_side {
     fn a_circle_crosses_a_diagonal_axis_exactly_when_the_axis_is_within_one_radius() {
         // In-plane direction (0.707, 0.707): side = 0.707 * (v - u).
         let diagonal = axis([0.0; 3], [-1.0, 0.0, 1.0]);
-        let circle = |offset: f64| json!({"kind": "circle", "center": {"u": 0.0, "v": offset / std::f64::consts::FRAC_1_SQRT_2}, "radius": 1.0});
+        let circle = |offset: f64| PlanarCurve::Circle {
+            center: point(0.0, offset / std::f64::consts::FRAC_1_SQRT_2),
+            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
+        };
         // The center is 0.8 radius from the axis: every cardinal point is on
         // one side, but the circle crosses.
         assert_eq!(single_verdict(&circle(0.8), &diagonal), Some(true));
@@ -274,9 +281,11 @@ mod axis_side {
     fn an_arc_that_dips_across_the_axis_between_its_endpoints_crosses_it() {
         // Axis along u: side = v.
         let along_u = axis([0.0; 3], [-1.0, 0.0, 0.0]);
-        let arc = |start: f64, end: f64| {
-            json!({"kind": "arc", "center": {"u": 0.0, "v": 0.95}, "radius": 1.0,
-                "start_angle": start.to_radians(), "end_angle": end.to_radians()})
+        let arc = |start: f64, end: f64| PlanarCurve::Arc {
+            center: point(0.0, 0.95),
+            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
+            start: cadmpeg_ir::scalar::Angle::new(start.to_radians()).expect("start"),
+            end: cadmpeg_ir::scalar::Angle::new(end.to_radians()).expect("end"),
         };
         // Both endpoints are above the axis; the lowest point, at 270 degrees,
         // lies 0.05 below it.

@@ -50,6 +50,35 @@ fn ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> BTreeSet<&'a str> {
     ids.into_iter().collect()
 }
 
+fn configuration_read(
+    ir: &cadmpeg_ir::CadIr,
+) -> Vec<crate::design_read::configurations::Configuration> {
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut configurations =
+        crate::design_read::configurations::read(&native.feature_histories).unwrap();
+    let active = ir.design.scopes[0].active_configuration.as_ref().unwrap();
+    let current = configurations
+        .iter_mut()
+        .find(|configuration| &configuration.id == active)
+        .unwrap();
+    current.active = true;
+    current.bodies = Some(
+        ir.geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap(),
+    );
+    configurations
+}
+
 #[test]
 fn the_current_geometry_holds_the_active_configuration_alone() {
     let result = decode(native_envelope_fixture(&two_configurations()));
@@ -81,9 +110,8 @@ fn the_current_geometry_holds_the_active_configuration_alone() {
         .map(|face| face.id.as_str())
         .chain(stored.points.iter().map(|point| point.id.as_str()))
         .all(|id| !geometry.contains(id)));
-    let first = ir
-        .model
-        .configurations
+    let configurations = configuration_read(ir);
+    let first = configurations
         .iter()
         .find(|configuration| configuration.name.as_deref() == Some("First"))
         .unwrap();
@@ -166,9 +194,8 @@ fn a_display_table_binds_to_the_active_copy_of_a_stored_face() {
 fn a_stored_configuration_state_writes_its_partition() {
     let result = decode(native_envelope_fixture(&two_configurations()));
     let ir = result.ir();
-    let first = ir
-        .model
-        .configurations
+    let configurations = configuration_read(ir);
+    let first = configurations
         .iter()
         .find(|configuration| configuration.name.as_deref() == Some("First"))
         .unwrap();
@@ -179,7 +206,7 @@ fn a_stored_configuration_state_writes_its_partition() {
     let stored = &evaluation.content.as_ref().unwrap().delta.records;
     let sections = crate::writer::configuration_partitions(
         ir,
-        &crate::test_support::design_read::read_of(ir).configurations,
+        &configurations,
         (
             0.001,
             cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
@@ -618,23 +645,9 @@ fn a_face_of_a_stored_state_keeps_the_name_of_its_producer() {
     );
 }
 
-/// The document feature outputs, configuration feature-state outputs, and
-/// face and body names of the current state and the stored states of `ir`.
-fn producers_and_names(ir: &cadmpeg_ir::CadIr) -> [usize; 4] {
+/// The face and body names of the current state and stored states of `ir`.
+fn producer_names(ir: &cadmpeg_ir::CadIr) -> [usize; 2] {
     use cadmpeg_ir::design::refs::EntityRef;
-    let feature_outputs = ir
-        .model
-        .features
-        .iter()
-        .map(|feature| feature.evaluation.outputs().len())
-        .sum();
-    let state_outputs = ir
-        .model
-        .configurations
-        .iter()
-        .flat_map(|configuration| configuration.feature_states.values())
-        .map(|state| state.evaluation.outputs().len())
-        .sum();
     let names = ir.design.names.entries().keys().chain(
         ir.design
             .evaluations
@@ -652,7 +665,7 @@ fn producers_and_names(ir: &cadmpeg_ir::CadIr) -> [usize; 4] {
             _ => {}
         }
     }
-    [feature_outputs, state_outputs, faces, bodies]
+    [faces, bodies]
 }
 
 /// A write with no retained source generates a partition without the
@@ -663,7 +676,7 @@ fn producers_and_names(ir: &cadmpeg_ir::CadIr) -> [usize; 4] {
 fn a_part_written_without_its_source_counts_the_outputs_and_names_it_drops() {
     let result = decode(stored_producers());
     let ir = result.ir();
-    let [_, _, faces, _] = producers_and_names(ir);
+    let [faces, _] = producer_names(ir);
     assert!(faces > 0);
     let (losses, written) = write_without_source(ir);
     let note = losses
@@ -694,7 +707,7 @@ fn a_part_written_without_its_source_counts_the_outputs_and_names_it_drops() {
         );
     }
     let reread = decode(written);
-    assert_eq!(producers_and_names(reread.ir()), [0; 4]);
+    assert_eq!(producer_names(reread.ir()), [0; 2]);
 }
 
 /// A write that keeps the source's partition writes no generated partition,

@@ -75,6 +75,7 @@ type EdgeSlot = (Option<i64>, i64);
 /// records have names neither of them.
 pub(super) struct Index<'a> {
     assets: &'a [Asset],
+    combine_deletions: HashMap<String, bool>,
     pub(super) face_operands: &'a [DesignFaceOperand],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
     groups: HashMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
@@ -135,8 +136,30 @@ impl<'a> Index<'a> {
     pub(super) fn new(
         records: &'a Records,
         assets: &'a [Asset],
+        scope_histories: Option<&HashMap<String, String>>,
         (bodies, cages): (&'a [Body], &'a [SubdSurface]),
     ) -> Self {
+        let empty = HashMap::new();
+        let scope_histories = scope_histories.unwrap_or(&empty);
+        let combine_deletions = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| {
+                let combine = scope.combine_operation()?;
+                if !combine.keep_tools
+                    || combine.operation
+                        != cadmpeg_ir::features::operation_settings::BooleanKind::Join
+                {
+                    return None;
+                }
+                let deleted = crate::history::feature_outputs::combine_deletes_solid(
+                    scope,
+                    &records.histories,
+                    scope_histories,
+                )?;
+                Some((scope.id.clone(), deleted))
+            })
+            .collect();
         let mut groups = HashMap::<_, Vec<_>>::new();
         for group in &records.design_construction_operand_groups {
             if let Some(stream) = native_stream(&group.id) {
@@ -274,6 +297,7 @@ impl<'a> Index<'a> {
         }
         Self {
             assets,
+            combine_deletions,
             threads,
             face_operands: &records.design_face_operands,
             design_types: &records.design_types,
@@ -470,6 +494,11 @@ impl<'a> Read<'a> {
         let distinct = bodies.iter().collect::<BTreeSet<_>>();
         let held = |body: &&BodyId| self.index.bodies.contains_key(*body);
         (distinct.len() == bodies.len() && distinct.iter().all(held)).then_some(bodies)
+    }
+
+    /// Whether the scope's history transition deletes a solid body.
+    pub(super) fn combine_deletes_solid(&self, scope: &DesignParameterScope) -> Option<bool> {
+        self.index.combine_deletions.get(&scope.id).copied()
     }
 
     /// The control cages `ids`.
@@ -756,7 +785,11 @@ impl<'a> Read<'a> {
             faces
                 .iter()
                 .filter(|face| {
-                    crate::history::face_resolution::entity_in_brep_source(face.id.as_str(), source)
+                    face.id
+                        .as_str()
+                        .strip_prefix("f3d:brep/")
+                        .and_then(|tail| tail.strip_prefix(source))
+                        .is_some_and(|tail| tail.starts_with('/'))
                 })
                 .map(|face| face.id.clone())
                 .collect(),
