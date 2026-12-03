@@ -582,6 +582,8 @@ pub(crate) enum SldprtLossCode {
     DesignOperandUnread,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
+    /// Hole starts read from the sole surface selection of the placement sketch.
+    DesignHoleStartAssumed,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -889,6 +891,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
             Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignOperandNative => "design.operand-native",
+            Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1107,6 +1110,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignOperandUnread
             | Self::DesignOperandNative
+            | Self::DesignHoleStartAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1241,6 +1245,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignOperandUnread
             | Self::DesignOperandNative
+            | Self::DesignHoleStartAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1761,6 +1766,7 @@ mod tests {
                 "design.extrude-through-next-unmapped",
                 "design.operand-unread",
                 "design.operand-native",
+                "design.hole-start-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",

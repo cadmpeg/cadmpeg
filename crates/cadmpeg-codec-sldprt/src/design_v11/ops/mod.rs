@@ -42,6 +42,7 @@ pub(super) struct Out {
     unread: Vec<(FeatureId, &'static str)>,
     /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
+    hole_starts: Vec<FeatureId>,
     /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
@@ -51,6 +52,11 @@ impl Out {
         let mut notes = self.datums.notes();
         notes.extend(self.extrudes.notes());
         notes.extend(self.revolves.notes());
+        for feature in &self.hole_starts {
+            notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
+                "{feature}: the sole placement-sketch surface selection supplies the hole start face"
+            )));
+        }
         if !self.sweep_merges.is_empty() {
             let features = self.sweep_merges.iter();
             notes.push(SldprtLossCode::FeatureSweepMergeAssumed.note(format!(

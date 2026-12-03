@@ -479,7 +479,18 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         .get("Face")
         .and_then(|name| super::picks::text(name, None))
         .and_then(|pick| super::picks::named(std::iter::once(Some(pick))))
-        .map(|picks| reader.selection(picks));
+        .map(|picks| reader.selection(picks))
+        .or_else(|| {
+            let position = position?;
+            let faces = context.read.faces(position);
+            let [face] = faces.as_slice() else {
+                return None;
+            };
+            let start = reader.faces(std::iter::once(face))?;
+            reader.inferred("definition.operation.value.start");
+            reader.out.hole_starts.push(reader.feature.id.clone());
+            Some(start)
+        });
     if start.is_none() {
         reader.unread("the start face of a hole");
     }
