@@ -476,6 +476,8 @@ Payload kind is determined from **decompressed bytes**, not from `type_id`.
 
 An XML payload stores its text as UTF-8, as UTF-16LE after the BOM `ff fe`, or as UTF-8 after one lead byte `85` or `86`. The `swXmlContents/KeyWords` section and a compound-file `KeyWords__ZLB` stream hold the Keywords feature history, a `Keywords` root element. Its first child element can be an `Application` element whose `Keyword` children each hold a `Name` attribute and a text value (CM-18).
 
+The object-name records in Contents/Config-0-ResolvedFeatures give construction order for the features they identify. Source object identity selects a unique name record; a unique display name supplies the match when no source match exists. Increasing name-record offsets give increasing feature ordinals. Features with no unique name record keep their Keywords slots. The feature tree retains its parent links; sibling nodes follow construction ordinals and absorbed nodes precede their owner.
+
 For a version 11 native operation, a source dimension uses `sldprt:<dimension name>` for its parameter binding, and a feature attribute uses `sldprt:<attribute name>` for its stored text, in Rule N(a) native options.
 
 A stored Keywords member begins with the XML declaration `<?xml version="1.0" encoding="UTF-8"?>` and CRLF before the `Keywords` root, after lead byte `86`, after lead byte `85`, or with no lead byte (CM-17).

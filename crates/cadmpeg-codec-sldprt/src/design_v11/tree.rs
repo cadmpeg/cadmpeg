@@ -84,6 +84,10 @@ impl<'a> NativeTree<'a> {
                 None => tree.roots.push(feature),
             }
         }
+        tree.roots.sort_by_key(|feature| feature.ordinal);
+        for children in tree.children.values_mut() {
+            children.sort_by_key(|feature| feature.ordinal);
+        }
         tree
     }
 }
