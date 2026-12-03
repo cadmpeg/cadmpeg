@@ -481,17 +481,17 @@ fn blends_after_tangent_fillet(compact: bool, creator: &str) -> Vec<u8> {
 fn creation_edges_follow_rollback_producers_after_tangent_blends() {
     for compact in [false, true] {
         let result = decode(&blends_after_tangent_fillet(compact, "Plate"));
-        for (name, kind) in [
-            ("First round", "fillet"),
-            ("Second round", "fillet"),
+        for (feature, kind) in [
+            ("first-round", "fillet"),
+            ("second-round", "fillet"),
             ("Corner round", "chamfer"),
         ] {
-            let operation = crate::test_support::review::design_operation(result.ir(), name);
+            let operation = crate::test_support::review::design_operation(result.ir(), feature);
             assert_eq!(operation["kind"], kind, "{:?}", result.report().losses);
-            if name != "First round" {
+            if feature != "first-round" {
                 let picks = operation["value"]["sets"][0]["edges"].to_string();
                 assert!(
-                    picks.contains(if name == "Second round" {
+                    picks.contains(if feature == "second-round" {
                         "onshape:model:feature#first-round"
                     } else {
                         "onshape:model:feature#second-round"
