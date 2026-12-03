@@ -1025,7 +1025,7 @@ pub(super) fn map(
             shell(feature, ordinal, &state, history, staged)
         }
         "loft" => Err(Refusal::form(
-            "loft: ordered section and guide references and start/end conditions are unresolved; stored parameters remain native",
+            "loft: stored geometry replay is unresolved; design sections are projected separately",
         )),
         other => Err(format!("{other} features are not supported yet").into()),
     }

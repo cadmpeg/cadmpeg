@@ -33,6 +33,11 @@ pub(super) fn map(
         &|native| Ok(history.plane(native)?.json()),
     )?;
     let distance = features::quantity(features::parameter(feature, "offset")?, false, history)?;
+    let distance = if features::enabled(feature, "oppositeDirection")? {
+        -distance
+    } else {
+        distance
+    };
     let plane = OffsetPlane {
         support: sketch::SketchFrame::from_json(&frame)?,
         distance: Length::new(distance).ok_or("the plane offset is not finite")?,
@@ -51,10 +56,6 @@ fn unsupported(feature: &Value) -> Reading<Option<String>> {
         )));
     }
     for (key, reason) in [
-        (
-            "oppositeDirection",
-            "a flipped offset plane is not supported yet (ONSHAPE-008)",
-        ),
         (
             "flipNormal",
             "flipNormal reverses the constructed normal (ONSHAPE-008)",

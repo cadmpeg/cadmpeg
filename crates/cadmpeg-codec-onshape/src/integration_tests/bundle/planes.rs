@@ -99,16 +99,33 @@ fn offset_datum_and_attached_sketch_have_resolved_frames() {
 }
 
 #[test]
-fn flipped_offset_plane_keeps_native_with_named_loss() {
-    let (_, report) = read(&offset_bundle(true, "OFFSET")).unwrap();
-    assert!(report.losses().iter().any(|loss| loss.code.as_deref()
-        == Some("onshape/plane.not-supported")
-        && loss.detail.contains("flipped offset plane")));
+fn flipped_offset_plane_has_negative_distance() {
+    let (model, _) = read(&offset_bundle(true, "OFFSET")).unwrap();
+    let datum = review::design_operation(&model.ir, "raised-datum");
+    assert_eq!(datum["kind"], "datum");
+    assert_eq!(
+        datum["value"]["element"]["value"]["inputs"][0]["value"]["value"]["value"],
+        -7.0
+    );
+    assert_frame(
+        &model,
+        &json!({"origin":{"x":0.0,"y":0.0,"z":-7.0},
+        "z_axis":{"x":0.0,"y":0.0,"z":1.0}, "x_axis":{"x":1.0,"y":0.0,"z":0.0}}),
+    );
 }
 
 #[test]
 fn unsupported_plane_type_keeps_native_with_named_loss() {
-    for kind in ["THREE_POINT", "SYNTHETIC_UNKNOWN"] {
+    for kind in [
+        "PLANE_POINT",
+        "LINE_ANGLE",
+        "LINE_POINT",
+        "THREE_POINT",
+        "MID_PLANE",
+        "CURVE_POINT",
+        "TANGENT_PLANE",
+        "SYNTHETIC_UNKNOWN",
+    ] {
         let (model, report) = read(&offset_bundle(false, kind)).unwrap();
         let datum = review::design_operation(&model.ir, "raised-datum");
         assert_eq!(datum["kind"], "unresolved");

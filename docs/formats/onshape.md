@@ -493,3 +493,24 @@ record is ignored and the earlier record defines the reference, and the
 later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
+
+### Loft parameters
+
+A `loft` stores solid sections in `sheetProfilesArray.items`, with each item's
+`parameters` containing `sheetProfileEntities`. Surface and thin sections use
+`wireProfilesArray` and `wireProfileEntities`. Array order is section order.
+`bodyType` selects `SOLID`, `SURFACE` or `THIN`. Solid `operationType` selects
+`NEW`, `ADD`, `REMOVE` or `INTERSECT`; `surfaceOperationType` selects `NEW` or
+`ADD`. `makePeriodic` closes the loft. `trimEnds` ends it at its end sections.
+
+`startCondition` and `endCondition` select `DEFAULT`, `NORMAL_TO_PROFILE`,
+`TANGENT_TO_PROFILE`, `MATCH_TANGENT`, `MATCH_CURVATURE`, `NORMAL_DIRECTION` or
+`TANGENT_DIRECTION`. `startMagnitude` and `endMagnitude` store scalar derivative
+magnitudes. `addGuides` enables `guidesArray.items`; each item contains
+`guideEntities`, `guideDerivativeType` and `guideDerivativeMagnitude`.
+`trimGuidesByProfiles` trims guides at the profiles.
+
+The `cplaneType` values are `OFFSET`, `PLANE_POINT`, `LINE_ANGLE`, `LINE_POINT`,
+`THREE_POINT`, `MID_PLANE`, `CURVE_POINT` and `TANGENT_PLANE`. `entities` stores
+the construction selections. `offset` stores a length and `angle` stores an
+angle. `oppositeDirection` reverses the offset distance.
