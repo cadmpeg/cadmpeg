@@ -33,8 +33,6 @@ const MODEL_ROOT_TABLE_VALUE: usize = 3;
 const MODEL_ROOT_TABLE_REPEAT_VALUE: usize = 9;
 /// Native family tag of the flat-pattern model feature.
 pub(crate) const FLAT_PATTERN_KIND: &str = "FlatPattern";
-/// Source tag of the flat-pattern model feature.
-pub(crate) const FLAT_PATTERN_TAG: &str = "flat_pattern";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PmDcModelRootPayload {

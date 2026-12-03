@@ -115,51 +115,6 @@ pub(super) fn validate_decal_images(ctx: &Ctx<'_, '_>, findings: &mut Vec<Findin
         let group = ctx
             .operand_groups_by_index
             .get(&(native_stream, image.target_group_record_index));
-        let neutral_is_valid = !ctx.holds_neutral_design() || scope.is_some_and(|scope| {
-            if image.placement.is_some() {
-                return ctx.ir.model.assets.iter().any(|candidate| {
-                    candidate
-                        .name
-                        .as_ref()
-                        .map(cadmpeg_core::text::NonBlankString::as_str)
-                        == Some(image.asset.name())
-                }) && ctx.ir.model.features.iter().any(|feature| {
-                    feature.native_ref.as_deref() == Some(scope.id.as_str())
-                        && !matches!(
-                            feature.evaluation.definition(),
-                            cadmpeg_ir::features::FeatureDefinition::Operation(
-                                cadmpeg_ir::features::FeatureOperation::Decal { .. }
-                            )
-                        )
-                });
-            }
-            let expected_faces = crate::design::decode::decal::DecalTargets {
-                groups: &ctx.native.design_construction_operand_groups,
-                operands: &ctx.native.design_body_recipe_operands,
-            }
-            .faces(scope, image.target_group_record_index)
-            .unwrap_or_else(|| cadmpeg_ir::features::selections::FaceSelection::Native(scope.id.clone()));
-            ctx.ir
-                .model
-                .features
-                .iter()
-                .any(|feature| {
-                    feature.native_ref.as_deref() == Some(scope.id.as_str()) &&
-                    matches!(
-                        feature.evaluation.definition(),
-                        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Decal {
-                            asset,
-                            faces,
-                            mapping: cadmpeg_ir::features::datums::DecalMapping::FitToFaces,
-                            opacity: None,
-                        }) if faces == &expected_faces
-                            && ctx.ir.model.assets.iter().any(|candidate| {
-                                candidate.id == *asset
-                                    && candidate.name.as_ref().map(cadmpeg_core::text::NonBlankString::as_str) == Some(image.asset.name())
-                            })
-                    )
-                })
-        });
         let scope_valid = scope.is_some_and(|scope| {
             scope.kind() == crate::records::feature::scope::DesignFeatureKind::Decal
         });
@@ -181,8 +136,7 @@ pub(super) fn validate_decal_images(ctx: &Ctx<'_, '_>, findings: &mut Vec<Findin
             && group.is_some_and(|group| {
                 group.scope_record_index == image.scope_record_index()
                     && group.role() == TARGET_ROLE
-            })
-            && neutral_is_valid;
+            });
         if !valid {
             push_constant_finding(
                 findings,

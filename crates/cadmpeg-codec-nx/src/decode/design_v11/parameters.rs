@@ -12,12 +12,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroI8;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::Value;
 use cadmpeg_ir::design::expr::{
     self, BinaryOp, Expression, ExpressionDialect, ExpressionToken, Function, MulOp, Neutral, Node,
     UnaryOp,
 };
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -25,6 +26,7 @@ use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKin
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::native::NativeConvertError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
@@ -153,9 +155,14 @@ pub(super) fn state(
             tolerance: None,
             decimals: None,
             comment: None,
-            native_options: BTreeMap::default(),
+            native_options: BTreeMap::from([(
+                cadmpeg_ir::codec_name!("nx:expression-table-marker"),
+                NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
+                    "hostglobalvariables"
+                ))),
+            )]),
             source_settings: BTreeMap::default(),
-            native_ref: Some(native_ref),
+            native_ref: native_record_id(native_ref),
         });
     }
     Ok(Parameters {

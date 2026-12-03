@@ -19,7 +19,6 @@ use crate::records::{
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Point2;
 
 /// Decode every structurally complete Canvas geometry and image-asset record.
@@ -36,18 +35,16 @@ pub(crate) fn decode_canvas_images(
     )
 }
 
-/// The raster assets of the Canvas images of `scopes`, the features of the
-/// timelines, and their arena copy as reference-image features.
+/// The raster assets of the Canvas images of timeline scopes.
 pub(crate) fn project_canvas_images(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     scopes: &[&DesignParameterScope],
     images: &[DesignCanvasImage],
-    features: &mut [Feature],
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
     for image in images {
-        let Some(scope) = scopes.iter().find(|scope| {
+        let Some(_) = scopes.iter().find(|scope| {
             scope.record_index == image.scope_record_index
                 && crate::ids::native_stream(&scope.id) == crate::ids::native_stream(&image.id)
         }) else {
@@ -63,35 +60,6 @@ pub(crate) fn project_canvas_images(
         {
             assets.push(asset);
         }
-        let feature_id = crate::ids::neutral_feature_id(scope);
-        let Some(feature) = features.iter_mut().find(|feature| feature.id == feature_id) else {
-            continue;
-        };
-        let (opacity, plane) = image.geometry().payload.decoded();
-        let (frame, bounds) = image
-            .geometry()
-            .boundary
-            .image_placement(plane)
-            .map_err(CodecError::malformed)?;
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(
-                FeatureOperation::ReferenceImage {
-                    asset: asset_id,
-                    visible: image.geometry().prologue.visible(),
-                    mirror_u: false,
-                    mirror_v: false,
-                    frame,
-                    bounds,
-                    opacity: Some(
-                        cadmpeg_ir::scalar::Fraction::new(f64::from(opacity)).ok_or_else(|| {
-                            CodecError::malformed(
-                                "Canvas opacity must be finite and between zero and one",
-                            )
-                        })?,
-                    ),
-                },
-            ));
     }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(assets)
@@ -581,7 +549,6 @@ mod tests {
                 scan,
                 &[&scope],
                 std::slice::from_ref(&image),
-                &mut [],
             )
             .unwrap();
             assert_eq!(assets.len(), 1);
