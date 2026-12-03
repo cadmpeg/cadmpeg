@@ -188,9 +188,22 @@ fn custom_first_keeps_the_face_sketch_and_extrude() {
         super::bundle::design_kinds(&model),
         ["stored", "sketch", "extrude"]
     );
-    assert!(report.losses().iter().any(|loss| loss
-        .detail
-        .contains("custom FeatureScript feature Custom base")));
+    let operation = crate::test_support::review::design_operation(&model.ir, "Custom base");
+    assert_eq!(operation["value"]["origin"]["kind"], "snapshot");
+    assert!(operation["value"]["bodies"].is_null());
+    let stored = &operation["value"]["native_options"]["onshape:bodydetails"];
+    assert_eq!(stored["kind"], "text");
+    assert_eq!(stored["value"]["kind"], "literal");
+    let retained: json::Value = json::from_str(stored["value"]["value"].as_str().unwrap()).unwrap();
+    let expected: json::Value = json::from_slice(&snapshot).unwrap();
+    assert_eq!(retained, expected);
+    assert_eq!(retained["bodies"][0]["faces"][0]["id"], "support");
+    assert_eq!(retained["bodies"][0]["faces"][0]["loops"], json!([]));
+    assert!(report.losses().iter().any(|loss| loss.code.as_deref()
+        == Some("onshape/history.not-supported")
+        && loss
+            .detail
+            .contains("custom FeatureScript feature Custom base")));
     let validation = cadmpeg_ir::validate_neutral(&model.ir, report.losses().to_vec()).unwrap();
     assert!(validation.is_ok());
 }
