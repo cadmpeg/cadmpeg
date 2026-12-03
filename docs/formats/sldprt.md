@@ -2677,7 +2677,11 @@ next-on-surface, previous-on-surface, next-front, previous-front, and
 front-shell. The complete EDGE includes seven post-tolerance pointers:
 fin, previous, next, curve, next-on-curve, previous-on-curve, and owner.
 The complete VERTEX has five pointers before tolerance and its owner pointer
-after tolerance. A bare POINT stores its transmit index at body +0 and node ID at body +2.
+after tolerance. In the native index form, the transmit index, each of the five
+pointers, and the owner independently use the XMT index encoding. A wide
+pointer moves all subsequent fields by its additional word. The node ID
+remains u32 BE and tolerance remains f64 BE. The optional first-of-type
+`ff` precedes the transmit index. A bare POINT stores its transmit index at body +0 and node ID at body +2.
 POINT has exactly four pointers before its coordinate vector.
 A node tag or stream boundary after the coordinate vector delimits a
 complete POINT when a wide index beginning with `ff` also frames a
