@@ -55,13 +55,13 @@ pub(super) fn project(
         .map(|s| (s, false))
         .chain(reads.partial_sketches.iter().map(|s| (s, true)))
     {
-        if !nodes
+        let Some(node) = nodes
             .nodes
             .iter()
-            .any(|node| node.id == source.owner && node.kind == NodeKind::Sketch)
-        {
+            .find(|node| node.id == source.owner && node.kind == NodeKind::Sketch)
+        else {
             continue;
-        }
+        };
         let Some(target) = ir
             .design
             .features
@@ -84,32 +84,29 @@ pub(super) fn project(
                 )),
             );
         }
-        let (inputs, resolved) = match frame {
-            Some(frame) => (Vec::new(), Some(frame)),
-            None => (
-                vec![ConstructionInput {
+        ir.design.sketches.push(Sketch {
+            id: source.id.clone(),
+            owner: source.owner.clone(),
+            name: source.name.clone(),
+            plane: SketchPlane::Placed(Box::new(Construction {
+                inputs: vec![ConstructionInput {
                     role: None,
                     reference: Some(InputReference::Picks(Selection {
-                        at: Anchor::Input,
+                        at: if node.placed {
+                            Anchor::Input
+                        } else {
+                            Anchor::Current
+                        },
                         picks: Picks::Unread,
                         native: None,
                     })),
                     value: None,
                     reversed: None,
                 }],
-                None,
-            ),
-        };
-        ir.design.sketches.push(Sketch {
-            id: source.id.clone(),
-            owner: source.owner.clone(),
-            name: source.name.clone(),
-            plane: SketchPlane::Placed(Box::new(Construction {
-                inputs,
                 after: Vec::new(),
                 solution: None,
                 mode: None,
-                resolved,
+                resolved: frame,
                 resolved_in: BTreeMap::default(),
             })),
             solve: SketchSolve {

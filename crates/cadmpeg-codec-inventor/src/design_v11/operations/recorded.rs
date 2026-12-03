@@ -31,7 +31,7 @@ mod dressup;
 mod sheet_metal;
 
 const DRAFT: &str = "the extrusion draft sign and neutral plane require a source reading";
-const NEXT_EXIT: &str = "the next-material exit has no equivalent first-face limit";
+const NEXT_EXIT: &str = "the body that terminates the next-material exit is not read";
 
 /// The design operation this record states, the loss reason, and whether an
 /// absent operand is unknown rather than a default.
