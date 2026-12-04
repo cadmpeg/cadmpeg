@@ -28,6 +28,7 @@ use crate::records::dimensions::{
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::joint_motion::DesignJointMotion;
+use crate::records::feature::new_component::DesignNewComponent;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::mesh::DesignMeshFeature;
@@ -131,6 +132,7 @@ macro_rules! declare_records {
 
 declare_records! {
     design_feature_timelines: DesignFeatureTimeline, |record| record.id();
+    design_new_components: DesignNewComponent, |record| &record.id;
     design_types: SegmentType, |record| record.id();
     design_parameter_owners: DesignParameterOwner, |record| record.id();
     design_parameters: DesignParameter, |record| &record.id;

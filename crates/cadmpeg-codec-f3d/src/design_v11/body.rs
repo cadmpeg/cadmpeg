@@ -66,6 +66,7 @@ pub(super) struct Source<'a> {
     places: &'a HashMap<String, OwnerPlace>,
     /// The component that the feature belongs to, where the feature names one.
     pub(super) component: Option<&'a ProductDefinitionId>,
+    pub(super) cut_occurrence: Option<&'a cadmpeg_ir::ids::OccurrenceId>,
     pub(super) unread: Vec<&'static str>,
     unstated: Vec<&'static str>,
     marks: Vec<(&'static str, Exactness)>,
@@ -372,6 +373,14 @@ impl<'a> Source<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Inputs<'a> {
+    pub(super) parameters: &'a [&'a DesignParameter],
+    pub(super) scopes: &'a [DesignParameterScope],
+    pub(super) places: &'a HashMap<String, OwnerPlace>,
+    pub(super) transfers: &'a HashMap<FeatureId, cadmpeg_ir::ids::OccurrenceId>,
+}
+
 /// State the operation of each feature of `features` that the timeline left
 /// unresolved or native and whose operands the decoder read. The operation
 /// states every operand that was read, and the feature is marked where another
@@ -380,11 +389,15 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
     read: &Read<'_>,
-    parameters: &[&DesignParameter],
-    scopes: &[DesignParameterScope],
-    places: &HashMap<String, OwnerPlace>,
+    inputs: Inputs<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(Vec<Mark>, BTreeSet<FeatureId>), CodecError> {
+    let Inputs {
+        parameters,
+        scopes,
+        places,
+        transfers,
+    } = inputs;
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
     let mut by_id = HashMap::new();
@@ -416,6 +429,7 @@ pub(super) fn project(
             parameters,
             places,
             component: feature.component.as_ref(),
+            cut_occurrence: transfers.get(&feature.id),
             unread: Vec::new(),
             unstated: Vec::new(),
             marks: Vec::new(),
