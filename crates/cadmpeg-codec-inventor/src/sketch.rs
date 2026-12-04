@@ -1896,6 +1896,7 @@ pub(crate) fn project(
         .map(Located::id)
         .collect::<HashSet<_>>();
     let mut read_sketches = Vec::new();
+    let mut incomplete_sketch_ids = HashSet::new();
     let mut unresolved_sketches = 0usize;
     for sketch in &inventory.sketches {
         let key = (
@@ -1931,10 +1932,7 @@ pub(crate) fn project(
                 referenced_entities.push(read);
             }
         }
-        if referenced_entities.len() != raw_referenced_entities.len() {
-            unresolved_sketches += 1;
-            continue;
-        }
+        let incomplete = referenced_entities.len() != raw_referenced_entities.len();
         let Some(axes) = placement_axes(sketch, &transforms, &directions) else {
             unresolved_sketches += 1;
             continue;
@@ -1951,6 +1949,9 @@ pub(crate) fn project(
             unresolved_sketches += 1;
             continue;
         };
+        if incomplete {
+            incomplete_sketch_ids.insert(id.clone());
+        }
         let construction_unknown = |entity: &read::ReadEntity| {
             entity
                 .native_ref
@@ -2061,6 +2062,7 @@ pub(crate) fn project(
         raw_sketch_by_native.insert(sketch.id(), sketch);
     }
     let previous_sketch_count = read_sketches.len();
+    let mut partial_sketches = Vec::new();
     read_sketches.retain(|read| {
         let Some(raw) = read
             .native_ref
@@ -2070,25 +2072,32 @@ pub(crate) fn project(
             return false;
         };
         let mut seen = HashSet::new();
-        raw.entities.references().iter().all(|reference| {
-            let Some(ordinal) = reference.index().checked_sub(1) else {
-                return false;
-            };
-            if !seen.insert(ordinal) {
-                return false;
-            }
-            let key = (raw.identity.segment_token.as_str(), ordinal);
-            projected_entity_keys.contains(&key)
-                || projected_constraint_keys.contains(&key)
-                || raw_entities
-                    .get(&key)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|source| curve::is_non_geometric(source))
-                || native_lines.contains(&key)
-                || native_constraint_keys.contains(&key)
-                || circle_parameter_keys.contains(&key)
-                || text_keys.contains(&key)
-        })
+        let closed = !incomplete_sketch_ids.contains(&read.id)
+            && raw.entities.references().iter().all(|reference| {
+                let Some(ordinal) = reference.index().checked_sub(1) else {
+                    return false;
+                };
+                if !seen.insert(ordinal) {
+                    return false;
+                }
+                let key = (raw.identity.segment_token.as_str(), ordinal);
+                projected_entity_keys.contains(&key)
+                    || projected_constraint_keys.contains(&key)
+                    || raw_entities
+                        .get(&key)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|source| curve::is_non_geometric(source))
+                    || native_lines.contains(&key)
+                    || native_constraint_keys.contains(&key)
+                    || circle_parameter_keys.contains(&key)
+                    || text_keys.contains(&key)
+            });
+        if !closed {
+            let mut partial = read.clone();
+            partial.profiles.clear();
+            partial_sketches.push(partial);
+        }
+        closed
     });
     unresolved_sketches = count_removed(
         unresolved_sketches,
@@ -2178,6 +2187,7 @@ pub(crate) fn project(
     Ok(SketchProjection {
         reads: read::SketchReads {
             sketches: read_sketches,
+            partial_sketches,
             entities: read_entities,
             constraints: read_constraints,
         },
