@@ -636,4 +636,43 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
             .expect("admitted")
             .is_none()
     );
+    scan.features.entity_tables[0] = FeatureEntityTable::new(
+        7,
+        29,
+        vec![
+            entry(31, 204, None),
+            entry(32, 203, None),
+            entry(33, 200, Some(4)),
+            entry(35, 200, None),
+        ],
+        &std::collections::BTreeSet::new(),
+        0,
+    );
+    assert_eq!(
+        crate::decode::sweep::planes::generated_cap_plane_extent(&scan, &ir, &sources, 7)
+            .expect("admitted"),
+        Some((None, [0.0, 0.0, 1.0]))
+    );
+    let (parameter, surface) = cylinder(7.0, -1.0);
+    scan.surfaces.parameters[0] = parameter;
+    ir.geometry.surfaces[0] = surface;
+    assert!(
+        crate::decode::sweep::planes::generated_cap_plane_extent(&scan, &ir, &sources, 7)
+            .expect("admitted")
+            .is_none()
+    );
+    let (parameter, surface) = cylinder(-6.0, 1.0);
+    scan.surfaces.parameters[0] = parameter;
+    ir.geometry.surfaces[0] = surface;
+    if let PlaneEnvelope::Standard { corners_3d, .. } =
+        &mut scan.planes.nonvisible_envelopes[0].envelope
+    {
+        corners_3d[0][0] = Some(-0.5);
+        corners_3d[1][0] = Some(0.5);
+    }
+    assert!(
+        crate::decode::sweep::planes::generated_cap_plane_extent(&scan, &ir, &sources, 7)
+            .expect("admitted")
+            .is_none()
+    );
 }

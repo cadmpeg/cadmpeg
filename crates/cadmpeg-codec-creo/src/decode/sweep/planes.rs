@@ -612,6 +612,58 @@ pub(in super::super) fn generated_cap_plane_extent(
                 if let Some(direction) = exactly_one(matching_cylinders) {
                     return Some((None, direction));
                 }
+                if let [linked, unlinked] = &table.entries[2..] {
+                    if linked.source_entity_id().is_some() && unlinked.source_entity_id().is_none()
+                    {
+                        let candidate = (|| {
+                            let row = crate::surface::unique_surface_row(
+                                &scan.surfaces.rows,
+                                unlinked.entity_id,
+                            )?;
+                            (row.feature_id == feature_id
+                                && row.kind == crate::surface::SurfaceKind::Cylinder)
+                                .then_some(())?;
+                            let parameter = exactly_one(
+                                scan.surfaces
+                                    .parameters
+                                    .iter()
+                                    .filter(|p| p.surface_id == unlinked.entity_id),
+                            )?;
+                            let frame = parameter.positional_cylinder_frame()?;
+                            cylinder_frame_agrees_with_model(
+                                ir,
+                                unlinked.entity_id,
+                                &frame,
+                                source_carriers,
+                            )
+                            .then_some(())?;
+                            let direction = unit_length(*frame.frame().orthonormal_frame().axis());
+                            let start = first[0][axis];
+                            let end = second[0][axis];
+                            let distance = end - start;
+                            let tolerance =
+                                EPS_GEOMETRY_AGREEMENT * start.abs().max(end.abs()).max(1.0);
+                            let origin = frame.frame().origin();
+                            let length = frame.length()?.get();
+                            let radius = frame.radius().get();
+                            ((distance.abs() > EPS_SIGNED_LENGTH)
+                                && (direction[axis] - distance.signum()).abs()
+                                    <= EPS_AXIS_ALIGNMENT
+                                && (origin[axis] - start).abs() <= tolerance
+                                && length <= distance.abs() + tolerance
+                                && (0..3).filter(|&i| i != axis).all(|i| {
+                                    let lo = first[0][i].min(first[1][i]);
+                                    let hi = first[0][i].max(first[1][i]);
+                                    origin[i] - radius >= lo - tolerance
+                                        && origin[i] + radius <= hi + tolerance
+                                }))
+                            .then_some(direction)
+                        })();
+                        if let Some(direction) = candidate {
+                            return Some((None, direction));
+                        }
+                    }
+                }
                 let mut side_spans = Vec::new();
                 for side in table.entries[2..]
                     .iter()
