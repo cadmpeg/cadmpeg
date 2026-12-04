@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
@@ -12,10 +14,8 @@ use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::SetSelection;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::profile_check::Unchecked;

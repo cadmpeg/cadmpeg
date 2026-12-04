@@ -60,7 +60,7 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
     {
         let feature = features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap_or_else(|| panic!("missing {name}"));
 
         let native_object = native_objects
@@ -129,7 +129,7 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
         ir.design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap_or_else(|| panic!("missing {name}"))
     };
     let carrier_body_id = stored_body(feature("CurveCarriers"));
@@ -459,7 +459,7 @@ fn body_for_feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Body {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
+        .find(|feature| crate::test_support::of_object(feature, name))
         .unwrap_or_else(|| panic!("missing {name}"));
     let body_id = stored_body(feature);
     ir.geometry
@@ -677,10 +677,7 @@ fn assert_surface_interpolation_points(surface: &cadmpeg_ir::geometry::nurbs::Nu
     }
 }
 
-fn points_match(
-    points: &[cadmpeg_ir::features::geometry::FinitePoint3],
-    expected: &[[f64; 3]],
-) -> bool {
+fn points_match(points: &[cadmpeg_ir::units::FinitePoint3], expected: &[[f64; 3]]) -> bool {
     points.len() == expected.len()
         && points.iter().zip(expected).all(|(actual, expected)| {
             let actual = actual.get();

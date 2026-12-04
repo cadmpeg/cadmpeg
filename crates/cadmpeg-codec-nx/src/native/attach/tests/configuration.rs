@@ -606,6 +606,7 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
         unit: crate::native::om::ExpressionUnit::Millimeter,
         expression: text.to_string(),
         value: None,
+        cached_value: None,
         source_entry: "entry".to_string(),
         source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
             .unwrap(),
@@ -704,6 +705,7 @@ fn nx_native_feature_parameters_match_the_backward_expression_scan() {
         unit: crate::native::om::ExpressionUnit::Millimeter,
         expression: format!("{text}"),
         value: None,
+        cached_value: None,
         source_entry: "entry".to_string(),
         source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
             .unwrap(),
@@ -771,8 +773,8 @@ fn boolean_target_output_requires_one_resolved_segment_body() {
 
 #[test]
 fn topology_inferred_hole_axis_is_not_an_authored_direction() {
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 
     let position = HolePosition::Axis {
         origin: FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
@@ -868,7 +870,7 @@ fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
         ));
         assert!(!extrude_makes_new_body(&history, Some(7), None, &[]));
 
-        let prior = cadmpeg_ir::features::FeatureId::mint("nx:test:feature#prior").unwrap();
+        let prior = cadmpeg_ir::design::ids::FeatureId::mint("nx:test:feature#prior").unwrap();
         let offset_body = "store:block#7";
         let mut offset_history = BodyWriterHistory::default();
         offset_history.record_writer(None, Some(offset_body), &[], &prior);

@@ -29,11 +29,11 @@ use crate::design::sketches::SketchGeometry;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchId;
 
 #[test]
 fn extrude_selection_group_and_members_have_exact_counted_frames() {

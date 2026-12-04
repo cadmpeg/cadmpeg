@@ -10,7 +10,6 @@ use crate::nurbs::proc_surface::{
 use crate::nurbs::reader::LEN_TO_MM;
 use crate::nurbs::support_chart::{cone_axis_reversed, cone_is_circular_cylinder};
 use crate::sab::{Record, Token};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, LineCurve,
     PlaneSurface, SphereSurface, TorusSurface,
@@ -22,6 +21,7 @@ use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use std::collections::{HashMap, HashSet};
 

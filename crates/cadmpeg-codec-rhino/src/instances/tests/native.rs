@@ -93,8 +93,7 @@ fn an_insert_of_a_solid_and_a_cage_states_both() {
         codes
     };
     assert_eq!(codes(&result), codes(&free));
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("rules");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("rules");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -184,8 +183,7 @@ fn an_insert_of_a_morph_control_is_marked_unstated() {
             result.ir().geometry.bodies[0].id.clone()
         )])
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("rules");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("rules");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -218,8 +216,7 @@ fn a_cage_states_its_fields_and_is_counted_as_transferred() {
             .losses
             .iter()
             .any(|loss| loss.message == "decoded 1/1 Rhino object records"));
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("rules");
+        let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("rules");
         assert!(validation.is_ok(), "{validation:#?}");
     }
 }
@@ -239,8 +236,7 @@ fn a_rejected_insert_states_no_feature() {
     );
     let result = crate::decode::decode_for_test(&scan);
     assert!(native_features(result.ir(), "nurbs_cage").is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("rules");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("rules");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -327,7 +323,6 @@ fn an_insert_of_a_hatch_places_its_plane_in_millimetres() {
         native_option(hatch, "basepoint.y"),
         Some(&length_option(4.0 * 25.4))
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("rules");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("rules");
     assert!(validation.is_ok(), "{validation:#?}");
 }

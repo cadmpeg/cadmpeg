@@ -94,3 +94,48 @@ crate::ids::id_type!(
     /// Identifies a process state: the stock of a setup at one position.
     ProcessStateId
 );
+
+crate::ids::id_type!(
+    /// Identifies a neutral construction feature.
+    FeatureId, compose, into_string, key
+);
+
+crate::ids::id_type!(
+    /// Identifies a neutral design configuration.
+    ConfigurationId, compose
+);
+
+crate::ids::id_type!(
+    /// Identifies a neutral design parameter.
+    ParameterId, compose, key
+);
+
+crate::ids::id_type!(
+    /// Identifies a neutral planar sketch.
+    SketchId, compose, into_string
+);
+
+crate::ids::id_type!(
+    /// Identifies solved geometry in a sketch.
+    SketchEntityId, compose
+);
+
+crate::ids::id_type!(
+    /// Identifies a neutral spatial sketch.
+    SpatialSketchId, compose
+);
+
+crate::ids::id_type!(
+    /// Identifies solved geometry in a spatial sketch.
+    SpatialSketchEntityId, compose
+);
+
+crate::ids::id_type!(
+    /// Identifies a geometric sketch constraint.
+    SketchConstraintId, compose
+);
+
+crate::ids::id_type!(
+    /// Stable spreadsheet identity.
+    SpreadsheetId, compose
+);

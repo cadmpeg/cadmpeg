@@ -8,6 +8,7 @@ use super::super::super::fixture::{self, id};
 use super::{bend, positive, ruled, sheet, with};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::SketchEntityId;
 use crate::design::ops::sheet_metal::SheetMetalKind;
 use crate::design::ops::sketch::{
     BoundedCurve, EntityDefinition, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
@@ -20,15 +21,14 @@ use crate::design::selection::{
     Selection, SketchRegion,
 };
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::{CircleCurve, LineCurve};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, PositiveLength};
-use crate::sketches::SketchEntityId;
 use crate::topology::IncreasingParameterInterval;
+use crate::units::FinitePoint3;
 use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
 
 fn point(u: f64, v: f64) -> FinitePoint2 {

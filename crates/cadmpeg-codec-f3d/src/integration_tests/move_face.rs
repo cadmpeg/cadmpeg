@@ -4,23 +4,21 @@ use crate::design::decode::scopes::parameter_scope::{
     decode_parameter_scopes, ParameterScopeSources,
 };
 use crate::design::decode::sketch::decode_related_record_headers;
-use crate::design::feature_project::{
-    project_parameter_design_with_edge_identities, ProjectInputs,
-};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::move_face::{
     MoveFaceFixture, MoveFaceFrame, GROUP_GUID, OTHER_GUID, TRANSFORM_GUID, TRANSLATION,
 };
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::direct_edit::FaceMotion;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::selection::Picks;
 
 struct Projection {
     scope: DesignParameterScope,
     operation: FeatureOperation,
-    group_id: Option<String>,
+    /// The members of the decoded face group the motion marks.
+    group_members: Option<Vec<i64>>,
     losses: Vec<cadmpeg_ir::report::loss::LossKind>,
 }
 
@@ -72,89 +70,72 @@ fn project(fixture: &MoveFaceFixture) -> Projection {
         let groups =
             decode_construction_operand_groups(scan, &mut decoded.scopes, &headers).unwrap();
         let timelines = crate::design::test_support::synthetic_feature_timelines(&decoded.scopes);
-        let projected = project_parameter_design_with_edge_identities(
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        {
+            let native = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+            native
+                .set_arena(&ctx, "design_parameter_scopes", &decoded.scopes)
+                .unwrap();
+            native
+                .set_arena(&ctx, "design_construction_operand_groups", &groups)
+                .unwrap();
+            native
+                .set_arena(&ctx, "design_feature_timelines", &timelines)
+                .unwrap();
+        }
+        crate::design_v11::project(
             &ctx,
-            &ProjectInputs {
-                scopes: &decoded.scopes,
-                timelines: &timelines,
-                construction_groups: &groups,
-                ..Default::default()
-            },
+            &mut ir,
+            cadmpeg_core::decode::DecodeDepth::Design,
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+            &mut decoded.losses,
         )
         .unwrap();
-        assert_eq!(projected.features.len(), 1);
-        decoded.losses.extend(projected.projection_losses);
-        let FeatureDefinition::Operation(operation) = projected.features[0].evaluation.definition()
-        else {
-            panic!("expected operation");
-        };
+        assert_eq!(ir.design.features.len(), 1);
+        let scope = decoded.scopes.remove(0);
+        let group_members = scope
+            .move_operation()
+            .and_then(|motion| motion.face_group.as_ref())
+            .and_then(|marked| {
+                groups
+                    .iter()
+                    .find(|group| group.record_index == marked.value)
+            })
+            .map(|group| {
+                group
+                    .members()
+                    .iter()
+                    .map(|member| i64::from(member.value))
+                    .collect()
+            });
         Projection {
-            scope: decoded.scopes.remove(0),
-            operation: operation.clone(),
-            group_id: groups.first().map(|group| group.id.clone()),
+            scope,
+            operation: ir.design.features.remove(0).definition.operation,
+            group_members,
             losses: crate::test_support::loss_codes(&decoded.losses),
         }
     })
 }
 
-fn assert_complete_motion(motion: &FaceMotion, source: [[f64; 4]; 4]) {
+/// The design states the stored matrix, its translation in millimetres, as
+/// the motion, and, where `resolved`, the members of the marked face group as
+/// the moved faces.
+fn assert_projected(result: &Projection, source: [[f64; 4]; 4], resolved: bool) {
     const EPS_RECONSTRUCTION: f64 = 1.0e-12;
-    let actual = match motion {
-        FaceMotion::Transform { transform } => transform.rows(),
-        FaceMotion::Translate {
-            direction,
-            distance,
-        } => {
-            let direction = direction.get();
-            [
-                [1., 0., 0., direction.x * distance.get()],
-                [0., 1., 0., direction.y * distance.get()],
-                [0., 0., 1., direction.z * distance.get()],
-                [0., 0., 0., 1.],
-            ]
-        }
-        FaceMotion::Rotate {
-            axis_origin,
-            axis_dir,
-            angle,
-        } => {
-            let axis = axis_dir.get();
-            let axis = [axis.x, axis.y, axis.z];
-            let point = axis_origin.get();
-            let point = [point.x, point.y, point.z];
-            let (sine, cosine) = angle.get().sin_cos();
-            let cross = [
-                [0., -axis[2], axis[1]],
-                [axis[2], 0., -axis[0]],
-                [-axis[1], axis[0], 0.],
-            ];
-            let basis = std::array::from_fn::<_, 3, _>(|row| {
-                std::array::from_fn::<_, 3, _>(|column| {
-                    (if row == column { cosine } else { 0. })
-                        + (1. - cosine) * axis[row] * axis[column]
-                        + sine * cross[row][column]
-                })
-            });
-            std::array::from_fn(|row| {
-                if row == 3 {
-                    return [0., 0., 0., 1.];
-                }
-                [
-                    basis[row][0],
-                    basis[row][1],
-                    basis[row][2],
-                    point[row]
-                        - (0..3)
-                            .map(|column| basis[row][column] * point[column])
-                            .sum::<f64>(),
-                ]
-            })
-        }
-        FaceMotion::Offset { .. } => panic!("matrix requires spatial motion"),
+    let FeatureOperation::MoveFaces(moved) = &result.operation else {
+        panic!("expected Move Faces");
     };
+    let actual = moved
+        .transformation
+        .resolved
+        .as_ref()
+        .expect("a stated motion")
+        .affine_rows();
     for (row, (source, actual)) in source.into_iter().zip(actual).enumerate() {
         for (column, (source, actual)) in source.into_iter().zip(actual).enumerate() {
-            let expected = source * if row < 3 && column == 3 { 10. } else { 1. };
+            let expected = source * if column == 3 { 10. } else { 1. };
             if expected == 0. {
                 assert!(
                     actual.abs() <= EPS_RECONSTRUCTION,
@@ -169,19 +150,22 @@ fn assert_complete_motion(motion: &FaceMotion, source: [[f64; 4]; 4]) {
             }
         }
     }
-}
-
-fn assert_projected(result: &Projection, source: [[f64; 4]; 4], resolved: bool) {
-    let FeatureOperation::MoveFace { faces, motion } = &result.operation else {
-        panic!("expected MoveFace");
-    };
-    let expected = if resolved {
-        result.group_id.as_ref().unwrap()
-    } else {
-        &result.scope.id
-    };
-    assert_eq!(faces, &FaceSelection::Native(expected.clone()));
-    assert_complete_motion(motion, source);
+    if resolved {
+        let Picks::Named(picks) = &moved.faces.picks else {
+            panic!("expected named faces");
+        };
+        let named = picks
+            .as_slice()
+            .iter()
+            .map(|pick| match &pick.native.as_ref().unwrap().value {
+                NativeNameValue::Integers(values) => values[0],
+                NativeNameValue::Text(_) | NativeNameValue::Bytes(_) => {
+                    panic!("expected a record")
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(Some(named), result.group_members);
+    }
 }
 
 #[test]
@@ -263,10 +247,7 @@ fn typed_move_face_prologue_requires_registered_reference_types() {
         ..Default::default()
     });
     assert!(result.scope.move_operation().is_none());
-    assert!(!matches!(
-        result.operation,
-        FeatureOperation::MoveFace { .. }
-    ));
+    assert!(!matches!(result.operation, FeatureOperation::MoveFaces(_)));
     // A group reference of another type marks no face group.
     let result = project(&MoveFaceFixture {
         typed: Some((TRANSFORM_GUID, OTHER_GUID)),
@@ -396,7 +377,7 @@ fn framed_move_face_refuses_conflicting_registration_and_actual_transform_ambigu
         assert!(result
             .losses
             .contains(&F3dLossCode::FeatureMoveFaceTypeConflict.kind()));
-        assert!(matches!(result.operation, FeatureOperation::Native { .. }));
+        assert!(!matches!(result.operation, FeatureOperation::MoveFaces(_)));
     }
     let mut distinct = MoveFaceFixture {
         frames: vec![
@@ -420,7 +401,7 @@ fn framed_move_face_refuses_conflicting_registration_and_actual_transform_ambigu
         }
         let result = project(&fixture);
         assert!(result.scope.move_operation().is_none());
-        assert!(matches!(result.operation, FeatureOperation::Native { .. }));
+        assert!(!matches!(result.operation, FeatureOperation::MoveFaces(_)));
     }
 }
 
@@ -546,7 +527,7 @@ fn framed_move_face_reports_a_version_3_frame_without_the_transform_grammar() {
     assert!(result
         .losses
         .contains(&F3dLossCode::FeatureMoveFaceTypeConflict.kind()));
-    assert!(matches!(result.operation, FeatureOperation::Native { .. }));
+    assert!(!matches!(result.operation, FeatureOperation::MoveFaces(_)));
 }
 
 #[test]
@@ -655,13 +636,6 @@ fn framed_move_face_conserves_small_screw_and_tiny_nonidentity_rotation() {
             ..Default::default()
         });
         assert_projected(&result, matrix, true);
-        assert!(matches!(
-            result.operation,
-            FeatureOperation::MoveFace {
-                motion: FaceMotion::Transform { .. },
-                ..
-            }
-        ));
     }
     let mut identity = TRANSLATION;
     identity[0][3] = 0.;
@@ -674,13 +648,6 @@ fn framed_move_face_conserves_small_screw_and_tiny_nonidentity_rotation() {
         ..Default::default()
     });
     assert_projected(&result, identity, true);
-    assert!(matches!(
-        result.operation,
-        FeatureOperation::MoveFace {
-            motion: FaceMotion::Transform { .. },
-            ..
-        }
-    ));
     screw[2][3] = 0.;
     for matrix in [TRANSLATION, screw] {
         let result = project(&MoveFaceFixture {
@@ -691,13 +658,6 @@ fn framed_move_face_conserves_small_screw_and_tiny_nonidentity_rotation() {
             ..Default::default()
         });
         assert_projected(&result, matrix, true);
-        assert!(matches!(
-            result.operation,
-            FeatureOperation::MoveFace {
-                motion: FaceMotion::Translate { .. } | FaceMotion::Rotate { .. },
-                ..
-            }
-        ));
     }
 }
 

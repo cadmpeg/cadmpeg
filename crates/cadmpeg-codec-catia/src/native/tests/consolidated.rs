@@ -968,11 +968,9 @@ fn native_namespace_retains_resolved_consolidated_revolution_carriers() {
                                 && *ref_direction == cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
                     })
     }));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
     assert!(match revolution.definition() {
         cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Revolution(
             matched_payload,

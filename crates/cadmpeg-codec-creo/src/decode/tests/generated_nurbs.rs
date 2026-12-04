@@ -34,12 +34,12 @@ use cadmpeg_ir::scalar::NonZeroLength;
 
 use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
 use crate::decode::section::SectionGeometry;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::SketchEntityId;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
@@ -1027,8 +1027,8 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
             .get(&2),
         Some(&[None, Some(4.5)])
     );
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#40").expect("valid test fixture");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
+        .expect("valid test fixture");
     let constraints = section_equation_same_coordinate_constraints(&definition, &sketch)
         .expect("section_equation_same_coordinate_constraints admitted");
     assert_eq!(constraints.len(), 1);
