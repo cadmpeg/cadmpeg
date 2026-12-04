@@ -1005,10 +1005,19 @@ pub(crate) fn affected_ids(
         }
     }
     // A named datum-parent prototype establishes the structural prefix for
-    // positional replays in the same stream. The datum identity must belong
-    // to the row's unique generated-datum table in both forms.
+    // positional replays in the same stream. The prototype identifies its
+    // generated entity; the replay must identify its own non-surface datum.
     let mut datums = BTreeMap::<u32, Option<u32>>::new();
+    let mut generated = BTreeMap::<u32, Option<u32>>::new();
     for table in entity_tables {
+        if let [entry] = table.entries.as_slice() {
+            if table.table_class_id == 64 && entry.class_id() == 0 {
+                generated
+                    .entry(table.feature_id)
+                    .and_modify(|value| *value = None)
+                    .or_insert(Some(entry.entity_id));
+            }
+        }
         if let Some(datum) = table.single_generated_datum() {
             datums
                 .entry(table.feature_id)
@@ -1032,7 +1041,10 @@ pub(crate) fn affected_ids(
     }
     let mut prototypes = BTreeMap::<usize, BTreeSet<Vec<u8>>>::new();
     for row in rows {
-        let Some(Some(datum)) = datums.get(&row.feature_id).copied() else {
+        if row.root_schema_class != Some(SchemaClass::Section) {
+            continue;
+        }
+        let Some(Some(datum)) = generated.get(&row.feature_id).copied() else {
             continue;
         };
         for &offset in parent_offsets.get(&row.feature_id).into_iter().flatten() {

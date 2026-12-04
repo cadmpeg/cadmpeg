@@ -109,7 +109,7 @@ fn positional_datum_parents_require_the_owned_named_prototype() {
         body_offset,
         offset: body_offset,
     };
-    let table = |feature_id, datum| {
+    let table = |feature_id, datum, surface| {
         FeatureEntityTable::new(
             feature_id,
             64,
@@ -120,7 +120,11 @@ fn positional_datum_parents_require_the_owned_named_prototype() {
                 offset: 0,
                 end_offset: 0,
             }],
-            &std::collections::BTreeSet::new(),
+            &if surface {
+                [datum].into_iter().collect()
+            } else {
+                std::collections::BTreeSet::new()
+            },
             0,
         )
     };
@@ -132,7 +136,7 @@ fn positional_datum_parents_require_the_owned_named_prototype() {
         row(7, SchemaClass::Section, 42, prototype, 100),
         row(8, SchemaClass::DatumPlane, 42, replay.clone(), 1000),
     ];
-    let tables = vec![table(7, 20), table(8, 30)];
+    let tables = vec![table(7, 20, true), table(8, 30, false)];
     let records = super::super::affected_ids(&rows, &tables);
     assert!(records
         .iter()
@@ -151,8 +155,13 @@ fn positional_datum_parents_require_the_owned_named_prototype() {
         .iter()
         .any(|record| record.feature_id == 8));
     let mut wrong_datum = tables.clone();
-    wrong_datum[1] = table(8, 31);
+    wrong_datum[1] = table(8, 31, false);
     assert!(!super::super::affected_ids(&rows, &wrong_datum)
+        .iter()
+        .any(|record| record.feature_id == 8));
+    let mut surface_datum = tables.clone();
+    surface_datum[1] = table(8, 30, true);
+    assert!(!super::super::affected_ids(&rows, &surface_datum)
         .iter()
         .any(|record| record.feature_id == 8));
     let mut truncated = rows;
