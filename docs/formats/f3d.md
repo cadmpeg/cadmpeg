@@ -2713,6 +2713,8 @@ fixed-span generations. The class pair is an additional admission key for the
 744- and 748-byte forms and is the primary admission key for the variable-span
 class-283/264 and class-347/260 generations.
 
+An ownerless As-built scope of type `AA8B3D40-B67D-4AF1-B3CF-E1E00279B5F0` version 1 spans 334 bytes with the eight-code-unit family name. Ten zero bytes follow its indexed header. Two leading references start at offsets 21 and 32. The locator count at offset 43 is two; the member locator references start at offsets 47 and 58. The joint reference at offset 69 names the joint whose index is one less than the scope. An LP-UTF16 GUID starts at offset 80. Three zero bytes precede the reference-table count at offset 159. Five marked references start at offset 163. The scope stores no alignment parameter owners; its alignment angle and offsets are zero. The member locators supply the two operand-local connector frames and the occurrence paths supply their component contexts. These locators use the registered version-5 wide locator grammar. The feature ordinal starts at offset 246 and the scope has an 88-byte tail. The leading references and the five table members remain native.
+
 The 381- and 403-byte `As-built` scopes store an empty property block. A presence
 byte of one at offset 20 precedes a zero u32 property count at offset 21. The
 zero u32 additional-owner count is at offset 47. The u32 locator count is two at

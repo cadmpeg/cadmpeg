@@ -159,6 +159,16 @@ impl AssemblyScopeGeneration {
                     layout.first_reference + layout.stride,
                 ]),
             }
+        } else if ownerless_as_built_scope(scope) {
+            use crate::layout::assembly_ownerless_as_built_scope as layout;
+            Self {
+                operand_frame: None,
+                alignment: AssemblyAlignmentLanes::Fixed(Some((0, 0, 0))),
+                locator_offsets: Some([
+                    layout::FIRST_LOCATOR_REFERENCE,
+                    layout::SECOND_LOCATOR_REFERENCE,
+                ]),
+            }
         } else if let Some(shift) = compact_placement_as_built_prefix_shift(scope) {
             use crate::layout::assembly_as_built_scope_378 as layout;
             Self {
@@ -854,8 +864,23 @@ fn wide_as_built_additional_owner_count(frame_length: u64) -> Option<usize> {
     }
 }
 
+pub(crate) fn ownerless_as_built_scope(scope: &DesignParameterScope) -> bool {
+    use crate::layout::assembly_ownerless_as_built_scope as layout;
+    scope.kind() == crate::records::feature::scope::DesignFeatureKind::AsBuilt
+        && scope.canonical_name_frame_length()
+            == Some(cadmpeg_core::decode::u64_from_index(layout::LEN))
+        && scope.reference_members().len() == 5
+        && scope
+            .reference_count_offset()
+            .checked_sub(scope.byte_offset())
+            == Some(cadmpeg_core::decode::u64_from_index(
+                layout::REFERENCE_COUNT,
+            ))
+}
+
 pub(crate) fn wide_as_built_scope(scope: &DesignParameterScope) -> bool {
     rigid_as_built_scope(scope)
+        || ownerless_as_built_scope(scope)
         || (placement_ordered_as_built_scope(scope) && !compact_placement_as_built_scope(scope))
 }
 

@@ -167,6 +167,32 @@ fn legacy_assembly_alignment(
     let Some(stream) = native_stream(&scope.id) else {
         return Ok(None);
     };
+    if crate::design::assembly::ownerless_as_built_scope(scope) {
+        use crate::layout::assembly_ownerless_as_built_scope as layout;
+        let Some(start) = usize::try_from(scope.byte_offset()).ok() else {
+            return Ok(None);
+        };
+        if !stream_types
+            .get(&u64::from(scope.record_index))
+            .is_some_and(|(guid, version)| {
+                *version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
+            })
+            || bytes.get(start + 11..start + layout::FIRST_LEADING_REFERENCE) != Some(&[0; 10])
+            || [
+                layout::FIRST_LEADING_REFERENCE,
+                layout::SECOND_LEADING_REFERENCE,
+            ]
+            .into_iter()
+            .any(|offset| {
+                super::shared_frames::marked_record_reference(bytes, start + offset)
+                    .is_none_or(|target| target == 0)
+            })
+            || super::shared_frames::marked_record_reference(bytes, start + layout::JOINT_REFERENCE)
+                != scope.record_index.checked_sub(1)
+        {
+            return Ok(None);
+        }
+    }
     let matching = |owner: &&DesignParameterOwner| {
         native_stream(owner.id()) == Some(stream)
             && owner.scope_record_index() == scope.record_index
@@ -305,7 +331,8 @@ fn legacy_assembly_alignment(
                     [0.0, 0.0, axial_offset.evaluated_value().get()],
                 ),
                 // A rigid as-built joint has no alignment owners.
-                [] if crate::design::assembly::rigid_as_built_scope(scope) =>
+                [] if crate::design::assembly::rigid_as_built_scope(scope)
+                    || crate::design::assembly::ownerless_as_built_scope(scope) =>
                 {
                     (0.0, [0.0; 3])
                 }

@@ -1272,3 +1272,166 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
         });
     }
 }
+
+#[test]
+fn ownerless_as_built_reads_registered_wide_connectors() {
+    use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
+    use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
+    use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
+    use crate::design::decode::sketch::IndexedRecordOffsets;
+    use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+
+    let mut bytes = Vec::new();
+    push_header(&mut bytes, b"405", 10);
+    bytes.extend([0; 10]);
+    push_marked(&mut bytes, 70);
+    push_marked(&mut bytes, 71);
+    bytes.extend(2_u32.to_le_bytes());
+    push_marked(&mut bytes, 64);
+    push_marked(&mut bytes, 67);
+    push_marked(&mut bytes, 9);
+    push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+    bytes.extend([0; 3]);
+    bytes.extend(5_u32.to_le_bytes());
+    for member in [70, 72, 73, 75, 76] {
+        push_marked(&mut bytes, member);
+    }
+    bytes.extend(u32::MAX.to_le_bytes());
+    push_lp_utf16(&mut bytes, "As-built");
+    push_ordinary_tail(&mut bytes, true, true);
+    assert_eq!(bytes.len(), 334);
+    push_header(&mut bytes, b"262", 10);
+    bytes.extend([0; 19]);
+    for (index, guid) in [
+        (64, "11111111-1111-1111-1111-111111111111"),
+        (67, "66666666-6666-6666-6666-666666666666"),
+    ] {
+        let start = bytes.len();
+        push_wide_operand_path(&mut bytes, index, 10, guid);
+        if index == 67 {
+            bytes[start + 67] = 0;
+            let mut rows = cadmpeg_ir::transform::Transform::identity().rows();
+            rows[0][3] = 7.0;
+            let matrix: Vec<_> = rows
+                .iter()
+                .flatten()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+            bytes.splice(start + 68..start + 68, matrix);
+        }
+    }
+    push_header(&mut bytes, b"300", 74);
+    let records = IndexedRecordOffsets::build(&bytes);
+    let scope = parse_parameter_scope(
+        &bytes,
+        &records,
+        10,
+        &"405".to_owned().try_into().unwrap(),
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    let types = std::collections::HashMap::from([
+        (10, (AS_BUILT_SCOPE_TYPE_GUID, 1)),
+        (64, ("2E3AC990-483D-4A55-8662-C064B976A957", 5)),
+        (67, ("2E3AC990-483D-4A55-8662-C064B976A957", 5)),
+        (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
+        (68, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
+    ]);
+    let read = |bytes: &[u8], types: &std::collections::HashMap<u64, (&str, u32)>| {
+        crate::test_support::with_decode_context(|ctx| {
+            exact_assembly_alignment_with_types(ctx, bytes, &records, &scope, &[], types).unwrap()
+        })
+    };
+    let alignment = read(&bytes, &types).unwrap();
+    assert!(alignment.angle().abs() < f64::EPSILON);
+    assert!(alignment.offset().iter().all(|v| v.abs() < f64::EPSILON));
+    assert_eq!(
+        alignment
+            .operand_path_refs()
+            .unwrap()
+            .map(|p| p.record_index),
+        [65, 68]
+    );
+    let frames = alignment.operand_frames().unwrap();
+    assert!(frames[0].transform.rows()[0][3].abs() < f64::EPSILON);
+    assert!((frames[1].transform.rows()[0][3] - 7.0).abs() < f64::EPSILON);
+    let mut unregistered = types.clone();
+    unregistered.remove(&10);
+    assert!(read(&bytes, &unregistered).is_none());
+    let mut wrong_joint = bytes.clone();
+    wrong_joint[70..74].copy_from_slice(&8_u32.to_le_bytes());
+    assert!(read(&wrong_joint, &types).is_none());
+
+    use crate::records::feature::assembly_features::{
+        DesignComponentOccurrence, DesignComponentOccurrenceDraft,
+        DesignComponentOccurrencePlacement,
+    };
+    use crate::records::feature::joint_motion::DesignJointMotion;
+    use crate::records::feature::scope::DesignScopePayloadMut;
+    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
+    use crate::records::identity::Located;
+    let occurrences: Vec<_> = alignment
+        .operand_path_refs()
+        .unwrap()
+        .into_iter()
+        .enumerate()
+        .map(|(ordinal, path)| {
+            let index = 100 + ordinal as u32;
+            DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
+                id: format!("f3d:Design/BulkStream.dat:design-component-occurrence#{index}"),
+                class_tag: "271".to_owned().try_into().unwrap(),
+                record_index: index,
+                byte_offset: 3000 + u64::from(index) * 300,
+                component_record_index: u64::from(index) + 3,
+                component_guid: path.identity_guids()[0].value.clone(),
+                occurrence_guid: path.occurrence_guids()[0].value.clone(),
+                placement: DesignComponentOccurrencePlacement::Base,
+                owner_entity: 1,
+            })
+            .unwrap()
+        })
+        .collect();
+    let mut scope = scope;
+    scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
+    let DesignScopePayloadMut::AsBuilt(slot) = scope.payload_mut() else {
+        panic!("As-built scope")
+    };
+    *slot = Some(alignment);
+    let motion = DesignJointMotion {
+        id: "f3d:Design/BulkStream.dat:design-joint-motion#0".into(),
+        joint_record_index: 9,
+        joint_byte_offset: 0,
+        motion_record_index: 90,
+        motion_byte_offset: 0,
+        freedoms: vec![Located {
+            value: 2,
+            offset: 0,
+        }],
+        entry_words: Vec::new(),
+        limits: None,
+    };
+    for motions in [&[][..], std::slice::from_ref(&motion)] {
+        let projection = crate::design::assembly::project_assembly_joints(
+            std::slice::from_ref(&scope),
+            &occurrences,
+            &crate::design::components::ComponentInserts::default(),
+            motions,
+        );
+        assert_eq!(projection.joints.len(), 1);
+        let joint = &projection.joints[0];
+        assert!(joint
+            .connectors
+            .iter()
+            .all(|c| matches!(c.operand.container, OperandContainer::Occurrence { .. })));
+        assert_ne!(
+            joint.connectors[0].operand.container,
+            joint.connectors[1].operand.container
+        );
+        assert!(if motions.is_empty() {
+            matches!(joint.form, JointForm::Fixed { .. })
+        } else {
+            matches!(joint.form, JointForm::Revolute { .. })
+        });
+    }
+}

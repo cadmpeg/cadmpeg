@@ -13844,3 +13844,23 @@ pub(crate) mod local_component_occurrence_attributed_source_matrix {
     /// Offset of `source_matrix` (`bytes[128]`). Spec §3.1.
     pub(crate) const SOURCE_MATRIX: usize = 1;
 }
+
+/// Byte offsets for the `assembly_ownerless_as_built_scope` record.
+///
+/// Spec §Assembly operands. Record length 334 B.
+pub(crate) mod assembly_ownerless_as_built_scope {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 334;
+    /// Offset of `first_leading_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_LEADING_REFERENCE: usize = 21;
+    /// Offset of `second_leading_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_LEADING_REFERENCE: usize = 32;
+    /// Offset of `first_locator_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_LOCATOR_REFERENCE: usize = 47;
+    /// Offset of `second_locator_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_LOCATOR_REFERENCE: usize = 58;
+    /// Offset of `joint_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const JOINT_REFERENCE: usize = 69;
+    /// Offset of `reference_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const REFERENCE_COUNT: usize = 159;
+}
