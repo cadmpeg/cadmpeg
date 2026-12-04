@@ -61,6 +61,15 @@ fn path_operand(bytes: &mut Vec<u8>, diameter_m: f64) {
 
 #[test]
 fn declared_reference_curve_path_keeps_the_circular_section() {
+    check_circular_section("moSweep_c");
+}
+
+#[test]
+fn cut_reference_curve_path_keeps_the_circular_section() {
+    check_circular_section("moSweepCut_c");
+}
+
+fn check_circular_section(sweep_class: &str) {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -72,7 +81,7 @@ fn declared_reference_curve_path_keeps_the_circular_section() {
     ));
     let mut resolved = resolved_feature_classes_with_ids(&[
         ("moProfileFeature_c", "Curve1", 11),
-        ("moSweep_c", "Sweep1", 31),
+        (sweep_class, "Sweep1", 31),
     ]);
     path_operand(&mut resolved, 0.008);
     source.extend(make_block(
@@ -86,6 +95,8 @@ fn declared_reference_curve_path_keeps_the_circular_section() {
             &DecodeOptions::default(),
         )
         .unwrap();
+    assert!(decoded.report().losses.iter().any(|loss| loss.code
+        == crate::loss::SldprtLossCode::FeatureSweepOptionsRetained.kind()));
     let sweep = decoded
         .ir()
         .design
