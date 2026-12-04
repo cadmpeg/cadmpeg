@@ -214,6 +214,35 @@ pub(crate) fn stated_parameters<'l>(
         .collect()
 }
 
+/// Recover real cells only when their class is proved by this lane alone.
+/// A counted lane can depend on the separate configuration map, which a
+/// retained native lane cannot replay on its own.
+pub(crate) fn recover_lane_real_cells(lane: &mut FeatureInputLane) {
+    if crate::archive::resolved_count(&lane.native_payload).is_some()
+        || lane.scalars.iter().all(|scalar| scalar.value.is_some())
+    {
+        return;
+    }
+    let values = stated_parameters(lane, None)
+        .into_iter()
+        .filter_map(|(id, statement)| match statement {
+            Statement::Parameter(
+                StatedParameter::Length(value)
+                | StatedParameter::Angle(value)
+                | StatedParameter::Scaler(value),
+            ) => Some((id.to_owned(), value)),
+            _ => None,
+        })
+        .collect::<HashMap<_, _>>();
+    for scalar in &mut lane.scalars {
+        if scalar.value.is_none() && scalar.object_id.is_some() {
+            scalar.value = values
+                .get(&scalar.id)
+                .and_then(|value| cadmpeg_ir::scalar::FiniteReal::new(*value));
+        }
+    }
+}
+
 /// The parameter class of the relation class declared in place before the
 /// parameter-class token of the name record at `name` (§2): its declaration
 /// ends where the token form's relation token ends, at prefix +2, and the

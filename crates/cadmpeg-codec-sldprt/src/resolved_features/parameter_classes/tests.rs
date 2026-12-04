@@ -384,10 +384,33 @@ fn a_class_proven_ambiguous_scalar_keeps_a_valid_native_index() {
     )
     .unwrap();
     let lane = &native.feature_input_lanes[0];
-    assert_eq!(lane.scalars[0].value, None);
+    assert_eq!(lane.scalars[0].value.unwrap().get(), 0.0);
     assert_eq!(
         stated_by_name(lane),
         vec![("D1".into(), Some(StatedParameter::Length(0.0)))]
+    );
+}
+
+#[test]
+fn a_counted_lane_keeps_a_config_only_real_out_of_its_native_index() {
+    let mut stream = Stream::counted(CONFIGURATION_MAP_COUNT);
+    stream
+        .declare("sgPntPntDist")
+        .zero_word()
+        .declare("moAngleParameter_c")
+        .scalar("A1", &metres(0.5), 0, 8)
+        .token(9)
+        .zero_word()
+        .token(7)
+        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
+    let (lane, configuration) = continued_lane(&config_object_stream(), &stream);
+    assert_eq!(lane.scalars[1].value, None);
+    assert_eq!(
+        stated_in(&lane, configuration.as_ref()),
+        vec![
+            ("A1".into(), Some(StatedParameter::Angle(0.5))),
+            ("D1".into(), Some(StatedParameter::Length(0.0)))
+        ]
     );
 }
 
