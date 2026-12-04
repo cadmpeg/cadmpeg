@@ -294,7 +294,7 @@ fn circular_pattern_axis_reads_linked_spacing_frame() {
     );
     for offset in [93, 133, 144, 230] {
         let mut broken = bytes.clone();
-        broken[offset] = if offset == 93 { 1 } else { 0 };
+        broken[offset] = u8::from(offset == 93);
         assert!(parse(&broken).is_none());
     }
     bytes[49..73].fill(0);
