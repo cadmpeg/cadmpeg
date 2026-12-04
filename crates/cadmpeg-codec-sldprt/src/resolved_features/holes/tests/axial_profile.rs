@@ -1,25 +1,50 @@
 //! Axial hole-profile role tests.
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_test_support::edit;
 
-use super::{lane_with_position_reference, model_hole, native_history, profile_line};
-use std::collections::{BTreeMap, HashMap};
+use super::{native_history, profile_line};
 
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::holes::HoleKind;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
-use crate::records::FeatureSource;
 use crate::resolved_features::hole_profile::{HoleHead, HoleTip};
-use crate::resolved_features::holes::direct_hole_position_feature;
-use crate::resolved_features::holes::profiled_hole_construction;
-use crate::resolved_features::holes::profiled_hole_construction_with_evidence;
-use crate::resolved_features::holes::project_profiled_hole_constructions;
-use crate::resolved_features::holes::{axial_hole_profile, ProfileEvidence, ProfileGeometry};
+use crate::resolved_features::holes::{axial_hole_profile, ProfileGeometry};
+
+fn raw_point_or_line(
+    geometry: &crate::design_read::sketches::SketchGeometryKind,
+) -> SketchGeometryDefinition {
+    match geometry {
+        SketchGeometryDefinition::Point { position } => SketchGeometryDefinition::Point {
+            position: position.get(),
+        },
+        SketchGeometryDefinition::Line { start, end } => SketchGeometryDefinition::Line {
+            start: start.get(),
+            end: end.get(),
+        },
+        _ => unreachable!("axial profile fixtures contain only points and lines"),
+    }
+}
+
+fn profiled_hole_construction(
+    profile: &crate::records::Feature,
+    sketch: &SketchId,
+    entities: &[SketchEntity],
+) -> Option<crate::resolved_features::hole_profile::HoleProfile> {
+    let mut geometry = ProfileGeometry::default();
+    for entity in entities {
+        if entity.sketch != *sketch || entity.construction {
+            continue;
+        }
+        match *entity.geometry.definition() {
+            SketchGeometryDefinition::Line { start, end } => geometry.lines.push((start, end)),
+            SketchGeometryDefinition::Point { position } => geometry.points.push(position),
+            _ => {}
+        }
+    }
+    axial_hole_profile(profile, &geometry)
+        .map(crate::resolved_features::hole_profile::HoleProfile::values)
+}
 
 #[test]
 fn axial_profile_resolves_counterbore_roles() {
@@ -83,7 +108,7 @@ fn axial_profile_resolves_counterbore_roles() {
     let mut translated_entities = entities.clone();
     for entity in &mut translated_entities {
         edit::replace(&mut entity.geometry, |previous| {
-            let mut definition = crate::test_support::design_read::raw(previous.definition());
+            let mut definition = raw_point_or_line(previous.definition());
             {
                 let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                     &mut definition;
@@ -111,7 +136,7 @@ fn axial_profile_resolves_counterbore_roles() {
     let mut independently_translated_entities = entities.clone();
     for (ordinal, entity) in independently_translated_entities.iter_mut().enumerate() {
         edit::replace(&mut entity.geometry, |previous| {
-            let mut definition = crate::test_support::design_read::raw(previous.definition());
+            let mut definition = raw_point_or_line(previous.definition());
             {
                 let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                     &mut definition;
@@ -217,7 +242,7 @@ fn axial_profile_resolves_counterdrill_roles() {
     let mut translated = entities.clone();
     for entity in &mut translated {
         edit::replace(&mut entity.geometry, |previous| {
-            let mut definition = crate::test_support::design_read::raw(previous.definition());
+            let mut definition = raw_point_or_line(previous.definition());
             {
                 let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                     &mut definition;
@@ -275,40 +300,6 @@ fn single_diameter_axial_profile_resolves_flat_and_drilled_holes() {
     assert_eq!(flat.head, HoleHead::Plain);
     assert_eq!(flat.tip, Some(HoleTip::Flat));
     assert_eq!(flat.taper, None);
-    assert!(profiled_hole_construction_with_evidence(
-        &profile,
-        &sketch,
-        &[],
-        ProfileEvidence::AxialTopology,
-    )
-    .is_none());
-    let radius = 14.5 / 2.0;
-    let entities = [
-        profile_line(&sketch, 0, Point2::new(0.0, 0.0), Point2::new(0.0, radius)),
-        profile_line(
-            &sketch,
-            1,
-            Point2::new(0.0, radius),
-            Point2::new(-15.0, radius),
-        ),
-        profile_line(
-            &sketch,
-            2,
-            Point2::new(-15.0, radius),
-            Point2::new(-15.0, 0.0),
-        ),
-        profile_line(&sketch, 3, Point2::new(-15.0, 0.0), Point2::new(0.0, 0.0)),
-    ];
-    let topology_proven = profiled_hole_construction_with_evidence(
-        &profile,
-        &sketch,
-        &entities,
-        ProfileEvidence::AxialTopology,
-    )
-    .expect("axial rectangle");
-    assert_eq!(topology_proven.diameter, flat.diameter);
-    assert_eq!(topology_proven.depth, flat.depth);
-
     profile
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("point"), "118°".into());
@@ -473,8 +464,7 @@ fn axial_profile_names_the_dimension_of_each_role() {
             ],
             points: Vec::new(),
         };
-        let hole = axial_hole_profile(&profile, &geometry, ProfileEvidence::Dimensions)
-            .expect("exact profile");
+        let hole = axial_hole_profile(&profile, &geometry).expect("exact profile");
         assert_eq!(hole.diameter.name, Some("e"));
         assert_eq!(hole.depth.unwrap().name, Some("d"));
         let HoleHead::Counterbore { diameter, depth } = hole.head else {
@@ -555,7 +545,7 @@ fn axial_profile_resolves_countersink_and_drill_point_roles() {
     let mut translated_entities = entities.clone();
     for entity in &mut translated_entities {
         edit::replace(&mut entity.geometry, |previous| {
-            let mut definition = crate::test_support::design_read::raw(previous.definition());
+            let mut definition = raw_point_or_line(previous.definition());
             {
                 let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                     &mut definition;
@@ -647,7 +637,7 @@ fn axial_profile_resolves_open_countersink_with_optional_terminal_overrun() {
         let mut translated_entities = exact_entities;
         for entity in &mut translated_entities {
             edit::replace(&mut entity.geometry, |previous| {
-                let mut definition = crate::test_support::design_read::raw(previous.definition());
+                let mut definition = raw_point_or_line(previous.definition());
                 {
                     let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                         &mut definition;
@@ -676,7 +666,7 @@ fn axial_profile_resolves_open_countersink_with_optional_terminal_overrun() {
     let mut independently_translated = entities(-6.0, false);
     for (index, entity) in independently_translated.iter_mut().enumerate() {
         edit::replace(&mut entity.geometry, |previous| {
-            let mut definition = crate::test_support::design_read::raw(previous.definition());
+            let mut definition = raw_point_or_line(previous.definition());
             {
                 let definition: &mut crate::design_read::sketches::SketchGeometryDefinition =
                     &mut definition;
@@ -717,296 +707,4 @@ fn incomplete_axial_profile_does_not_assign_dimension_roles() {
     ];
 
     assert!(profiled_hole_construction(&profile, &sketch, &entities).is_none());
-}
-
-#[test]
-fn unique_axial_profile_resolves_the_unique_incomplete_hole() {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let mut history = native_history();
-    history.features[0].properties.insert(
-        cadmpeg_core::nonblank_literal!("DissectableChildren"),
-        "6,9".into(),
-    );
-    let mut profile = history.features[0].clone();
-    profile.id = "native-profile".into();
-    profile.source_id = FeatureSource::from_value(9);
-    profile.ordinal = 1;
-    profile.xml_tag = "Sketch".into();
-    profile.kind = "Sketch".into();
-    profile.input_class = Some("moProfileFeature_c".into());
-    profile.parameters = [
-        (cadmpeg_core::nonblank_literal!("a"), "8.6".into()),
-        (cadmpeg_core::nonblank_literal!("b"), "<MOD-DIAM>15".into()),
-        (cadmpeg_core::nonblank_literal!("c"), "23".into()),
-        (cadmpeg_core::nonblank_literal!("d"), "<MOD-DIAM>9".into()),
-    ]
-    .into_iter()
-    .collect();
-    history.features.push(profile);
-    let mut position = history.features[0].clone();
-    position.id = "native-position".into();
-    position.source_id = FeatureSource::from_value(6);
-    position.ordinal = 2;
-    position.xml_tag = "Sketch".into();
-    position.kind = "Sketch".into();
-    position.input_class = Some("moProfileFeature_c".into());
-    position.parameters = [
-        (cadmpeg_core::nonblank_literal!("D1"), "50".into()),
-        (cadmpeg_core::nonblank_literal!("D2"), "35".into()),
-    ]
-    .into_iter()
-    .collect();
-    history.features.push(position);
-
-    let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
-    let entities = [
-        profile_line(&sketch, 0, Point2::new(0.0, 7.5), Point2::new(-8.6, 7.5)),
-        profile_line(&sketch, 1, Point2::new(-8.6, 7.5), Point2::new(-8.6, 4.5)),
-        profile_line(&sketch, 2, Point2::new(-8.6, 4.5), Point2::new(-23.0, 4.5)),
-    ];
-    let sketch_feature = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#profile-feature").expect("identity grammar"),
-        ordinal: 1,
-        name: Some("Profile".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-            }),
-        ),
-        native_ref: Some("native-profile".into()),
-    };
-    let position_feature = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#position-feature").expect("identity grammar"),
-        ordinal: 2,
-        name: Some("Position".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(
-                    SketchId::mint("synthetic:test:id#position").unwrap(),
-                )),
-            }),
-        ),
-        native_ref: Some("native-position".into()),
-    };
-    let mut features = vec![model_hole(), sketch_feature, position_feature];
-    let lane = lane_with_position_reference(6);
-    let model_sketches = features
-        .iter()
-        .filter_map(|feature| {
-            let FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-                ..
-            }) = feature.evaluation.definition()
-            else {
-                return None;
-            };
-            Some((feature.native_ref.clone()?, sketch.clone()))
-        })
-        .collect::<HashMap<_, _>>();
-    let histories = [history.clone()];
-    assert_eq!(
-        direct_hole_position_feature(
-            &histories[0].features[0],
-            &histories,
-            |id| model_sketches.get(id),
-            &entities,
-        )
-        .map(|feature| feature.id.as_str()),
-        Some("native-position")
-    );
-
-    let mut single_child_history = history.clone();
-    single_child_history.features[0].properties.insert(
-        cadmpeg_core::nonblank_literal!("DissectableChildren"),
-        "9".into(),
-    );
-    single_child_history.features[1].ordinal = 2;
-    single_child_history.features[2].ordinal = 1;
-    assert_eq!(
-        direct_hole_position_feature(
-            &single_child_history.features[0],
-            std::slice::from_ref(&single_child_history),
-            |id| model_sketches.get(id),
-            &entities,
-        )
-        .map(|feature| feature.id.as_str()),
-        Some("native-position")
-    );
-    single_child_history.features[0]
-        .properties
-        .remove("DissectableChildren");
-    assert_eq!(
-        direct_hole_position_feature(
-            &single_child_history.features[0],
-            std::slice::from_ref(&single_child_history),
-            |id| model_sketches.get(id),
-            &entities,
-        )
-        .map(|feature| feature.id.as_str()),
-        Some("native-position")
-    );
-
-    project_profiled_hole_constructions(&ctx, &mut features, &entities, &[history], &[lane])
-        .unwrap();
-
-    assert!(matches!(
-        features[0].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-            extent: Some(LinearTermination::ThroughAll {}),
-            ..
-        }) if matches!((&shape.diameter(), shape.construction(),), (Some(actual_diameter), cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::Counterbore {
-                    diameter: actual_diameter_2,
-                    depth: actual_depth,
-                },
-                ..
-            },) if actual_diameter.get() == 9.0 && actual_diameter_2.get() == 15.0 && actual_depth.get() == 8.6)));
-}
-
-#[test]
-fn ordered_profile_fallback_excludes_claimed_profiles() {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let mut history = native_history();
-    let mut second_hole = history.features[0].clone();
-    second_hole.id = "second-hole".into();
-    second_hole.source_id = FeatureSource::from_value(8);
-    second_hole.ordinal = 1;
-    let mut claimed_hole = history.features[0].clone();
-    claimed_hole.id = "claimed-hole".into();
-    claimed_hole.source_id = FeatureSource::from_value(11);
-    claimed_hole.ordinal = 2;
-    claimed_hole.properties.insert(
-        cadmpeg_core::nonblank_literal!("DissectableChildren"),
-        "9".into(),
-    );
-    let profile = |id: &str, source: &str, ordinal, diameter: &str, depth: &str| {
-        let mut profile = history.features[0].clone();
-        profile.id = id.into();
-        profile.source_id = Some(FeatureSource::try_from(source).expect("test feature source id"));
-        profile.ordinal = ordinal;
-        profile.xml_tag = "Sketch".into();
-        profile.kind = "Sketch".into();
-        profile.input_class = Some("moProfileFeature_c".into());
-        profile.parameters = [
-            (
-                cadmpeg_core::nonblank_literal!("diameter"),
-                format!("<MOD-DIAM>{diameter}"),
-            ),
-            (cadmpeg_core::nonblank_literal!("depth"), depth.into()),
-        ]
-        .into();
-        profile
-    };
-    let claimed_profile = profile("claimed-profile", "9", 3, "15", "23");
-    let first_profile = profile("first-profile", "10", 4, "4.2", "6.8");
-    let second_profile = profile("second-profile", "12", 5, "6", "14");
-    history.features.extend([
-        second_hole,
-        claimed_hole,
-        claimed_profile,
-        first_profile,
-        second_profile,
-    ]);
-
-    let model_sketch = |id: &str, sketch: &str, ordinal| cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint(format!("synthetic:test:id#{id}-feature")).expect("identity grammar"),
-        ordinal,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(
-                    SketchId::mint(sketch).unwrap(),
-                )),
-            }),
-        ),
-        native_ref: Some(id.into()),
-    };
-    let mut second_model_hole = model_hole();
-    second_model_hole.id =
-        FeatureId::mint("synthetic:test:id#second-model-hole").expect("identity grammar");
-    second_model_hole.ordinal = 1;
-    second_model_hole.native_ref = Some("second-hole".into());
-    let mut features = vec![
-        model_hole(),
-        second_model_hole,
-        model_sketch("claimed-profile", "synthetic:test:id#claimed-sketch", 1),
-        model_sketch("first-profile", "synthetic:test:id#first-sketch", 2),
-        model_sketch("second-profile", "synthetic:test:id#second-sketch", 3),
-    ];
-    let axial_rectangle = |sketch: &str, radius: f64, depth: f64, first_ordinal| {
-        let sketch = SketchId::mint(sketch).unwrap();
-        [
-            profile_line(
-                &sketch,
-                first_ordinal,
-                Point2::new(0.0, 0.0),
-                Point2::new(0.0, radius),
-            ),
-            profile_line(
-                &sketch,
-                first_ordinal + 1,
-                Point2::new(0.0, radius),
-                Point2::new(-depth, radius),
-            ),
-            profile_line(
-                &sketch,
-                first_ordinal + 2,
-                Point2::new(-depth, radius),
-                Point2::new(-depth, 0.0),
-            ),
-            profile_line(
-                &sketch,
-                first_ordinal + 3,
-                Point2::new(-depth, 0.0),
-                Point2::new(0.0, 0.0),
-            ),
-        ]
-    };
-    let entities = [
-        axial_rectangle("synthetic:test:id#first-sketch", 2.1, 6.8, 0),
-        axial_rectangle("synthetic:test:id#second-sketch", 3.0, 14.0, 4),
-    ]
-    .concat();
-
-    project_profiled_hole_constructions(&ctx, &mut features, &entities, &[history], &[]).unwrap();
-
-    assert!(matches!(
-        features[0].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-            extent: Some(LinearTermination::Blind {
-                length: actual_length
-            }),
-            ..
-        }) if matches!((&shape.diameter(),), (Some(actual_diameter),) if actual_diameter.get() == 4.2 && actual_length.get() == 6.8)));
-    assert!(matches!(
-        features[1].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Hole {
-            shape,
-            extent: Some(LinearTermination::Blind {
-                length: actual_length
-            }),
-            ..
-        }) if matches!((&shape.diameter(),), (Some(actual_diameter),) if actual_diameter.get() == 6.0 && actual_length.get() == 14.0)));
 }

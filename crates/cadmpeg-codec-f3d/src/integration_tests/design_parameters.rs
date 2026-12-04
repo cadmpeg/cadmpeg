@@ -268,11 +268,6 @@ fn base_feature_without_result_body_binding_keeps_its_reference() {
         assert!(
             matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:Base Feature")
         );
-        assert!(decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureStoredBodiesUnbound.kind()));
     }
 }
 

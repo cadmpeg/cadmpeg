@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use serde::{Deserialize, Serialize};
@@ -549,7 +549,7 @@ pub(crate) enum ParameterValue {
 #[derive(Clone)]
 pub(crate) struct ReadParameter {
     pub(crate) id: ParameterId,
-    pub(crate) owner: Option<cadmpeg_ir::features::FeatureId>,
+    pub(crate) owner: Option<cadmpeg_ir::design::ids::FeatureId>,
     /// Source order. Graph closure uses it as the heap key.
     pub(crate) source_ordinal: u32,
     /// Evaluation order assigned by graph closure.
@@ -881,7 +881,7 @@ fn close_parameter_graph(
         let scope = parameters[source]
             .owner
             .as_ref()
-            .map(cadmpeg_ir::features::FeatureId::as_str);
+            .map(cadmpeg_ir::design::ids::FeatureId::as_str);
         let length = scope_lengths.entry(scope).or_default();
         position[source] = Some(*length);
         *length = length
@@ -1706,17 +1706,7 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
 
 #[cfg(test)]
 mod tests {
-    /// The arena copies of the parameters that `projection` reads.
-    fn copies(
-        projection: &super::ParameterProjection,
-    ) -> Vec<cadmpeg_ir::features::parameters::DesignParameter> {
-        projection
-            .reads
-            .iter()
-            .map(crate::arenas::parameter)
-            .collect()
-    }
-
+    use super::ParameterValue;
     use super::{
         base_unit, bounded_expression_loss, close_parameter_graph, inventory,
         parse_binary_expression, parse_function_expression, parse_parameter,
@@ -1738,8 +1728,7 @@ mod tests {
     use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::scalar::{FiniteReal, Length};
     use std::collections::HashMap;
 
@@ -2267,7 +2256,7 @@ mod tests {
             ),
             (0, 0, 0)
         );
-        let parameters = copies(&projection);
+        let parameters = projection.reads;
         assert_eq!(parameters[0].expression, "24 in");
         assert_eq!(parameters[1].expression, "width");
         assert_eq!(
@@ -2275,7 +2264,7 @@ mod tests {
             vec![parameters[0].id.clone()]
         );
         assert_eq!(
-            parameters[0].value,
+            parameters[0].value(),
             Some(ParameterValue::Length(
                 Length::new(609.6).expect("finite length fixture")
             ))
@@ -2440,14 +2429,14 @@ mod tests {
             ),
             (0, 0, 1)
         );
-        let parameters = copies(&projection);
+        let parameters = projection.reads;
         let [parameter] = parameters.as_slice() else {
             panic!("one parameter");
         };
         assert_eq!(parameter.expression, "");
         assert!(parameter.dependencies.as_slice().is_empty());
         assert_eq!(
-            parameter.value,
+            parameter.value(),
             Some(ParameterValue::Length(
                 Length::new(20.0).expect("finite length fixture")
             ))
@@ -2499,13 +2488,13 @@ mod tests {
             (0, 0, 0)
         );
         assert_eq!(projection.layout_assumed.get(&other), Some(&1));
-        let parameters = copies(&projection);
+        let parameters = projection.reads;
         let [parameter] = parameters.as_slice() else {
             panic!("one parameter");
         };
         assert_eq!(parameter.expression, "");
         assert_eq!(
-            parameter.value,
+            parameter.value(),
             Some(ParameterValue::Length(
                 Length::new(20.0).expect("finite length fixture")
             ))
@@ -2522,7 +2511,7 @@ mod tests {
     #[test]
     fn literal_unit_naming_an_unclassified_record_stays_unresolved() {
         let projection = project_inventory(&opaque_literal_inventory(None, 1));
-        assert!(copies(&projection).is_empty());
+        assert!(projection.reads.is_empty());
         assert_eq!((projection.unresolved, projection.value_only), (1, 0));
     }
 
@@ -2532,7 +2521,7 @@ mod tests {
             Some(super::UNDEFINED_BASE_UNIT_TYPE),
             2,
         ));
-        assert!(copies(&projection).is_empty());
+        assert!(projection.reads.is_empty());
         assert_eq!((projection.unresolved, projection.value_only), (1, 0));
     }
 
@@ -2540,7 +2529,7 @@ mod tests {
     fn literal_with_recognised_unit_still_renders_its_text() {
         let projection = project_inventory(&single_parameter_inventory());
         assert_eq!(projection.value_only, 0);
-        assert_eq!(copies(&projection)[0].expression, "1");
+        assert_eq!(projection.reads[0].expression, "1");
     }
 
     /// The one-based reference of the fixture document parameter table.
@@ -2559,7 +2548,7 @@ mod tests {
         super::ParameterScopes::document_table("segment", DOCUMENT_TABLE_INDEX - 1, &named)
     }
 
-    fn project_single_parameter(policy: DecodePolicy) -> Result<Vec<DesignParameter>, CodecError> {
+    fn project_single_parameter(policy: DecodePolicy) -> Result<Vec<ReadParameter>, CodecError> {
         let inventory = single_parameter_inventory();
         let arena = DecodeArena::new();
         let (ctx, _) =
@@ -2571,7 +2560,7 @@ mod tests {
             &document_scopes(&[("ratio", 3)]),
             &mut admitted_entities,
         )
-        .map(|projection| copies(&projection))
+        .map(|projection| projection.reads)
     }
 
     #[test]
@@ -2595,7 +2584,7 @@ mod tests {
         let projection =
             project(&DecodePolicy::service(), &inventory).expect("parameter projection");
 
-        assert!(copies(&projection).is_empty());
+        assert!(projection.reads.is_empty());
         assert_eq!((projection.unresolved, projection.bounded), (2, 0));
     }
 
@@ -2606,10 +2595,7 @@ mod tests {
         assert_eq!(admitted.len(), 1);
         let parameter = &admitted[0];
         assert_eq!(parameter.id.as_str(), "inventor:design:parameter#segment-3");
-        assert_eq!(
-            parameter.native_ref.as_deref(),
-            Some("inventor:pmdc:parameter#segment-3")
-        );
+        assert_eq!(parameter.native_ref, "inventor:pmdc:parameter#segment-3");
     }
 
     #[test]
@@ -2694,7 +2680,7 @@ mod tests {
         let id = |name: &str| {
             ParameterId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar")
         };
-        let owner = cadmpeg_ir::features::FeatureId::mint("synthetic:test:feature#flat")
+        let owner = cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:feature#flat")
             .expect("identity grammar");
         let make =
             |name: &str, ordinal: u32, dependency: Option<&str>, owned: bool| ReadParameter {
@@ -3137,10 +3123,10 @@ mod tests {
             project(&DecodePolicy::service(), &inventory).expect("one parameter is projected");
 
         assert_eq!((projection.unresolved, projection.bounded), (0, 1));
-        assert_eq!(copies(&projection).len(), 1);
-        assert_eq!(copies(&projection)[0].name, "p0");
+        assert_eq!(projection.reads.len(), 1);
+        assert_eq!(projection.reads[0].name, "p0");
         let widest = (0..13).fold("1".to_owned(), |text, _| format!("({text}) + ({text})"));
-        assert_eq!(copies(&projection)[0].expression, widest);
+        assert_eq!(projection.reads[0].expression, widest);
         assert!(widest.len() <= MAX_EXPRESSION_TEXT_BYTES);
         assert!(2 * widest.len() + "() + ()".len() > MAX_EXPRESSION_TEXT_BYTES);
         assert!(bounded_expression_loss(0).is_none());
@@ -3195,10 +3181,10 @@ mod tests {
             (projection.unresolved, projection.bounded),
             (OPEN_SHARERS, 0)
         );
-        assert_eq!(copies(&projection).len(), CLOSED_SHARERS);
+        assert_eq!(projection.reads.len(), CLOSED_SHARERS);
         let expected = (0..12).fold("1".to_owned(), |text, _| format!("({text}) + ({text})"));
         assert_eq!(expected.len(), (8 << 12) - 7);
-        assert!(copies(&projection).iter().all(|parameter| {
+        assert!(projection.reads.iter().all(|parameter| {
             parameter.expression == expected && parameter.dependencies.as_slice().is_empty()
         }));
     }

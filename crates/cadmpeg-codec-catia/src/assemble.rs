@@ -54,14 +54,21 @@ pub(crate) fn cgm_source_key(
     })
 }
 
+/// Note `key`'s exactness and, unless the decoder derived it, its provenance.
+/// The decode keeps only provenance it can place in a stream of the file.
 pub(crate) fn annotate(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
     stream_name: &str,
-    offset: u64,
+    offset: impl Into<Option<u64>>,
     tag: impl std::fmt::Display,
     exactness: Exactness,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let key = key.into();
+    if exactness == Exactness::Derived {
+        annotations.exactness(key, exactness);
+        return Ok(());
+    }
     let tag = tag.to_string();
     annotations.annotate(
         key,
@@ -88,7 +95,6 @@ pub(crate) fn neutral_model_is_admissible(
         ir,
         pending_unknowns.iter().map(|record| record.id().as_str()),
         cadmpeg_ir::CATIA_ADMISSION,
-        Vec::new(),
     )?
     .is_ok())
 }
@@ -1326,7 +1332,6 @@ mod route_tests {
         let unsorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
-            Vec::new(),
         )
         .expect("validate the neutral model");
         assert!(unsorted
@@ -1352,7 +1357,6 @@ mod route_tests {
         let sorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
-            Vec::new(),
         )
         .expect("validate the neutral model");
         assert!(!sorted
@@ -1585,14 +1589,14 @@ mod route_tests {
                 "CATPart",
                 17,
                 format_args!("record:{:08x}", 7),
-                cadmpeg_ir::Exactness::Derived,
+                cadmpeg_ir::Exactness::ByteExact,
             )
             .expect("annotate the entity");
             builder.build()
         };
         let note = &annotations.provenance["catia:test:curve#0"];
         assert_eq!(note.stream(), "catia:CATPart");
-        assert_eq!(note.offset, 17);
+        assert_eq!(note.offset, Some(17));
         assert_eq!(note.tag.as_deref(), Some("record:00000007"));
     }
 

@@ -1246,13 +1246,23 @@ fn project(
                     "unresolved",
                 ))
                 .map_err(CodecError::malformed)?;
-                externals.insert(
-                    unresolved.as_str().to_owned(),
-                    ProductDefinition::new(
-                        unresolved.clone(),
-                        Storage::External(ExternalDocument::default()),
-                    ),
+                let mut definition = ProductDefinition::new(
+                    unresolved.clone(),
+                    if record.prototype().is_some() {
+                        Storage::Embedded
+                    } else {
+                        Storage::External(ExternalDocument::default())
+                    },
                 );
+                if let Some(prototype) = record.prototype() {
+                    definition.source_name = object_by_id
+                        .get(prototype)
+                        .map(|object| object.name().to_owned());
+                    definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                } else if nodes.unknown_prototypes.contains(&record.object) {
+                    definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
+                externals.insert(unresolved.as_str().to_owned(), definition);
                 unresolved
             };
             for (position, &container) in listing.iter().enumerate() {
@@ -1317,8 +1327,6 @@ fn project(
             .map(|owned| owned.iter().map(|body| body.id.clone()).collect())
             .unwrap_or_default();
         definitions.push(ProductDefinition {
-            sketches: Vec::default(),
-
             id: definition_id(object)?,
             kind: Some(kind),
             source_name: source_object.map(|object| object.name().to_owned()),

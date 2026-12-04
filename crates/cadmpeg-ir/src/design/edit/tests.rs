@@ -26,6 +26,7 @@ use crate::design::expr::{
     Neutral, Node,
 };
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::names::{NameEntry, NameKind, TopoName};
 use crate::design::ops::datum::{Datum, DatumElement};
 use crate::design::options::{NativeOption, NativeOptions};
@@ -37,14 +38,13 @@ use crate::design::refs::{ConfigurationRef, EntityRef, Evaluated, Member, Positi
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use crate::features::geometry::FinitePoint3;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::pmi::{
     FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
 };
 use crate::scalar::{FiniteReal, Length};
 use crate::topology::{Body, BodyKind, Region};
+use crate::units::FinitePoint3;
 use crate::CadIr;
 
 mod configuration_switch;
@@ -261,6 +261,7 @@ fn timeline() -> CadIr {
     let mut document = CadIr::empty();
     let container: crate::design::ids::ContainerId = id("container", 1);
     document.design.containers.push(Container::Ordered {
+        name: None,
         id: container.clone(),
         kind: OrderedKind::Timeline,
         members: (1..=3).map(|key| Member::Feature(feature(key))).collect(),
@@ -1485,6 +1486,7 @@ fn insertion_takes_one_member_and_what_it_owns() {
     ));
     let mut nested = owning(4, 40);
     nested.containers.push(Container::Ordered {
+        name: None,
         id: id("container", 2),
         kind: OrderedKind::Body,
         members: vec![Member::Feature(feature(4))],
@@ -1767,6 +1769,7 @@ fn grouped() -> CadIr {
     let mut document = configured();
     document.design.evaluations.clear();
     document.design.containers[0] = Container::Unordered {
+        name: None,
         id: id("container", 1),
         kind: UnorderedKind::Group,
         members: (1..=3).map(|key| Member::Feature(feature(key))).collect(),

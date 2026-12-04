@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{edit_dropped, record_residual_unavailable, value_unwritable};
 use cadmpeg_ir::design::configuration::PartNumber;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::document::Design;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntityKind;
@@ -30,7 +30,7 @@ use self::columns::{Bindings, Columns};
 use super::configuration_root::{plan, Plan};
 use super::presentation::deterministic_guid;
 use crate::design::configurations::{table_at, CellValue, Configuration, OwnFeature, TableRows};
-use crate::design::feature_project::DESIGN_LENGTH_TO_MILLIMETRE;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::design_v11::configurations::{agree, restate, ActiveRows, RestatedRows};
 use crate::ids::neutral_configuration_id;
 use crate::native::F3dNative;
@@ -133,7 +133,7 @@ pub(super) fn regenerate<'a, 'f>(
         }
         None => {
             losses.extend(edit_dropped(
-                EntityKind::Configuration,
+                EntityKind::DesignConfiguration,
                 "F3D",
                 "writes no row for these configurations: the configuration table documents hold no table for their rows, or more than one",
                 configurations.iter().map(|configuration| configuration.id.to_string()),
@@ -1790,7 +1790,7 @@ fn compare(
         unresolved,
     ));
     losses.extend(edit_dropped(
-        EntityKind::Configuration,
+        EntityKind::DesignConfiguration,
         "F3D",
         "writes these configurations, whose written rows read back as configurations that differ in these fields: the configuration table holds no cell or row for the field, or its cell reads back otherwise",
         dropped,

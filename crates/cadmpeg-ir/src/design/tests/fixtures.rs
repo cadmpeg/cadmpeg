@@ -17,7 +17,9 @@ use crate::design::expr::{
     AddOp, BendVariable, BinaryOp, Constant, Expression, ExpressionDialect, ExpressionToken,
     Function, Measure, MeasureKind, MeasureTarget, Neutral, Node, UnaryOp,
 };
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::ids::{ContainerId, ProcessParameterId, PublicationId};
+use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::design::names::{
     Base64Bytes, GenerationRole, Generator, HoleFaceRole, InstanceIndex, NameEntry, NameKind,
     NameTable, NativeName, NativeNameValue, TopoName,
@@ -26,6 +28,7 @@ use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::refs::{
     ConfigurationRef, EntityRef, Evaluated, Member, Position, RecordRef, StateRef,
 };
+use crate::design::selection::NativeSelections;
 use crate::design::selection::{
     Anchor, BoundaryUse, Continuity, DatumPart, DefinitionRef, Fragment, MemberOrder, Members,
     NativeOwner, OccurrencePath, PathStep, PickContext, PickDomain, PickTarget, Picked, Picks,
@@ -35,9 +38,6 @@ use crate::design::selection::{
 use crate::design::units::{Unit, UnitFactor, UnitSymbol};
 use crate::document::Topology;
 use crate::examples::unit_cube;
-use crate::features::geometry::FinitePoint3;
-use crate::features::selections::NativeSelections;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::ProceduralCurve;
 use crate::ids::{
@@ -47,8 +47,8 @@ use crate::ids::{
 };
 use crate::math::Point3;
 use crate::scalar::{Angle, FiniteReal, Length, NonNegativeReal, PositiveLength};
-use crate::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 /// An identity of kind `kind` with key `key`.

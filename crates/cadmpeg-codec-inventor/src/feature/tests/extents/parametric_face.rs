@@ -69,22 +69,15 @@ fn a_parametric_face_target_is_a_native_face_termination() {
         )
         .expect("parametric face target");
         let (extent, start) = extrude_definition(&feature);
-        assert!(matches!(
-            start,
-            cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {}
-        ));
-        let ExtrudeExtent::OneSided { side } = extent else {
+        assert!(matches!(start, ExtrudeOrigin::ProfilePlane));
+        let Extent::One(side) = extent else {
             panic!("one-sided extrusion");
         };
-        let LinearTermination::ToFace {
-            face: cadmpeg_ir::features::selections::FaceSelection::Native(native),
-            offset: None,
-        } = &side.termination
-        else {
-            panic!("native face termination");
+        let Termination::ToFace { native } = &side.termination else {
+            panic!("native face termination")
         };
         assert_eq!(*native, parametric_surface(21, form).id());
-        let definition = feature.evaluation.definition();
+        let definition = &feature;
         assert_eq!(
             super::face_targets::native_selected_face_targets(definition),
             1
