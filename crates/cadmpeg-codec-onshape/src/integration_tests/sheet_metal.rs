@@ -6,10 +6,11 @@ use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 
 fn bundle(kind: &str, rows: Vec<Value>) -> Vec<u8> {
+    let rows = Value::Array(rows);
     review::edit(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("/features.json") {
             value["features"][2]["featureType"] = json!(kind);
-            value["features"][2]["parameters"] = json!(rows);
+            value["features"][2]["parameters"] = rows.clone();
         }
     })
 }
@@ -34,8 +35,6 @@ fn flange() -> Vec<Value> {
 }
 
 fn assert_bindings(kind: &str, rows: Vec<Value>, count: usize) {
-    let result = review::decode(&bundle(kind, rows));
-    let operation = review::design_operation(result.ir(), "Corner round");
     fn count_parameters(value: &Value) -> usize {
         match value {
             Value::Object(fields) => {
@@ -46,6 +45,8 @@ fn assert_bindings(kind: &str, rows: Vec<Value>, count: usize) {
             _ => 0,
         }
     }
+    let result = review::decode(&bundle(kind, rows));
+    let operation = review::design_operation(result.ir(), "Corner round");
     assert_eq!(operation["kind"], "sheet_metal");
     assert_eq!(count_parameters(&operation), count);
 }
