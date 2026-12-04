@@ -2631,7 +2631,7 @@ continuations' occurrence GUIDs extend the occurrence path in order. Each
 record keeps its own four identity GUIDs in record order, so a path over `n`
 records has `4n` identity GUIDs; when its root occurrence is not local, the
 first record's first identity GUID is the unresolved external-document
-identity. Each record's occurrence identity lists are kept in record order.
+identity. In the linked-child-proxy form, this identity equals the linked source document's asset ID. The next path record's occurrence key equals an occurrence GUID in that source document, rather than an occurrence GUID in the target document. Its first identity GUID also identifies the source asset. This relation identifies a source member; it does not supply the target insertion occurrence or import the source document. Separate exports must not be joined by file name or by asset identity alone when more than one insertion is possible. Each record's occurrence identity lists are kept in record order.
 
 The class-283/264 and class-347/260 `Assemble` generations use class-289
 parameter-owner records with 103-byte owner frames. Both use the standard
