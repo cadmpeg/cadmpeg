@@ -474,6 +474,11 @@ fn unread_extrusion_direction_names_its_feature_in_a_loss() {
         .find(|loss| loss.code == crate::loss::CreoLossCode::ExtrudeDirectionUnresolved.kind())
         .expect("direction loss");
     assert!(note.message.contains(ir.design.features[0].id.as_str()));
+    let start = losses
+        .iter()
+        .find(|loss| loss.code == crate::loss::CreoLossCode::ExtrudeStartUnresolved.kind())
+        .expect("start loss");
+    assert!(start.message.contains(ir.design.features[0].id.as_str()));
 }
 
 fn literal<T>(value: T) -> cadmpeg_ir::design::dimension::Dimension<T> {

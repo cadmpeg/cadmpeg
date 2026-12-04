@@ -229,6 +229,8 @@ pub(crate) enum CreoLossCode {
     FeatureSweepIncomplete,
     /// Extrusion features whose travel direction is unread.
     ExtrudeDirectionUnresolved,
+    /// Extrusion features whose start relative to the profile is unread.
+    ExtrudeStartUnresolved,
     /// Surface construction history features retain incomplete required operands.
     FeatureSurfaceOperationIncomplete,
     /// Construction history features retain unresolved neutral operands.
@@ -434,6 +436,7 @@ impl CreoLossCode {
             Self::FeatureNeutralSemanticsIncomplete => "feature.neutral-semantics-incomplete",
             Self::FeatureSweepIncomplete => "feature.sweep-incomplete",
             Self::ExtrudeDirectionUnresolved => "feature.extrude-direction-unresolved",
+            Self::ExtrudeStartUnresolved => "feature.extrude-start-unresolved",
             Self::FeatureSurfaceOperationIncomplete => "feature.surface-operation-incomplete",
             Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
             Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
@@ -582,6 +585,7 @@ impl CreoLossCode {
             | Self::FeatureNeutralSemanticsIncomplete
             | Self::FeatureSweepIncomplete
             | Self::ExtrudeDirectionUnresolved
+            | Self::ExtrudeStartUnresolved
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
@@ -731,6 +735,7 @@ impl CreoLossCode {
             Self::FeatureNeutralSemanticsIncomplete
             | Self::FeatureSweepIncomplete
             | Self::ExtrudeDirectionUnresolved
+            | Self::ExtrudeStartUnresolved
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
@@ -934,6 +939,7 @@ mod tests {
                 "feature.neutral-semantics-incomplete",
                 "feature.sweep-incomplete",
                 "feature.extrude-direction-unresolved",
+                "feature.extrude-start-unresolved",
                 "feature.surface-operation-incomplete",
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",

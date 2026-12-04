@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrudes and revolves.
 //!
-//! A Creo extrude travels along its section's normal and spans from the
-//! section plane. The record states the travel as a model-space vector, which
-//! is the section normal or its reverse; it is stated here against the
-//! sketch's frame, and as that vector where the frame is not read or the
-//! vector does not lie along its normal.
+//! A resolved travel is stated against the sketch's frame where possible,
+//! and as a model-space vector otherwise. A known extent does not establish
+//! where the sweep starts relative to its profile.
 
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
+use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure, Targets,
 };
@@ -104,15 +102,12 @@ pub(super) fn extrude(
     let span = value.extent.and_then(span);
     let output = output(value.effect, value.solid);
     Projected {
-        partial: direction.is_none()
-            || span.is_none()
-            || output.body.is_none()
-            || output.boolean.is_none(),
+        partial: true,
         operation: FeatureOperation::Extrude(Box::new(Extrude {
             profile: selections::profile(&value.profile, holder, stated),
             loops: None,
             direction,
-            origin: span.is_some().then_some(ExtrudeOrigin::ProfilePlane),
+            origin: None,
             span,
             draft: None,
             fit: None,

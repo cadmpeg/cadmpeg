@@ -95,6 +95,23 @@ pub(super) fn project(
             )),
         );
     }
+    let unread_starts = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Extrude(extrude) if extrude.origin.is_none() => {
+                Some(feature.id.to_string())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for ids in unread_starts.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
+        losses.push(crate::loss::CreoLossCode::ExtrudeStartUnresolved.note(format!(
+            "Extrusion start relative to the profile is unread; source feature records remain native: {}",
+            ids.join(", ")
+        )));
+    }
     ir.design.names = names.table(ctx, ir)?;
     Ok(())
 }

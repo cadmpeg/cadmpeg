@@ -6,7 +6,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize, HoleHead, HolePositions, HoleShape};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeOrigin};
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::ids::EdgeId;
@@ -152,12 +152,12 @@ fn length(value: f64) -> Dimension<Length> {
 }
 
 #[test]
-fn an_extrude_travels_along_its_section_normal_from_the_section_plane() {
+fn an_extrude_travels_along_its_section_normal_with_unread_start() {
     let projected = project(extrude(
         [0.0, 0.0, -1.0],
         ExtrudeExtent::OneSided(depth(12.5)),
     ));
-    assert!(!projected.partial);
+    assert!(projected.partial);
     let FeatureOperation::Extrude(extrude) = projected.operation else {
         panic!("extrude");
     };
@@ -171,7 +171,7 @@ fn an_extrude_travels_along_its_section_normal_from_the_section_plane() {
             reversed: Some(Dimension::Literal(true))
         })
     );
-    assert_eq!(extrude.origin, Some(ExtrudeOrigin::ProfilePlane));
+    assert_eq!(extrude.origin, None);
     assert_eq!(
         extrude.span,
         Some(Span::Between {
@@ -248,7 +248,7 @@ fn a_travel_off_the_section_normal_is_its_vector() {
         [0.0, 1.0, 1.0],
         ExtrudeExtent::OneSided(depth(4.0)),
     ));
-    assert!(!projected.partial);
+    assert!(projected.partial);
     let FeatureOperation::Extrude(extrude) = projected.operation else {
         panic!("extrude");
     };
@@ -269,7 +269,7 @@ fn a_travel_whose_section_frame_is_not_read_is_its_vector() {
     };
     assert!(matches!(extrude.profile.picks, Picks::Unread));
     assert_eq!(extrude.direction, Some(travel_along([0.0, -1.0, 0.0])));
-    assert_eq!(extrude.origin, Some(ExtrudeOrigin::ProfilePlane));
+    assert_eq!(extrude.origin, None);
 }
 
 #[test]
