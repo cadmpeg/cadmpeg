@@ -359,6 +359,14 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
         if !present.contains(host_sketch) || !present.contains(block_sketch) {
             continue;
         }
+        if records.planar(host_sketch).is_some_and(|sketch| {
+            sketch
+                .entities
+                .iter()
+                .any(|entity| entity.projection_instance() == Some(instance.id.as_str()))
+        }) {
+            continue;
+        }
         let Some((_, key)) = instance.id.as_str().split_once('#') else {
             continue;
         };
@@ -1526,6 +1534,25 @@ mod tests {
         assert!(
             matches!(&insertion.roles[..], [role] if role.of == entity.id && role.role == super::DefiningRole::Insertion)
         );
+        read.sketch_entities.push(
+            SketchEntity::new(
+                SketchEntityId::mint("synthetic:test:entity#placed-copy").unwrap(),
+                host_sketch.clone(),
+                SketchGeometryDefinition::Point {
+                    position: Point2::new(1.0, 2.0),
+                }
+                .try_into()
+                .unwrap(),
+            )
+            .with_projection_instance(Some(read.nodes[2].id.as_str().to_owned())),
+        );
+        out.entities.clear();
+        block_instances(&Records::of(&read), &mut out);
+        assert!(
+            out.entities.is_empty(),
+            "an assembled copy already represents the instance"
+        );
+        read.sketch_entities.clear();
         let Role::Instance { placement, .. } = &mut read.nodes[2].role else {
             panic!("instance")
         };

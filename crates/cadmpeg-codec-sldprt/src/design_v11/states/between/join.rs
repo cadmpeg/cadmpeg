@@ -216,6 +216,7 @@ impl<'a> FeatureIndex<'a> {
         };
         let mut members = vec![Vec::new(); chain.main.len()];
         let mut threads = vec![Vec::<(FeatureId, FeatureId)>::new(); chain.main.len()];
+        let holder_ranks = assigned.clone();
         for (index, rank) in assigned.into_iter().enumerate() {
             let feature = &self.features[index].id;
             match rank {
@@ -224,13 +225,14 @@ impl<'a> FeatureIndex<'a> {
                     if at_rank[rank] != Some(index) {
                         match thread_holders[index] {
                             Some(Rank::Unique(holder))
+                                // Other holders can reorder unrelated timeline members.
                                 if matches!(
                                     self.features[holder].definition.operation,
                                     FeatureOperation::Unresolved {
                                         family: OperationFamily::Revolve,
                                         ..
                                     }
-                                ) =>
+                                ) && matches!(holder_ranks[holder], Some(Rank::Unique(holder_rank)) if holder_rank == rank) =>
                             {
                                 threads[rank]
                                     .push((self.features[holder].id.clone(), feature.clone()));

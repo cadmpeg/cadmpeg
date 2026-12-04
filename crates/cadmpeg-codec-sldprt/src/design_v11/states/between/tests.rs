@@ -539,6 +539,34 @@ fn a_thread_stays_with_its_holder_when_two_holders_share_a_mark() {
 }
 
 #[test]
+fn a_thread_remains_ordered_when_its_holder_has_ambiguous_marks() {
+    let mut features = timeline_features();
+    features[0].definition.operation = FeatureOperation::unresolved(OperationFamily::Revolve);
+    features[1].definition.operation = FeatureOperation::unresolved(OperationFamily::Thread);
+    let result = FeatureIndex::new(&features, &[history(None)]).join_objects(
+        &MarkChain {
+            current: C.identifier,
+            main: vec![C.identifier, B.identifier, A.identifier],
+        },
+        &[
+            MarkRecord {
+                at: 25,
+                mark: A.identifier,
+                valid: true,
+            },
+            MarkRecord {
+                at: 35,
+                mark: B.identifier,
+                valid: true,
+            },
+        ],
+        [(10, 100), (20, 101), (30, 100)],
+    );
+    assert!(result.order.contains(&features[1].id));
+    assert!(!result.order.contains(&features[0].id));
+}
+
+#[test]
 fn a_duplicate_id_shared_with_current_never_joins_an_earlier_state() {
     let features = timeline_features();
     let records = [MarkRecord {
