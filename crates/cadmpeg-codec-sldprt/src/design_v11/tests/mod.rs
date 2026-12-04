@@ -104,7 +104,7 @@ fn feature_named<'a>(ir: &'a CadIr, name: &str) -> &'a cadmpeg_ir::design::featu
 }
 
 pub(crate) fn assert_no_design_findings(ir: &CadIr) {
-    let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
     let design = report
         .findings
         .iter()
@@ -996,7 +996,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
 
     let (ir, native, mut read) = sketch_and_extrude();
     let center = SketchEntity::new(
-        cadmpeg_ir::sketches::SketchEntityId::mint("sldprt:model:sketch-entity#test:center")
+        cadmpeg_ir::design::ids::SketchEntityId::mint("sldprt:model:sketch-entity#test:center")
             .unwrap(),
         read.sketches[0].id.clone(),
         SketchGeometry::try_from(Geometry::Point {
@@ -1049,8 +1049,10 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     assert_eq!(
         center.roles,
         vec![EntityRole {
-            of: cadmpeg_ir::sketches::SketchEntityId::mint("sldprt:model:sketch-entity#test:hole")
-                .unwrap(),
+            of: cadmpeg_ir::design::ids::SketchEntityId::mint(
+                "sldprt:model:sketch-entity#test:hole"
+            )
+            .unwrap(),
             role: DefiningRole::Center,
         }]
     );
@@ -1264,7 +1266,7 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
             constraint.definition = Kind::HorizontalDistance {
                 first,
                 second,
-                parameter: cadmpeg_ir::features::ParameterId::mint(parameter).unwrap(),
+                parameter: cadmpeg_ir::design::ids::ParameterId::mint(parameter).unwrap(),
             }
             .try_into()
             .unwrap();
@@ -1311,7 +1313,7 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
         |read| {
             use crate::design_read::sketches::{SketchEntity, SketchGeometry};
             read.sketch_entities.push(SketchEntity::new(
-                cadmpeg_ir::sketches::SketchEntityId::mint(TEXT).unwrap(),
+                cadmpeg_ir::design::ids::SketchEntityId::mint(TEXT).unwrap(),
                 read.sketches[0].id.clone(),
                 SketchGeometry::native(cadmpeg_core::nonblank_literal!("sldprt:sketch-text")),
             ));
@@ -1362,14 +1364,14 @@ fn assert_sketch_stated(
         panic!("diameter")
     };
     let mut reference = hole_constraint.clone();
-    reference.id = cadmpeg_ir::sketches::SketchConstraintId::mint(format!(
+    reference.id = cadmpeg_ir::design::ids::SketchConstraintId::mint(format!(
         "{}:reference",
         reference.id.as_str()
     ))
     .unwrap();
     reference.definition = Kind::Diameter {
         entity,
-        parameter: cadmpeg_ir::features::ParameterId::mint(MINTED).unwrap(),
+        parameter: cadmpeg_ir::design::ids::ParameterId::mint(MINTED).unwrap(),
     }
     .try_into()
     .unwrap();
@@ -1381,12 +1383,12 @@ fn assert_sketch_stated(
         .unwrap()
         .clone();
     let mut minted = hole.clone();
-    minted.id = cadmpeg_ir::features::ParameterId::mint(MINTED).unwrap();
+    minted.id = cadmpeg_ir::design::ids::ParameterId::mint(MINTED).unwrap();
     minted.name = "D9".into();
     read.parameters.push(minted);
     let mut unlisted = hole;
     unlisted.id =
-        cadmpeg_ir::features::ParameterId::mint("sldprt:model:parameter#unlisted").unwrap();
+        cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#unlisted").unwrap();
     unlisted.name = "D8".into();
     unlisted.value = Some(crate::design_read::parameters::ParameterValue::Length(
         cadmpeg_ir::scalar::Length::new(50.0).unwrap(),
@@ -1515,8 +1517,8 @@ fn picks(
     feature: &str,
     picked: &str,
 ) -> [(
-    cadmpeg_ir::features::FeatureId,
-    cadmpeg_ir::features::FeatureId,
+    cadmpeg_ir::design::ids::FeatureId,
+    cadmpeg_ir::design::ids::FeatureId,
 ); 1] {
     let id = |name| {
         timeline.features[member_position(timeline, name)]

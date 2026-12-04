@@ -8,7 +8,7 @@ use crate::history_records::{
     AsmHistoricalPlane, AsmHistoricalPoint,
 };
 use crate::test_support::extrusion::distance;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::design::ids::SketchId;
 
 const TOLERANCE: f64 = 1.0e-6;
 

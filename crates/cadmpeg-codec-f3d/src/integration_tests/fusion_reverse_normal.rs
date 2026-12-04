@@ -16,8 +16,7 @@ fn decoded(bytes: &[u8]) -> DecodeResult {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }
@@ -133,8 +132,7 @@ fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let inferred = result
         .report()
@@ -142,7 +140,8 @@ fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
         .iter()
         .any(|loss| loss.code == F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind());
     (
-        cadmpeg_test_support::wire::in_memory_json(result.ir()),
+        cadmpeg_core::serde_erase::json::to_value(result.ir())
+            .expect("serialize the decoded document"),
         inferred,
     )
 }

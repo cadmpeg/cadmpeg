@@ -11,10 +11,10 @@ use crate::records::topology::{
     face::DesignFaceOperand,
 };
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::{Face, Sense};
 
 const EPS_EXTRUDE_START_LINEAR: f64 = 1.0e-6;

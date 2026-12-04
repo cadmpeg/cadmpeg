@@ -41,7 +41,7 @@ fn face_on_unknown_surface_validates_clean() {
     make_first_face_surface_unknown(&mut ir, Some(rec));
 
     crate::examples::add_document_root(&mut ir);
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(
         report.is_ok(),
         "a face on an unknown surface is legal, got: {:?}",
@@ -60,7 +60,7 @@ fn face_on_unknown_surface_validates_clean() {
 fn unknown_surface_without_record_is_legal() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     make_first_face_surface_unknown(&mut ir, None);
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(
         report.is_ok(),
         "an unknown surface need not preserve bytes, got: {:?}",
@@ -80,7 +80,7 @@ fn unknown_surface_dangling_record_is_flagged() {
         &mut ir,
         Some(UnknownId::mint("test:model:entity#missing").expect("valid identity")),
     );
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {
         finding.check == Check::ReferentialIntegrity
             && finding
@@ -95,7 +95,7 @@ fn orphan_carrier_is_flagged() {
     let mut orphan = ir.geometry.curves[0].clone();
     orphan.id = CurveId::mint("test:model:entity#zz:orphan").expect("valid identity");
     ir.geometry.curves.push(orphan);
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -116,7 +116,7 @@ fn malformed_unknown_does_not_erase_another_records_carrier_link() {
         {"id": "test:source:unknown#malformed", "links": [null]}
     ]}});
     let parsed = crate::CadIr::from_json(&wire.to_string()).unwrap();
-    let findings = validate_neutral(&parsed, Vec::new())
+    let findings = validate_neutral(&parsed)
         .expect("validate the neutral model")
         .findings;
     assert!(findings
@@ -133,7 +133,7 @@ fn malformed_unknown_does_not_erase_another_records_carrier_link() {
 
     wire["native"]["test"]["unknowns"][0]["links"] = cadmpeg_core::json!([]);
     let orphan = crate::CadIr::from_json(&wire.to_string()).unwrap();
-    assert!(validate_neutral(&orphan, Vec::new())
+    assert!(validate_neutral(&orphan)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -162,7 +162,7 @@ fn periodic_curve_parameter_domain_is_checked() {
     ir.geometry.edges[0].carrier =
         crate::topology::EdgeCarrier::new(ir.geometry.edges[0].curve().cloned(), Some([0.0, 7.0]))
             .unwrap();
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -173,7 +173,7 @@ fn periodic_curve_parameter_domain_is_checked() {
         Some([-std::f64::consts::PI, std::f64::consts::PI]),
     )
     .unwrap();
-    assert!(!validate_neutral(&ir, Vec::new())
+    assert!(!validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -201,7 +201,7 @@ fn periodic_nurbs_rejects_an_edge_wider_than_its_large_finite_period() {
     ));
     ir.geometry.edges[0].carrier =
         crate::topology::EdgeCarrier::new(Some(curve_id), Some([-f64::MAX, f64::MAX])).unwrap();
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -301,7 +301,7 @@ fn cube_with_one_coedge_pcurve(
 }
 
 fn coedge_pcurve_range_reported(ir: &crate::document::CadIr) -> bool {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -636,7 +636,7 @@ fn subset_edge_domain_findings(range: [f64; 2], cache: Option<SolvedCurveGeometr
     };
     ir.geometry.edges[0].set_param_range(Some(ParameterInterval::new(range).unwrap()));
     let edge = ir.geometry.edges[0].id.clone();
-    validate_neutral(&ir, Vec::new())
+    validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()
@@ -767,7 +767,7 @@ fn use_curve_on_a_line_nurbs(knot_end: f64, range: [f64; 2], periodic: bool) -> 
         curve: curve_id,
         parameter_range: crate::topology::ParameterInterval::new(range).unwrap(),
     });
-    validate_neutral(&ir, Vec::new())
+    validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .into_iter()
@@ -821,7 +821,7 @@ fn use_curve_on_a_procedural_carrier_with_no_cache_has_no_domain_finding() {
         curve: curve_id,
         parameter_range: crate::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
     });
-    assert!(!validate_neutral(&ir, Vec::new())
+    assert!(!validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -859,7 +859,7 @@ fn range_domain_findings(geometry: CurveGeometry, range: [f64; 2]) -> Vec<String
         ir.geometry.edges[0].id.as_str().to_owned(),
         ir.geometry.coedges[0].id.as_str().to_owned(),
     ];
-    validate_neutral(&ir, Vec::new())
+    validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .into_iter()
