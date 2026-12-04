@@ -96,6 +96,17 @@ mod tests {
     use super::sketch_block_placement;
     use cadmpeg_ir::math::Point3;
 
+    fn empty_history() -> crate::records::FeatureHistory {
+        crate::records::FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: std::collections::BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: Vec::new(),
+        }
+    }
+
     #[test]
     fn block_placement_requires_axes_and_scale() {
         let mut feature = crate::history::tests::feature("instance", Some("25"), 1);
@@ -103,16 +114,16 @@ mod tests {
             cadmpeg_core::nonblank_literal!("BlockOrigin"),
             "0mm,20mm,0mm".into(),
         );
-        assert!(sketch_block_placement(&feature, &Default::default(), &[]).is_none());
+        assert!(sketch_block_placement(&feature, &empty_history(), &[]).is_none());
         feature.properties.insert(
             cadmpeg_core::nonblank_literal!("BlockAxes"),
             "0,1,0,-1,0,0,0,0,1".into(),
         );
-        assert!(sketch_block_placement(&feature, &Default::default(), &[]).is_none());
+        assert!(sketch_block_placement(&feature, &empty_history(), &[]).is_none());
         feature
             .properties
             .insert(cadmpeg_core::nonblank_literal!("BlockScale"), "2".into());
-        let transform = sketch_block_placement(&feature, &Default::default(), &[]).unwrap();
+        let transform = sketch_block_placement(&feature, &empty_history(), &[]).unwrap();
         for (point, expected) in [
             ([0.0, 0.0], [0.0, 20.0]),
             ([4.0, 0.0], [0.0, 28.0]),
@@ -136,7 +147,7 @@ mod tests {
         feature
             .properties
             .insert(cadmpeg_core::nonblank_literal!("BlockScale"), "1".into());
-        let actual = sketch_block_placement(&feature, &Default::default(), &[])
+        let actual = sketch_block_placement(&feature, &empty_history(), &[])
             .unwrap()
             .apply_point(Point3::new(4.0, 2.0, 0.0))
             .unwrap()

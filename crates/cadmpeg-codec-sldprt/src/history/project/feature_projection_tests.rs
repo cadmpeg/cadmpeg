@@ -344,6 +344,7 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
     crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
         &mut conflicting,
         &[lane.clone(), missing_origin],
+        &[],
     );
     assert!(!conflicting[0].features[1]
         .properties
