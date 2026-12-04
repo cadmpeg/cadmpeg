@@ -334,7 +334,6 @@ fn cylinder_on_spline_edge() -> CadIr {
             id: id.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         id
     };
@@ -373,7 +372,7 @@ fn cylinder_on_spline_edge() -> CadIr {
         construction.clone(),
         ProceduralCurveDefinition::Intersection {
             context,
-            discontinuity_flag: false,
+            asm: None,
             cache: None,
         },
     ));
@@ -385,7 +384,6 @@ fn cylinder_on_spline_edge() -> CadIr {
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     let edge = &mut ir.geometry.edges[0];
     edge.set_curve(Some(curve)).unwrap();
