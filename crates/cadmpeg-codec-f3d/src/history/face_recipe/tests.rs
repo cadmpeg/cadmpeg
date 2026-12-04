@@ -437,7 +437,7 @@ fn a_candidate_face_without_a_complete_boundary_vetoes_the_group() {
     let index = FaceRecipeIndex::new(&topology);
     assert!(!index.boundaries.contains_key(&104));
     assert_eq!(index.resolve(&operand), Some(100));
-    let mut recipe = index.prepare(&operand).unwrap();
+    let mut recipe = index.prepare(&operand, false).unwrap();
     recipe.candidates.insert(104);
     assert_eq!(index.resolve_prepared_boundary(recipe, false), None);
 }
@@ -785,7 +785,7 @@ fn counted_shell_program_binds_a_one_clause_closed_edge_loop() {
     operand.recipe_program = vec![0, -1, 1];
     operand.recipe_program.extend_from_slice(&node.program);
     operand.recipe_nodes = vec![node];
-    let recipe = index.prepare(&operand).unwrap();
+    let recipe = index.prepare(&operand, false).unwrap();
     assert_eq!(recipe.nodes[0].prelude[1], 1);
     assert_eq!(recipe.candidates, BTreeSet::from([100]));
     assert!(index.node_matches(recipe.nodes[0], 20, &recipe.lanes));
