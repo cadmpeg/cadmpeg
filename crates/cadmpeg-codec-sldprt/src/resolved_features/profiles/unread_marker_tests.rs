@@ -6,9 +6,9 @@ use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
 };
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::{
     finalize_unread_marker_entities, project_marker_backed_sketches, ChordConflict,

@@ -10,13 +10,13 @@ use crate::design_read::sketches::{
 };
 use crate::design_read::DesignRead;
 use cadmpeg_core::decode::WorkBudget;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::sketch_projection::is_profile_stream_sketch;
 use crate::brep::graph::LINEAR_RESOLUTION_MM;

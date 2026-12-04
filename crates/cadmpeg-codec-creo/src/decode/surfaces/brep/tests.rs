@@ -264,10 +264,7 @@ fn ordered_native_parameter_face_loops_service<'a>(
 
 #[test]
 fn infinite_point_cannot_match_a_finite_point() {
-    assert!(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(f64::INFINITY, 0.0, 0.0))
-            .is_none()
-    );
+    assert!(cadmpeg_ir::units::FinitePoint3::new(Point3::new(f64::INFINITY, 0.0, 0.0)).is_none());
 }
 
 #[test]

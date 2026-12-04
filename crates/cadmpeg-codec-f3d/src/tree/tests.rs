@@ -505,7 +505,7 @@ fn a_shared_reference_keeps_the_instance_world_pose() {
     assert_eq!(original, translated(27.0));
     own_once_with(&mut ir, &mut joints, &BTreeMap::new());
     assert_eq!(selected_world_pose(&ir, &joints), original);
-    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report
             .findings

@@ -93,7 +93,7 @@ rewrite_record!(CacheFirstCurveParameterization<R>, [R]; {interval, closed_form}
 rewrite_record!(ClassicLoftProfileData<R, V>, [R, V]; {surface, pcurve, first_flag, asm_extension, subdata, direction});
 rewrite_record!(CompositeCurveSegment, []; {curve, same_sense, transition});
 rewrite_record!(CompositeCurveSegments, []; (field0));
-rewrite_scalar!(CompositeCurveTransition);
+rewrite_enum!(CompositeCurveTransition, []; {Discontinuous, Continuous, ContSameGradient, ContSameGradientSameCurvature});
 rewrite_record!(CompoundComponent<T, R>, [T, R]; {parameter, component});
 rewrite_record!(CompoundCurveConstruction, []; {parameters, components, cache});
 rewrite_record!(CompoundLoftConstruction<R, V>, [R, V]; {scales, flags, tail});
@@ -118,7 +118,7 @@ rewrite_enum!(CurveOffsetDistanceLaw<R>, [R]; {
     Linear {basis, distances, control_range},
     Coordinate {function, coordinate, basis, function_parameter_offset, function_parameter_scale},
 });
-rewrite_scalar!(CurveOffsetLawBasis);
+rewrite_enum!(CurveOffsetLawBasis, []; {ArcLength, Parameter});
 rewrite_enum!(CurveOffsetRange<R>, [R]; {
     Uniform {parameter_range},
     Variable {parameter_range, distance_law},
@@ -143,7 +143,7 @@ rewrite_enum!(DeformableSurfaceData<R, V, P>, [R, V, P]; {
 rewrite_record!(DeformableSurfaceFrame<R, V, P>, [R, V, P]; {leading_vectors, leading_parameter, leading_flags, secondary_vectors, secondary_parameter, secondary_flags, point, trailing_flags});
 rewrite_record!(DeformableVectorFrame<R, V>, [R, V]; {vectors, parameter, flags});
 rewrite_scalar!(DirectedParameterRange);
-rewrite_scalar!(EdgeOffsetDiscriminator);
+rewrite_enum!(EdgeOffsetDiscriminator, []; {Zero, One});
 rewrite_enum!(ExactSpline<R>, [R]; {
     Legacy {extension, cache},
     Revision {intervals, extension, form},
@@ -311,7 +311,7 @@ rewrite_enum!(ProceduralSurfaceDefinition, []; {
     RollingBallJet(field0),
     Unknown {record, cache},
 });
-rewrite_scalar!(ProjectionRole);
+rewrite_enum!(ProjectionRole, []; {Surf1, Surf2});
 rewrite_enum!(ProjectionTail<R>, [R]; {
     EarlyClose {flag},
     Ranged {flag, parameter_range, role},
@@ -441,14 +441,14 @@ rewrite_enum!(TaperSurfaceKind<R, V>, [R, V]; {
 });
 rewrite_record!(TolerantIntersectionConstruction, []; {supports, endpoints, tolerance});
 rewrite_record!(TolerantIntersectionParameterization, []; {pcurves, parameter_range});
-rewrite_scalar!(VariableBlendBareCrossSection);
+rewrite_enum!(VariableBlendBareCrossSection, []; {Selector2, Selector4, Selector5, Selector6});
 rewrite_enum!(VariableBlendCache<R>, [R]; {
     Current {shape_prefix, fit_tolerance},
     Stale {},
     Parameterization {shape_prefix, parameterization},
 });
 rewrite_record!(VariableBlendConstruction<R, V, P>, [R, V, P]; {subtype, revision, sides, slice, slice_range, offsets, radii, cross_section, u_range, v_lower, shape_parameter, shape_length, shape_tail, cache, discontinuities, tail_flag, tail_extensions, secondary_curve, convexity, render_mode, post_range, post_curve, post_pcurve});
-rewrite_scalar!(VariableBlendConvexity);
+rewrite_enum!(VariableBlendConvexity, []; {Convex, Concave});
 rewrite_enum!(VariableBlendCrossSection<R, V, P>, [R, V, P]; {
     Circular {},
     Thumbweights {parameters},
@@ -461,9 +461,9 @@ rewrite_enum!(VariableBlendRadii<R, V, P>, [R, V, P]; {
     Single {value},
     Two {first, second},
 });
-rewrite_scalar!(VariableBlendRenderMode);
-rewrite_scalar!(VariableBlendSupportKind);
-rewrite_scalar!(VariableBlendSurfaceSubtype);
+rewrite_enum!(VariableBlendRenderMode, []; {RollingBallEnvelope, RollingBallSnapshot});
+rewrite_enum!(VariableBlendSupportKind, []; {CosineCurve, Curve, PointCurve, Surface, ZeroCurve});
+rewrite_enum!(VariableBlendSurfaceSubtype, []; {VariableBlend, SurfaceSurface, CurveCurve, CurveSurface, SurfaceCurveFree});
 rewrite_enum!(VariableBlendTerminal<R>, [R]; {
     Double(field0),
     Text(field0),
@@ -512,5 +512,33 @@ impl<
         map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         self.0.rewrite_identities(ctx, map).map(Self)
+    }
+}
+
+one_zero_record!(HelixCircleProfile; {angle, radius});
+one_zero_record!(HelixCurveConstruction; {angle_range, center, major, minor, pitch, apex_factor, axis, cache});
+one_zero_record!(HelixLineProfile; {direction});
+one_zero_record!(HelixPathConstruction; {angle_range, center, major, minor, pitch, apex_factor, axis});
+one_zero_record!(HelixSurfaceConstruction; {angle_range, dimension_range, path, profile});
+one_zero_record!(LegacyCache; {fit_tolerance});
+one_zero_record!(VectorOffsetRoles; {source, offset});
+one_zero_wrapper!(RecordBounds);
+impl crate::one_zero::OneZero for HelixSurfaceProfile {
+    fn one_zero(&mut self) {
+        match self {
+            Self::Circle(value) => crate::one_zero::OneZero::one_zero(value),
+            Self::Line(value) => crate::one_zero::OneZero::one_zero(value),
+        }
+    }
+}
+
+one_zero_enum!(LegacyExtensionFlags; {Absent {}, Disabled {}, Enabled {secondary, tertiary}});
+one_zero_record!(ParametricSurfaceCurveFlags; {flag, second_flag});
+
+impl<const N: usize, R: crate::one_zero::OneZero, V: crate::one_zero::OneZero>
+    crate::one_zero::OneZero for super::lofts::CompoundLoftScales<N, R, V>
+{
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.0);
     }
 }

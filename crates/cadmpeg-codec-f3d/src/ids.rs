@@ -472,7 +472,7 @@ pub(crate) fn assembly_group_member(
 
 /// The history-input state of `feature_id` relative to `previous_state_id`.
 pub(crate) fn feature_input_topology_id(
-    feature_id: &cadmpeg_ir::features::FeatureId,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
     previous_state_id: i64,
 ) -> cadmpeg_ir::ids::FeatureInputTopologyId {
     history_input_state_id(&feature_input_prefix(feature_id, previous_state_id))
@@ -495,7 +495,7 @@ pub(crate) fn configuration_entry_id(
 pub(crate) fn neutral_configuration_id(
     entry_name: &str,
     row_id: &str,
-) -> cadmpeg_ir::features::ConfigurationId {
+) -> cadmpeg_ir::design::ids::ConfigurationId {
     configuration_id(
         &cadmpeg_ir::identity_namespace!("f3d", "configuration", "variant"),
         entry_name,
@@ -508,7 +508,7 @@ pub(crate) fn configuration_id(
     namespace: &cadmpeg_ir::ids::IdentityNamespace,
     entry_name: &str,
     row_id: &str,
-) -> cadmpeg_ir::features::ConfigurationId {
+) -> cadmpeg_ir::design::ids::ConfigurationId {
     let entry_name = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(entry_name);
     let row_id = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(row_id);
     let key = cadmpeg_ir::ids::IdentityKey::from(entry_name.as_str().len())
@@ -517,7 +517,7 @@ pub(crate) fn configuration_id(
         .then(row_id.as_str().len())
         .then(cadmpeg_ir::identity_key!(":"))
         .with_tail(&row_id);
-    cadmpeg_ir::features::ConfigurationId::compose(namespace, key)
+    cadmpeg_ir::design::ids::ConfigurationId::compose(namespace, key)
 }
 
 /// The neutral key of a rule shared by features of one document.
@@ -542,7 +542,9 @@ pub(crate) fn neutral_sheet_metal_rule_id(
 }
 
 /// The neutral feature key for a parameter `scope`.
-pub(crate) fn neutral_feature_id(scope: &DesignParameterScope) -> cadmpeg_ir::features::FeatureId {
+pub(crate) fn neutral_feature_id(
+    scope: &DesignParameterScope,
+) -> cadmpeg_ir::design::ids::FeatureId {
     neutral_feature_id_parts(
         native_stream(&scope.id).unwrap_or(DEFAULT_STREAM),
         scope.source_kind_name(),
@@ -558,7 +560,7 @@ pub(crate) fn neutral_feature_id_parts(
     kind: &str,
     feature_ordinal: u32,
     scope_record_index: u32,
-) -> cadmpeg_ir::features::FeatureId {
+) -> cadmpeg_ir::design::ids::FeatureId {
     let (namespace, stream) = derived(
         stream,
         cadmpeg_ir::identity_namespace!("f3d", "model", "feature"),
@@ -573,7 +575,7 @@ pub(crate) fn neutral_feature_id_parts(
         .with_tail(&kind)
         .then(feature_ordinal)
         .colon(scope_record_index);
-    cadmpeg_ir::features::FeatureId::compose(&namespace, key)
+    cadmpeg_ir::design::ids::FeatureId::compose(&namespace, key)
 }
 
 /// Feature-input-local body key for one complete external `Combine` selector path.
@@ -703,7 +705,7 @@ pub(crate) fn neutral_asset_id(entry_name: &str) -> cadmpeg_ir::assets::AssetId 
 /// The neutral parameter key for a design `parameter`.
 pub(crate) fn neutral_parameter_id(
     parameter: &DesignParameter,
-) -> cadmpeg_ir::features::ParameterId {
+) -> cadmpeg_ir::design::ids::ParameterId {
     neutral_parameter_id_of(&parameter.id, parameter.record_index)
 }
 
@@ -712,7 +714,7 @@ pub(crate) fn neutral_parameter_id(
 pub(crate) fn neutral_parameter_id_of(
     record_id: &str,
     record_index: u32,
-) -> cadmpeg_ir::features::ParameterId {
+) -> cadmpeg_ir::design::ids::ParameterId {
     neutral_parameter_id_parts(
         native_stream(record_id).unwrap_or(DEFAULT_STREAM),
         record_index,
@@ -724,7 +726,7 @@ pub(crate) fn neutral_parameter_id_of(
 pub(crate) fn neutral_parameter_id_parts(
     stream: &str,
     record_index: u32,
-) -> cadmpeg_ir::features::ParameterId {
+) -> cadmpeg_ir::design::ids::ParameterId {
     let (namespace, stream) = derived(
         stream,
         cadmpeg_ir::identity_namespace!("f3d", "model", "parameter"),
@@ -734,29 +736,29 @@ pub(crate) fn neutral_parameter_id_parts(
         .then(cadmpeg_ir::identity_key!(":"))
         .with_tail(&stream)
         .then(record_index);
-    cadmpeg_ir::features::ParameterId::compose(&namespace, key)
+    cadmpeg_ir::design::ids::ParameterId::compose(&namespace, key)
 }
 
 /// The neutral planar-sketch key for a sketch `placement`.
 pub(crate) fn neutral_sketch_id(
     placement: &DesignSketchPlacement,
-) -> cadmpeg_ir::sketches::SketchId {
+) -> cadmpeg_ir::design::ids::SketchId {
     let (namespace, stream) = derived(
         native_stream(&placement.id).unwrap_or(DEFAULT_STREAM),
         cadmpeg_ir::identity_namespace!("f3d", "model", "sketch"),
     );
-    cadmpeg_ir::sketches::SketchId::compose(&namespace, sketch_placement_key(&stream, placement))
+    cadmpeg_ir::design::ids::SketchId::compose(&namespace, sketch_placement_key(&stream, placement))
 }
 
 /// The neutral spatial-sketch key for a sketch `placement`.
 pub(crate) fn neutral_spatial_sketch_id(
     placement: &DesignSketchPlacement,
-) -> cadmpeg_ir::sketches::SpatialSketchId {
+) -> cadmpeg_ir::design::ids::SpatialSketchId {
     let (namespace, stream) = derived(
         native_stream(&placement.id).unwrap_or(DEFAULT_STREAM),
         cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch"),
     );
-    cadmpeg_ir::sketches::SpatialSketchId::compose(
+    cadmpeg_ir::design::ids::SpatialSketchId::compose(
         &namespace,
         sketch_placement_key(&stream, placement),
     )
@@ -775,14 +777,14 @@ fn sketch_placement_key(
 
 /// The neutral planar-sketch point-entity key under `sketch`.
 pub(crate) fn neutral_sketch_point_id(
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     persistent_id: u64,
-) -> cadmpeg_ir::sketches::SketchEntityId {
+) -> cadmpeg_ir::design::ids::SketchEntityId {
     let (namespace, sketch) = derived(
         sketch.as_str(),
         cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
     );
-    cadmpeg_ir::sketches::SketchEntityId::compose(
+    cadmpeg_ir::design::ids::SketchEntityId::compose(
         &namespace,
         sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("p"), persistent_id),
     )
@@ -790,15 +792,15 @@ pub(crate) fn neutral_sketch_point_id(
 
 /// The neutral planar-sketch curve-entity key under `sketch`.
 pub(crate) fn neutral_sketch_curve_id(
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     primary_id: u64,
     secondary_id: u64,
-) -> cadmpeg_ir::sketches::SketchEntityId {
+) -> cadmpeg_ir::design::ids::SketchEntityId {
     let (namespace, sketch) = derived(
         sketch.as_str(),
         cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
     );
-    cadmpeg_ir::sketches::SketchEntityId::compose(
+    cadmpeg_ir::design::ids::SketchEntityId::compose(
         &namespace,
         sketch_entity_curve(&sketch, primary_id, secondary_id),
     )
@@ -806,14 +808,14 @@ pub(crate) fn neutral_sketch_curve_id(
 
 /// The neutral planar-sketch text-entity key under `sketch`.
 pub(crate) fn neutral_sketch_text_id(
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     persistent_id: u64,
-) -> cadmpeg_ir::sketches::SketchEntityId {
+) -> cadmpeg_ir::design::ids::SketchEntityId {
     let (namespace, sketch) = derived(
         sketch.as_str(),
         cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
     );
-    cadmpeg_ir::sketches::SketchEntityId::compose(
+    cadmpeg_ir::design::ids::SketchEntityId::compose(
         &namespace,
         sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("t"), persistent_id),
     )
@@ -822,14 +824,14 @@ pub(crate) fn neutral_sketch_text_id(
 /// The source-local neutral key for a planar sketch record that has no
 /// persistent entity identity.
 pub(crate) fn neutral_sketch_record_id(
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     record_index: u32,
-) -> cadmpeg_ir::sketches::SketchEntityId {
+) -> cadmpeg_ir::design::ids::SketchEntityId {
     let (namespace, sketch) = derived(
         sketch.as_str(),
         cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
     );
-    cadmpeg_ir::sketches::SketchEntityId::compose(
+    cadmpeg_ir::design::ids::SketchEntityId::compose(
         &namespace,
         sketch_entity_tagged(
             &sketch,
@@ -841,15 +843,15 @@ pub(crate) fn neutral_sketch_record_id(
 
 /// The neutral spatial-sketch curve-entity key under `sketch`.
 pub(crate) fn neutral_spatial_sketch_curve_id(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     primary_id: u64,
     secondary_id: u64,
-) -> cadmpeg_ir::sketches::SpatialSketchEntityId {
+) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
     let (namespace, sketch) = derived(
         sketch.as_str(),
         cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
     );
-    cadmpeg_ir::sketches::SpatialSketchEntityId::compose(
+    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
         &namespace,
         sketch_entity_curve(&sketch, primary_id, secondary_id),
     )
@@ -857,14 +859,14 @@ pub(crate) fn neutral_spatial_sketch_curve_id(
 
 /// The neutral spatial-sketch point-entity key under `sketch`.
 pub(crate) fn neutral_spatial_sketch_point_id(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     persistent_id: u64,
-) -> cadmpeg_ir::sketches::SpatialSketchEntityId {
+) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
     let (namespace, sketch) = derived(
         sketch.as_str(),
         cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
     );
-    cadmpeg_ir::sketches::SpatialSketchEntityId::compose(
+    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
         &namespace,
         sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("p"), persistent_id),
     )
@@ -873,14 +875,14 @@ pub(crate) fn neutral_spatial_sketch_point_id(
 /// The source-local neutral key for a spatial-sketch record that has no
 /// persistent entity identity.
 pub(crate) fn neutral_spatial_sketch_record_id(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     record_index: u32,
-) -> cadmpeg_ir::sketches::SpatialSketchEntityId {
+) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
     let (namespace, sketch) = derived(
         sketch.as_str(),
         cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
     );
-    cadmpeg_ir::sketches::SpatialSketchEntityId::compose(
+    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
         &namespace,
         sketch_entity_tagged(
             &sketch,
@@ -892,14 +894,14 @@ pub(crate) fn neutral_spatial_sketch_record_id(
 
 /// The neutral spatial-sketch surface-entity key under `sketch`.
 pub(crate) fn neutral_spatial_sketch_surface_id(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     persistent_id: u64,
-) -> cadmpeg_ir::sketches::SpatialSketchEntityId {
+) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
     let (namespace, sketch) = derived(
         sketch.as_str(),
         cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
     );
-    cadmpeg_ir::sketches::SpatialSketchEntityId::compose(
+    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
         &namespace,
         sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("s"), persistent_id),
     )
@@ -940,13 +942,13 @@ fn sketch_entity_curve(
 pub(crate) fn neutral_sketch_constraint_id(
     native_ref: &str,
     record_index: u32,
-) -> cadmpeg_ir::sketches::SketchConstraintId {
+) -> cadmpeg_ir::design::ids::SketchConstraintId {
     let (namespace, stream) = derived(
         native_stream(native_ref).unwrap_or(DEFAULT_STREAM),
         cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-constraint"),
     );
     let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream);
-    cadmpeg_ir::sketches::SketchConstraintId::compose(
+    cadmpeg_ir::design::ids::SketchConstraintId::compose(
         &namespace,
         cadmpeg_ir::identity_key!("@")
             .then(record_index)
@@ -957,16 +959,16 @@ pub(crate) fn neutral_sketch_constraint_id(
 /// The neutral dimension-constraint key derived from a `parameter` key and a
 /// dimension `form`, with the parameter key tail and form length-prefixed.
 pub(crate) fn neutral_dimension_constraint_id(
-    parameter: &cadmpeg_ir::features::ParameterId,
+    parameter: &cadmpeg_ir::design::ids::ParameterId,
     form: &str,
-) -> cadmpeg_ir::sketches::SketchConstraintId {
+) -> cadmpeg_ir::design::ids::SketchConstraintId {
     let (namespace, _) = derived(
         parameter.as_str(),
         cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-constraint"),
     );
     let parameter_key = parameter.key();
     let form = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(form);
-    cadmpeg_ir::sketches::SketchConstraintId::compose(
+    cadmpeg_ir::design::ids::SketchConstraintId::compose(
         &namespace,
         cadmpeg_ir::identity_key!("dimension")
             .colon(parameter_key.as_str().len())
@@ -999,7 +1001,7 @@ pub(crate) fn history_input_prefix(
 /// The [`history_input_prefix`] of `feature`'s key relative to
 /// `previous_state_id`.
 pub(crate) fn feature_input_prefix(
-    feature: &cadmpeg_ir::features::FeatureId,
+    feature: &cadmpeg_ir::design::ids::FeatureId,
     previous_state_id: i64,
 ) -> cadmpeg_ir::ids::IdentityKey {
     history_input_prefix(&feature.key(), previous_state_id)
@@ -1562,7 +1564,7 @@ mod tests {
 
     #[test]
     fn identityless_sketch_geometry_uses_a_disjoint_source_record_namespace() {
-        let sketch = cadmpeg_ir::sketches::SketchId::mint("f3d:model:sketch#example").unwrap();
+        let sketch = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#example").unwrap();
         let persistent = neutral_sketch_text_id(&sketch, 42);
         let source_record = neutral_sketch_record_id(&sketch, 42);
         assert_ne!(persistent, source_record);

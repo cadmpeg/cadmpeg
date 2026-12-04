@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 
 use super::operation::{Operation, PatternLaw, Seed};
 use super::result::FeatureResult;
