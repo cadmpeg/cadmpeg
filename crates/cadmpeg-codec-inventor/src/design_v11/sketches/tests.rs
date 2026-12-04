@@ -358,35 +358,52 @@ fn spline_keeps_knots_poles_weights_and_periodicity() {
 }
 
 #[test]
-fn unread_placement_states_one_unread_support_input() {
-    let mut ir = fixture();
-    project_reads(&mut ir, Vec::new(), |reads| reads.sketches[0].frame = None);
-    let SketchPlane::Placed(frame) = &ir.design.sketches[0].plane else {
-        panic!("placed")
-    };
-    assert!(frame.resolved.is_none());
-    assert!(frame.after.is_empty());
-    let [input] = frame.inputs.as_slice() else {
-        panic!("one support input");
-    };
-    assert_eq!(input.role, None);
-    assert_eq!(input.value, None);
-    assert!(matches!(
-        &input.reference,
-        Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        }))
-    ));
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
-        .expect("validation")
-        .findings
-        .into_iter()
-        .filter(|finding| finding.check == Check::Design)
-        .map(|finding| finding.message)
-        .collect::<Vec<_>>();
-    assert!(findings.is_empty(), "{findings:?}");
+fn sketch_placement_keeps_the_frame_and_an_unread_support() {
+    for (has_frame, placed) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut ir = fixture();
+        ir.node.placed = placed;
+        project_reads(&mut ir, Vec::new(), |reads| {
+            if !has_frame {
+                reads.sketches[0].frame = None;
+            }
+        });
+        let SketchPlane::Placed(frame) = &ir.design.sketches[0].plane else {
+            panic!("placed")
+        };
+        assert_eq!(frame.resolved.is_some(), has_frame);
+        if let Some(resolved) = &frame.resolved {
+            assert_eq!(resolved.origin.get(), Point3::new(0.0, 0.0, 0.0));
+            assert_eq!(*resolved.x_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
+            assert_eq!(*resolved.z_axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+        }
+        assert!(frame.after.is_empty());
+        let [input] = frame.inputs.as_slice() else {
+            panic!("one support input");
+        };
+        assert_eq!(input.role, None);
+        assert_eq!(input.value, None);
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("support");
+        };
+        assert_eq!(
+            selection.at,
+            if placed {
+                Anchor::Input
+            } else {
+                Anchor::Current
+            }
+        );
+        assert!(matches!(selection.picks, Picks::Unread));
+        assert!(selection.native.is_none());
+        let findings = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+            .expect("validation")
+            .findings
+            .into_iter()
+            .filter(|finding| finding.check == Check::Design)
+            .map(|finding| finding.message)
+            .collect::<Vec<_>>();
+        assert!(findings.is_empty(), "{findings:?}");
+    }
 }
 
 #[test]
