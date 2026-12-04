@@ -56,7 +56,7 @@ fn typed_reference_walk_ignores_id_shaped_plain_strings() {
     .expect("every entity states its typed references");
     assert_eq!(borrowed_references, references);
 
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {
         finding.check == Check::ReferentialIntegrity
             && finding.entity.as_deref() == Some(owner.as_str())

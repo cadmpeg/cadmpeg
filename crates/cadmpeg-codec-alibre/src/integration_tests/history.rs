@@ -197,7 +197,7 @@ fn profile_sketch(selection: &cadmpeg_ir::design::selection::OrderedSelection) -
 fn every_specimen_checks_with_a_design() {
     for (name, bytes) in super::specimens() {
         let result = decode(bytes);
-        let report = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+        let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
         let errors: Vec<_> = report
             .findings
             .iter()

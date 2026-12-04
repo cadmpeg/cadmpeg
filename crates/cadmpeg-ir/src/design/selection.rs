@@ -78,6 +78,12 @@ pub struct Members<T, O> {
     order: PhantomData<O>,
 }
 
+impl<T: crate::one_zero::OneZero, O> crate::one_zero::OneZero for Members<T, O> {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.items);
+    }
+}
+
 impl<T, O> Default for Members<T, O> {
     fn default() -> Self {
         Self {
@@ -1026,6 +1032,8 @@ cadmpeg_core::named_optional_field!(deserialize_witness, Witness, "witness");
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct NativeSelections(pub(crate) Vec<String>);
+
+one_zero_wrapper!(NativeSelections);
 
 impl TryFrom<Vec<String>> for NativeSelections {
     type Error = BodySelectionError;

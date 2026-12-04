@@ -118,7 +118,7 @@ fn assert_planar_sheet_round_trip(ir: &CadIr, loop_count: usize, edge_count: usi
         cadmpeg_measure::test_support::round_trip::measures_agree("planar sheet", ir, decoded.ir())
             .expect("the round trip keeps its measured geometry");
         assert!(
-            cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+            cadmpeg_ir::validate_neutral(decoded.ir())
                 .expect("validate the neutral model")
                 .is_ok(),
             "{version:?}"

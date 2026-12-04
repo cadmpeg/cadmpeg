@@ -249,7 +249,7 @@ mod tests {
                 crate::design::ids::ParameterId::mint("test:design:parameter#mass").unwrap(),
             ))],
         });
-        let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
+        let report = crate::validate::validate_neutral(&ir).unwrap();
         let missing = report
             .findings
             .iter()

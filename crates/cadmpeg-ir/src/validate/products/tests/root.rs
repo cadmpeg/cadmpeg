@@ -179,7 +179,6 @@ fn the_root_rule_rolls_back_no_decoder_candidate() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &ir,
             allowed,
-            Vec::new(),
         )
         .unwrap();
         assert!(report.is_ok(), "{:?}", report.findings);
