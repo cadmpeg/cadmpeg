@@ -3,9 +3,9 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::operation::operands::HoleEnd;
 use super::{

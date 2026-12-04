@@ -21,8 +21,8 @@ use cadmpeg_ir::design::ops::dressup::HoleShape;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::options::{BodyForm, Boolean};
 use cadmpeg_ir::design::selection::Picks;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::CreoCodec;
 

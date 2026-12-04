@@ -927,7 +927,7 @@ pub(super) fn standard_native_support_witness(
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv.u, uv.v),
             )?)?
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+            .map(cadmpeg_ir::units::FinitePoint3::get),
         )
     };
     let Some(first) = lift(&native.carriers[0], &native.pcurves[0])? else {
@@ -1731,7 +1731,7 @@ pub(super) fn ensure_native_edge_support_surface(
         annotations,
         &id,
         "CATPart",
-        0,
+        None,
         "native_edge_support_surface",
         Exactness::ByteExact,
     )?;
@@ -1752,7 +1752,7 @@ pub(super) fn ensure_native_edge_support_surface(
             annotations,
             &procedural_id,
             "object_stream_a8_03_32",
-            0,
+            None,
             format_args!(
                 "support_surface:{surface_object_id:08x}:result_carrier:{carrier_object_id:08x}"
             ),

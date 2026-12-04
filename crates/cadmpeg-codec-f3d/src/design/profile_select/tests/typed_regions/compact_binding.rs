@@ -50,7 +50,6 @@ fn compact_members_with_missing_geometry_retain_the_selection_for_every_profile_
                     members: &[],
                     sketches: &sketches,
                     curve_resolution: &SketchCurveSelectionResolution {
-                        scopes: &scopes,
                         groups: &[],
                         operands: &[],
                         profile_curves: &selections,
@@ -145,7 +144,6 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
             &scope,
             &sketches[0],
             &SketchCurveSelectionResolution {
-                scopes: &[],
                 groups: &groups,
                 operands: &[],
                 profile_curves: selections,

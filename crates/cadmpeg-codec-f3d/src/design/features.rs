@@ -3,9 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 
 use crate::design::feature_project::paste_copy;
 use crate::design::feature_project::scope_order::authored_scope_ordinals_for_stream;

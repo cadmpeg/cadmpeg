@@ -412,7 +412,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Question.** Which angle sign narrows the outer boundary, and which plane keeps the profile cross-section for each drafted extent form?
 
-**Known.** Section 13 defines slot 5 as the forward taper angle and slot 28 as the opposite-side taper angle. Both parameters use radians. The v10 operation retains these values in its side drafts. The v11 operation retains a drafted extrusion as native operands and reports `feature.design-operation-native`.
+**Known.** Section 13 defines slot 5 as the forward taper angle and slot 28 as the opposite-side taper angle. Both parameters use radians. The v11 operation retains a drafted extrusion as native operands and reports `feature.design-operation-native`.
 
 **Need.** Controlled positive and negative taper settings, with profile and result cross-sections, for profile-plane and from-plane origins and each extent form.
 

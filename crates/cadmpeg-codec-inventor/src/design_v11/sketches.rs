@@ -8,6 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, Sketch,
     SketchEntity, SketchPlane, SketchSolve,
@@ -15,7 +16,6 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::math::{portable::Portable, Point2};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
@@ -49,7 +49,12 @@ pub(super) fn project(
         .map(|entity| entity.id.clone())
         .collect::<HashSet<_>>();
     let tolerance = ir.tolerances.linear.get();
-    for source in &reads.sketches {
+    for (source, partial) in reads
+        .sketches
+        .iter()
+        .map(|s| (s, false))
+        .chain(reads.partial_sketches.iter().map(|s| (s, true)))
+    {
         if !nodes
             .nodes
             .iter()
@@ -116,6 +121,15 @@ pub(super) fn project(
             native_ref: source.native_ref.clone().and_then(native_record_id),
         });
         target.definition.operation = FeatureOperation::Sketch(source.id.clone());
+        if partial {
+            target.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            losses.push(
+                crate::loss::InventorLossCode::FeatureDesignOperationNative.note(format!(
+                    "Feature {} has sketch members that are not stated.",
+                    source.owner
+                )),
+            );
+        }
         for entity in reads
             .entities
             .iter()

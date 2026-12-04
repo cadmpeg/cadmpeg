@@ -13,8 +13,8 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
 use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure};
-use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::units::FeatureDirection3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::maps::ProfileRead;
@@ -31,33 +31,39 @@ mod dressup;
 mod sheet_metal;
 
 const DRAFT: &str = "the extrusion draft sign and neutral plane require a source reading";
+const NEXT_EXIT: &str = "the next-material exit has no equivalent first-face limit";
 
 /// The design operation this record states, the loss reason, and whether an
 /// absent operand is unknown rather than a default.
 pub(super) fn stated(
     operation: &Operation,
     sketches: SketchData<'_>,
-) -> (FeatureOperation, Option<&'static str>, bool) {
+) -> (FeatureOperation, Option<String>, bool) {
     let reason = match project(operation, sketches) {
-        Ok(stated) => {
-            let missing = missing(operation);
+        Ok((stated, mut reasons)) => {
+            reasons.extend(missing(operation).map(str::to_owned));
+            let partial = !reasons.is_empty() || operation.marks_unstated();
             return (
                 stated,
-                missing,
-                missing.is_some() || operation.marks_unstated(),
+                (!reasons.is_empty()).then(|| reasons.join("; ")),
+                partial,
             );
         }
         Err(reason) => reason,
     };
-    if reason == DRAFT || reason == sheet_metal::NEUTRAL {
+    if reason == sheet_metal::NEUTRAL {
         let mut retry = operation.clone();
-        if retry.clear_partial() {
-            if let Ok(stated) = project(&retry, sketches) {
-                return (stated, Some(reason), true);
+        if let Operation::Contour { neutral, .. } = &mut retry {
+            if neutral.take().is_none() {
+                return (unresolved(operation), Some(reason.to_owned()), false);
+            }
+            if let Ok((stated, mut reasons)) = project(&retry, sketches) {
+                reasons.push(reason.to_owned());
+                return (stated, Some(reasons.join("; ")), true);
             }
         }
     }
-    (unresolved(operation), Some(reason), false)
+    (unresolved(operation), Some(reason.to_owned()), false)
 }
 
 fn unresolved(operation: &Operation) -> FeatureOperation {
@@ -99,12 +105,7 @@ fn missing(operation: &Operation) -> Option<&'static str> {
             size: ChamferSize::Unread { .. },
             ..
         } => Some("the support side of the chamfer is unresolved"),
-        Operation::Extrude { extent, .. } if extrusion_termination_unread(extent) => {
-            Some("the extrusion termination is unread")
-        }
-        Operation::Hole(hole) if matches!(hole.end, HoleEnd::ThroughNext) => {
-            Some("the next-material exit has no equivalent first-face limit")
-        }
+        Operation::Hole(hole) if matches!(hole.end, HoleEnd::ThroughNext) => Some(NEXT_EXIT),
         Operation::Thread {
             standard: None,
             designation: Some(_),
@@ -132,8 +133,11 @@ fn extrusion_termination_unread(extent: &Extent) -> bool {
     }
 }
 
-fn project(operation: &Operation, sketches: SketchData<'_>) -> Projected<FeatureOperation> {
-    Ok(match operation {
+fn project(
+    operation: &Operation,
+    sketches: SketchData<'_>,
+) -> Projected<(FeatureOperation, Vec<String>)> {
+    let value = match operation {
         Operation::Combine {
             target,
             tools,
@@ -248,7 +252,7 @@ fn project(operation: &Operation, sketches: SketchData<'_>) -> Projected<Feature
             extent,
             op,
             solid,
-        } => extrude(profile, *direction, origin, extent, *op, *solid, sketches)?,
+        } => return extrude(profile, *direction, origin, extent, *op, *solid, sketches),
         Operation::Revolve {
             profile,
             origin,
@@ -384,7 +388,8 @@ fn project(operation: &Operation, sketches: SketchData<'_>) -> Projected<Feature
             source_settings: BTreeMap::default(),
         })),
         Operation::Stored { bodies, .. } => stored(bodies),
-    })
+    };
+    Ok((value, Vec::new()))
 }
 
 fn extrude(
@@ -395,7 +400,8 @@ fn extrude(
     op: BodyBoolean,
     solid: bool,
     sketches: SketchData<'_>,
-) -> Projected<FeatureOperation> {
+) -> Projected<(FeatureOperation, Vec<String>)> {
+    let mut reasons = Vec::new();
     let travel = Some(new::ExtrudeDirection::Along {
         direction: Box::new(swept::direction(FeatureDirection3::from(direction))?),
         lengths_along_normal: None,
@@ -405,22 +411,42 @@ fn extrude(
         ExtrudeOrigin::Plane(target) => new::ExtrudeOrigin::Plane(plane_of(target)?),
     });
     if drafted(extent) {
-        return Err(DRAFT);
+        reasons.push(format!("draft: {DRAFT}"));
     }
-    Ok(FeatureOperation::Extrude(Box::new(new::Extrude {
-        profile: selections::state_profile(Some(profile), sketches)?,
-        loops: None,
-        direction: travel,
-        origin,
-        span: Some(extrude_span(extent)?),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: swept::output(op, Some(solid)),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })))
+    if extrusion_termination_unread(extent) {
+        reasons.push("extent: the extrusion termination is unread".to_owned());
+    }
+    let span = match extrude_span(extent) {
+        Ok(span) => Some(span),
+        Err(reason) => {
+            reasons.push(format!("extent: {reason}"));
+            None
+        }
+    };
+    let profile = match selections::state_profile(Some(profile), sketches) {
+        Ok(profile) => profile,
+        Err(reason) => {
+            reasons.push(format!("profile: {reason}"));
+            selections::absent()
+        }
+    };
+    Ok((
+        FeatureOperation::Extrude(Box::new(new::Extrude {
+            profile,
+            loops: None,
+            direction: travel,
+            origin,
+            span,
+            draft: None,
+            fit: None,
+            outside: None,
+            sheet_cut: None,
+            output: swept::output(op, Some(solid)),
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+        })),
+        reasons,
+    ))
 }
 
 fn drafted(extent: &Extent) -> bool {
@@ -498,7 +524,7 @@ fn kept(side: TrimSide) -> Option<body_ops::Kept<Dimension<bool>>> {
 
 fn move_body(
     bodies: &crate::feature::maps::BodyOperand,
-    translation: &cadmpeg_ir::features::geometry::FiniteVector3,
+    translation: &cadmpeg_ir::units::FiniteVector3,
     rotation: Option<&crate::feature::operation::Turn>,
     copies: u32,
 ) -> Projected<FeatureOperation> {
@@ -525,7 +551,7 @@ fn move_body(
         })
         .transpose()?;
     let steps = match rotate {
-        Some(rotate) if *translation != cadmpeg_ir::features::geometry::FiniteVector3::ZERO => {
+        Some(rotate) if *translation != cadmpeg_ir::units::FiniteVector3::ZERO => {
             vec![rotate, components]
         }
         Some(rotate) => vec![components, rotate],

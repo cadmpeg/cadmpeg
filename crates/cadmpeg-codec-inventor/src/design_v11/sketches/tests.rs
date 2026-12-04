@@ -2,12 +2,12 @@
 use super::*;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 #[derive(Clone, Copy)]
 enum Geometry {
@@ -132,12 +132,13 @@ fn project_reads(
     ir: &mut Fixture,
     constraints: Vec<crate::sketch::read::ReadConstraint>,
     change: impl FnOnce(&mut crate::sketch::read::SketchReads),
-) {
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut sketches = crate::sketch::read::SketchReads {
         sketches: vec![ir.sketch.clone()],
+        partial_sketches: Vec::new(),
         entities: ir.entities.clone(),
         constraints,
     };
@@ -154,7 +155,7 @@ fn project_reads(
     };
     crate::design_v11::project_history(&ctx, &mut ir.document, reads, false, &mut Vec::new())
         .expect("history");
-    project(&ctx, &mut ir.document, reads).expect("sketches");
+    let losses = project(&ctx, &mut ir.document, reads).expect("sketches");
     cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.document.design, "inventor");
     assert_eq!(
         ir.design
@@ -173,6 +174,26 @@ fn project_reads(
             .native_ref
             .clone()
             .and_then(cadmpeg_ir::native::native_record_id)
+    );
+    losses
+}
+
+#[test]
+fn incomplete_sketch_keeps_its_frame_and_marks_missing_members() {
+    let mut ir = fixture();
+    let losses = project_reads(&mut ir, Vec::new(), |reads| {
+        reads.partial_sketches = std::mem::take(&mut reads.sketches);
+    });
+    assert_eq!(
+        ir.design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert_eq!(ir.design.sketches.len(), 1);
+    assert!(ir.design.sketch_entities.is_empty());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.design-operation-native"
     );
 }
 
@@ -199,7 +220,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
         &crate::sketch::read::PendingConstraint {
             decision: crate::sketch::read::RelationDecision::Horizontal(entity_id("a")),
             orientation: None,
-            id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
                 "inventor:design:sketch-constraint#horizontal",
             )
             .expect("id"),

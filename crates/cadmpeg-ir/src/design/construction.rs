@@ -19,12 +19,12 @@ use super::dimension::Dimension;
 use super::names::{CodecId, CodecName, NativeNameValue};
 use super::options::NativeOptions;
 use super::selection::OrderedSelection;
-use crate::features::geometry::FinitePoint3;
-use crate::features::ConfigurationId;
+use crate::design::ids::ConfigurationId;
 use crate::math::portable::Portable;
 use crate::math::Vector3;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::{Tolerances, UnitVector3};
 
 /// The kind of element that a construction builds. Its `Value` is the
@@ -41,7 +41,7 @@ pub mod kinds {
     use schemars::JsonSchema;
 
     use super::{AxisValue, ConstructionKind, CurveValue, FrameValue, PlaneValue};
-    use crate::features::geometry::FinitePoint3;
+    use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
     macro_rules! kinds {

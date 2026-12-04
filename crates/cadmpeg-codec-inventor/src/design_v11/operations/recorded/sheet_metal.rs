@@ -5,8 +5,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal as sheet;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
-use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::FeatureDirection3;
 
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::PlateSide;

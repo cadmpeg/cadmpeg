@@ -13,8 +13,8 @@ use super::construction::{kinds, Construction, FrameValue};
 use super::dimension::Dimension;
 use super::names::CodecName;
 use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection};
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
+use crate::units::{FinitePoint3, FiniteVector3};
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
 pub type NativeOptions = BTreeMap<CodecName, NativeOption>;

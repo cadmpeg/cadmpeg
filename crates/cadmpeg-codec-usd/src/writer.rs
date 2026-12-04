@@ -98,17 +98,6 @@ const COVERAGE: ArenaDispositions = {
         procedural_surfaces: Omitted,
         procedural_curves: Omitted,
         assets: Written,
-        features: Omitted,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: Omitted,
-        parameters: Omitted,
-        sketches: Omitted,
-        sketch_entities: Omitted,
-        sketch_constraints: Omitted,
-        spatial_sketches: Omitted,
-        spatial_sketch_entities: Omitted,
-        spatial_sketch_constraints: Omitted,
         product_definitions: Written,
         occurrences: Written,
         drawings: Omitted,
@@ -299,6 +288,8 @@ struct Unwritten {
     reduced_appearances: BTreeSet<String>,
     /// Texture paths that the output names but does not hold.
     external_textures: BTreeSet<String>,
+    /// Occurrences of an external definition with no path to reference.
+    references: BTreeSet<String>,
     rounded_points: usize,
     free_carriers: usize,
     /// Joints with no `UsdPhysics` form or with bodies that are not written
@@ -981,6 +972,10 @@ impl<'ir> Writer<'ir> {
                         "prepend references = {}{target}",
                         asset(path.as_str())
                     ));
+                } else {
+                    self.unwritten
+                        .references
+                        .insert(occurrence.id.as_str().to_owned());
                 }
             }
             Some(_) => {
@@ -2350,6 +2345,19 @@ impl<'ir> Writer<'ir> {
                 unwritten.external_textures.len(),
                 unwritten
                     .external_textures
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        if !unwritten.references.is_empty() {
+            losses.push(UsdLossCode::ExportReferenceNotWritten.note(format!(
+                "{} occurrences place an external definition with no path, and their \
+                 prims reference nothing: {}",
+                unwritten.references.len(),
+                unwritten
+                    .references
                     .iter()
                     .cloned()
                     .collect::<Vec<_>>()

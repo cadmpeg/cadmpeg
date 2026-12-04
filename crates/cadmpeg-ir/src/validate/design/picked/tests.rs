@@ -34,7 +34,6 @@ use crate::design::refs::EntityRef;
 use crate::design::selection::{Anchor, Members, PickTarget, Picked, Picks, SetSelection};
 use crate::design::selection::{MemberOrder, Selection};
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::{CircleCurve, CylinderSurface, SphereSurface};
 use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
@@ -43,6 +42,7 @@ use crate::math::{Point3, Vector3};
 use crate::scalar::{Angle, NonNegativeLength, PositiveLength};
 use crate::topology::{BodyKind, EdgeCarrier};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 
 /// A pick of `entity`, told apart from the other picks by `key`.
 fn pick(key: u32, entity: EntityRef) -> Picked {
