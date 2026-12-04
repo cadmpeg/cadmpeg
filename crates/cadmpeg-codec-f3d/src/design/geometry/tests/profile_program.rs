@@ -202,6 +202,7 @@ fn selects_coincident_edge(
 ) -> bool {
     member_selection(sketch, entities, rings)
         .expect("selected rings")
+        .assumptions
         .coincident
 }
 

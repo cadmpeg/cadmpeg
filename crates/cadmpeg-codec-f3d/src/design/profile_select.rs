@@ -4995,9 +4995,9 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
                             {
                                 if let [region] = selected.regions.as_slice() {
                                     flags_read |= allow_assumptions || !selected.identity_unique;
-                                    coincident |= selected.coincident
+                                    coincident |= selected.assumptions.coincident
                                         && (allow_assumptions || !selected.identity_unique);
-                                    island_absence |= selected.island_absence;
+                                    island_absence |= selected.assumptions.island_absence;
                                     crossing_runs |= selected.crossing_runs_assumed();
                                     if position > 0 {
                                         further_found.push(region.clone());

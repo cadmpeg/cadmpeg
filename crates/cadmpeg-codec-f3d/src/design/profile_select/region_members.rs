@@ -55,9 +55,7 @@ pub(super) fn resolve(
         resolution.profile_work,
         resolution.ctx,
     )?;
-    let selected = if let Some(selected) = selected {
-        selected
-    } else {
+    let Some(selected) = selected else {
         if let Some(regions) = crate::design::geometry::member_loop_union::resolve_rings(
             sketch,
             entities,
@@ -72,8 +70,8 @@ pub(super) fn resolve(
     };
     let crossing_runs_assumed = selected.crossing_runs_assumed();
     if !allow_assumptions
-        && ((selected.coincident && !selected.identity_unique)
-            || selected.island_absence
+        && ((selected.assumptions.coincident && !selected.identity_unique)
+            || selected.assumptions.island_absence
             || crossing_runs_assumed)
     {
         return Ok(None);
@@ -83,10 +81,10 @@ pub(super) fn resolve(
         if crossing_runs_assumed {
             resolution.profile_work.note_crossing_runs_assumed();
         }
-        if selected.coincident && (allow_assumptions || !selected.identity_unique) {
+        if selected.assumptions.coincident && (allow_assumptions || !selected.identity_unique) {
             resolution.profile_work.note_coincident_direction_assumed();
         }
-        if selected.island_absence {
+        if selected.assumptions.island_absence {
             resolution.profile_work.note_island_absence_assumed();
         }
         if selected.joined_rings != 0 {
@@ -344,7 +342,7 @@ pub(super) fn resolve_named(
     if !selected.permits_named_assumption(allow_assumptions) {
         return Ok(None);
     }
-    let island_absence = selected.island_absence;
+    let island_absence = selected.assumptions.island_absence;
     let result = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
     if result.is_some() && island_absence {
         resolution.profile_work.note_island_absence_assumed();
