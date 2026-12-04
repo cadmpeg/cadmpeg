@@ -17,8 +17,8 @@ fn owned(source: &Source<'_>, role: &str) -> Option<cadmpeg_ir::features::Parame
     })
 }
 
-fn role(key: &str) -> &str {
-    match key {
+fn role(key: &str) -> Option<&'static str> {
+    Some(match key {
         "thickness" => "Thickness",
         "radius" | "bendRadius" | "innerRadius" => "Radius",
         "kFactor" => "KFactor",
@@ -29,8 +29,8 @@ fn role(key: &str) -> &str {
         "angle" | "bendAngle" => "Angle",
         "depth" => "AlongDistance",
         "secondDirectionDepth" => "AgainstDistance",
-        _ => unreachable!(),
-    }
+        _ => return None,
+    })
 }
 
 fn required_flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
@@ -53,7 +53,7 @@ pub(super) fn project<'a>(
     let positive = |key| {
         source
             .quantity(key, PositiveLength::new)
-            .map(|v| bound(context.owned(source, role(key)), v))
+            .map(|v| bound(role(key).and_then(|role| context.owned(source, role)), v))
     };
     match source.kind() {
         Some("sheetMetalStart") => {
@@ -68,10 +68,8 @@ pub(super) fn project<'a>(
                 }
             }
         }
-        Some("sheetMetalHem") => {
-            if required_flag(source, "oppositeDirection")? {
-                return Err("oppositeDirection hem placement is unresolved".into());
-            }
+        Some("sheetMetalHem") if required_flag(source, "oppositeDirection")? => {
+            return Err("oppositeDirection hem placement is unresolved".into());
         }
         _ => {}
     }
@@ -225,7 +223,7 @@ fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm
     let positive = |key| {
         source
             .quantity(key, PositiveLength::new)
-            .map(|v| bound(owned(source, role(key)), v))
+            .map(|v| bound(role(key).and_then(|role| owned(source, role)), v))
     };
     let form = match source.tag("hemType") {
         Some("ROLLED") => HemForm::Rolled {
@@ -414,7 +412,7 @@ fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::share
         source
             .quantity(key, |v| Length::new(if reverse { -v } else { v }))
             .map(|v| {
-                let parameter = owned(source, role(key));
+                let parameter = role(key).and_then(|role| owned(source, role));
                 match parameter {
                     Some(id) if reverse => cadmpeg_ir::design::dimension::Dimension::Negated(id),
                     _ => bound(parameter, v),
