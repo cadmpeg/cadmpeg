@@ -1140,13 +1140,12 @@ pub(super) fn try_decode_freeform_surfaces(
         }
         Some(Ok(FamilyOutput {
             ir,
-            report: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true),
-                coverage,
-                losses,
-                notes: Vec::new(),
-                transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
-            },
+            report: {
+let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true));
+body.coverage = coverage;
+body.losses = losses;
+body
+},
             annotations,
             unknowns,
             given_up,
@@ -4299,8 +4298,7 @@ mod tests {
         );
         ir.finalize();
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let validation =
-            cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     }
 
@@ -4380,8 +4378,7 @@ mod tests {
         }
         ir.finalize();
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let validation =
-            cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     }
 

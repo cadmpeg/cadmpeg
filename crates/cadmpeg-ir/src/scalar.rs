@@ -85,6 +85,12 @@ use serde::{Deserialize, Serialize};
 #[serde(transparent)]
 pub struct FiniteBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero_f32")] f32);
 
+impl crate::one_zero::OneZero for FiniteBinary32 {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.0);
+    }
+}
+
 impl FiniteBinary32 {
     /// Zero in source precision.
     pub const ZERO: Self = Self(0.0);
@@ -140,6 +146,12 @@ impl From<FiniteBinary32> for FiniteReal {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct UnitBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero_f32")] f32);
+
+impl crate::one_zero::OneZero for UnitBinary32 {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.0);
+    }
+}
 
 impl UnitBinary32 {
     /// Admit a binary32 fraction in the closed unit interval.
@@ -217,6 +229,8 @@ impl From<UnitBinary32> for f32 {
 #[serde(try_from = "i64", into = "i64")]
 pub struct PositiveI64(i64);
 
+one_zero_wrapper!(PositiveI64);
+
 impl PositiveI64 {
     /// Admit a positive signed 64-bit integer.
     pub const fn new(value: i64) -> Option<Self> {
@@ -255,6 +269,11 @@ macro_rules! checked_scalar {
         #[serde(transparent)]
         pub struct $name(#[serde(serialize_with = "crate::math::serialize_one_zero")] f64);
         rewrite_scalar!($name);
+        impl crate::one_zero::OneZero for $name {
+            fn one_zero(&mut self) {
+                crate::one_zero::OneZero::one_zero(&mut self.0);
+            }
+        }
 
         impl $name {
             /// Admits a value within the scalar's domain.

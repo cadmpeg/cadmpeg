@@ -56,7 +56,7 @@ fn subd_round_trip_and_directed_ring_validation() {
         ShellId::mint("synthetic:subd:shell#0").unwrap(),
     );
     crate::examples::add_document_root(&mut ir);
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .is_ok());
     let parsed = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();

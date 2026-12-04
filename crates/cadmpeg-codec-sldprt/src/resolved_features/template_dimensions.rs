@@ -207,7 +207,7 @@ fn radius(lane: &FeatureInputLane, feature: &Feature) -> Option<f64> {
         {
             continue;
         }
-        let bits = scalar.value.get().to_bits();
+        let bits = scalar.value?.get().to_bits();
         match found {
             None => found = Some(bits),
             Some(prior) if prior == bits => {}
@@ -302,9 +302,9 @@ mod tests {
                 feature_ref: Some("template".into()),
                 ordinal: 0,
                 offset: 0,
-                object_id: 1,
+                object_id: Some(1),
                 name: format!("scalar-name:{index}"),
-                value: FiniteReal::new(value).unwrap(),
+                value: Some(FiniteReal::new(value).unwrap()),
                 role: FeatureInputScalarRole::Native,
                 operands: Vec::new(),
                 archive_class: None,

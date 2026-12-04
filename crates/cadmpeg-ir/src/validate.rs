@@ -12,7 +12,6 @@ use crate::document::CadIr;
 use crate::index::identities::IdentitySet;
 use crate::report::{
     check::{Check, Finding, Ruled, ValidationReport},
-    loss::LossNote,
     Severity,
 };
 use crate::source_fidelity::SourceFidelity;
@@ -20,6 +19,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
+#[doc(hidden)]
 pub mod admit;
 pub use pmi::PmiContexts;
 mod annotations_native;
@@ -111,31 +111,27 @@ pub(crate) fn state_chain_refusal(
     let additional = depth
         .checked_sub(limit)
         .filter(|additional| *additional > 0)?;
-    Some(cadmpeg_core::decode::ResourceLimit {
-        scope: cadmpeg_core::decode::LimitScope::Session,
-        dimension: cadmpeg_core::decode::ResourceDimension::RecursionDepth,
-        reason: cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
-        limit,
-        used: limit,
-        additional,
-        operation: "CADIR state base chain depth",
-    })
+    Some(
+        cadmpeg_core::decode::ResourceLimit::budget_exceeded(
+            cadmpeg_core::decode::ResourceDimension::RecursionDepth,
+            limit,
+            limit,
+            additional,
+            "CADIR state base chain depth",
+        )
+        .with_scope(cadmpeg_core::decode::LimitScope::Session),
+    )
 }
 
-/// Validate `ir` and copy `losses` into the returned report unchanged.
-fn validate_model(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    losses: Vec<LossNote>,
-) -> Result<ValidationReport, CodecError> {
+/// Validate `ir` under the caller’s resource policy.
+fn validate_model(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    validate_model_with_index(ctx, ir, losses, &index)
+    validate_model_with_index(ctx, ir, &index)
 }
 
 fn validate_model_with_index<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
-    losses: Vec<LossNote>,
     ids: &crate::index::ModelIndex<'ir>,
 ) -> Result<ValidationReport, CodecError> {
     let _depth = ctx.enter_nested("IR neutral validation")?;
@@ -176,7 +172,6 @@ fn validate_model_with_index<'ir>(
     Ok(ValidationReport {
         entity_counts: crate::document::census::count(ids.native_view()),
         findings,
-        losses,
     })
 }
 
@@ -281,10 +276,9 @@ fn validate_model_with_annotations(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     annotations: &crate::annotations::Annotations,
-    losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, losses, &index)?;
+    let mut report = validate_model_with_index(ctx, ir, &index)?;
     validate_annotations(
         ctx,
         &index,
@@ -299,45 +293,41 @@ fn validate_model_with_annotations(
 pub fn validate_neutral_with_additional_native_identities<'a>(
     ir: &'a CadIr,
     additional: impl IntoIterator<Item = &'a str>,
-    losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
     standalone_validation(|ctx| {
         let index = crate::index::ModelIndex::with_additional_native_identities(ir, additional);
-        validate_model_with_index(ctx, ir, losses, &index)
+        validate_model_with_index(ctx, ir, &index)
     })
 }
 
 /// Validate one neutral product model under the standalone application policy.
-pub fn validate_neutral(ir: &CadIr, losses: Vec<LossNote>) -> Result<ValidationReport, CodecError> {
-    standalone_validation(|ctx| validate_neutral_for_decode(ctx, ir, losses))
+pub fn validate_neutral(ir: &CadIr) -> Result<ValidationReport, CodecError> {
+    standalone_validation(|ctx| validate_neutral_for_decode(ctx, ir))
 }
 
 /// Validate a neutral model using the caller's input-scaled resource policy.
 pub fn validate_neutral_for_decode(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
-    validate_model(ctx, ir, losses)
+    validate_model(ctx, ir)
 }
 
 /// Validate an application-owned model together with borrowed annotations.
 pub fn validate_neutral_with_annotations(
     ir: &CadIr,
     annotations: &crate::annotations::Annotations,
-    losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
-    standalone_validation(|ctx| validate_model_with_annotations(ctx, ir, annotations, losses))
+    standalone_validation(|ctx| validate_model_with_annotations(ctx, ir, annotations))
 }
 
 /// Validate an application-owned model together with its decode-time source sidecar.
 pub fn validate_neutral_with_source_fidelity(
     ir: &CadIr,
     source_fidelity: &SourceFidelity,
-    losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
     standalone_validation(|ctx| {
-        validate_neutral_with_source_fidelity_for_decode(ctx, ir, source_fidelity, losses)
+        validate_neutral_with_source_fidelity_for_decode(ctx, ir, source_fidelity)
     })
 }
 
@@ -346,10 +336,9 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     source_fidelity: &SourceFidelity,
-    losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, losses, &index)?;
+    let mut report = validate_model_with_index(ctx, ir, &index)?;
     validate_annotations(
         ctx,
         &index,
@@ -420,10 +409,9 @@ mod caller_policy_tests {
                     &ctx,
                     &ir,
                     &SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(&[])),
-                    Vec::new(),
                 )
             } else {
-                validate_neutral_for_decode(&ctx, &ir, Vec::new())
+                validate_neutral_for_decode(&ctx, &ir)
             };
             assert!(
                 matches!(result, Err(CodecError::ResourceLimit(limit)) if limit.dimension == ResourceDimension::RecursionDepth && limit.limit == 0)

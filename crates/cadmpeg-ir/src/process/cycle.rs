@@ -24,6 +24,7 @@ use crate::units::FinitePoint3;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Cycle {
     /// The cycle's kind.
     pub kind: CycleKind,
@@ -161,6 +162,7 @@ pub struct Cycle {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CycleKind {
     /// A drilling cycle.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -198,6 +200,7 @@ pub enum CycleKind {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ProbeTarget {
     /// One face along `axis`, approached along it, or against it where
     /// `reversed`.
@@ -307,6 +310,7 @@ pub enum ProbeTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PlaneAxis {
     /// The x axis.
     X,
@@ -318,6 +322,7 @@ pub enum PlaneAxis {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CycleReturn {
     /// The cycle's clearance level (G98).
     Initial,
