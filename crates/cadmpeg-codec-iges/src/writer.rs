@@ -688,10 +688,23 @@ fn synthesize(
     losses.extend(unbounded_analytic);
     losses.extend(procedural_reduction_losses(ir)?);
     for pcurve in &ir.geometry.pcurves {
-        if pcurve.wrapper_reversed().is_some() || pcurve.native_tail_flags().is_some() {
+        let fields = [
+            (pcurve.wrapper_reversed().is_some(), "wrapper reversal"),
+            (pcurve.native_tail_flags().is_some(), "native tail flags"),
+            (pcurve.uv_offset().is_some(), "source UV offset"),
+            (
+                pcurve.fit_tolerance().is_some(),
+                "parameter-space fit tolerance",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(present, name)| present.then_some(name))
+        .collect::<Vec<_>>();
+        if !fields.is_empty() {
             losses.push(
                 IgesLossCode::WriterPcurveMetadataNotRepresented.note(format!(
-                    "IGES does not encode wrapper reversal and native tail flags of pcurve {}",
+                    "IGES does not encode {} of pcurve {}",
+                    fields.join(", "),
                     pcurve.id
                 )),
             );

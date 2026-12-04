@@ -841,3 +841,27 @@ fn unowned_coedge_does_not_drop_a_solid() {
         .any(|message| message.contains("test:model:coedge#orphan")));
     assert!(charged(&losses, "iges/writer.body-omitted").is_empty());
 }
+
+#[test]
+fn source_pcurve_offset_and_fit_tolerance_are_reported() {
+    let mut ir = cube_with_supported_pcurves();
+    let pcurve = &mut ir.geometry.pcurves[0];
+    let id = pcurve.id.to_string();
+    let range = pcurve.parameter_range();
+    let tolerance =
+        cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001).expect("fit tolerance");
+    pcurve.metadata = PcurveMetadata::general(None, range, Some(tolerance));
+    let PcurveMetadata::General { form } = &mut pcurve.metadata else {
+        panic!("expected general metadata");
+    };
+    form.uv_offset = cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]);
+    let (losses, output) = written(&ir);
+    assert_eq!(output.geometry.faces.len(), 6);
+    assert!(
+        charged(&losses, "iges/writer.pcurve-metadata-not-represented")
+            .iter()
+            .any(|message| message.contains(&id)
+                && message.contains("source UV offset")
+                && message.contains("parameter-space fit tolerance"))
+    );
+}
