@@ -235,10 +235,7 @@ fn interior_gap(
 enum CachedStateTouch {
     NoChange,
     MissingTopology,
-    Touched {
-        slots: usize,
-        bodies: Option<BTreeSet<i64>>,
-    },
+    Touched(Option<BTreeSet<i64>>),
 }
 
 #[cfg(test)]
@@ -310,32 +307,15 @@ fn changed_after_with_cache(
                     let Some(topology) = history.topology(target_state) else {
                         return CachedStateTouch::MissingTopology;
                     };
-                    let slots = [
-                        &topology.bodies,
-                        &topology.regions,
-                        &topology.shells,
-                        &topology.faces,
-                        &topology.loops,
-                        &topology.coedges,
-                        &topology.edges,
-                        &topology.vertices,
-                        &topology.points,
-                        &topology.surfaces,
-                        &topology.curves,
-                        &topology.pcurves,
-                    ]
-                    .iter()
-                    .map(|family| family.len())
-                    .sum();
                     let bodies = super::body_closures::bodies_touching(topology, &[&changed])
                         .and_then(|touched| touched.into_iter().next());
-                    CachedStateTouch::Touched { slots, bodies }
+                    CachedStateTouch::Touched(bodies)
                 });
             match cached {
                 CachedStateTouch::NoChange => {}
                 CachedStateTouch::MissingTopology => return true,
-                CachedStateTouch::Touched { slots, bodies } => {
-                    if !work.charge_by(work_units(*slots)) {
+                CachedStateTouch::Touched(bodies) => {
+                    if !work.charge_by(1) {
                         return true;
                     }
                     let Some(bodies) = bodies else {

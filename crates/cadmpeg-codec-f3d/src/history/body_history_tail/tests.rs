@@ -634,3 +634,127 @@ fn a_body_with_an_unknown_slot_keeps_the_tail() {
         .set_outputs(DistinctMembers::try_from(vec![unknown]).unwrap());
     assert_unproved(&[feature], &[scope], &[history()], "from state 59 to 64");
 }
+
+fn large_body_history() -> AsmHistory {
+    let template = history();
+    let states = (0..140)
+        .rev()
+        .map(|index| {
+            let mut state = template.states()[0].clone();
+            state.state_id = index;
+            state.node_index = index;
+            state.next_ref = index.checked_sub(1).filter(|&previous| previous >= 0);
+            state.previous_ref = None;
+            state.id = format!("{}:state#{index}", template.id);
+            state.transition = None;
+            let mut topology = topology(index % 2 == 1);
+            for face in 1000..9192 {
+                topology.faces.push(face);
+                topology.shell_faces[1].member_refs.push(face);
+                topology.face_loops.push(AsmHistoricalRelation {
+                    owner_ref: face,
+                    member_refs: Vec::new(),
+                });
+                topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+                    entity: face,
+                    carrier: face + 100_000,
+                });
+                topology.surfaces.push(face + 100_000);
+            }
+            (state, Some(topology), Vec::new())
+        })
+        .collect();
+    crate::test_support::history::history(template.id, 0, None, false, states)
+}
+
+#[test]
+fn a_large_untouched_body_has_a_complete_interval() {
+    let history = large_body_history();
+    let histories = std::slice::from_ref(&history);
+    let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
+    assert!(!changed_after(&history, histories, 0, 139, 2, &work));
+    assert!(!work.exhausted());
+
+    let feature = FeatureId::mint("test:model:feature#base").unwrap();
+    let bodies = [body(2)];
+    let found = super::collect(
+        &[Change {
+            feature: &feature,
+            ordinal: 0,
+            bodies: &bodies,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 0,
+            }),
+        }],
+        histories,
+        None,
+    );
+    assert!(found.tails.is_empty());
+    assert!(found.unread.is_empty());
+    let final_feature = FeatureId::mint("test:model:feature#final").unwrap();
+    let found = super::collect(
+        &[
+            Change {
+                feature: &feature,
+                ordinal: 0,
+                bodies: &bodies,
+                placement: Some(PlacedState {
+                    history: 0,
+                    state_id: 0,
+                }),
+            },
+            Change {
+                feature: &final_feature,
+                ordinal: 1,
+                bodies: &bodies,
+                placement: Some(PlacedState {
+                    history: 0,
+                    state_id: 139,
+                }),
+            },
+        ],
+        histories,
+        None,
+    );
+    assert!(found.tails.is_empty());
+    assert!(found.unread.is_empty());
+}
+
+#[test]
+fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
+    let history = three_state_history(true);
+    let histories = std::slice::from_ref(&history);
+    let states = super::super::history_states::history_state_index(&history);
+    let mut cache = TouchCache::new();
+    for _ in 0..2 {
+        for (body, expected) in [(1, true), (2, false)] {
+            let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
+            assert_eq!(
+                changed_after_with_cache(
+                    &history,
+                    histories,
+                    &states,
+                    (59, 64),
+                    body,
+                    &work,
+                    &mut cache,
+                ),
+                expected
+            );
+            assert!(!work.exhausted());
+        }
+    }
+    let mut deletion = history.clone();
+    let transition = deletion.states_mut()[0].transition.as_mut().unwrap();
+    transition.geometry_unchanged = false;
+    transition.topology.faces.deleted = vec![11];
+    assert!(changed_after(
+        &deletion,
+        std::slice::from_ref(&deletion),
+        61,
+        64,
+        1,
+        &WorkBudget::new(MAX_HISTORY_TAIL_WORK),
+    ));
+}
