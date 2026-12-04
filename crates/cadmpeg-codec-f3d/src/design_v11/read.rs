@@ -1489,8 +1489,11 @@ mod tests {
         let face = |id| FaceId::mint(id).unwrap();
         let a = face("f3d:brep/a:entity#7");
         let b = face("f3d:brep/b:entity#7");
-        assert_eq!(unique_model_face(&[a.clone()], 7), Some(a.clone()));
-        assert_eq!(unique_model_face(&[a.clone()], 8), None);
+        assert_eq!(
+            unique_model_face(std::slice::from_ref(&a), 7),
+            Some(a.clone())
+        );
+        assert_eq!(unique_model_face(std::slice::from_ref(&a), 8), None);
         assert_eq!(unique_model_face(&[], 7), None);
         assert_eq!(unique_model_face(&[a, b], 7), None);
     }
@@ -1500,7 +1503,7 @@ mod tests {
 mod start_face_tests {
     use super::*;
     use crate::design_v11::body::tests::{face_operand, group, scope, state, Document};
-    use crate::records::feature::scope::DesignScopePayload;
+    use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
     use crate::records::topology::construction::DesignConstructionOperandRole;
     use crate::records::topology::extrude_selection::{
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
@@ -1510,7 +1513,9 @@ mod start_face_tests {
 
     #[test]
     fn start_face_resolution_keeps_the_preceding_witness_and_native_name() {
-        let mut stored = scope(DesignScopePayload::Extrude(Some(Default::default())));
+        let mut stored = scope(DesignScopePayload::Extrude(Some(
+            DesignExtrudeScope::default(),
+        )));
         stored
             .try_edit(|draft| {
                 draft.previous_history_state_id = Some(4);
