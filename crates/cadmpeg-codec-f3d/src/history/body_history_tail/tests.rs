@@ -746,9 +746,19 @@ fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
         }
     }
     let mut deletion = history.clone();
-    let transition = deletion.states_mut()[0].transition.as_mut().unwrap();
-    transition.geometry_unchanged = false;
-    transition.topology.faces.deleted = vec![11];
+    crate::test_support::history::edit(&mut deletion, 0, |current, _| {
+        *current = topology(false);
+    });
+    assert_eq!(
+        deletion.states()[0]
+            .transition
+            .as_ref()
+            .unwrap()
+            .topology
+            .faces
+            .deleted,
+        vec![11]
+    );
     assert!(changed_after(
         &deletion,
         std::slice::from_ref(&deletion),
@@ -887,7 +897,7 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
                                 name: "plane-surface".into(),
                                 tokens: vec![
                                     Token::Ref(-1),
-                                    Token::Long(if revised && !identical { 1 } else { 0 }),
+                                    Token::Long(i64::from(revised && !identical)),
                                 ]
                                 .into(),
                                 offset: 0,
