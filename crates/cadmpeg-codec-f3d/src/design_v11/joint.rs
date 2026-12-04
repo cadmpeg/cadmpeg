@@ -736,12 +736,18 @@ impl<'a> Site<'_, 'a> {
                 seen.insert(ordinal);
                 ordinal
             };
-            let member = self
-                .inputs
-                .places
-                .reach(&connector.operand)
-                .filter(|(_, below)| below.is_empty())
-                .and_then(|(occurrence, _)| self.inputs.places.path(&occurrence, self.owner));
+            let member = if matches!(connector.operand.container, OperandContainer::Root)
+                && connector.operand.object == "00000000-0000-0000-0000-000000000000"
+                && connector.operand.subelements.is_empty()
+            {
+                Some(OccurrencePath(Vec::new()))
+            } else {
+                self.inputs
+                    .places
+                    .reach(&connector.operand)
+                    .filter(|(_, below)| below.is_empty())
+                    .and_then(|(occurrence, _)| self.inputs.places.path(&occurrence, self.owner))
+            };
             let named = match &member {
                 Some(path) => steps(path),
                 None => {

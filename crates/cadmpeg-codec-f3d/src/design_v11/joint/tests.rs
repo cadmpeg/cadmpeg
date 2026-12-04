@@ -1468,3 +1468,41 @@ fn an_unbound_joint_feature_is_reported_by_the_joint_projector() {
     );
     assert!(losses[0].message.contains(features[0].id.as_str()));
 }
+
+#[test]
+fn a_group_root_member_names_the_owning_definition() {
+    let stored = joint(
+        "own-root",
+        96,
+        fixed(),
+        [
+            connector(
+                Operand::root(
+                    "00000000-0000-0000-0000-000000000000".to_owned(),
+                    Vec::new(),
+                ),
+                STORED,
+            ),
+            connector(on("c"), TURNED),
+        ],
+    );
+    let mut features = [unresolved("own-root", &stored)];
+    features[0].component = Some(definition("part-a"));
+    let losses = restate(
+        &mut features,
+        &[stored],
+        &[(
+            96,
+            Source {
+                group: true,
+                ..Source::default()
+            },
+        )],
+    );
+    assert!(losses.is_empty(), "{losses:?}");
+    let FeatureOperation::RigidGroup(group) = &features[0].definition.operation else {
+        panic!("rigid group")
+    };
+    assert_eq!(group.members, [path(&[]), path(&["c"])].into());
+    assert_eq!(features[0].component, Some(definition("part-a")));
+}
