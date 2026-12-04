@@ -632,6 +632,30 @@ fn synthesize(
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, Unwritten> {
+    let mut metadata_losses = Vec::new();
+    for pcurve in &ir.geometry.pcurves {
+        let fields = [
+            (pcurve.wrapper_reversed().is_some(), "wrapper reversal"),
+            (pcurve.native_tail_flags().is_some(), "native tail flags"),
+            (pcurve.uv_offset().is_some(), "source UV offset"),
+            (
+                pcurve.fit_tolerance().is_some(),
+                "parameter-space fit tolerance",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(present, name)| present.then_some(name))
+        .collect::<Vec<_>>();
+        if !fields.is_empty() {
+            metadata_losses.push(
+                IgesLossCode::WriterPcurveMetadataNotRepresented.note(format!(
+                    "IGES does not encode {} of pcurve {}",
+                    fields.join(", "),
+                    pcurve.id
+                )),
+            );
+        }
+    }
     // IGES holds no cage, so a cage body is not written either (§5.6); the
     // `subds` coverage charges the cage.
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(ir);
@@ -681,35 +705,13 @@ fn synthesize(
     reject_owned_wire_topology(ir)?;
     let unbounded_analytic = validate_analytic_surface_context(ir)?;
     let mut losses = partial_losses;
+    losses.extend(metadata_losses);
     losses.extend(range_losses);
     losses.extend(omitted_pcurves);
     losses.extend(unbounded_losses);
     losses.extend(placement_losses);
     losses.extend(unbounded_analytic);
     losses.extend(procedural_reduction_losses(ir)?);
-    for pcurve in &ir.geometry.pcurves {
-        let fields = [
-            (pcurve.wrapper_reversed().is_some(), "wrapper reversal"),
-            (pcurve.native_tail_flags().is_some(), "native tail flags"),
-            (pcurve.uv_offset().is_some(), "source UV offset"),
-            (
-                pcurve.fit_tolerance().is_some(),
-                "parameter-space fit tolerance",
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(present, name)| present.then_some(name))
-        .collect::<Vec<_>>();
-        if !fields.is_empty() {
-            losses.push(
-                IgesLossCode::WriterPcurveMetadataNotRepresented.note(format!(
-                    "IGES does not encode {} of pcurve {}",
-                    fields.join(", "),
-                    pcurve.id
-                )),
-            );
-        }
-    }
     for body in ir
         .geometry
         .bodies
