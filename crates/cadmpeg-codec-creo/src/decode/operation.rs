@@ -116,6 +116,9 @@ pub(super) enum ExtrudeExtent {
     },
 }
 
+/// A resolved travel vector and an extent when its limits are established.
+pub(super) type SweepTravel = (Option<ExtrudeExtent>, [f64; 3]);
+
 /// The travel of an extrusion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Travel {
@@ -137,6 +140,7 @@ pub(super) struct Extrude {
     pub(super) profile: Profile,
     pub(super) travel: Travel,
     pub(super) extent: Option<ExtrudeExtent>,
+    pub(super) measured_from_section: bool,
     pub(super) effect: Effect,
     /// Whether the result is a solid or a sheet.
     pub(super) solid: Option<bool>,

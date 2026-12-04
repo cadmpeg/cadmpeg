@@ -67,6 +67,7 @@ fn origin() -> FinitePoint3 {
 
 fn extrude(profile: Profile, extent: Option<ExtrudeExtent>, effect: Effect) -> Operation {
     Operation::Extrude(Extrude {
+        measured_from_section: false,
         profile,
         travel: Travel::Unread,
         extent,
