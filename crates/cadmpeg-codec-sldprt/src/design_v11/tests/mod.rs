@@ -49,6 +49,48 @@ fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
     ))
 }
 
+#[test]
+fn scene_light_classes_keep_lights_out_of_the_design_timeline() {
+    let keywords = br#"<Keywords Name="Part">
+        <Feature Name="Light A" Type="Localized light" id="34"/>
+        <Feature Name="Light B" Type="Localized light" id="36"/>
+        <Extrusion Name="Boss" Type="BossExtrude" id="38"/>
+        <Feature Name="Unknown" Type="Other operation" id="40"/>
+    </Keywords>"#;
+    let mut source = with_history(
+        sldprt_with_body(&triangle_body()),
+        keywords,
+        &[("moExtrusion_c", "Boss", 38)],
+    );
+    let name = b"moDirectionLight_c";
+    let mut scene = vec![0xff, 0xff, 0x01, 0x00];
+    scene.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+    scene.extend_from_slice(name);
+    for id in [34_u32, 36] {
+        scene.extend_from_slice(&crate::layout::display_lists_scene_source_binding::MARKER_VALUE);
+        scene.extend_from_slice(&id.to_le_bytes());
+    }
+    source.extend(make_block(0x42, "Contents/Scene", &scene));
+    let ir = decode(&source);
+    let names: Vec<_> = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|f| f.name.as_deref())
+        .collect();
+    assert!(!names.contains(&"Light A"));
+    assert!(!names.contains(&"Light B"));
+    assert!(names.contains(&"Unknown"));
+    let FeatureOperation::Extrude(extrude) = &feature_named(&ir, "Boss").definition.operation
+    else {
+        panic!("expected an extrude")
+    };
+    assert_eq!(
+        extrude.output.boolean,
+        Some(cadmpeg_ir::design::options::Boolean::NewBody)
+    );
+}
+
 fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u32)]) -> Vec<u8> {
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
@@ -1134,7 +1176,10 @@ fn typed_timeline_with_read<'a>(
             lanes,
             &crate::resolved_features::assembly::ConfigurationMaps::new(),
         ),
-        None,
+        ir.model
+            .product_definitions
+            .first()
+            .and_then(|definition| definition.units.as_ref().map(|units| units.length)),
         None,
         std::collections::HashMap::new(),
     ));
@@ -1681,6 +1726,50 @@ const NESTED_FOLDERS: &[u8] = br#"<Keywords Name="Bracket">
                 </Feature>
             </Feature>
         </Keywords>"#;
+
+#[test]
+fn folder_without_a_member_run_is_reported_and_end_marker_is_not_a_folder() {
+    let keywords = br#"<Keywords Name="Part">
+        <Feature Name="Group" Type="Folder" id="110"/>
+        <Feature Name="Group___EndTag___" Type="Folder" id="111"/>
+        <Feature Name="Boss" Type="BossExtrude" id="7"/>
+    </Keywords>"#;
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        keywords,
+        &[
+            ("moFtrFolder_c", "Group", 110),
+            ("moFtrFolder_c", "Group___EndTag___", 111),
+        ],
+    );
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let note = noted(
+        &decoded.report().losses,
+        SldprtLossCode::DesignFolderDropped,
+    )
+    .unwrap();
+    assert!(
+        note.message.contains("1 feature folders"),
+        "{}",
+        note.message
+    );
+    assert!(note.message.contains("Group ("), "{}", note.message);
+    assert!(!note.message.contains("___EndTag___"), "{}", note.message);
+    assert!(decoded
+        .ir()
+        .design
+        .containers
+        .iter()
+        .all(|container| match container {
+            Container::Ordered { folders, .. } => folders.is_empty(),
+            _ => true,
+        }));
+}
 
 /// A folder's run holds the sketch its extrude absorbs and the members of
 /// the folder nested in it.
