@@ -111,15 +111,16 @@ pub(crate) fn state_chain_refusal(
     let additional = depth
         .checked_sub(limit)
         .filter(|additional| *additional > 0)?;
-    Some(cadmpeg_core::decode::ResourceLimit {
-        scope: cadmpeg_core::decode::LimitScope::Session,
-        dimension: cadmpeg_core::decode::ResourceDimension::RecursionDepth,
-        reason: cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
-        limit,
-        used: limit,
-        additional,
-        operation: "CADIR state base chain depth",
-    })
+    Some(
+        cadmpeg_core::decode::ResourceLimit::budget_exceeded(
+            cadmpeg_core::decode::ResourceDimension::RecursionDepth,
+            limit,
+            limit,
+            additional,
+            "CADIR state base chain depth",
+        )
+        .with_scope(cadmpeg_core::decode::LimitScope::Session),
+    )
 }
 
 /// Validate `ir` under the caller’s resource policy.

@@ -1,5 +1,6 @@
 ### Breaking
 
+- Core resource refusals use constructors; match resource dimensions, container roles, compression methods, and registry views with a wildcard for future additions. Internal serde and scan APIs are hidden.
 - The CADIR Rust API hides workspace tools, seals internal traits, and changes arena names, report bodies, edit values, and repro types for extensibility. `diff` reports fragment changes.
 
 - `ValidationReport.losses` is removed. Read losses from the decode, read, and stale sections of the command report.

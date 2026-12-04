@@ -929,10 +929,9 @@ impl EncodeError {
     fn from_backend(error: CodecError) -> Self {
         match error {
             CodecError::UnsupportedTarget(refusal) => Self::UnsupportedTarget(refusal),
-            CodecError::ResourceLimit(limit) => Self::ResourceLimit(ResourceLimit {
-                scope: LimitScope::Session,
-                ..limit
-            }),
+            CodecError::ResourceLimit(limit) => {
+                Self::ResourceLimit(limit.with_scope(LimitScope::Session))
+            }
             error => Self::failed(error),
         }
     }
