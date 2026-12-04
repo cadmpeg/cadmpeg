@@ -232,7 +232,7 @@ fn transfers_ordered_body_membership_and_active_tip() {
     *rollback = Some(Rollback::Before(Member::Feature(
         cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Outside").unwrap(),
     )));
-    assert!(cadmpeg_ir::validate_neutral(&corrupted, Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(&corrupted)
         .unwrap()
         .findings
         .iter()

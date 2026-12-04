@@ -49,14 +49,19 @@ pub(super) fn project(
         .map(|entity| entity.id.clone())
         .collect::<HashSet<_>>();
     let tolerance = ir.tolerances.linear.get();
-    for source in &reads.sketches {
-        if !nodes
+    for (source, partial) in reads
+        .sketches
+        .iter()
+        .map(|s| (s, false))
+        .chain(reads.partial_sketches.iter().map(|s| (s, true)))
+    {
+        let Some(node) = nodes
             .nodes
             .iter()
-            .any(|node| node.id == source.owner && node.kind == NodeKind::Sketch)
-        {
+            .find(|node| node.id == source.owner && node.kind == NodeKind::Sketch)
+        else {
             continue;
-        }
+        };
         let Some(target) = ir
             .design
             .features
@@ -79,32 +84,29 @@ pub(super) fn project(
                 )),
             );
         }
-        let (inputs, resolved) = match frame {
-            Some(frame) => (Vec::new(), Some(frame)),
-            None => (
-                vec![ConstructionInput {
+        ir.design.sketches.push(Sketch {
+            id: source.id.clone(),
+            owner: source.owner.clone(),
+            name: source.name.clone(),
+            plane: SketchPlane::Placed(Box::new(Construction {
+                inputs: vec![ConstructionInput {
                     role: None,
                     reference: Some(InputReference::Picks(Selection {
-                        at: Anchor::Input,
+                        at: if node.placed {
+                            Anchor::Input
+                        } else {
+                            Anchor::Current
+                        },
                         picks: Picks::Unread,
                         native: None,
                     })),
                     value: None,
                     reversed: None,
                 }],
-                None,
-            ),
-        };
-        ir.design.sketches.push(Sketch {
-            id: source.id.clone(),
-            owner: source.owner.clone(),
-            name: source.name.clone(),
-            plane: SketchPlane::Placed(Box::new(Construction {
-                inputs,
                 after: Vec::new(),
                 solution: None,
                 mode: None,
-                resolved,
+                resolved: frame,
                 resolved_in: BTreeMap::default(),
             })),
             solve: SketchSolve {
@@ -116,6 +118,15 @@ pub(super) fn project(
             native_ref: source.native_ref.clone().and_then(native_record_id),
         });
         target.definition.operation = FeatureOperation::Sketch(source.id.clone());
+        if partial {
+            target.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            losses.push(
+                crate::loss::InventorLossCode::FeatureDesignOperationNative.note(format!(
+                    "Feature {} has sketch members that are not stated.",
+                    source.owner
+                )),
+            );
+        }
         for entity in reads
             .entities
             .iter()

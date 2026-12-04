@@ -55,7 +55,7 @@ fn principal_plane_part(class: &str) -> Vec<u8> {
 }
 
 fn design_findings(result: &EditableDecodeResult) -> Vec<String> {
-    cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
+    cadmpeg_ir::validate_neutral(result.ir())
         .unwrap()
         .findings
         .iter()
@@ -394,17 +394,14 @@ fn the_new_body_of_a_first_solid_feature_is_inferred() {
     ] {
         let result = part_listing(&[class, "Pad"]);
         let annotations = &result.source_fidelity().annotations;
-        let unresolved = cadmpeg_ir::validate::validate_neutral_with_annotations(
-            result.ir(),
-            annotations,
-            Vec::new(),
-        )
-        .unwrap()
-        .findings
-        .into_iter()
-        .filter(|finding| finding.check == Check::Annotations)
-        .map(|finding| finding.message)
-        .collect::<Vec<_>>();
+        let unresolved =
+            cadmpeg_ir::validate::validate_neutral_with_annotations(result.ir(), annotations)
+                .unwrap()
+                .findings
+                .into_iter()
+                .filter(|finding| finding.check == Check::Annotations)
+                .map(|finding| finding.message)
+                .collect::<Vec<_>>();
         assert_eq!(unresolved, Vec::<String>::new(), "{class}");
         let marks = result
             .ir()

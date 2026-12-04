@@ -43,8 +43,8 @@ fn mutated_semantic_write_round_trips() {
     let round_trip = SldprtCodec
         .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
         .expect("written triangle should decode");
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     assert_eq!(round_trip.ir().geometry.bodies.len(), expected_bodies);
     assert_eq!(round_trip.ir().geometry.faces.len(), expected_faces);
@@ -88,8 +88,8 @@ fn bake_transform_is_applied_and_output_stays_valid() {
     let round_trip = SldprtCodec
         .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
         .expect("written translated triangle should decode");
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     assert!(
         floats_agree(

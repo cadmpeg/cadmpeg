@@ -396,7 +396,7 @@ fn a_design_record_shares_an_id_with_a_record_of_another_home() {
     let mut restated = root::features().remove(1);
     restated.id = crate::design::ids::FeatureId::try_from(body).unwrap();
     ir.design.features.push(restated);
-    let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report.findings.iter().any(|finding| {
             finding.check == crate::report::check::Check::Identity

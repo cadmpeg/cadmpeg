@@ -183,8 +183,7 @@ fn assert_selects(band: Band) {
         result.ir().geometry.surfaces[0].geometry,
         SurfaceGeometry::Procedural { .. }
     ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validation runs");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validation runs");
     assert_eq!(validation.error_count(), 0, "{:#?}", validation.findings);
     let report = measured("spindle band", result.ir()).expect("measure");
     let [body] = report.bodies().as_slice() else {

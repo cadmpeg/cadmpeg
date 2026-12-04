@@ -123,38 +123,6 @@ pub trait EncoderBackend {
         input: EncodeInput<'_>,
         target: <Self::Target as TargetDomain>::Resolved<'_>,
     ) -> Result<ExportBody, CodecError>;
-
-    /// Restores the arenas that CADIR omits before planning an output. The
-    /// restored document supplies the report's arena and native coverage.
-    fn restore(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _input: EncodeInput<'_>,
-        _target: &<Self::Target as TargetDomain>::Resolved<'_>,
-        _notes: &mut Vec<String>,
-        _losses: &mut Vec<LossNote>,
-    ) -> Result<Option<CadIr>, CodecError> {
-        Ok(None)
-    }
-
-    /// Plans the output and optionally returns the restored document used to
-    /// determine report coverage.
-    fn plan_prepared(
-        &self,
-        ctx: &DecodeContext<'_>,
-        input: EncodeInput<'_>,
-        target: <Self::Target as TargetDomain>::Resolved<'_>,
-    ) -> Result<(ExportBody, Option<CadIr>), CodecError> {
-        let (mut notes, mut losses) = (Vec::new(), Vec::new());
-        let restored = self.restore(ctx, input, &target, &mut notes, &mut losses)?;
-        let effective = restored
-            .as_ref()
-            .map_or(input, |ir| EncodeInput { ir, ..input });
-        let mut body = self.plan_resolved(ctx, effective, target)?;
-        body.notes.append(&mut notes);
-        body.losses.append(&mut losses);
-        Ok((body, restored))
-    }
 }
 
 mod encoder_sealed {
@@ -287,13 +255,9 @@ fn plan_output<E: EncoderBackend>(
     let target = E::TARGET
         .resolve(input.ir, input.target, E::FORMAT)
         .map_err(EncodeError::from_backend)?;
-    let (body, restored) = encoder
-        .plan_prepared(ctx, input, target.clone())
+    let body = encoder
+        .plan_resolved(ctx, input, target.clone())
         .map_err(EncodeError::from_backend)?;
-    let input = match &restored {
-        Some(ir) => EncodeInput { ir, ..input },
-        None => input,
-    };
     let ExportBody {
         bytes,
         census,

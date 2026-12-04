@@ -164,6 +164,7 @@ fn identity_index_contains(staged: &CadIr, index: &IdentityIndex, identity: &str
 
 /// Error returned before an atomic draft commit mutates its destination.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum DraftError {
     /// Decode storage or work exceeds its resource allowance.
     #[error("resource refusal: {0:?}")]
@@ -915,7 +916,6 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
                 (format, &self.state.unknowns),
                 allowed.annotations().then_some(annotations),
                 allowed,
-                Vec::new(),
             )?,
         };
         if reuse
