@@ -186,10 +186,15 @@ fn sketch_block_terminal_identity_carries_its_origin() {
     payload[52..56].copy_from_slice(CLASS_MARKER);
     payload[56..58].copy_from_slice(&17_u16.to_le_bytes());
     payload[58..75].copy_from_slice(b"moAbsolutePoint_c");
+    for (index, value) in [-1.0_f64, -0.125, 0.0].into_iter().enumerate() {
+        let start = 75 + index * 8;
+        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
+    }
     assert_eq!(
         sketch_block_record_origin(&payload, 0, payload.len()),
-        Some(Point3::new(0.0, 0.0, 0.0))
+        Some(Point3::new(-1000.0, -125.0, 0.0))
     );
+    assert_eq!(sketch_block_record_origin(&payload, 0, 98), None);
 }
 
 #[test]

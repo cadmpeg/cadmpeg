@@ -1779,19 +1779,24 @@ fn sketch_block_record_origin(payload: &[u8], start: usize, end: usize) -> Optio
     let class_len = u16::try_from(ABSOLUTE_POINT_CLASS.len())
         .ok()?
         .to_le_bytes();
-    if payload.get(body..body + CLASS_MARKER.len()) == Some(CLASS_MARKER)
+    let coordinates = if payload.get(body..body + CLASS_MARKER.len()) == Some(CLASS_MARKER)
         && payload.get(body + 4..body + 6) == Some(&class_len)
         && payload.get(body + 6..body + 6 + ABSOLUTE_POINT_CLASS.len())
             == Some(ABSOLUTE_POINT_CLASS)
     {
-        return Some(Point3::new(0.0, 0.0, 0.0));
-    }
-    let point_token = View::u16_le_at(payload, body)?;
-    if !is_class_token(point_token) {
+        body.checked_add(6 + ABSOLUTE_POINT_CLASS.len())?
+    } else {
+        let point_token = View::u16_le_at(payload, body)?;
+        if !is_class_token(point_token) {
+            return None;
+        }
+        body.checked_add(2)?
+    };
+    if coordinates.checked_add(24)? > end {
         return None;
     }
     let scalar = |relative: usize| {
-        let value = View::f64_le_at(payload, body + 2 + relative)? * NATIVE_TO_IR;
+        let value = View::f64_le_at(payload, coordinates + relative)? * NATIVE_TO_IR;
         (value.is_finite() && value.abs() <= 1.0e9).then_some(value)
     };
     Some(Point3::new(scalar(0)?, scalar(8)?, scalar(16)?))
