@@ -273,3 +273,4 @@ mod dimension_limits;
 mod tolerance_order;
 
 mod near_coincident_edges;
+mod reflected_and_visibility;
