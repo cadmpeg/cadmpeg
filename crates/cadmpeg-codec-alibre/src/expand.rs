@@ -199,7 +199,7 @@ pub(crate) fn decode_assembly<'a>(
         expansion.occurrences += 1;
         ctx.charge_entities(1, "place Alibre occurrence")?;
         let prototype = component(ctx, anchor, inclusion, &mut build, expansion)?;
-        owned.push(place(&mut build, &model, inclusion, prototype)?);
+        owned.push(place(ctx, &mut build, &model, inclusion, prototype)?);
     }
     if !build.unplaced.is_empty() {
         let examples = build
@@ -744,6 +744,7 @@ fn decode_file<'a>(
 
 /// The occurrence an inclusion places, stated in the build; its identity.
 fn place(
+    ctx: &DecodeContext<'_>,
     build: &mut Build,
     model: &Assembly,
     inclusion: &Inclusion,
@@ -773,15 +774,23 @@ fn place(
     let ordinal = next(counter)?;
     let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
     occurrence.name = Some(format!("{file}<{ordinal}>"));
-    // The stored GUID tells two occurrences of one component apart in the
-    // source file.
-    occurrence.native_ref = inclusion
-        .guid
-        .as_ref()
-        .map(|guid| {
-            Identity::new(format!("alibre:model:inclusion#{guid}")).map_err(CodecError::malformed)
-        })
-        .transpose()?;
+    if let Some(guid) = &inclusion.guid {
+        ctx.charge_entities(1, "store Alibre inclusion native record")?;
+        let id = Identity::new(format!("alibre:model:inclusion#{guid}"))
+            .map_err(CodecError::malformed)?;
+        let mut fields = serde_json::Map::new();
+        fields.insert("guid".to_owned(), serde_json::Value::String(guid.clone()));
+        let record = cadmpeg_ir::NativeRecord::new(id.clone(), fields)?;
+        build
+            .ir
+            .native
+            .namespace_mut(cadmpeg_ir::codec_id!("alibre"))
+            .arenas_mut()
+            .entry(cadmpeg_core::nonblank_literal!("inclusions"))
+            .or_default()
+            .push(record);
+        occurrence.native_ref = Some(id);
+    }
     // An inclusion without a member of its own states no hidden flag.
     occurrence.visible = evidence.then_some(!hidden);
     occurrence.suppressed =

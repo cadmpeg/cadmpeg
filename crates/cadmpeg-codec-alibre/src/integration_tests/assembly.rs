@@ -472,6 +472,23 @@ fn a_subassembly_is_decoded_below_its_occurrence() {
     let ir = result.ir();
     // The top assembly places two occurrences, the subassembly two more.
     assert_eq!(ir.model.occurrences.len(), 4);
+    let records = &ir.native.namespace("alibre").unwrap().arenas()
+        [&cadmpeg_core::nonblank_literal!("inclusions")];
+    assert_eq!(records.len(), 4);
+    for occurrence in &ir.model.occurrences {
+        let id = occurrence.native_ref.as_ref().unwrap();
+        let matches: Vec<_> = records
+            .iter()
+            .filter(|record| record.id() == id.as_str())
+            .collect();
+        assert_eq!(matches.len(), 1);
+        let fields = matches[0].fields().unwrap();
+        assert_eq!(
+            fields["guid"].as_str(),
+            id.as_str().split_once('#').map(|(_, guid)| guid)
+        );
+    }
+
     assert_at(ir, "asm_cylinder<1>", [0.0, 0.0, 0.0]);
     assert_at(ir, "asm_two<1>", [0.0, 0.0, 50.0]);
     let nested = definition(ir, named(ir, "asm_two<1>"));
