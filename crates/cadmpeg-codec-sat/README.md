@@ -38,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "{} bodies, {} faces, geometry_transferred={}",
         decoded.ir().geometry.bodies.len(),
         decoded.ir().geometry.faces.len(),
-        decoded.report().geometry_transferred,
+        decoded.report().geometry_transferred(),
     );
     for loss in &decoded.report().losses {
         eprintln!("{:?}: {}", loss.severity, loss.message);

@@ -107,34 +107,13 @@ twelve space-separated affine coefficients in row order. The translation
 column uses millimetres. `f3d:unresolved_member.<ordinal>` contains the path
 for a locator without a corresponding held occurrence.
 
-## Pipe source properties
+## Pipe features
 
-Pipe features project as neutral Sweeps. Existing circular projections keep
-their established section and extent readings. Other Pipes retain independently
-decoded operation, path, and bounded fractions. An explicit circular shape and
-valid dimensions supply a generated circular section independently of path and
-extent readiness. Other section constructions remain unresolved.
-
-For those partial projections, `source_properties["pipe:source"]` is JSON with
-`scopes`, `owners`, `groups`, `observation`, `section_shape`, and `parameters`.
-It retains complete decoded source records, ordered references, raw shape
-values, point inputs, offsets, and the original parameter expressions. Missing
-and duplicate joins retain their available candidates. The observation contains
-independent prefix fields, admitted owner candidates by ordinal, decoded point
-records, marked prefix references, and an independently framed section tag.
-Its indexes and offsets use source
-identity and source coordinates.
-
-The `pipe:forward-fraction`, `pipe:reverse-fraction`, `pipe:section-size-cm`,
-`pipe:section-thickness-cm`, and `pipe:is-hollow` properties expose uniquely
-decoded controls. Dimensions remain in centimetres, including inactive wall
-thickness. Each original source property remains available.
-
-`feature.pipe-path-parameterization-assumed` records the reading of forward and
-reverse values as neutral along and against fractions. Out-of-range values
-remain source properties and leave the neutral extent unresolved. Required
-`path_tangent` and `linearize` controls assume false with separate loss codes.
-DR-31 records the remaining placement and control questions.
+A pipe is a `Sweep` with a generated circle, square, or triangle section in
+millimetres. Another section shape is `Native` `f3d:pipe-section`, with
+`f3d:section_size`. A hollow pipe has an inside thin wall. Path fractions use
+`PathExtent`; `feature.pipe-path-parameterization-assumed` reports the assumed
+parameterization.
 
 ## Encode
 

@@ -1,7 +1,7 @@
 # cadmpeg-codec-step
 
 `cadmpeg-codec-step` reads and writes ISO 10303-21 Part 21 exchange structures for
-AP203 editions 1–2, AP214, and AP242 editions 1–3. [`StepCodec::plan`] resolves
+AP203 editions 1–2, AP214, and AP242 editions 1–3. `StepCodec::plan` resolves
 the requested [`StepSchema`] from the encoder catalog. [`StepCodec`] implements both
 [`Codec`] decode and [`Encoder`] write. The cadmpeg CLI uses the same model.
 
@@ -110,7 +110,7 @@ identities keeps one edge. Export fails if a required midpoint cannot be
 resolved.
 
 [`StepWriteOptions`] controls `FILE_NAME` metadata; the target [`StepSchema`] is
-selected by `Encoder::plan`, not stored in the options. An empty timestamp produces `1970-01-01T00:00:00`, which keeps
+selected by `Encoder::plan`, not stored in the options. An absent timestamp produces `1970-01-01T00:00:00`, which keeps
 default output deterministic. `product_name` supplies the `FILE_NAME` name and,
 without product definitions, the name of the single `PRODUCT`. A body written
 as a solid or a shell-based surface model gives that item its name, and the
@@ -144,8 +144,8 @@ In particular:
   required by the emitted STEP entity.
 
 An empty or fully unrepresentable model still produces a syntactically complete
-file with an empty geometric representation and a warning. [`StepError`] covers
-[`StepError::Io`] from the output sink. Because output is streamed, an I/O
+file with an empty geometric representation and a warning. `cadmpeg_ir::codec::write::EncodeError` covers
+`EncodeError::Io` from the output sink. Because output is streamed, an I/O
 failure can leave a partial file.
 
 [`ExportReport::census`] groups DATA instances by entity keyword, and
@@ -176,8 +176,6 @@ Requires Rust 1.88 or later. Licensed under Apache-2.0.
 [`ExportReport::census`]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/report/struct.ExportReport.html#structfield.census
 [`ExportReport::losses`]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/report/struct.ExportReport.html#structfield.losses
 [`StepCodec`]: https://docs.rs/cadmpeg-codec-step/latest/cadmpeg_codec_step/struct.StepCodec.html
-[`StepError`]: https://docs.rs/cadmpeg-codec-step/latest/cadmpeg_codec_step/enum.StepError.html
-[`StepError::Io`]: https://docs.rs/cadmpeg-codec-step/latest/cadmpeg_codec_step/enum.StepError.html#variant.Io
 [`StepSchema`]: https://docs.rs/cadmpeg-codec-step/latest/cadmpeg_codec_step/enum.StepSchema.html
 [`StepWriteOptions`]: https://docs.rs/cadmpeg-codec-step/latest/cadmpeg_codec_step/struct.StepWriteOptions.html
 [`std::io::Write`]: https://doc.rust-lang.org/std/io/trait.Write.html
