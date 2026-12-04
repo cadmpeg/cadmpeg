@@ -2551,6 +2551,7 @@ fn resolved_feature_payload(
         &lane.id,
         &lane.names,
     )?;
+    crate::resolved_features::parameter_classes::recover_lane_real_cells(&mut expected_lane);
     expected_lane.relation_bindings = crate::resolved_features::markers::relation_bindings(
         &lane.id,
         &lane.classes,
