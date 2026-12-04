@@ -626,4 +626,18 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
     assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
         .expect("admitted")
         .is_none());
+    for mut side in std::mem::take(&mut scan.planes.envelopes) {
+        if let PlaneEnvelope::Standard { corners_3d, .. } = &mut side.envelope {
+            corners_3d[0][2] = Some(-6.0);
+            corners_3d[1][2] = Some(7.0);
+        }
+        scan.planes.nonvisible_envelopes.push(side);
+    }
+    scan.surfaces
+        .nonvisible_rows
+        .extend(std::mem::take(&mut scan.surfaces.rows));
+    assert_eq!(
+        generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((None, [0.0, 0.0, 1.0]))
+    );
 }

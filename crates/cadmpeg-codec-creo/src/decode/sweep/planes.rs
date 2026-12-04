@@ -483,7 +483,7 @@ pub(in super::super) fn generated_cap_plane_extent(
                 })
             });
         if !bounds_match {
-            let matching_sides = table.entries[2..]
+            let mut matching_sides = table.entries[2..]
                 .iter()
                 .filter(|side| side.source_entity_id().is_some())
                 .filter(|side| {
@@ -548,7 +548,16 @@ pub(in super::super) fn generated_cap_plane_extent(
                         })
                     })
                 });
-            if exactly_one(matching_sides).is_none() {
+            let first_side = matching_sides.next();
+            let second_side = matching_sides.next();
+            if first_side.is_some() && second_side.is_some() {
+                let distance = second[0][axis] - first[0][axis];
+                (distance.abs() > EPS_SIGNED_LENGTH).then_some(())?;
+                let mut direction = [0.0; 3];
+                direction[axis] = distance.signum();
+                return Some((None, direction));
+            }
+            if first_side.is_none() {
                 (table.table_class_id == 29).then_some(())?;
                 let mut side_spans = Vec::new();
                 for side in table.entries[2..]
