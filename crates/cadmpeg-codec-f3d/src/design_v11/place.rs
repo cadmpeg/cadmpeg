@@ -17,14 +17,17 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::body::Source;
+use super::body::{construction, Source, MM_PER_CM};
 use super::joint::Places;
 use super::records::Records;
 use crate::ids::native_stream;
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
+use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::ops::assembly::PlacementBase;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-/// Join listed creation groups to the occurrences they create, then admit a
-/// cut only after that creation in the same ordered container.
+/// Project creation groups and bind occurrence-transfer carriers.
 pub(super) fn creations(
     features: &mut [Feature],
     containers: &[Container],
@@ -138,6 +141,58 @@ pub(super) fn creations(
         .map(|feature| (&feature.id, feature))
         .collect::<HashMap<_, _>>();
     let mut moves = HashMap::new();
+    for feature in features.iter() {
+        let Some(scope) = feature
+            .native_ref
+            .as_ref()
+            .and_then(|id| scopes.get(id.as_str()))
+        else {
+            continue;
+        };
+        let Some(intent) = scope.occurrence_transfer_intent.as_ref() else {
+            continue;
+        };
+        if scope.kind_name() != "CutPaste" || !intent.valid_for_scope(scope) {
+            continue;
+        }
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        let Some(index) = intent.occurrence_record_index else {
+            continue;
+        };
+        let local = carriers
+            .get(&(stream, index))
+            .and_then(|carrier| *carrier)
+            .filter(|carrier| {
+                intent
+                    .component_record_index
+                    .is_none_or(|component| component == carrier.component_record_index)
+            })
+            .map(|carrier| carrier.id.as_str());
+        let external = records
+            .xref_references
+            .iter()
+            .filter(|reference| {
+                reference.placement_source.as_ref().is_some_and(|source| {
+                    source.stream == stream && source.carrier_record_index == u64::from(index)
+                })
+            })
+            .map(|reference| reference.id.as_str());
+        let mut joined = local
+            .into_iter()
+            .chain(external)
+            .filter_map(|native| occurrences.get(native).and_then(|occurrence| *occurrence))
+            .filter(|occurrence| {
+                places
+                    .owners
+                    .get(&occurrence.id)
+                    .is_some_and(|owner| spanned.contains(*owner))
+            });
+        if let (Some(occurrence), None) = (joined.next(), joined.next()) {
+            moves.insert(feature.id.clone(), occurrence.id.clone());
+        }
+    }
     for container in containers {
         let Container::Ordered { members, .. } = container else {
             continue;
@@ -253,12 +308,45 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 NativeOption::List(rows),
             );
         }
+        if let Some(collection) = intent.target_owner_collection_record_index {
+            options.insert(
+                cadmpeg_ir::codec_name!("f3d:target_owner_collection"),
+                NativeOption::Integer(Dimension::Literal(i64::from(collection))),
+            );
+        }
         if let Some(occurrence) = source.cut_occurrence {
+            source.unread.push("the earlier placement (DR-1193)");
+            let placement = intent.target_transform.and_then(|matrix| {
+                let rows = matrix.rows();
+                let axis = |column| {
+                    UnitVector3::normalized(Vector3::new(
+                        rows[0][column],
+                        rows[1][column],
+                        rows[2][column],
+                    ))
+                };
+                Some(construction(
+                    Vec::new(),
+                    Some(FrameValue {
+                        origin: FinitePoint3::new(Point3::new(
+                            rows[0][3] * MM_PER_CM,
+                            rows[1][3] * MM_PER_CM,
+                            rows[2][3] * MM_PER_CM,
+                        ))?,
+                        x_axis: axis(0)?,
+                        y_axis: axis(1)?,
+                        z_axis: axis(2)?,
+                    }),
+                ))
+            });
+            if placement.is_none() {
+                source.unread.push("the target placement");
+            }
             return Some(FeatureOperation::Place(Box::new(Place {
                 occurrence: occurrence.clone(),
-                placement: None,
+                base: placement.as_ref().map(|_| PlacementBase::Parent),
+                placement,
                 scale: None,
-                base: None,
                 constraints: Vec::new(),
                 packaged: None,
                 native_options: options,

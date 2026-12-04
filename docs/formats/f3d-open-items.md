@@ -432,6 +432,16 @@ it can bind a shorter run. The decoder binds only a run whose cardinality
 equals the operand count. The records of any other run stay unrepaired lost
 edge references.
 
+### DR-1193. CutPaste placement before an occurrence transfer
+
+**Question.** Which reference and coordinate frame select the occurrence placement before a CutPaste transfer when its operand-path locator matrix equals its target placement?
+
+**Known.** The CutPaste occurrence relation and the removal's earlier relation name the same Component occurrence carrier. Their paired records name different owner collections. The target scope placement is identity or a row-major matrix. The first operand-path locator can carry a matrix equal to that target placement and the carrier matrix; the second locator can carry identity. The two locators can name different occurrence paths. Matrix equality does not identify the history state or coordinate frame of the placement before the transfer.
+
+**Need.** Save one occurrence before and after CutPaste between two containing components with distinct rotations and translations. Keep the occurrence fixed in model space in one transfer and change its target placement in another. Compare the two locators, their ordered occurrence paths, both relation owners, the earlier relation's owning scope, and the carrier. Identify the placement before the transfer in the source owner's frame and the placement after the transfer in the target owner's frame.
+
+**Note.** A joined transfer states the occurrence and target placement and retains the destination owner collection. It charges `feature.design-operand-omitted` for the earlier placement under DR-1193. An unjoined transfer keeps the loss for the transferred occurrence and earlier placement.
+
 ### DR-472. CopyPaste source occurrence identity
 
 **Question.** Which persistent identity selects the source occurrence of a CopyPaste scope whose occurrence key is the null GUID?

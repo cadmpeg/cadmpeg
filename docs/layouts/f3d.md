@@ -16375,6 +16375,62 @@ Parsed by:
 | 157 | 60 | `repeated_target` | `bytes[60]` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 | 217 | 1 | `identity_flag` | `u8` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 
+## `cut_paste_identity_frame`
+
+Spec §3.1 · layout: byte offsets · size: 266 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 72 | `prefix` | `bytes[72]` | little | spec | The compact CutPaste prefix |
+| 72 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+| 148 | 3 | `zero_run` | `bytes[3]` | little | spec | The compact CutPaste prefix |
+| 151 | 4 | `reference_count` | `u32` | little | spec | The compact CutPaste prefix |
+| 155 | 11 | `relation_reference` | `bytes[11]` | little | spec | The compact CutPaste prefix |
+| 166 | 4 | `history_state` | `u32` | little | spec | The compact CutPaste prefix |
+| 170 | 20 | `kind` | `bytes[20]` | little | spec | The compact CutPaste prefix |
+| 190 | 76 | `scope_tail` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+
+## `cut_paste_matrix_frame`
+
+Spec §3.1 · layout: byte offsets · size: 394 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 72 | `prefix` | `bytes[72]` | little | spec | The compact CutPaste prefix |
+| 72 | 128 | `target_matrix` | `f64[16]` | little | spec | The compact CutPaste prefix |
+| 200 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+| 276 | 3 | `zero_run` | `bytes[3]` | little | spec | The compact CutPaste prefix |
+| 279 | 4 | `reference_count` | `u32` | little | spec | The compact CutPaste prefix |
+| 283 | 11 | `relation_reference` | `bytes[11]` | little | spec | The compact CutPaste prefix |
+| 294 | 4 | `history_state` | `u32` | little | spec | The compact CutPaste prefix |
+| 298 | 20 | `kind` | `bytes[20]` | little | spec | The compact CutPaste prefix |
+| 318 | 76 | `scope_tail` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+
+## `cut_paste_shifted_matrix_frame`
+
+Spec §3.1 · layout: byte offsets · size: 398 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 76 | `prefix` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+| 76 | 128 | `target_matrix` | `f64[16]` | little | spec | The compact CutPaste prefix |
+| 204 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+| 280 | 3 | `zero_run` | `bytes[3]` | little | spec | The compact CutPaste prefix |
+| 283 | 4 | `reference_count` | `u32` | little | spec | The compact CutPaste prefix |
+| 287 | 11 | `relation_reference` | `bytes[11]` | little | spec | The compact CutPaste prefix |
+| 298 | 4 | `history_state` | `u32` | little | spec | The compact CutPaste prefix |
+| 302 | 20 | `kind` | `bytes[20]` | little | spec | The compact CutPaste prefix |
+| 322 | 76 | `scope_tail` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

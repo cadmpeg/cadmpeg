@@ -416,9 +416,9 @@ pub(super) fn exact_occurrence_transfer(
 ) -> Option<DesignOccurrenceTransfer> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let (shift, is_cut, identity) = match (scope.kind_name(), scope.frame_length()) {
-        ("CutPaste", 277) => (0, true, true),
-        ("CutPaste", 405) => (0, true, false),
-        ("CutPaste", 409) => (4, true, false),
+        ("CutPaste", 266 | 277) => (0, true, true),
+        ("CutPaste", 394 | 405) => (0, true, false),
+        ("CutPaste", 398 | 409) => (4, true, false),
         ("CopyPaste", _) => (0, false, false),
         _ => return None,
     };
@@ -565,7 +565,7 @@ pub(super) fn exact_occurrence_transfer(
         .then_some(value)
 }
 
-pub(super) fn occurrence_transfer_intent(
+pub(crate) fn occurrence_transfer_intent(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
@@ -707,6 +707,14 @@ pub(super) fn occurrence_transfer_intent(
         occurrence_record_index,
         component_record_index,
         source_owner_component_record_index,
+        target_owner_collection_record_index: (mode == DesignOccurrenceTransferMode::Reparent)
+            .then(|| {
+                relation_links
+                    .as_ref()
+                    .and_then(|links| links.owner_collection)
+                    .and_then(|index| u32::try_from(index).ok())
+            })
+            .flatten(),
         target_owner_component_record_index,
         source_transform: (mode == DesignOccurrenceTransferMode::Copy)
             .then_some(source_transform)

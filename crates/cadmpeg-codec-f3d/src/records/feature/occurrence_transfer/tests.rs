@@ -48,6 +48,7 @@ fn intent_scope() -> DesignParameterScope {
         occurrence_record_index: Some(10),
         component_record_index: Some(11),
         source_owner_component_record_index: None,
+        target_owner_collection_record_index: None,
         target_owner_component_record_index: Some(3),
         source_transform: Some(SketchPlacementMatrix::IDENTITY),
         target_transform: Some(SketchPlacementMatrix::IDENTITY),

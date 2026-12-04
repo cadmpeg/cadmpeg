@@ -69,6 +69,7 @@ fn a_cut_paste_retains_its_target_when_earlier_placement_is_unread() {
         occurrence_record_index: Some(11),
         component_record_index: Some(12),
         source_owner_component_record_index: None,
+        target_owner_collection_record_index: None,
         target_owner_component_record_index: Some(13),
         source_transform: None,
         target_transform: Some(SketchPlacementMatrix::IDENTITY),
@@ -121,7 +122,7 @@ fn a_cut_paste_retains_its_target_when_earlier_placement_is_unread() {
 }
 
 #[test]
-fn an_ordered_creation_joins_a_later_transfer_only_with_the_same_carrier() {
+fn a_transfer_joins_its_carrier_independently_of_creation_order() {
     use crate::design::assembly::operand_keys::OperandKeys;
     use crate::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
@@ -178,6 +179,7 @@ fn an_ordered_creation_joins_a_later_transfer_only_with_the_same_carrier() {
         occurrence_record_index: Some(12),
         component_record_index: Some(44),
         source_owner_component_record_index: None,
+        target_owner_collection_record_index: None,
         target_owner_component_record_index: Some(3),
         source_transform: None,
         target_transform: None,
@@ -272,30 +274,36 @@ fn an_ordered_creation_joins_a_later_transfer_only_with_the_same_carrier() {
         Member::Feature(cut_id.clone()),
         Member::Feature(group_id.clone()),
     ])];
-    assert!(creations(
-        &mut features,
-        &containers,
-        &items,
-        &records,
-        &places,
-        &spanned
-    )
-    .is_empty());
+    assert_eq!(
+        creations(
+            &mut features,
+            &containers,
+            &items,
+            &records,
+            &places,
+            &spanned
+        )
+        .get(&cut_id),
+        Some(&occurrence_id)
+    );
 
     let mut features = initial.clone();
     let containers = [
         container(vec![Member::Feature(group_id.clone())]),
         container(vec![Member::Feature(cut_id.clone())]),
     ];
-    assert!(creations(
-        &mut features,
-        &containers,
-        &items,
-        &records,
-        &places,
-        &spanned
-    )
-    .is_empty());
+    assert_eq!(
+        creations(
+            &mut features,
+            &containers,
+            &items,
+            &records,
+            &places,
+            &spanned
+        )
+        .get(&cut_id),
+        Some(&occurrence_id)
+    );
 
     records.design_parameter_scopes[0]
         .occurrence_transfer_intent
@@ -429,4 +437,71 @@ fn an_occurrence_that_no_spanned_definition_lists_is_no_member() {
         stated.operation,
         FeatureOperation::unresolved(OperationFamily::Place)
     );
+}
+
+#[test]
+fn cut_paste_frames_project_the_joined_target_and_only_lose_the_earlier_placement() {
+    for (identity, shift) in [(true, 0), (false, 0), (false, 4)] {
+        let scope = crate::test_support::cut_paste::scope(identity, shift);
+        let stream = crate::ids::native_stream(&scope.id).unwrap().to_owned();
+        let mut document = Document::new([scope]).occurrences(&["a"]);
+        let reference = "f3d:xref:reference#0";
+        document.records.xref_references.push(
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": reference, "ordinal": 0, "from": "root.f3d", "relative_path": "part.f3d",
+                "neutron_role": "role", "neutron_data": "",
+                "placement_source": {"stream": stream, "carrier_record_index": 10}
+            }))
+            .unwrap(),
+        );
+        document.occurrences[0].native_ref = cadmpeg_ir::native::native_record_id(reference);
+        let stated = document.stated();
+        assert!(stated.lost("the earlier placement (DR-1193)"));
+        assert!(!stated.lost("the transferred occurrence and earlier placement"));
+        let FeatureOperation::Place(place) = stated.operation else {
+            panic!("expected transfer")
+        };
+        assert_eq!(place.occurrence, occurrence("a"));
+        assert_eq!(place.base, Some(PlacementBase::Parent));
+        assert_eq!(
+            place.native_options[&cadmpeg_ir::codec_name!("f3d:target_owner_collection")],
+            NativeOption::Integer(Dimension::Literal(8))
+        );
+        assert_eq!(
+            place.native_options[&cadmpeg_ir::codec_name!("f3d:target_owner")],
+            NativeOption::Integer(Dimension::Literal(3))
+        );
+        let frame = place.placement.unwrap().resolved.unwrap();
+        assert_eq!(
+            frame.origin,
+            FinitePoint3::new(Point3::new(
+                if identity { 0.0 } else { 30.0 },
+                if identity { 0.0 } else { -20.0 },
+                if identity { 0.0 } else { 50.0 },
+            ))
+            .unwrap()
+        );
+        assert_eq!(
+            frame.x_axis,
+            UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        );
+        assert_eq!(
+            frame.y_axis,
+            UnitVector3::normalized(Vector3::new(0.0, 1.0, 0.0)).unwrap()
+        );
+        assert_eq!(
+            frame.z_axis,
+            UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        );
+    }
+}
+
+#[test]
+fn an_unjoined_cut_paste_frame_keeps_the_full_operand_loss() {
+    let stated = Document::new([crate::test_support::cut_paste::scope(false, 0)])
+        .occurrences(&["a"])
+        .stated();
+    assert!(stated.lost("the transferred occurrence and earlier placement"));
+    assert!(!stated.lost("DR-1193"));
+    assert!(matches!(stated.operation, FeatureOperation::Native { .. }));
 }
