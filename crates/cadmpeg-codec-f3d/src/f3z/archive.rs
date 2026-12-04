@@ -157,6 +157,7 @@ pub(super) struct MemberMetadata {
 
 pub(super) enum ClassifiedMember {
     Scanned {
+        asset: Option<String>,
         checkpoint: DecodeCheckpoint,
         working_bytes: Option<u64>,
         metadata: Option<Box<MemberMetadata>>,
@@ -305,6 +306,7 @@ pub(super) fn classify_members<'a>(
                                 losses,
                                 member_scan.declared_working_bytes(),
                                 metadata,
+                                member_scan.design_asset_guid().map(str::to_owned),
                             )
                         }))
                     })
@@ -354,7 +356,7 @@ pub(super) fn classify_members<'a>(
                     return Ok(());
                 }
             };
-            let (member_layers, mut member_losses, working_bytes, metadata) = classified?;
+            let (member_layers, mut member_losses, working_bytes, metadata, asset) = classified?;
             if let Some(metadata) = &metadata {
                 let facts = u64_from_index(metadata.references.len() + 1);
                 ctx.charge_entities(facts, "cache F3Z member metadata")?;
@@ -374,6 +376,7 @@ pub(super) fn classify_members<'a>(
             members.insert(
                 member_path.to_owned(),
                 ClassifiedMember::Scanned {
+                    asset,
                     checkpoint,
                     working_bytes,
                     metadata,
