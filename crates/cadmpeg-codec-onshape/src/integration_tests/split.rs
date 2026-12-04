@@ -224,16 +224,17 @@ fn malformed_parameter_lists_keep_unresolved_code() {
             .unwrap()
             .push(query("entities", "duplicate"));
         let result = review::decode(&bundle(kind, &parameters));
-        assert!(result
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(operation["kind"], "unresolved");
+        let losses: Vec<_> = result
             .report()
             .losses
             .iter()
-            .any(|loss| loss.code.to_string() == "onshape/history.design-operation-unresolved"));
-        assert!(!result.report().losses.iter().any(|loss| loss
-            .code
-            .to_string()
-            .ends_with(".not-supported")
-            && loss.message.contains("repeats")));
+            .filter(|loss| loss.message.ends_with("; subject: Corner round"))
+            .collect();
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code.to_string(), "onshape/history.not-supported");
+        assert!(losses[0].message.contains("feature parameter keys repeat"));
     }
 }
 

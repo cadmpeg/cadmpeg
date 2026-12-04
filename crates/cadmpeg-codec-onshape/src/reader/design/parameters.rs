@@ -18,6 +18,7 @@ use crate::reader::expression::Definition;
 use crate::reader::parameter::{self, Kind, Parameter, Row};
 use crate::reader::{features, id};
 
+use cadmpeg_core::convert::truncate_f64_to_i64;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
@@ -156,7 +157,7 @@ fn project_one<'a>(
             ],
         ),
         expression::Dimension::Angle => (Quantity::ANGLE, &[UnitSymbol::Rad, UnitSymbol::Deg]),
-        expression::Dimension::Scalar => (Quantity::REAL, &[]),
+        expression::Dimension::Scalar | expression::Dimension::Count => (Quantity::REAL, &[]),
     };
     let option = |value: &str| {
         NonBlankString::new(value).map(|value| NativeOption::Text(Dimension::Literal(value)))
@@ -180,15 +181,25 @@ fn project_one<'a>(
                 .first()
                 .is_some_and(|factor| units.contains(&factor.symbol))
         }),
-        kind: Some(ValueKind::Quantity(quantity)),
+        kind: Some(if parameter.dimension == expression::Dimension::Count {
+            ValueKind::Integer
+        } else {
+            ValueKind::Quantity(quantity)
+        }),
         definition: ParameterDefinition::Expression(match tree {
             Some(tree) => Expression::Neutral(Neutral(tree)),
             None => source(parameter, text),
         }),
-        value: row
-            .value
-            .and_then(FiniteReal::new)
-            .map(ParameterValue::Number),
+        value: row.value.and_then(|value| {
+            if parameter.dimension == expression::Dimension::Count {
+                (value.fract() == 0.0)
+                    .then(|| truncate_f64_to_i64(value))
+                    .flatten()
+                    .map(ParameterValue::Integer)
+            } else {
+                FiniteReal::new(value).map(ParameterValue::Number)
+            }
+        }),
         display: None,
         tolerance: None,
         decimals: None,
@@ -335,7 +346,9 @@ fn neutral<'a>(
         nodes: 0,
     };
     let (tree, dimension) = parser.sum(0)?;
-    (dimension == expected && parser.rest.trim().is_empty()).then_some(tree)
+    (dimension.expression_dimension() == expected.expression_dimension()
+        && parser.rest.trim().is_empty())
+    .then_some(tree)
 }
 
 type Term = (Node<ParameterRef>, expression::Dimension);
@@ -443,7 +456,7 @@ impl<'a, 't, R: Fn(&str) -> Option<Variable<'a>>> Parser<'t, '_, R> {
                     target: RefTarget::Parameter(id.clone()),
                     through: None,
                 }),
-                dimension,
+                dimension.expression_dimension(),
             ));
         }
         if self

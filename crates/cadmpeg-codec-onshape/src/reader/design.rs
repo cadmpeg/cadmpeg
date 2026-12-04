@@ -273,7 +273,7 @@ impl<'a> Source<'a> {
 type QuantityRole = (&'static str, &'static str, expression::Dimension);
 
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
-    use expression::Dimension::{Angle, Length, Scalar};
+    use expression::Dimension::{Angle, Count, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),
@@ -317,13 +317,10 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
         Some("linearPattern") => &[
             ("distance", "Distance", Length),
             ("distanceTwo", "SecondDistance", Length),
-            ("instanceCount", "Count", Scalar),
-            ("instanceCountTwo", "SecondCount", Scalar),
+            ("instanceCount", "Count", Count),
+            ("instanceCountTwo", "SecondCount", Count),
         ],
-        Some("circularPattern") => &[
-            ("angle", "Angle", Angle),
-            ("instanceCount", "Count", Scalar),
-        ],
+        Some("circularPattern") => &[("angle", "Angle", Angle), ("instanceCount", "Count", Count)],
         Some("shell") => &[("thickness", "Thickness", Length)],
         Some("sweep") => &[
             ("angle", "TwistAngle", Angle),
@@ -551,8 +548,7 @@ pub(super) fn project(
                         thin_refused.push((source.id.clone(), refusal.reason));
                     }
                     Some((refusal, code))
-                        if matches!(refusal.cause, Cause::Parameters)
-                            || !legacy.is_some_and(|legacy| legacy.covers(&refusal.cause)) =>
+                        if !legacy.is_some_and(|legacy| legacy.covers(&refusal.cause)) =>
                     {
                         note(
                             notes,
