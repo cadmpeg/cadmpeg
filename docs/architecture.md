@@ -118,11 +118,11 @@ These hold across every codec, every dialect, and every release. A change that b
 | Crate                    | Responsibility                                                                                                                         |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `cadmpeg`                | CLI orchestration, conversion workflow, native validators, and output dispatch.                                                        |
-| `cadmpeg-registry`       | Codec registration, prefix detection, `identify`, the output-format vocabulary, and the embedded dialect registries.                   |
+| `cadmpeg-registry`       | Codec registration, prefix detection, `resolve_and_inspect_with`, the output-format vocabulary, and the embedded dialect registries.                   |
 | `cadmpeg-ir`             | `CadIr` version 11, validation, diff, codec traits, reports, and source-fidelity sidecars.                                              |
 | `cadmpeg-measure`        | Geometric measurement of decoded models and ID-free comparison of measured bodies; an oracle; the Fusion writer may read body boxes.   |
 | `cadmpeg-tessellate`     | Display meshes and parameter-space boundary traces of B-rep faces, for writers that need a proxy mesh or a pcurve.                     |
-| `cadmpeg-core`           | Shared decode budgets, arenas, views, container summaries, checked text, serialization helpers, and I/O helpers.                      |
+| `cadmpeg-core`           | Shared decode budgets, arenas, views, container entries, checked text, serialization helpers, and I/O helpers.                      |
 | `cadmpeg-derive`         | The `DeserializeName` derive, which reads a data-free wire enum from its variant's name alone, and the `DeserializeTagged` derive, which reads a tagged wire enum's payload from JSON text. |
 | `cadmpeg-container`      | Shared archive and compression helpers for container codecs.                                                                           |
 | `cadmpeg-parasolid`      | Shared Parasolid schema-token grammar, embedded-layer identity, native pointers, schema field lists, and node-sequence and Deltas reading. |

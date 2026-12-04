@@ -25,6 +25,7 @@ const ATTACH_UNKNOWN_RECORD: &str = "attach native unknown record";
 /// The `sidecar.stale` loss: a reader ignored a decode sidecar that does not
 /// describe the CADIR bytes beside it or that it cannot read.
 #[must_use]
+#[doc(hidden)]
 pub fn sidecar_stale_kind() -> crate::report::loss::LossKind {
     crate::report::loss::NamespacedLossKind::new(
         crate::loss_namespace!("decode"),
@@ -107,6 +108,7 @@ impl SidecarReport {
 
 /// The diagnostic for a report retained without interpreting it.
 #[must_use]
+#[doc(hidden)]
 pub fn sidecar_report_unread_kind() -> crate::report::loss::LossKind {
     crate::report::loss::NamespacedLossKind::new(
         crate::loss_namespace!("decode"),
@@ -118,6 +120,7 @@ pub fn sidecar_report_unread_kind() -> crate::report::loss::LossKind {
 
 /// The diagnostic for fidelity this reader cannot interpret.
 #[must_use]
+#[doc(hidden)]
 pub fn sidecar_fidelity_unread_kind() -> crate::report::loss::LossKind {
     crate::report::loss::NamespacedLossKind::new(
         crate::loss_namespace!("decode"),
@@ -601,6 +604,7 @@ impl TryFrom<SourceFidelityWire> for SourceFidelity {
 /// Returns the sidecar wire name of an arena class (`model`, `design`, or
 /// `process`).
 #[must_use]
+#[doc(hidden)]
 pub const fn arena_class_name(class: ArenaClass) -> &'static str {
     match class {
         ArenaClass::Model => "model",

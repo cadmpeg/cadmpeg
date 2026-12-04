@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
-use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 use serde::{Deserialize, Serialize};
 
 use super::maps::{ProfileRead, RegionRead};
@@ -120,7 +120,7 @@ pub(super) fn parse_dimension(
 /// The axis of a revolve in model space.
 pub(crate) struct Axis {
     pub(crate) origin: FinitePoint3,
-    pub(crate) direction: FeatureDirection3,
+    pub(crate) direction: NonzeroVector3,
 }
 
 pub(crate) struct Operands {
@@ -320,7 +320,7 @@ pub(crate) fn operands<'a>(
             origin[2] * 10.0,
         ))
         .ok_or(NativeReason::Axis)?,
-        direction: FeatureDirection3::from(direction_vector),
+        direction: NonzeroVector3::from(direction_vector),
     };
     let extent_type = if source.save_version_major >= EXTENT_TYPE_12_FIRST_MAJOR {
         12

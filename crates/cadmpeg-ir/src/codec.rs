@@ -194,6 +194,7 @@ pub struct Decoded {
 
 /// A [`DecodeReport`] without its classification.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct DecodeBody {
     /// The depth the backend delivered and its geometry outcome. The sealed
     /// wrapper records this depth on the document.
