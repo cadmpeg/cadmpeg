@@ -134,8 +134,7 @@ fn component_rows_place_external_children_under_the_root() {
         1
     );
     assert!(loss_messages(&result, CreoLossCode::AssemblyMemberTableIncomplete).is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

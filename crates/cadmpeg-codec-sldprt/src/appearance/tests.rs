@@ -527,11 +527,9 @@ fn decode_does_not_bind_color_to_an_unemitted_face() {
             .count(),
         1
     );
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]

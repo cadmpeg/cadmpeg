@@ -29,6 +29,8 @@ use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
 #[serde(try_from = "String")]
 pub struct CodecName(String);
 
+one_zero_wrapper!(CodecName);
+
 /// A static `codec:name` whose form was admitted during const evaluation:
 /// a codec id, `:`, and a name that starts with an ASCII character that is
 /// not white space.
@@ -192,6 +194,8 @@ pub struct NameTable(
     )]
     BTreeMap<EntityRef, NameEntry>,
 );
+
+one_zero_wrapper!(NameTable);
 
 impl NameTable {
     /// The entries, in entity order.
@@ -666,6 +670,7 @@ pub enum GenerationRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HoleFaceRole {
     /// The bore's wall, a tapered bore's cone included.
     BoreWall,

@@ -45,3 +45,10 @@ fn expression_native_limit_refuses_before_clone() {
         serde_json::from_str::<serde_json::Value>(json).unwrap(),
     );
 }
+
+#[test]
+fn declaration_cache_survives_native_round_trip() {
+    let json = r#"{"id":"nx:om:expression-declaration#test","object_id":4,"record":"record","name":"p12","parameter_index":12,"cached_value":1.25,"source_entry":"entry","source_offset":10}"#;
+    let record: ExpressionDeclaration = serde_json::from_str(json).unwrap();
+    assert_eq!(json::to_vec(&record).unwrap(), json.as_bytes());
+}

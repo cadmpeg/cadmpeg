@@ -1610,7 +1610,7 @@ pub(crate) fn enrich_history_sketch_block_references(
                 .or_insert(Some(identity));
         }
         let mut candidates = HashMap::<usize, Vec<u32>>::new();
-        let mut placement_candidates = HashMap::<usize, Vec<Point3>>::new();
+        let mut placement_candidates = HashMap::<usize, Vec<Option<Point3>>>::new();
         for lane in lanes {
             let mut names = Vec::new();
             for name in &lane.names {
@@ -1668,19 +1668,20 @@ pub(crate) fn enrich_history_sketch_block_references(
                     .get(position + 1)
                     .and_then(|(next, _)| usize::try_from(next.offset).ok())
                     .unwrap_or(lane.native_payload.len());
-                let Some(start) = usize::try_from(name.offset).ok() else {
-                    continue;
-                };
-                if let Some(origin) = sketch_block_record_origin(&lane.native_payload, start, end)
-                    .or_else(|| {
-                        sketch_block_identity_normalization_origin(&lane.native_payload, start, end)
+                let origin = usize::try_from(name.offset).ok().and_then(|start| {
+                    sketch_block_record_origin(&lane.native_payload, start, end).or_else(|| {
+                        sketch_block_identity_normalization_origin(
+                            &lane.native_payload,
+                            start,
+                            end,
+                            name.object_id.and_then(ObjectId::value)?,
+                        )
                     })
-                {
-                    placement_candidates
-                        .entry(*instance_index)
-                        .or_default()
-                        .push(origin);
-                }
+                });
+                placement_candidates
+                    .entry(*instance_index)
+                    .or_default()
+                    .push(origin);
             }
             for pair in names.windows(2) {
                 let (Some(instance_source), Some(definition_source)) = (
@@ -1780,7 +1781,10 @@ pub(crate) fn enrich_history_sketch_block_references(
                 ),
             );
         }
-        for (feature_index, mut origins) in placement_candidates {
+        for (feature_index, origins) in placement_candidates {
+            let Some(mut origins) = origins.into_iter().collect::<Option<Vec<_>>>() else {
+                continue;
+            };
             origins.sort_by(|left, right| {
                 [left.x.to_bits(), left.y.to_bits(), left.z.to_bits()].cmp(&[
                     right.x.to_bits(),
@@ -1876,28 +1880,34 @@ fn sketch_block_record_origin(payload: &[u8], start: usize, end: usize) -> Optio
     let class_len = u16::try_from(ABSOLUTE_POINT_CLASS.len())
         .ok()?
         .to_le_bytes();
-    if payload.get(body..body + CLASS_MARKER.len()) == Some(CLASS_MARKER)
+    let coordinates = if payload.get(body..body + CLASS_MARKER.len()) == Some(CLASS_MARKER)
         && payload.get(body + 4..body + 6) == Some(&class_len)
         && payload.get(body + 6..body + 6 + ABSOLUTE_POINT_CLASS.len())
             == Some(ABSOLUTE_POINT_CLASS)
     {
-        return Some(Point3::new(0.0, 0.0, 0.0));
-    }
-    let point_token = View::u16_le_at(payload, body)?;
-    if !is_class_token(point_token) {
+        body.checked_add(6 + ABSOLUTE_POINT_CLASS.len())?
+    } else {
+        let point_token = View::u16_le_at(payload, body)?;
+        if !is_class_token(point_token) {
+            return None;
+        }
+        body.checked_add(2)?
+    };
+    if coordinates.checked_add(24)? > end {
         return None;
     }
     let scalar = |relative: usize| {
-        let value = View::f64_le_at(payload, body + 2 + relative)? * NATIVE_TO_IR;
+        let value = View::f64_le_at(payload, coordinates + relative)? * NATIVE_TO_IR;
         (value.is_finite() && value.abs() <= 1.0e9).then_some(value)
     };
     Some(Point3::new(scalar(0)?, scalar(8)?, scalar(16)?))
 }
 
-fn sketch_block_identity_normalization_origin(
+pub(crate) fn sketch_block_identity_normalization_origin(
     payload: &[u8],
     start: usize,
     end: usize,
+    source: u32,
 ) -> Option<Point3> {
     const CLASS: &[u8] = b"sgBlock";
     const NATIVE_TO_IR: f64 = 1000.0;
@@ -1915,7 +1925,14 @@ fn sketch_block_identity_normalization_origin(
             .then_some(start + relative + record_len)
         });
     let body = records.next()?;
-    if records.next().is_some() {
+    if records.next().is_some()
+        || body.checked_add(192)? > end
+        || View::u32_le_at(payload, body) != Some(0)
+        || View::u32_le_at(payload, body + 4) != Some(source)
+        || payload.get(body + 8..body + 10) != Some(&[0xff, 0xff])
+        || payload.get(body + 13..body + 17) != Some(&[0xff; 4])
+        || payload.get(body + 21..body + 25) != Some(&[0, 0, 0x80, 0xbf])
+    {
         return None;
     }
     let scalar = |relative: usize| {
@@ -1936,6 +1953,7 @@ fn sketch_block_identity_normalization_origin(
     if basis != [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
         || payload.get(body + 144..body + 152) != Some(&1_u64.to_le_bytes())
         || scalar(176)? != 1.0
+        || payload.get(body + 184..body + 192) != Some(&0_u64.to_le_bytes())
     {
         return None;
     }

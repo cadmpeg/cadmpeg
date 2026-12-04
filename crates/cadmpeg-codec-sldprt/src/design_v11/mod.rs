@@ -195,6 +195,23 @@ pub(crate) fn project(
     } = part;
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
+    if !timeline.unplaced_folders.is_empty() {
+        let folders = timeline
+            .unplaced_folders
+            .iter()
+            .map(|(id, name)| {
+                if name.is_empty() {
+                    id.clone()
+                } else {
+                    format!("{name} ({id})")
+                }
+            })
+            .collect::<Vec<_>>();
+        losses.push(SldprtLossCode::DesignFolderDropped.note(format!(
+            "{} feature folders have no readable run of timeline members and are kept only in native history: {}",
+            folders.len(), folders.join(", ")
+        )));
+    }
     timeline.grouped =
         sketch::owners_outside(&sketch::records::Records::of(read), &timeline.features);
     timeline
@@ -402,7 +419,10 @@ pub(crate) fn project(
         if typed.sketches.block_instances.contains_key(&feature.id) {
             continue;
         }
-        if let crate::design_read::nodes::Role::Instance { block, placement } = &feature.role {
+        if let crate::design_read::nodes::Role::Instance {
+            block, placement, ..
+        } = &feature.role
+        {
             let reason = if block.is_none() {
                 "the definition is unresolved"
             } else if placement.is_none() {
@@ -628,7 +648,38 @@ pub(crate) fn project(
         containers.push(group);
         features.extend(members);
     }
-    native_values::project(&mut features, &parameters, histories, &entries, losses);
+    let stated_instances = sketches
+        .entities
+        .iter()
+        .filter(|entity| matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. } if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(_))))
+        .filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str))
+        .collect();
+    let insertions = sketches
+        .entities
+        .iter()
+        .flat_map(|entity| &entity.roles)
+        .filter(|role| {
+            matches!(
+                role.role,
+                cadmpeg_ir::design::ops::sketch::DefiningRole::Insertion
+            )
+        })
+        .map(|role| &role.of)
+        .collect::<HashSet<_>>();
+    let complete_instances = sketches.entities.iter().filter(|entity| {
+        insertions.contains(&entity.id)
+            && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
+                if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.angle.is_some() && block.scale.is_some()))
+    }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
+    native_values::project(
+        &mut features,
+        &parameters,
+        histories,
+        &entries,
+        &stated_instances,
+        &complete_instances,
+        losses,
+    );
     let roots = containers
         .iter()
         .map(|container| container.id().clone())

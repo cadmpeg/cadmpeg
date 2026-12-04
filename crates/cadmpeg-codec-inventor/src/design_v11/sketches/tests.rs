@@ -395,7 +395,7 @@ fn sketch_placement_keeps_the_frame_and_an_unread_support() {
         );
         assert!(matches!(selection.picks, Picks::Unread));
         assert!(selection.native.is_none());
-        let findings = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+        let findings = cadmpeg_ir::validate::validate_neutral(&ir)
             .expect("validation")
             .findings
             .into_iter()

@@ -425,7 +425,7 @@ mod tests {
         losses.clear();
         super::super::omissions::charge_unprojected(&ir, input, &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
-        let errors = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+        let errors = cadmpeg_ir::validate::validate_neutral(&ir)
             .expect("validation")
             .findings
             .into_iter()
@@ -509,7 +509,7 @@ mod tests {
             cadmpeg_ir::units::UnitVector3::Z_AXIS
         );
         assert_eq!(plane_ir.design.sketches[0].id, sketch);
-        let errors = cadmpeg_ir::validate::validate_neutral(&plane_ir, Vec::new())
+        let errors = cadmpeg_ir::validate::validate_neutral(&plane_ir)
             .expect("validation")
             .findings
             .into_iter()
@@ -655,7 +655,7 @@ mod tests {
         assert_eq!(ir.design.scopes.len(), 1);
         assert!(ir.design.scopes[0].roots.is_empty());
         assert_eq!(ir.design.parameters.len(), 4);
-        let errors = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+        let errors = cadmpeg_ir::validate::validate_neutral(&ir)
             .expect("validation")
             .findings
             .into_iter()
@@ -849,7 +849,7 @@ mod tests {
         )
         .expect("projection");
         let design_errors = |ir: &CadIr| {
-            cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
+            cadmpeg_ir::validate::validate_neutral(ir)
                 .expect("validation")
                 .findings
                 .into_iter()
