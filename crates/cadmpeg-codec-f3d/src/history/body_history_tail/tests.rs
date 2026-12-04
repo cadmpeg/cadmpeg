@@ -829,9 +829,19 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     ));
     let hit = cached - work.remaining();
     assert_eq!(hit, history.states().len() + 2);
+    let comparison = tail_work(histories);
+    let initial = comparison.remaining();
+    assert!(!same_body(
+        &history,
+        &history.states()[1],
+        &history.states()[0],
+        1,
+        &comparison,
+    ));
     assert_eq!(
         miss - hit,
-        topology_slots(history.topology(&history.states()[0]).unwrap()).unwrap()
+        topology_slots(history.topology(&history.states()[0]).unwrap()).unwrap() + initial
+            - comparison.remaining()
     );
 }
 
@@ -847,4 +857,82 @@ fn delta_slot_counts_size_the_shared_allowance() {
         tail_work(std::slice::from_ref(&history)).remaining(),
         tail_work_limit(slots, MAX_HISTORY_TAIL_TOTAL_WORK)
     );
+}
+
+#[test]
+fn interior_gaps_compare_only_the_output_bodys_records() {
+    use crate::history_records::{AsmEntityVersion, CachedRecordArchive};
+    use cadmpeg_asm::sab::{Record, Token};
+
+    for (changed_body, identical, expected) in [(1, false, 0), (2, false, 1), (2, true, 0)] {
+        let source = three_state_history(false);
+        let mut archive = HashMap::new();
+        let states = source
+            .states()
+            .iter()
+            .map(|state| {
+                let topology = topology(false);
+                let versions = topology
+                    .slots()
+                    .into_iter()
+                    .map(|slot| {
+                        let revised = state.state_id != 59
+                            && [changed_body, if changed_body == 1 { 110 } else { 120 }]
+                                .contains(&slot);
+                        let revision = slot + if revised { 1000 } else { 0 };
+                        archive.insert(
+                            revision,
+                            Record {
+                                index: 0,
+                                name: "plane-surface".into(),
+                                tokens: vec![
+                                    Token::Ref(-1),
+                                    Token::Long(if revised && !identical { 1 } else { 0 }),
+                                ]
+                                .into(),
+                                offset: 0,
+                                len: 0,
+                            },
+                        );
+                        AsmEntityVersion {
+                            entity_ref: slot,
+                            record_ref: revision,
+                        }
+                    })
+                    .collect();
+                (state.clone(), Some(topology), versions)
+            })
+            .collect();
+        let history =
+            crate::test_support::history::history(source.id.clone(), 0, None, false, states);
+        history.cache_record_archive(CachedRecordArchive {
+            archive,
+            subtypes: Default::default(),
+        });
+        let output = [body(2)];
+        let first = FeatureId::mint("test:model:feature#first").unwrap();
+        let last = FeatureId::mint("test:model:feature#last").unwrap();
+        let changes = [
+            Change {
+                feature: &first,
+                ordinal: 1,
+                bodies: &output,
+                placement: Some(PlacedState {
+                    history: 0,
+                    state_id: 59,
+                }),
+            },
+            Change {
+                feature: &last,
+                ordinal: 2,
+                bodies: &output,
+                placement: Some(PlacedState {
+                    history: 0,
+                    state_id: 64,
+                }),
+            },
+        ];
+        let found = super::collect(&changes, &[history], None);
+        assert_eq!(found.tails.len(), expected);
+    }
 }

@@ -157,7 +157,7 @@ fn attribute(record: &Record) -> bool {
     record.name.ends_with("-attrib")
 }
 
-fn same_content(before: &Record, after: &Record) -> bool {
+pub(crate) fn same_content(before: &Record, after: &Record) -> bool {
     if before.name != after.name {
         return false;
     }

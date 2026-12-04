@@ -20,10 +20,10 @@ const MAX_HISTORY_TAIL_WORK: usize = 1 << 21;
 // resource-cap: MAX_HISTORY_TAIL_TOTAL_WORK = 4
 const MAX_HISTORY_TAIL_TOTAL_WORK: usize = 1 << 28;
 
-/// Allow both touch modes to build their cache entries within a fixed ceiling.
+/// Reserve closure walks and record comparisons for both touch modes.
 fn tail_work_limit(slots: usize, ceiling: usize) -> usize {
     slots
-        .checked_mul(2)
+        .checked_mul(16)
         .and_then(|allowance| MAX_HISTORY_TAIL_WORK.checked_add(allowance))
         .unwrap_or(ceiling)
         .min(ceiling)
@@ -403,7 +403,16 @@ fn changed_after_with_cache(
                         return CachedStateTouch::Bounded;
                     }
                     let bodies = super::body_closures::bodies_touching(topology, &[&changed])
-                        .and_then(|touched| touched.into_iter().next());
+                        .and_then(|touched| touched.into_iter().next())
+                        .map(|bodies| {
+                            bodies
+                                .into_iter()
+                                .filter(|&body| !same_body(history, before, state, body, work))
+                                .collect()
+                        });
+                    if work.exhausted() {
+                        return CachedStateTouch::Bounded;
+                    }
                     CachedStateTouch::Touched(bodies)
                 });
             match cached {
@@ -421,6 +430,116 @@ fn changed_after_with_cache(
         }
     }
     false
+}
+
+fn same_body(
+    history: &AsmHistory,
+    before: &AsmDeltaState,
+    after: &AsmDeltaState,
+    body: i64,
+    work: &WorkBudget,
+) -> bool {
+    let (Some(left), Some(right)) = (history.topology(before), history.topology(after)) else {
+        return false;
+    };
+    let Some(cost) = topology_slots(left)
+        .and_then(|left| topology_slots(right).and_then(|right| left.checked_add(right)))
+    else {
+        work.exhaust();
+        return false;
+    };
+    if !work.charge_by(work_units(cost)) {
+        return false;
+    }
+    let closure = |topology| {
+        let mut slots = BTreeSet::new();
+        super::body_closures::walk_body_closures(topology, |owner, slot| {
+            if owner == body {
+                slots.insert(slot);
+            }
+        })?;
+        Some(slots)
+    };
+    let (Some(left_slots), Some(right_slots)) = (closure(left), closure(right)) else {
+        return false;
+    };
+    if left_slots != right_slots {
+        return false;
+    }
+    macro_rules! rows {
+        ($field:ident, $key:ident) => {
+            if left
+                .$field
+                .iter()
+                .filter(|row| work.charge_by(1) && left_slots.contains(&row.$key))
+                .ne(right
+                    .$field
+                    .iter()
+                    .filter(|row| work.charge_by(1) && right_slots.contains(&row.$key)))
+            {
+                return false;
+            }
+        };
+    }
+    rows!(body_regions, owner_ref);
+    rows!(region_shells, owner_ref);
+    rows!(shell_faces, owner_ref);
+    rows!(shell_wire_edges, owner_ref);
+    rows!(shell_free_vertices, owner_ref);
+    rows!(face_loops, owner_ref);
+    rows!(loop_coedges, owner_ref);
+    rows!(coedge_topology, coedge);
+    rows!(edge_vertices, edge);
+    rows!(face_surfaces, entity);
+    rows!(face_senses, face);
+    rows!(edge_curves, entity);
+    rows!(coedge_pcurves, entity);
+    rows!(vertex_points, entity);
+    rows!(point_positions, point);
+    rows!(surface_radii, surface);
+    rows!(surface_cylinders, surface);
+    rows!(surface_planes, surface);
+    rows!(surface_axes, surface);
+    rows!(curve_axes, curve);
+    rows!(edge_samples, edge);
+    rows!(face_samples, face);
+    if let Some(archive) = history.cached_record_archive() {
+        let older = history
+            .entity_versions(before)
+            .into_iter()
+            .map(|version| {
+                work.charge_by(1);
+                (version.entity_ref, version.record_ref)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let newer = history
+            .entity_versions(after)
+            .into_iter()
+            .map(|version| {
+                work.charge_by(1);
+                (version.entity_ref, version.record_ref)
+            })
+            .collect::<BTreeMap<_, _>>();
+        return left_slots.iter().all(|slot| {
+            older
+                .get(slot)
+                .and_then(|revision| archive.archive.get(revision))
+                .zip(
+                    newer
+                        .get(slot)
+                        .and_then(|revision| archive.archive.get(revision)),
+                )
+                .is_some_and(|(before, after)| {
+                    let Some(cost) = before.tokens.len().checked_add(after.tokens.len()) else {
+                        work.exhaust();
+                        return false;
+                    };
+                    work.charge_by(work_units(cost))
+                        && super::binding::transition_geometry::same_content(before, after)
+                })
+        });
+    }
+    true
 }
 
 pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]) -> Vec<LossNote> {
