@@ -5239,6 +5239,13 @@ entity. Both cap identifiers must be materialized by the table and resolve to
 unique same-feature plane rows. Parallel placed cap equations define a blind
 extent: their absolute normal separation is the length, and their ordered
 signed separation is the direction.
+For a NURBS side-carrier span without a resolved section frame, a unique
+class-`29` table can also identify the end-cap plane when the start and end
+caps each have one same-feature plane row, including a nonvisible row. The
+table must name a source-linked side; an unlinked class-`200` side must name
+one same-feature extrusion row. The end cap selects which end of the carrier
+span is the end of travel. Conflicting cap and carrier evidence leaves this
+carrier inference unresolved.
 Once an admitted recipe establishes linear extrusion, missing placement,
 ordered cap equations, or the rectilinear section-flag witness leave its
 direction and extent unresolved. A history feature identified only by

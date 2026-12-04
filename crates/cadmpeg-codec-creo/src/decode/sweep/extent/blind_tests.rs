@@ -3,7 +3,8 @@
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::ExtrudeExtent;
 use crate::decode::sweep::extent::{
-    blind_extrusion_from_carriers, generated_rectilinear_plane_extent, ExtrusionCarrierSpan,
+    blind_extrusion_from_carriers, generated_nurbs_end_cap, generated_rectilinear_plane_extent,
+    ExtrusionCarrierSpan,
 };
 use crate::decode::sweep::planes::{generated_cap_plane_extent, ordered_parallel_cap_extent};
 use cadmpeg_ir::document::CadIr;
@@ -26,7 +27,7 @@ fn terminal_plane_orients_oppositely_parameterized_extrusion_carriers() {
     ];
     let terminal_plane = [([0.0, 7.5, 0.0], [0.0, 1.0, 0.0])];
     assert_eq!(
-        blind_extrusion_from_carriers(&carriers, &terminal_plane, None),
+        blind_extrusion_from_carriers(&carriers, &terminal_plane, None, None),
         Some((
             ExtrudeExtent::OneSided(NonZeroLength::new(2.0).expect("nonzero length fixture")),
             [0.0, 1.0, 0.0],
@@ -44,10 +45,126 @@ fn terminal_plane_orients_oppositely_parameterized_extrusion_carriers() {
         },
     ];
     assert_eq!(
-        blind_extrusion_from_carriers(&reversed, &terminal_plane, None),
-        blind_extrusion_from_carriers(&carriers, &terminal_plane, None)
+        blind_extrusion_from_carriers(&reversed, &terminal_plane, None, None),
+        blind_extrusion_from_carriers(&carriers, &terminal_plane, None, None)
     );
-    assert!(blind_extrusion_from_carriers(&carriers, &[], None).is_none());
+    assert!(blind_extrusion_from_carriers(&carriers, &[], None, None).is_none());
+}
+
+#[test]
+fn stored_end_cap_orients_a_unidirectional_carrier() {
+    let carriers = [ExtrusionCarrierSpan {
+        starts: vec![[0.0, -1.0, 0.0]],
+        vector: [0.0, 2.0, 0.0],
+    }];
+    let end = PlaneEquation {
+        origin: [0.0, -1.0, 0.0],
+        normal: [0.0, -1.0, 0.0],
+    };
+    let planes = [(end.origin, end.normal)];
+    assert_eq!(
+        blind_extrusion_from_carriers(&carriers, &planes, None, Some(end)),
+        Some((
+            ExtrudeExtent::OneSided(NonZeroLength::new(2.0).expect("nonzero length fixture")),
+            [0.0, -1.0, 0.0],
+        ))
+    );
+    let other_end = PlaneEquation {
+        origin: [0.0, 1.0, 0.0],
+        ..end
+    };
+    assert_eq!(
+        blind_extrusion_from_carriers(&carriers, &planes, None, Some(other_end)),
+        Some((
+            ExtrudeExtent::OneSided(NonZeroLength::new(2.0).expect("nonzero length fixture")),
+            [0.0, 1.0, 0.0],
+        ))
+    );
+}
+
+#[test]
+fn end_cap_role_accepts_an_owned_nonvisible_start_and_unlinked_side() {
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::surface::{BoundaryType, ExtrusionVariant, SurfaceKind, SurfaceRow};
+    let entry = |id, class, source| FeatureEntityTableEntry {
+        entity_id: id,
+        payload: entry_payload(class, source, None, None),
+        prefixed: false,
+        offset: 0,
+        end_offset: 0,
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.entity_tables.push(FeatureEntityTable::new(
+        7,
+        29,
+        vec![
+            entry(31, 204, None),
+            entry(32, 203, None),
+            entry(33, 200, Some(5)),
+            entry(34, 200, None),
+        ],
+        &std::collections::BTreeSet::from([32, 33, 34]),
+        0,
+    ));
+    let row = |id, kind| SurfaceRow {
+        id,
+        kind,
+        feature_id: 7,
+        reversed: false,
+        boundary_type: BoundaryType::Code00,
+        next_surface: 0,
+        offset: 0,
+    };
+    scan.surfaces
+        .nonvisible_rows
+        .push(row(31, SurfaceKind::Plane));
+    scan.surfaces.rows.extend([
+        row(32, SurfaceKind::Plane),
+        row(
+            33,
+            SurfaceKind::Extrusion(ExtrusionVariant::TabulatedCylinder),
+        ),
+        row(
+            34,
+            SurfaceKind::Extrusion(ExtrusionVariant::TabulatedCylinder),
+        ),
+    ]);
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface {
+        id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, -1.0, 0.0),
+                Vector3::new(0.0, -1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("valid plane"),
+        )),
+        source_object: None,
+    });
+    let sources = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let visible = crate::decode::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let plane = generated_nurbs_end_cap(
+        &scan,
+        &ir,
+        &sources,
+        7,
+        &std::collections::BTreeMap::new(),
+        &visible,
+    )
+    .expect("the unique owned cap pair identifies the end");
+    assert_eq!(plane.origin, [0.0, -1.0, 0.0]);
+    scan.surfaces.rows[2].kind = SurfaceKind::Plane;
+    let visible = crate::decode::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    assert!(generated_nurbs_end_cap(
+        &scan,
+        &ir,
+        &sources,
+        7,
+        &std::collections::BTreeMap::new(),
+        &visible
+    )
+    .is_none());
 }
 
 #[test]

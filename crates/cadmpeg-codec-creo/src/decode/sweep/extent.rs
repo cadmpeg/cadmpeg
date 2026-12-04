@@ -10,6 +10,7 @@ use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
 use crate::decode::operation::ExtrudeExtent;
+use crate::decode::uniqueness::exactly_one;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
@@ -18,6 +19,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonZeroLength;
+use std::collections::BTreeMap;
 
 /// General reconstructed sweep-extent geometry tolerance.
 const EPS_SWEEP_EXTENT_GEOMETRY: f64 = 1.0e-9;
@@ -58,6 +60,7 @@ fn blind_extrusion_from_carriers(
     carriers: &[ExtrusionCarrierSpan],
     planes: &[([f64; 3], [f64; 3])],
     transform: Option<&crate::placement::FeatureSectionTransform>,
+    end_cap: Option<PlaneEquation>,
 ) -> Option<(ExtrudeExtent, [f64; 3])> {
     let first = carriers.first()?;
     let first_start = *first.starts.first()?;
@@ -133,7 +136,18 @@ fn blind_extrusion_from_carriers(
             return None;
         }
     }
-    let reverse = if has_opposed_carrier {
+    let reverse = if let (None, Some(cap)) = (transform, end_cap) {
+        let normal = normalize(cap.normal)?;
+        ((dot(normal, direction).abs() - 1.0).abs() <= EPS_SWEEP_EXTENT_DEGENERATE).then_some(())?;
+        let station = dot(cap.origin, direction);
+        if (station - end_station).abs() <= tolerance {
+            false
+        } else if (station - start_station).abs() <= tolerance {
+            true
+        } else {
+            return None;
+        }
+    } else if has_opposed_carrier {
         if let Some(transform) = transform {
             let transform_station = dot(transform.origin(), direction);
             if (transform_station - start_station).abs() <= tolerance {
@@ -167,6 +181,12 @@ fn blind_extrusion_from_carriers(
     } else {
         (direction, start_station, end_station)
     };
+    if let Some(cap) = end_cap {
+        let normal = normalize(cap.normal)?;
+        ((dot(normal, direction).abs() - 1.0).abs() <= EPS_SWEEP_EXTENT_DEGENERATE
+            && (dot(cap.origin, direction) - end_station).abs() <= tolerance)
+            .then_some(())?;
+    }
     if let Some(transform) = transform {
         let normal = transform.normal();
         ((dot(direction, normal).abs() - 1.0).abs() <= EPS_SWEEP_EXTENT_DEGENERATE
@@ -212,7 +232,7 @@ mod tests {
                 vector: [0.0, 0.0, 1.0],
             },
         ];
-        assert!(blind_extrusion_from_carriers(&carriers, &[], None).is_none());
+        assert!(blind_extrusion_from_carriers(&carriers, &[], None, None).is_none());
     }
 }
 
@@ -335,7 +355,9 @@ pub(in super::super) fn generated_bounded_cylinder_extent(
         };
         carriers.push(span);
     }
-    Ok(blind_extrusion_from_carriers(&carriers, &planes, transform))
+    Ok(blind_extrusion_from_carriers(
+        &carriers, &planes, transform, None,
+    ))
 }
 
 pub(in super::super) fn bounded_cylinder_span(
@@ -474,6 +496,66 @@ pub(in super::super) fn nurbs_translation_span(
     }
 }
 
+/// The end-cap plane of a uniquely owned generated extrusion table.
+fn generated_nurbs_end_cap(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+    local_planes: &BTreeMap<u32, PlaneEquation>,
+    visible: &crate::decode::uniqueness::UniqueById<'_, crate::surface::SurfaceRow>,
+) -> Option<PlaneEquation> {
+    let table = exactly_one(
+        scan.features
+            .entity_tables
+            .iter()
+            .filter(|table| table.feature_id == feature_id && table.table_class_id == 29),
+    )?;
+    let mut start = None;
+    let mut end = None;
+    let mut linked_sides = 0;
+    for entry in &table.entries {
+        match (entry.class_id(), entry.source_entity_id()) {
+            (204, None) if start.replace(entry.entity_id).is_none() => {}
+            (203, None) if end.replace(entry.entity_id).is_none() => {}
+            (200, Some(_)) => {
+                let row = visible.get(entry.entity_id)?;
+                (row.feature_id == feature_id
+                    && matches!(
+                        row.kind,
+                        crate::surface::SurfaceKind::Plane
+                            | crate::surface::SurfaceKind::Extrusion(_)
+                    ))
+                .then_some(())?;
+                linked_sides += 1;
+            }
+            (200, None) => {
+                let row = visible.get(entry.entity_id)?;
+                (row.feature_id == feature_id
+                    && matches!(row.kind, crate::surface::SurfaceKind::Extrusion(_)))
+                .then_some(())?;
+            }
+            _ => return None,
+        }
+    }
+    (linked_sides > 0).then_some(())?;
+    let start = start?;
+    let end = end?;
+    (start != end).then_some(())?;
+    for id in [start, end] {
+        let row = exactly_one(
+            scan.surfaces
+                .rows
+                .iter()
+                .chain(&scan.surfaces.nonvisible_rows)
+                .filter(|row| row.id == id),
+        )?;
+        (row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane)
+            .then_some(())?;
+    }
+    reconciled_model_plane(local_planes, ir, source_carriers, end)
+}
+
 pub(in super::super) fn generated_nurbs_translation_extent(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -488,6 +570,7 @@ pub(in super::super) fn generated_nurbs_translation_extent(
     let mut carriers = Vec::new();
     let mut planes = Vec::new();
     let local_planes = placed_planes(scan)?;
+    let visible = crate::decode::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     let mut saw_row = false;
     for row in scan
         .surfaces
@@ -501,7 +584,7 @@ pub(in super::super) fn generated_nurbs_translation_extent(
             crate::surface::SurfaceKind::Extrusion(_) => TranslationExtentSurface::Carrier,
             _ => return Ok(None),
         };
-        if crate::surface::unique_surface_row(&scan.surfaces.rows, row.id) != Some(row) {
+        if visible.get(row.id) != Some(row) {
             return Ok(None);
         }
         let Some(source_geometry) = unique_source_surface_geometry(ir, source_carriers, row.id)
@@ -546,10 +629,20 @@ pub(in super::super) fn generated_nurbs_translation_extent(
             },
         }
     }
-    if !saw_row {
+    if !saw_row || carriers.is_empty() {
         return Ok(None);
     }
-    Ok(blind_extrusion_from_carriers(&carriers, &planes, transform))
+    let end_cap = generated_nurbs_end_cap(
+        scan,
+        ir,
+        source_carriers,
+        feature_id,
+        &local_planes,
+        &visible,
+    );
+    Ok(blind_extrusion_from_carriers(
+        &carriers, &planes, transform, end_cap,
+    ))
 }
 
 struct RectilinearPlaneStation {
