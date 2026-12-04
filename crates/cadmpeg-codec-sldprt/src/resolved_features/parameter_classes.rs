@@ -250,7 +250,10 @@ fn compact_header_witness(lane: &FeatureInputLane) -> bool {
         else {
             continue;
         };
-        if payload.get(header..header.saturating_add(SCALAR_HEADER.len())) == Some(SCALAR_HEADER) {
+        let Some(primary_end) = header.checked_add(SCALAR_HEADER.len()) else {
+            continue;
+        };
+        if payload.get(header..primary_end) == Some(SCALAR_HEADER) {
             return false;
         }
         let Some(short) = header.checked_add(VALUE_ONLY_SCALAR_HEADER.len()) else {
