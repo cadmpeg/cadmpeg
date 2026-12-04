@@ -42944,6 +42944,8 @@ section = "Assembly operands"
 anchor = "This null-construction matrix locator spans 215 bytes."
 size = 215
 
+note = "Registered locator versions 4 and 5 share this exact null-construction matrix layout."
+
 [[record.gap]]
 offset = 0
 size = 56

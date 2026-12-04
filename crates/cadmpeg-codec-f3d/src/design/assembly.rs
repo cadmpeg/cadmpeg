@@ -657,7 +657,7 @@ impl RigidGroupLocatorLayout {
                 null_identity::DISCRIMINATOR,
                 null_identity::ZERO_TAIL,
             ),
-            (5, wide_null::LEN) if assemble => (
+            (4 | 5, wide_null::LEN) if assemble => (
                 false,
                 None,
                 wide_null::IDENTITY_FLAG,
@@ -2005,7 +2005,12 @@ mod tests {
         assert_eq!(layout.transform, Some(58));
         assert!(layout.null_construction);
         assert!(super::RigidGroupLocatorLayout::admit_assemble(registered, 214).is_none());
-        assert!(super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 215).is_none());
+        assert_eq!(
+            super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 215)
+                .unwrap()
+                .offsets(),
+            layout.offsets()
+        );
     }
 
     #[test]

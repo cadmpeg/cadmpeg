@@ -681,6 +681,9 @@ fn a_group_with_one_occurrence_member_stays_unresolved() {
         "{}",
         loss.message
     );
+    assert!(loss
+        .message
+        .contains("only one distinct rigid-group member resolves"));
 }
 
 /// A feature keeps its component where the connector paths do not start

@@ -10902,6 +10902,10 @@ pub(crate) mod assembly_version_five_scope {
 /// Byte offsets for the `assembly_wide_null_matrix_locator` record.
 ///
 /// Spec §Assembly operands. Record length 215 B.
+///
+/// ```text
+/// Registered locator versions 4 and 5 share this exact null-construction matrix layout.
+/// ```
 pub(crate) mod assembly_wide_null_matrix_locator {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 215;

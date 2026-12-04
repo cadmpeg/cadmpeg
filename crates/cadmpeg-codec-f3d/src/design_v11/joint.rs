@@ -769,8 +769,13 @@ impl<'a> Site<'_, 'a> {
                 members.insert(member);
             }
         }
-        if members.len() < 2 {
-            return Err("fewer than two of its members resolve to occurrences");
+        if members.len() == 1 {
+            return Err(
+                "only one distinct rigid-group member resolves; remaining locators stay native",
+            );
+        }
+        if members.is_empty() {
+            return Err("no rigid-group members resolve; locators stay native");
         }
         for (index, locator) in additional.iter().enumerate() {
             let ordinal = index + 2;

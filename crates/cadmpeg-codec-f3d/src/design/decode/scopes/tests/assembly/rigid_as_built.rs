@@ -1276,11 +1276,12 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
 #[test]
 fn ownerless_as_built_reads_registered_wide_connectors() {
     for (count, null_construction) in [(0, false), (0, true), (2, false)] {
-        assert_ownerless_connectors(count, null_construction, false, false);
+        assert_ownerless_connectors(count, null_construction, false, false, 5);
     }
     for (count, empty_properties) in [(0, false), (0, true), (2, true)] {
-        assert_ownerless_connectors(count, true, true, empty_properties);
+        assert_ownerless_connectors(count, true, true, empty_properties, 5);
     }
+    assert_ownerless_connectors(2, true, true, true, 4);
 }
 
 fn assert_ownerless_connectors(
@@ -1288,6 +1289,7 @@ fn assert_ownerless_connectors(
     null_construction: bool,
     alignment_owners: bool,
     empty_properties: bool,
+    locator_version: u32,
 ) {
     let alignment_count = if alignment_owners { 4 } else { 0 };
     let shift = usize::from(empty_properties) * 4;
@@ -1376,8 +1378,14 @@ fn assert_ownerless_connectors(
     scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
     let types = std::collections::HashMap::from([
         (10, (AS_BUILT_SCOPE_TYPE_GUID, 1)),
-        (64, ("2E3AC990-483D-4A55-8662-C064B976A957", 5)),
-        (67, ("2E3AC990-483D-4A55-8662-C064B976A957", 5)),
+        (
+            64,
+            ("2E3AC990-483D-4A55-8662-C064B976A957", locator_version),
+        ),
+        (
+            67,
+            ("2E3AC990-483D-4A55-8662-C064B976A957", locator_version),
+        ),
         (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
         (68, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
     ]);
