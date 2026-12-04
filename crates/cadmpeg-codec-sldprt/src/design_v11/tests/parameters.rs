@@ -135,6 +135,45 @@ fn every_unread_added_parameter_is_named_in_a_loss() {
 }
 
 #[test]
+fn every_untyped_dimension_is_named_in_a_loss() {
+    use super::super::parameters::{Decoded, Entries, Readings};
+    use std::fmt::Write;
+    let mut dimensions = String::new();
+    for i in 0..19 {
+        write!(dimensions, "<Dimension Name=\"D{i}\">3.9</Dimension>").unwrap();
+    }
+    let xml = format!("<Keywords><Feature Name=\"Odd\" Type=\"CustomOperation\" id=\"7\">{dimensions}</Feature></Keywords>");
+    let ir = part_with_history(xml.as_bytes(), &[]);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let decoded = Decoded {
+        parameters: std::collections::HashMap::default(),
+        classes: std::collections::HashMap::default(),
+        stated: std::collections::HashMap::default(),
+        named: std::collections::HashMap::default(),
+    };
+    let readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
+    let timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
+    let (parameters, notes, _) = Entries::new(
+        &native.feature_histories,
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap()
+    .parameters(&ir.design.scopes[0].definition, &readings);
+    assert_eq!(parameters.len(), 19);
+    for parameter in &parameters {
+        assert!(notes.iter().any(|note| note.code
+            == SldprtLossCode::DesignParameterValueUnread.kind()
+            && note.message.contains(parameter.id.as_str())));
+    }
+}
+
+#[test]
 fn native_operation_keeps_properties_and_binds_dimensions() {
     use cadmpeg_ir::design::options::{BlankText, NativeOption};
 

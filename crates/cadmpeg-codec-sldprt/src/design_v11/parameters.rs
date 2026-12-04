@@ -1005,7 +1005,7 @@ impl<'a> Entries<'a> {
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
         let mut unread_added = Vec::new();
-        let mut unvalued = Unvalued::ALL.map(|reason| (reason, NamedCount::default()));
+        let mut unvalued = Unvalued::ALL.map(|reason| (reason, Vec::new()));
         let parameters = self
             .list
             .iter()
@@ -1081,15 +1081,24 @@ impl<'a> Entries<'a> {
                 decided.count()
             )));
         }
-        let unvalued = unvalued
-            .into_iter()
-            .filter(|(_, named)| !named.is_empty())
-            .map(|(reason, named)| format!("{} {} ({named})", named.count(), reason.why()))
-            .collect::<Vec<_>>();
-        if !unvalued.is_empty() {
+        let max_unvalued = unvalued
+            .iter()
+            .map(|(_, names)| names.len())
+            .max()
+            .unwrap_or(0);
+        for start in (0..max_unvalued).step_by(NAMED_INSTANCES_PER_NOTE) {
+            let groups = unvalued
+                .iter()
+                .filter_map(|(reason, names)| {
+                    let chunk =
+                        names.get(start..names.len().min(start + NAMED_INSTANCES_PER_NOTE))?;
+                    (!chunk.is_empty())
+                        .then(|| format!("{} {} ({})", chunk.len(), reason.why(), chunk.join(", ")))
+                })
+                .collect::<Vec<_>>();
             losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
                 "Parameters whose dimension text is a bare number hold no value: {}",
-                unvalued.join("; ")
+                groups.join("; ")
             )));
         }
         (parameters, losses, as_text)
