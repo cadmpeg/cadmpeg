@@ -9,6 +9,12 @@ use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Serialize};
 
+cadmpeg_core::named_optional_field!(
+    deserialize_target_owner_collection_record_index,
+    u32,
+    "target_owner_collection_record_index"
+);
+
 pub(crate) const CONTEXT_TYPE: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
 pub(crate) const OWNER_TYPE: &str = "3A6D1E62-99F8-4E32-BAAA-DBA0A2CFB27C";
 pub(crate) const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
@@ -28,7 +34,11 @@ pub(crate) struct DesignOccurrenceTransferIntent {
     pub(crate) occurrence_record_index: Option<u32>,
     pub(crate) component_record_index: Option<u64>,
     pub(crate) source_owner_component_record_index: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_target_owner_collection_record_index"
+    )]
     pub(crate) target_owner_collection_record_index: Option<u32>,
     pub(crate) target_owner_component_record_index: Option<u32>,
     pub(crate) source_transform: Option<SketchPlacementMatrix>,

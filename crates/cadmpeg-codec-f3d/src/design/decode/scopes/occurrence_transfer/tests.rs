@@ -632,6 +632,7 @@ fn a_cut_source_world_locator_reads_identity_and_checks_its_scope_backlink() {
     let mut types = types();
     types.insert(22, ("2E3AC990-483D-4A55-8662-C064B976A957", 0));
     let records = IndexedRecordOffsets::build(&bytes);
+    assert_eq!(records.offsets(22).len(), 1);
     let intent = occurrence_transfer_intent(&bytes, &records, &scope, &types).unwrap();
     assert_eq!(
         intent.source_transform,

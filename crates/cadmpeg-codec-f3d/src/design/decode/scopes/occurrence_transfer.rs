@@ -1251,7 +1251,10 @@ fn cut_source_world_placement(
         return None;
     }
     let mut found = None;
-    for (at, end) in records.frames(index) {
+    for at in records.offsets(index).iter().copied() {
+        let end = records
+            .next_offset(at.checked_add(indexed_header::LEN)?)
+            .unwrap_or(bytes.len());
         if !matches!(end - at, 97 | 225) || u64::try_from(at).ok()? < scope.paired_byte_offset() {
             continue;
         }
