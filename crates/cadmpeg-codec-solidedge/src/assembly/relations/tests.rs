@@ -220,6 +220,7 @@ fn axial_and_tangent_relations_keep_their_flags() {
             operands: [SECOND, FIRST],
             picks: PICKS,
             flags: 0x8000_3000,
+            offset: 0.0,
         },
         RelationSpec::Tangent {
             id: 33,
@@ -525,6 +526,7 @@ fn a_bad_entry_mark_skips_that_entry_and_continues() {
         operands: [SECOND, FIRST],
         picks: PICKS,
         flags: 0x8000_3000,
+        offset: 0.0,
     };
     let relations = [ground_first(), planar(0x3002, 0.0), axial];
     let mut list = relation_list_body(&[30, 31, 32]);
@@ -657,6 +659,7 @@ fn suppressed_placement_relations_keep_their_operands() {
                 operands: [SECOND, FIRST],
                 picks: PICKS,
                 flags: 0x8000_3008,
+                offset: 0.0,
             },
             32,
             "axial",
@@ -730,5 +733,22 @@ fn angular_operand_directions_are_independent() {
             assert_eq!(angular["flags"], 0x3100);
             assert_eq!(count(&result, "assembly.relation-unread"), 0);
         }
+    }
+}
+
+#[test]
+fn axial_parallel_offsets_use_millimetres() {
+    for (offset, expected) in [(0.0, 0.0), (0.013, 13.0), (0.027, 27.0)] {
+        let result = decode(&[RelationSpec::Axial {
+            id: 32,
+            operands: [SECOND, FIRST],
+            picks: PICKS,
+            flags: 0x3000,
+            offset,
+        }]);
+        let records = records(&result);
+        let axial = records.iter().find(|r| r["kind"] == "axial").unwrap();
+        assert!((axial["offset"].as_f64().unwrap() - expected).abs() <= EPS_VALUE);
+        assert_eq!(axial["operands"].as_array().unwrap().len(), 2);
     }
 }

@@ -752,6 +752,7 @@ A `CLSID_JAsmAxialConstraint` object is 64 bytes long and continues:
 | ---: | --- |
 | 32 | `u32` relation state |
 | 36 | `u32` flags |
+| 40 | `f64` parallel-axis offset, in metres |
 | 52 | `u32` `1` |
 
 A `CLSID_JAsmTangentConstraint` object is 60 bytes long and continues:

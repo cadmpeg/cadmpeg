@@ -206,6 +206,7 @@ pub(crate) enum RelationSpec {
         operands: [u32; 2],
         picks: [u32; 2],
         flags: u32,
+        offset: f64,
     },
     Tangent {
         id: u32,
@@ -315,10 +316,12 @@ impl RelationSpec {
                 operands,
                 picks,
                 flags,
+                offset,
                 ..
             } => {
                 let mut body = Self::pair_body(64, *operands, *picks);
                 put_words(&mut body, 32, &[1, *flags]);
+                put_reals(&mut body, 40, &[*offset]);
                 put_words(&mut body, 52, &[1]);
                 (AXIAL_FORM, body)
             }

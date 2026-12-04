@@ -435,6 +435,8 @@ pub(crate) mod assembly_axial {
     pub(crate) const ONE: usize = 32;
     /// Offset of `flags` (`u32`, little-endian). Spec §9.7.
     pub(crate) const FLAGS: usize = 36;
+    /// Offset of `offset` (`f64`, little-endian). Spec §9.7.
+    pub(crate) const OFFSET: usize = 40;
     /// Offset of `tail` (`u32`, little-endian). Spec §9.7.
     pub(crate) const TAIL: usize = 52;
 }

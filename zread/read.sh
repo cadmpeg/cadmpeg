@@ -12,7 +12,7 @@ import struct
 import subprocess
 
 store = Path(os.environ['SE_PRIVATE_DR'])
-out = Path('.lane/dr1065b-read')
+out = Path('.lane/dr1065b-read2')
 out.mkdir(parents=True, exist_ok=True)
 classes = (
     'CLSID_JAsmGroundConstraint', 'CLSID_SEAssemblyRigidSetConstraint',
@@ -79,8 +79,8 @@ def records(path):
         decl = form if flags & 0x2000 or form >= k or compact[form] == 0xffff else compact[form]
         name = names[decl]
         # Only class identifiers enter returned tables.
-        if name.startswith('CLSID_') and ('Constraint' in name or name in classes):
-            result[name].append(data)
+        if name.startswith('CLSID_'):
+            result[name].append((ident, data))
     return result
 
 def write(name, header, rows):
@@ -97,59 +97,40 @@ def write(name, header, rows):
             size += len(line)
 
 files = sorted((store / 'native').glob('dr1065ba-*.asm'))
-status = []
-loaded = {}
+status, links, checks = [], [], []
 for index, path in enumerate(files):
     try:
-        loaded[path.stem] = (index, records(path))
+        current = records(path)
+        targets = {ident: kind for kind, objects in current.items() for ident, _ in objects}
+        for kind in classes:
+            for ordinal, (_, data) in enumerate(current.get(kind, [])):
+                for at in range(8, len(data) - 3):
+                    target = targets.get(u32(data, at))
+                    if target in ('CLSID_JAsmReference', 'CLSID_JMembassy',
+                                  'CLSID_JAsmConstraintNode', 'CLSID_JAsmConstraintNodes'):
+                        links.append((index, kind, ordinal, at, target))
+                if kind == 'CLSID_JAsmAxialConstraint':
+                    expected = {'dr1065ba-axial5': 0.005,
+                                'dr1065ba-axial9': 0.009}.get(path.stem)
+                    actual = struct.unpack_from('<d', data, 40)[0]
+                    checks.append((index, int(expected is not None and
+                                             abs(actual - expected) < 1e-12)))
         status.append((index, 0))
     except (ValueError, AssertionError, IndexError, struct.error,
             UnicodeError, subprocess.TimeoutExpired):
         status.append((index, 1))
 write('status', 'save_index\texit_status', status)
-write('inventory', 'save_index\trecord_type\tordinal\tlength', (
-    (index, kind, ordinal, len(data))
-    for index, records_ in loaded.values()
-    for kind, objects in sorted(records_.items())
-    for ordinal, data in enumerate(objects)
-))
-for stem, (index, current) in loaded.items():
-    if stem.endswith('-base') or stem.endswith('-start') or stem.endswith('axial5'):
-        continue
-    base = None
-    for suffix in ('-equal', '-operand', '-ratio', '-sense'):
-        if stem.endswith(suffix):
-            base = stem[:-len(suffix)] + '-base'
-    if '-point-' in stem:
-        base = 'dr1065ba-point-start' if 'range' not in stem else 'dr1065ba-point-range5'
-    if stem.endswith('axial9'):
-        base = 'dr1065ba-axial5'
-    if base not in loaded or base == stem:
-        continue
-    left_index, left = loaded[base]
-    rows = []
-    for kind in sorted(set(left) & set(current)):
-        for ordinal, (a, b) in enumerate(zip(left[kind], current[kind])):
-            start = None
-            for offset in range(max(len(a), len(b)) + 1):
-                differs = offset < max(len(a), len(b)) and (
-                    offset >= min(len(a), len(b)) or a[offset] != b[offset])
-                if differs and start is None:
-                    start = offset
-                elif not differs and start is not None:
-                    rows.append((kind, ordinal, len(a), len(b), start, offset - start))
-                    start = None
-    write(f'pair-{left_index}-{index}',
-          'record_type\tordinal\tleft_length\tright_length\tdiff_offset\tdiff_length', rows)
-# Read-back remains private. Return only line counts of automation statuses.
-log = store / 'results' / 'dr1065ba.log'
+write('links', 'save_index\trecord_type\tordinal\toffset\ttarget_type', links)
+write('axial-control', 'save_index\tmatching_count', checks)
+import re
 counts = collections.Counter()
+log = store / 'results' / 'dr1065ba.log'
 if log.is_file():
     with log.open(errors='replace') as stream:
         for line in stream:
             for token in ('FAIL', 'SAVED', 'CALL'):
-                if line.strip().startswith(token + ' '):
+                if re.search(r'\b' + token + r'\s', line):
                     counts[token] += 1
-write('readback', 'status_id\tcount', ((i, counts[t]) for i, t in enumerate(('FAIL', 'SAVED', 'CALL'))))
-write('summary', 'save_count\tparsed_count\tfailed_count', [(len(files), len(loaded), len(files) - len(loaded))])
+write('readback', 'status_id\tcount',
+      ((i, counts[t]) for i, t in enumerate(('FAIL', 'SAVED', 'CALL'))))
 PY

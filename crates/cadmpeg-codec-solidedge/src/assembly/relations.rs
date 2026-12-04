@@ -490,6 +490,7 @@ fn placement(
             check_len(bytes, assembly_axial::LEN, "axial relation")?;
             record.operands = pair(cluster, types, placements, bytes)?;
             record.kind = "axial";
+            record.offset = Some(real(bytes, assembly_axial::OFFSET)? * MM_PER_M);
             record.suppressed = relation_suppressed(bytes, assembly_axial::ONE, &mut notes)?;
             record.flags = Some(word(bytes, assembly_axial::FLAGS)?);
             expect_word(bytes, assembly_axial::TAIL, ONE, &mut notes)?;

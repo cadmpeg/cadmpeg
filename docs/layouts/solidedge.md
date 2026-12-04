@@ -549,13 +549,14 @@ Parsed by:
 | 20 | 4 | `pick_second` | `u32` | little | spec | \| 20 \| identifier of the `CLSID_JMembassy` pick object of the second operand \| |
 | 32 | 4 | `one` | `u32` | little | spec | \| 32 \| `u32` relation state \| |
 | 36 | 4 | `flags` | `u32` | little | spec | \| 36 \| `u32` flags \| |
+| 40 | 8 | `offset` | `f64` | little | spec | \| 40 \| `f64` parallel-axis offset, in metres \| |
 | 52 | 4 | `tail` | `u32` | little | spec | \| 52 \| `u32` `1` \| · value `1` |
 
 Unstated regions:
 
 - `0..8` (8 B): §9.7 states no field before the first operand.
 - `24..32` (8 B): §9.7 states no field between the pick identifiers and offset 32.
-- `40..52` (12 B): §9.7 states these bytes as zero.
+- `48..52` (4 B): §9.7 states these bytes as zero.
 - `56..64` (8 B): §9.7 states these bytes as zero.
 
 ## `assembly_tangent`

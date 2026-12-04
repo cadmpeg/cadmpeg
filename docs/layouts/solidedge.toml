@@ -1276,9 +1276,16 @@ type = "u32"
 source = "spec"
 anchor = "| 36 | `u32` flags |"
 
-[[record.gap]]
+[[record.field]]
+name = "offset"
 offset = 40
-size = 12
+type = "f64"
+source = "spec"
+anchor = "| 40 | `f64` parallel-axis offset, in metres |"
+
+[[record.gap]]
+offset = 48
+size = 4
 note = "§9.7 states these bytes as zero."
 
 [[record.field]]
