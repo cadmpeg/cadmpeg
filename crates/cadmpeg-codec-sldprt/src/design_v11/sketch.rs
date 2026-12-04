@@ -88,7 +88,7 @@ use relations::{native_name, native_options, Minted, Relations};
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
-use crate::design_read::{spatial_sketches, DesignRead};
+use crate::design_read::spatial_sketches;
 use crate::resolved_features::profiles::BLOCK_PROFILE_SKETCH_KEY;
 use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
