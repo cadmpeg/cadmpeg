@@ -109,10 +109,10 @@ The decode result combines neutral IR with the `inventor` native namespace.
 | Presentation | Document-default appearance and supported body/face style joins, with explicit losses for unresolved assignments.                                                                                      |
 | Design       | Parameters, planar sketch graphs, typed feature records, stored-body Base features, derived-part features in segment major versions 19 and 23, and closed extrude, hole, constant-radius fillet, and equal-distance and joined unequal two-distance chamfer branches when every typed operand and result-body join resolves. |
 
-A Base feature transfers as `StoredGeometry` when its source wrapper has a null
+A Base feature transfers as `Stored` when its source wrapper has a null
 body reference or resolves to a stored carrier, and its result wrapper resolves
 to one body in the current model carrier. The feature result keeps the result wrapper's
-native identity. The `result_body_link` source property names the typed
+native identity. The `inventor:base_result_body_link` native option names the typed
 kernel-entity link that supplies the carrier and body key. These links share the
 `pm_dc_kernel_entity_links` native arena, with their own segment tokens. History
 order, dependencies, and suppression state stay on the feature. The current body
@@ -129,7 +129,7 @@ ACIS binary carriers use the 32-bit ACIS header and SAB grammar at every save
 format. Majors 217 and 218 are the verified bands; a carrier outside them is
 framed and decoded the same way, reports the non-primary `acis:` layer as
 `Admission::Unverified` naming the nearer verified band, and charges
-`source.dialect-unverified`. The embedded carrier and the exact extracted carrier
+`source.kernel-dialect-unverified`. The embedded carrier and the exact extracted carrier
 use the same decoder and must produce equal normalized geometry and validation
 findings. Other ACIS save-format bands remain retained carriers and produce a
 blocking `geometry_not_transferred` loss.
@@ -150,7 +150,7 @@ centimetres to neutral millimetres. Suppressed occurrences transfer hidden
 visibility; a suppressed occurrence without graphics placement may use the
 identity transform.
 
-External prototypes remain unresolved `PrototypeReference` values. Local
+External prototypes remain product definitions with `Storage::External`. Local
 prototypes, nested parent links, exceptional transform branches, and project
 resolution are outside the current semantic envelope. A future resolver must
 be an explicit operation above the codec with user-supplied roots, identity
