@@ -594,3 +594,45 @@ pub(crate) mod assembly_ratio_value {
     /// Offset of `value` (`f64`, little-endian). Spec §9.10.
     pub(crate) const VALUE: usize = 8;
 }
+
+/// Byte offsets for the `assembly_rigid_set` record.
+///
+/// Spec §9.11. Record length 28 B.
+pub(crate) mod assembly_rigid_set {
+    /// Record length in bytes. Spec §9.11.
+    pub(crate) const LEN: usize = 28;
+    /// Offset of `references` (`u32[2]`, little-endian). Spec §9.11.
+    pub(crate) const REFERENCES: usize = 20;
+}
+
+/// Byte offsets for the `assembly_coordinate_system` record.
+///
+/// Spec §9.11. Record length 180 B.
+pub(crate) mod assembly_coordinate_system {
+    /// Record length in bytes. Spec §9.11.
+    pub(crate) const LEN: usize = 180;
+    /// Offset of `references_first` (`u32[2]`, little-endian). Spec §9.11.
+    pub(crate) const REFERENCES_FIRST: usize = 8;
+    /// Offset of `picks_first` (`u32[2]`, little-endian). Spec §9.11.
+    pub(crate) const PICKS_FIRST: usize = 16;
+    /// Offset of `references_second` (`u32[2]`, little-endian). Spec §9.11.
+    pub(crate) const REFERENCES_SECOND: usize = 60;
+    /// Offset of `picks_second` (`u32[2]`, little-endian). Spec §9.11.
+    pub(crate) const PICKS_SECOND: usize = 68;
+    /// Offset of `references_third` (`u32[2]`, little-endian). Spec §9.11.
+    pub(crate) const REFERENCES_THIRD: usize = 124;
+    /// Offset of `picks_third` (`u32[2]`, little-endian). Spec §9.11.
+    pub(crate) const PICKS_THIRD: usize = 132;
+}
+
+/// Byte offsets for the `assembly_center_plane` record.
+///
+/// Spec §9.11. Record length 52 B.
+pub(crate) mod assembly_center_plane {
+    /// Record length in bytes. Spec §9.11.
+    pub(crate) const LEN: usize = 52;
+    /// Offset of `references` (`u32[4]`, little-endian). Spec §9.11.
+    pub(crate) const REFERENCES: usize = 8;
+    /// Offset of `picks` (`u32[4]`, little-endian). Spec §9.11.
+    pub(crate) const PICKS: usize = 24;
+}

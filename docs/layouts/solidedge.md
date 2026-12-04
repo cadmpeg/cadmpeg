@@ -731,3 +731,58 @@ Parsed by:
 Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
+
+## `assembly_rigid_set`
+
+Spec §9.11 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 8 | `references` | `u32[2]` | little | spec | A `CLSID_SEAssemblyRigidSetConstraint` object is 28 bytes long. |
+
+Unstated regions:
+
+- `0..20` (20 B): No field is stated in this range.
+
+## `assembly_coordinate_system`
+
+Spec §9.11 · layout: byte offsets · size: 180 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `references_first` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 16 | 8 | `picks_first` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 60 | 8 | `references_second` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 68 | 8 | `picks_second` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 124 | 8 | `references_third` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 132 | 8 | `picks_third` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+
+Unstated regions:
+
+- `0..8` (8 B): No field is stated in this range.
+- `24..60` (36 B): No field is stated in this range.
+- `76..124` (48 B): No field is stated in this range.
+- `140..180` (40 B): No field is stated in this range.
+
+## `assembly_center_plane`
+
+Spec §9.11 · layout: byte offsets · size: 52 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 16 | `references` | `u32[4]` | little | spec | A `CLSID_SECenterPlaneConstraint` object is 52 bytes long. |
+| 24 | 16 | `picks` | `u32[4]` | little | spec | A `CLSID_SECenterPlaneConstraint` object is 52 bytes long. |
+
+Unstated regions:
+
+- `0..8` (8 B): No field is stated in this range.
+- `40..52` (12 B): No field is stated in this range.

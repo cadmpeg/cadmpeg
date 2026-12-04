@@ -1792,3 +1792,125 @@ offset = 8
 type = "f64"
 source = "spec"
 anchor = "has class `CLSID_JDoubleValue` and stores its dimensionless `f64` value at"
+
+[[record]]
+name = "assembly_rigid_set"
+kind = "byte"
+size = 28
+section = "9.11"
+anchor = "A `CLSID_SEAssemblyRigidSetConstraint` object is 28 bytes long."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "No field is stated in this range."
+
+[[record.field]]
+name = "references"
+offset = 20
+type = "u32[2]"
+source = "spec"
+anchor = "A `CLSID_SEAssemblyRigidSetConstraint` object is 28 bytes long."
+
+[[record]]
+name = "assembly_coordinate_system"
+kind = "byte"
+size = 180
+section = "9.11"
+anchor = "A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "No field is stated in this range."
+
+[[record.field]]
+name = "references_first"
+offset = 8
+type = "u32[2]"
+source = "spec"
+anchor = "A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long."
+
+[[record.field]]
+name = "picks_first"
+offset = 16
+type = "u32[2]"
+source = "spec"
+anchor = "A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long."
+
+[[record.gap]]
+offset = 24
+size = 36
+note = "No field is stated in this range."
+
+[[record.field]]
+name = "references_second"
+offset = 60
+type = "u32[2]"
+source = "spec"
+anchor = "A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long."
+
+[[record.field]]
+name = "picks_second"
+offset = 68
+type = "u32[2]"
+source = "spec"
+anchor = "A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long."
+
+[[record.gap]]
+offset = 76
+size = 48
+note = "No field is stated in this range."
+
+[[record.field]]
+name = "references_third"
+offset = 124
+type = "u32[2]"
+source = "spec"
+anchor = "A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long."
+
+[[record.field]]
+name = "picks_third"
+offset = 132
+type = "u32[2]"
+source = "spec"
+anchor = "A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long."
+
+[[record.gap]]
+offset = 140
+size = 40
+note = "No field is stated in this range."
+
+[[record]]
+name = "assembly_center_plane"
+kind = "byte"
+size = 52
+section = "9.11"
+anchor = "A `CLSID_SECenterPlaneConstraint` object is 52 bytes long."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "No field is stated in this range."
+
+[[record.field]]
+name = "references"
+offset = 8
+type = "u32[4]"
+source = "spec"
+anchor = "A `CLSID_SECenterPlaneConstraint` object is 52 bytes long."
+
+[[record.field]]
+name = "picks"
+offset = 24
+type = "u32[4]"
+source = "spec"
+anchor = "A `CLSID_SECenterPlaneConstraint` object is 52 bytes long."
+
+[[record.gap]]
+offset = 40
+size = 12
+note = "No field is stated in this range."

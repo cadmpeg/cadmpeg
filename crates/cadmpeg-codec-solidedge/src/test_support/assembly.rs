@@ -4,7 +4,7 @@
 use super::{cluster_and_map, document, put_reals, put_words, type_table, Object};
 
 /// The class names of an assembly document, by form.
-const ASSEMBLY_CLASSES: [&str; 13] = [
+const ASSEMBLY_CLASSES: [&str; 16] = [
     "References Collection Object",
     "CLSID_JAsmReference",
     "CLSID_JSite",
@@ -18,6 +18,9 @@ const ASSEMBLY_CLASSES: [&str; 13] = [
     "CLSID_JAsmPointConstraint",
     "CLSID_JAsmGearConstraint",
     "CLSID_JDoubleValue",
+    "CLSID_SEAssemblyRigidSetConstraint",
+    "CLSID_JAsmCoordinateSystemConstraint",
+    "CLSID_SECenterPlaneConstraint",
 ];
 const COLLECTION_FORM: u16 = 0;
 const REFERENCE_FORM: u16 = 1;
@@ -171,6 +174,12 @@ pub(crate) fn assembly_document_with_structure(
 /// One relation object of an assembly.
 #[derive(Clone)]
 pub(crate) enum RelationSpec {
+    OperandSlots {
+        id: u32,
+        form: u16,
+        len: usize,
+        words: Vec<(usize, u32)>,
+    },
     Point {
         id: u32,
         operands: [u32; 2],
@@ -237,7 +246,8 @@ impl RelationSpec {
     /// The object identifier.
     pub(crate) fn id(&self) -> u32 {
         match self {
-            Self::Point { id, .. }
+            Self::OperandSlots { id, .. }
+            | Self::Point { id, .. }
             | Self::Gear { id, .. }
             | Self::Ground { id, .. }
             | Self::Planar { id, .. }
@@ -260,6 +270,15 @@ impl RelationSpec {
 
     fn object(&self) -> Object {
         let (form, body) = match self {
+            Self::OperandSlots {
+                form, len, words, ..
+            } => {
+                let mut body = vec![0; len - 8];
+                for &(at, value) in words {
+                    put_words(&mut body, at, &[value]);
+                }
+                (*form, body)
+            }
             Self::Point {
                 operands,
                 picks,

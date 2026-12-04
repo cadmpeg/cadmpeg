@@ -752,3 +752,52 @@ fn axial_parallel_offsets_use_millimetres() {
         assert_eq!(axial["operands"].as_array().unwrap().len(), 2);
     }
 }
+
+#[test]
+fn further_relation_operand_slots_keep_order_and_repeats() {
+    for (form, len, kind, groups) in [
+        (13, 28, "rigid-set", vec![(20, None, 2)]),
+        (
+            14,
+            180,
+            "coordinate-system",
+            vec![(8, Some(16), 2), (60, Some(68), 2), (124, Some(132), 2)],
+        ),
+        (15, 52, "centre-plane", vec![(8, Some(24), 4)]),
+    ] {
+        let mut words = Vec::new();
+        let mut expected = Vec::new();
+        for (references, picks, count) in groups {
+            for slot in 0..count {
+                let reference = if slot % 2 == 0 { SECOND } else { FIRST };
+                words.push((references + slot * 4, reference));
+                let picked = picks.map(|at| {
+                    let id = PICKS[1 - slot % 2];
+                    words.push((at + slot * 4, id));
+                    id
+                });
+                expected.push((reference, picked));
+            }
+        }
+        let result = decode(&[RelationSpec::OperandSlots {
+            id: 30,
+            form,
+            len,
+            words,
+        }]);
+        let records = records(&result);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["kind"], kind);
+        let operands = records[0]["operands"].as_array().unwrap();
+        assert_eq!(operands.len(), expected.len());
+        for (operand, (reference, picked)) in operands.iter().zip(expected) {
+            assert_eq!(operand["reference"], reference);
+            if let Some(pick) = picked {
+                assert_eq!(operand["pick"], pick);
+            } else {
+                assert!(operand.get("pick").is_none());
+            }
+        }
+        assert!(count(&result, "assembly.relation-unread") > 0);
+    }
+}

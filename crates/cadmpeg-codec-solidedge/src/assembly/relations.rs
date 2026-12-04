@@ -34,9 +34,10 @@ use serde::Serialize;
 
 use crate::extents::MM_PER_M;
 use crate::layout::{
-    assembly_angular, assembly_angular_operand, assembly_axial, assembly_gear, assembly_ground,
-    assembly_planar, assembly_plane_pick, assembly_point, assembly_ratio_value, assembly_tangent,
-    constraint_entry, constraints_collection,
+    assembly_angular, assembly_angular_operand, assembly_axial, assembly_center_plane,
+    assembly_coordinate_system, assembly_gear, assembly_ground, assembly_planar,
+    assembly_plane_pick, assembly_point, assembly_ratio_value, assembly_rigid_set,
+    assembly_tangent, constraint_entry, constraints_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -51,6 +52,9 @@ const AXIAL_CLASS: &str = "CLSID_JAsmAxialConstraint";
 const TANGENT_CLASS: &str = "CLSID_JAsmTangentConstraint";
 const POINT_CLASS: &str = "CLSID_JAsmPointConstraint";
 const GEAR_CLASS: &str = "CLSID_JAsmGearConstraint";
+const RIGID_CLASS: &str = "CLSID_SEAssemblyRigidSetConstraint";
+const COORDINATE_CLASS: &str = "CLSID_JAsmCoordinateSystemConstraint";
+const CENTER_CLASS: &str = "CLSID_SECenterPlaneConstraint";
 const ANGULAR_CLASS: &str = "CLSID_JAsmAngularConstraint";
 /// The `u32` words of a relation object that the specification states as `1`.
 const ONE: u32 = 1;
@@ -428,6 +432,60 @@ fn placement(
         ..RelationRecord::default()
     };
     match class {
+        RIGID_CLASS | COORDINATE_CLASS | CENTER_CLASS => {
+            let (len, kind, groups): (usize, &str, &[(usize, Option<usize>, usize)]) = match class {
+                RIGID_CLASS => (
+                    assembly_rigid_set::LEN,
+                    "rigid-set",
+                    &[(assembly_rigid_set::REFERENCES, None, 2)],
+                ),
+                CENTER_CLASS => (
+                    assembly_center_plane::LEN,
+                    "centre-plane",
+                    &[(
+                        assembly_center_plane::REFERENCES,
+                        Some(assembly_center_plane::PICKS),
+                        4,
+                    )],
+                ),
+                _ => (
+                    assembly_coordinate_system::LEN,
+                    "coordinate-system",
+                    &[
+                        (
+                            assembly_coordinate_system::REFERENCES_FIRST,
+                            Some(assembly_coordinate_system::PICKS_FIRST),
+                            2,
+                        ),
+                        (
+                            assembly_coordinate_system::REFERENCES_SECOND,
+                            Some(assembly_coordinate_system::PICKS_SECOND),
+                            2,
+                        ),
+                        (
+                            assembly_coordinate_system::REFERENCES_THIRD,
+                            Some(assembly_coordinate_system::PICKS_THIRD),
+                            2,
+                        ),
+                    ],
+                ),
+            };
+            check_len(bytes, len, kind)?;
+            record.kind = kind;
+            for &(references, picks, count) in groups {
+                for slot in 0..count {
+                    let picked = picks
+                        .map(|at| pick(cluster, types, word(bytes, at + slot * 4)?))
+                        .transpose()?;
+                    record.operands.push(operand_record(
+                        placements,
+                        word(bytes, references + slot * 4)?,
+                        picked,
+                    )?);
+                }
+            }
+            notes.push("relation controls are unread; pick slots are associated with reference slots in stored order".into());
+        }
         POINT_CLASS => {
             check_len(bytes, assembly_point::LEN, "point relation")?;
             record.kind = "point";
@@ -615,9 +673,10 @@ fn read_relation(
         .ok_or_else(|| "the object is not in the cluster".to_owned())?;
     match types.class_name(object.form, object.flags) {
         Some(GROUND_CLASS) => ground(placements, &object),
-        Some(class @ (PLANAR_CLASS | AXIAL_CLASS | TANGENT_CLASS | POINT_CLASS | GEAR_CLASS)) => {
-            placement(cluster, types, placements, &object, class)
-        }
+        Some(
+            class @ (PLANAR_CLASS | AXIAL_CLASS | TANGENT_CLASS | POINT_CLASS | GEAR_CLASS
+            | RIGID_CLASS | COORDINATE_CLASS | CENTER_CLASS),
+        ) => placement(cluster, types, placements, &object, class),
         Some(ANGULAR_CLASS) => angular(cluster, types, placements, &object),
         Some(other) => Err(format!("the object is of class {other}")),
         None => Err("the object has no class".into()),

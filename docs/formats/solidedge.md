@@ -811,6 +811,23 @@ and 28 identify the first and second ratio value objects. Each value object
 has class `CLSID_JDoubleValue` and stores its dimensionless `f64` value at
 offset 8. The `u32` at offset 32 is `1`; the `u32` at offset 36 holds flags.
 
+### 9.11 Rigid set, coordinate-system and centre-plane operands
+
+A `CLSID_SEAssemblyRigidSetConstraint` object is 28 bytes long.
+Its two `u32` occurrence references are at offsets 20 and 24.
+
+A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long.
+It holds three groups of two occurrence references and two pick identifiers.
+The groups start at offsets 8, 60 and 124. In each group, the two
+`u32` occurrence references precede the two `u32` pick identifiers.
+The stored order of all six reference slots is retained, including repeats.
+
+A `CLSID_SECenterPlaneConstraint` object is 52 bytes long.
+Four `u32` occurrence references start at offset 8. Four `u32` pick
+identifiers start at offset 24. Repeated references occupy separate slots.
+Occurrence references name `CLSID_JAsmReference` objects. Pick identifiers
+name `CLSID_JMembassy` objects.
+
 ## 10. Kernel stream map
 
 The `PARASOLID` storage contains binary kernel streams. A primary partition
