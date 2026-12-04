@@ -6,9 +6,9 @@ use crate::design::sketches::{
 };
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::SpatialSketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SpatialSketchId;
 
 use super::{
     certified_profiles, distinct_profiles, stored_region_profiles, SpatialFrame,

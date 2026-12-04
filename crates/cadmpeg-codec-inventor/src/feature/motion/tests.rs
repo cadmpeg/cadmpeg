@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::compact_matrix::CompactMatrix;
+use crate::feature::maps::BodyDecision;
 use crate::feature::motion::*;
+use crate::feature::operation::{operands::FaceRead, Operation};
 use crate::feature::tests::{test_feature, test_header};
 use crate::feature::{
     feature_property_parser, parse_face_item, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE,
@@ -12,9 +14,6 @@ use crate::sketch::PmDcTransformPayload;
 use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::direct_edit::FaceMotion;
-use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
-use cadmpeg_ir::features::FeatureOperation;
 
 fn reference(index: u32) -> PmDcReference {
     PmDcReference::new(index, true).expect("valid synthetic motion")
@@ -165,20 +164,20 @@ fn one_transform_moves_every_selected_persistent_body_in_millimetres() {
         [0.0, 0.0, 0.0, 1.0],
     ])];
     let motion = decode_fixture(&source, &props, &transforms).expect("valid synthetic motion");
-    let Some(FeatureOperation::MoveBody {
-        bodies: BodySelection::Local { bodies, native },
+    let Operation::MoveBody {
+        bodies,
         translation,
         rotation,
         copies,
-    }) = motion.operation.arena()
+    } = motion.operation
     else {
         panic!("body move")
     };
-    assert_eq!(
-        bodies.iter().map(String::as_str).collect::<Vec<_>>(),
-        [props[2].id(), props[3].id()]
-    );
-    assert_eq!(native.as_str(), props[0].id());
+    let BodyDecision::Local { names, native } = bodies.decision else {
+        panic!("local bodies")
+    };
+    assert_eq!(names, [props[2].id(), props[3].id()]);
+    assert_eq!(native, props[0].id());
     assert_eq!(translation.get(), Vector3::new(10.0, -20.0, 30.0));
     assert!(rotation.is_none());
     assert_eq!(copies, 0);
@@ -471,19 +470,17 @@ fn a_face_translation_keeps_the_face_selection_and_affected_body_distinct() {
     ])];
     let motion = decode_fixture(&source, &props, &transforms).expect("valid synthetic motion");
     assert_eq!(motion.bodies, [props[2].id()]);
-    let Some(FeatureOperation::MoveFace {
-        faces: FaceSelection::Native(native),
-        motion: FaceMotion::Translate {
-            distance,
-            direction,
-        },
-    }) = motion.operation.arena()
+    let Operation::MoveFaces {
+        faces: FaceRead::Native(native),
+        distance,
+        direction,
+    } = motion.operation
     else {
         panic!("face translation")
     };
     assert_eq!(native, props[0].id());
     assert_eq!(distance.get(), 20.0);
-    assert_eq!(direction.get(), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(*direction.as_raw(), Vector3::new(1.0, 0.0, 0.0));
     let face_item = props.pop().expect("synthetic face item");
     props.push(property(
         7,
@@ -820,27 +817,28 @@ fn each_body_motion_class_resolves_the_same_wrapper_join() {
     .expect("decode context");
     for class in [MOVE_CLASS_ID, MOVE_BODY_CLASS_ID, ROTATE_CLASS_ID] {
         let label = crate::feature::tests::test_label(0, 1, class, &[]);
-        let (_, result) = crate::feature::tests::copies::motion(&ctx, &source, &label, &index)
+        let result = crate::feature::motion::project(&ctx, &source, &label, &index)
             .expect("admitted body motion")
             .expect("project body motion");
         let mut operation = decode_fixture(&source, &props, &transforms)
             .expect("body motion")
             .operation;
         operation.resolve(&joins, &std::collections::HashSet::new(), None, false);
-        let Some(FeatureOperation::MoveBody {
-            bodies: BodySelection::Resolved { bodies, native },
-            rotation,
-            ..
-        }) = operation.arena()
+        let Operation::MoveBody {
+            bodies, rotation, ..
+        } = operation
         else {
             panic!("resolved body motion")
         };
-        assert_eq!(&*bodies, &[first.clone(), second.clone()]);
+        let BodyDecision::Named { bodies, native } = bodies.decision else {
+            panic!("named bodies")
+        };
+        assert_eq!(bodies, [first.clone(), second.clone()]);
         assert_eq!(native, props[0].id());
         assert!(rotation.is_some());
         assert_eq!(
             result
-                .bodies()
+                .bodies
                 .iter()
                 .map(cadmpeg_core::text::NonBlankString::as_str)
                 .collect::<Vec<_>>(),

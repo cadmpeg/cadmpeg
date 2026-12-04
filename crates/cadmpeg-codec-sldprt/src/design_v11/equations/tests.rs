@@ -5,11 +5,11 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self as expr, Expression, ExpressionDialect, ExpressionToken};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
@@ -929,9 +929,11 @@ fn a_part_that_states_no_design_names_its_equation_lines() {
 
 #[test]
 fn a_part_with_sketches_and_no_history_reads_its_equation_lines() {
-    let (mut ir, _) = crate::design_v11::tests::sketch_and_extrude();
-    let losses = crate::design_v11::tests::outside_history::project_with(
+    let (mut ir, read) = crate::design_v11::tests::state_zero::read_fixture(10.0);
+    let losses = crate::design_v11::tests::outside_history::project_from_read(
         &mut ir,
+        &read,
+        &[],
         &[],
         &[],
         managers(&[(0, Some(&["\"width\" = 4"]))]),

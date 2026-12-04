@@ -200,7 +200,6 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
     );
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 2);
-    assert!(ir.model.features.is_empty());
 
     let [root] = ir.model.product_definitions.as_slice() else {
         panic!("one root definition");
@@ -226,6 +225,7 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
         id: group,
         kind: UnorderedKind::Group,
         members,
+        ..
     }] = ir.design.containers.as_slice()
     else {
         panic!("one unordered group");
@@ -1067,12 +1067,12 @@ fn reals<const N: usize>(values: [f64; N]) -> NativeOption {
 
 fn position(x: f64, y: f64, z: f64) -> NativeOption {
     let [x, y, z] = [x, y, z].map(|value| FiniteReal::new(value).expect("finite"));
-    NativeOption::Point(cadmpeg_ir::features::geometry::FinitePoint3::from_coordinates(x, y, z))
+    NativeOption::Point(cadmpeg_ir::units::FinitePoint3::from_coordinates(x, y, z))
 }
 
 fn direction(x: f64, y: f64, z: f64) -> NativeOption {
     NativeOption::Vector(
-        cadmpeg_ir::features::geometry::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+        cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
             .expect("finite"),
     )
 }

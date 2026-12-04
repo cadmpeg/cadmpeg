@@ -1240,12 +1240,10 @@ fn counterbore_bore_patches_inherit_the_unique_larger_cylinder_frame() {
     assert_eq!(
         counterbore_axis_placement_from_sources(&sources, &existing, 0.625),
         Some(HolePlacement::Axis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                 .expect("finite point fixture"),
-            axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0
-            ))
-            .expect("valid direction fixture"),
+            axis: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0))
+                .expect("valid direction fixture"),
         })
     );
     let mut conflicting_patch = existing.clone();
@@ -1315,12 +1313,10 @@ fn counterbore_step_support_supplies_only_its_unoriented_normal_axis() {
     assert_eq!(
         counterbore_support_axis_placement(9, &table, &rows, std::slice::from_ref(&frame)),
         Some(HolePlacement::Axis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0))
+            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0))
                 .expect("finite point fixture"),
-            axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, -1.0, 0.0
-            ))
-            .expect("valid direction fixture"),
+            axis: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, -1.0, 0.0))
+                .expect("valid direction fixture"),
         })
     );
     assert!(
@@ -1353,12 +1349,10 @@ fn simple_drilled_axis_accepts_only_coaxial_dimension_matched_carriers() {
     assert_eq!(
         simple_drilled_axis_placement_from_frames(&[first, shifted], 0.5),
         Some(HolePlacement::Axis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, -3.0, 4.0))
+            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, -3.0, 4.0))
                 .expect("finite point fixture"),
-            axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .expect("valid direction fixture"),
+            axis: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
+                .expect("valid direction fixture"),
         })
     );
     assert!(simple_drilled_axis_placement_from_frames(&[], 0.5).is_none());

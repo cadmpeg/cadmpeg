@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -76,6 +76,31 @@ fn two_configuration_part() -> Vec<u8> {
     source
 }
 
+/// Reconstruct the writer's configuration reading from the native records and design.
+fn configuration_read(
+    ir: &cadmpeg_ir::CadIr,
+) -> Vec<crate::design_read::configurations::Configuration> {
+    let native = crate::test_support::native::sldprt_native(ir);
+    let mut configurations =
+        crate::design_read::configurations::read(&native.feature_histories).unwrap();
+    let active = ir.design.scopes[0].active_configuration.as_ref().unwrap();
+    let current = configurations
+        .iter_mut()
+        .find(|configuration| &configuration.id == active)
+        .unwrap();
+    current.active = true;
+    current.bodies = Some(
+        ir.geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap(),
+    );
+    configurations
+}
+
 #[test]
 fn geometry_edit_replaces_each_generated_configuration_partition() {
     let source = two_configuration_part();
@@ -116,16 +141,16 @@ fn geometry_edit_replaces_each_generated_configuration_partition() {
     let regenerated = SldprtCodec
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(
-        regenerated
+    let scope = &regenerated.ir().design.scopes[0];
+    assert!(scope
+        .active_configuration
+        .as_ref()
+        .is_some_and(|active| regenerated
             .ir()
-            .model
+            .design
             .configurations
             .iter()
-            .filter(|configuration| configuration.active)
-            .count(),
-        1
-    );
+            .any(|configuration| &configuration.id == active)));
 }
 
 #[test]
@@ -172,10 +197,12 @@ fn semantic_writer_round_trips_active_configuration() {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    assert!(decoded.ir().model.configurations[0].active);
-    assert!(!decoded.ir().model.configurations[1].active);
-
-    let configuration = decoded.ir().model.configurations[1].id.clone();
+    let configurations = &decoded.ir().design.configurations;
+    assert_eq!(
+        decoded.ir().design.scopes[0].active_configuration.as_ref(),
+        Some(&configurations[0].id)
+    );
+    let configuration = configurations[1].id.clone();
     let scope = decoded.ir().design.scopes[0].definition.clone();
     decoded
         .ir_mut()
@@ -184,8 +211,12 @@ fn semantic_writer_round_trips_active_configuration() {
         .set_active_configuration(&scope, &configuration)
         .unwrap();
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
-    assert!(!regenerated.ir().model.configurations[0].active);
-    assert!(regenerated.ir().model.configurations[1].active);
+    assert_eq!(
+        regenerated.ir().design.scopes[0]
+            .active_configuration
+            .as_ref(),
+        Some(&configuration)
+    );
     assert_eq!(
         regenerated.ir().source.as_ref().unwrap().attributes["sw_configuration_name"],
         "Manufacturing & QA"
@@ -200,7 +231,7 @@ fn the_first_configuration_is_assumed_active_where_none_is() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let mut configurations = crate::test_support::design_read::read_of(decoded.ir()).configurations;
+    let mut configurations = configuration_read(decoded.ir());
     configurations[1].active = false;
     let assumed = crate::writer::reduce::active_configuration(&mut configurations).unwrap();
     let first = &configurations[0];
@@ -216,7 +247,7 @@ fn a_repeated_or_absent_configuration_source_index_is_assigned() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let mut configurations = crate::test_support::design_read::read_of(decoded.ir()).configurations;
+    let mut configurations = configuration_read(decoded.ir());
     configurations[1].source_index = Some(0);
     let expected = format!("{} source index 0 repeats", configurations[1].id.as_str());
     let assigned = crate::writer::assign_configuration_indices(&mut configurations).unwrap();
@@ -225,7 +256,7 @@ fn a_repeated_or_absent_configuration_source_index_is_assigned() {
         "{assigned:?}"
     );
 
-    let mut configurations = crate::test_support::design_read::read_of(decoded.ir()).configurations;
+    let mut configurations = configuration_read(decoded.ir());
     let vacated = configurations
         .iter()
         .position(|configuration| configuration.bodies.as_deref().is_some())
@@ -244,8 +275,7 @@ fn empty_and_repeated_configuration_names_are_replaced() {
         )
         .unwrap();
     let assigned = |name: &str| {
-        let mut configurations =
-            crate::test_support::design_read::read_of(decoded.ir()).configurations;
+        let mut configurations = configuration_read(decoded.ir());
         configurations[0].name = Some(name.to_owned());
         crate::writer::assign_configuration_indices(&mut configurations)
             .unwrap()
@@ -1097,21 +1127,23 @@ fn semantic_writer_preserves_idless_feature_tree_nodes() {
         native[2].tree_parent_record_id(),
         Some(native[1].id.as_str())
     );
-    assert_eq!(
-        decoded
-            .ir()
-            .model
-            .feature_parent(&decoded.ir().model.features[1].id),
-        Some(&decoded.ir().model.features[0].id)
-    );
-    assert_eq!(
-        decoded
-            .ir()
-            .model
-            .feature_parent(&decoded.ir().model.features[2].id),
-        Some(&decoded.ir().model.features[1].id)
-    );
-    decoded.ir_mut().design.features[2].name = Some("Edited Profile".into());
+    let profile_ref = native[2].id.clone();
+    {
+        let mut ir = decoded.ir_mut();
+        let profile = ir
+            .design
+            .features
+            .iter_mut()
+            .find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(profile_ref.as_str())
+            })
+            .expect("profile is stated in the design");
+        profile.name = Some("Edited Profile".into());
+    }
 
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     let native = &sldprt_native(regenerated.ir()).feature_histories[0].features;
@@ -1152,17 +1184,15 @@ fn semantic_writer_applies_design_parameter_edits() {
         sldprt_native(regenerated.ir()).feature_histories[0].features[0].parameters["Depth"],
         "20mm"
     );
-    assert_eq!(
-        regenerated
-            .ir()
-            .model
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "Depth")
-            .unwrap()
-            .expression,
-        "20mm"
-    );
+    let parameter = regenerated
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.name.as_ref().is_some_and(|name| name == "Depth"))
+        .expect("the regenerated design states the edited parameter");
+    assert!(matches!(&parameter.value,
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 20.0));
 }
 
 #[test]
@@ -1182,9 +1212,10 @@ fn semantic_writer_preserves_dimension_attributes() {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    let parameter = &decoded.ir().model.parameters[0];
-    assert_eq!(parameter.properties["Driven"], "true");
-    assert_eq!(parameter.properties["EquationId"], "D1@Boss");
+    let native = sldprt_native(decoded.ir());
+    let properties = &native.feature_histories[0].features[0].dimension_properties["Depth"];
+    assert_eq!(properties["Driven"], "true");
+    assert_eq!(properties["EquationId"], "D1@Boss");
     crate::test_support::set_dimension(
         &mut decoded.ir_mut(),
         "Depth",

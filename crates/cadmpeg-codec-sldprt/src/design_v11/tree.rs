@@ -17,8 +17,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Folder;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::native::native_record_id;
 
 use crate::classification::TreeNodeRole;
@@ -34,10 +34,6 @@ pub(super) struct Timeline {
     pub(super) features: Vec<Feature>,
     /// The folders over runs of the members.
     pub(super) folders: Vec<Folder>,
-    /// The model feature of each folder node a folder states.
-    pub(super) folder_records: Vec<FeatureId>,
-    /// The children of each folder node a folder states, in tree order.
-    pub(super) folder_children: Vec<Vec<FeatureId>>,
     /// The feature each member node's native record became.
     pub(super) features_by_record: HashMap<String, FeatureId>,
     /// The native records of the equations folders, whose dimensions are the
@@ -67,14 +63,8 @@ enum Step<'a> {
     Enter(&'a records::Feature),
     /// Emit a node after the nodes under it.
     Emit(&'a records::Feature, bool),
-    /// Close the folder whose first member is at `first` and whose node
-    /// holds `children`.
-    CloseFolder {
-        first: usize,
-        name: &'a str,
-        record: &'a str,
-        children: Vec<&'a records::Feature>,
-    },
+    /// Close the folder whose first member is at `first`.
+    CloseFolder { first: usize, name: &'a str },
 }
 
 struct NativeTree<'a> {
@@ -138,8 +128,6 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
             .filter_map(|feature| Some((feature.source_id?, feature)))
             .collect::<HashMap<FeatureSource, &records::Feature>>();
         let NativeTree { roots, children } = NativeTree::new(&history.features);
-        let mut emitted_at = HashMap::<&str, usize>::new();
-        let mut closed_at = HashMap::<&str, usize>::new();
         let mut stack = roots
             .iter()
             .rev()
@@ -159,8 +147,6 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                             stack.push(Step::CloseFolder {
                                 first: timeline.features.len(),
                                 name: &feature.name,
-                                record: &feature.id,
-                                children: nested.to_vec(),
                             });
                         }
                         Some(TreeNodeRole::ModelOrigin) => {
@@ -188,7 +174,6 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         super::operation::operation(feature, &history.features, &by_source)
                     };
                     let id = neutral_feature_id(&feature.id)?;
-                    emitted_at.insert(feature.id.as_str(), timeline.features.len());
                     timeline
                         .features_by_record
                         .insert(feature.id.clone(), id.clone());
@@ -209,12 +194,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         native_ref: native_record_id(feature.id.clone()),
                     });
                 }
-                Step::CloseFolder {
-                    first,
-                    name,
-                    record,
-                    children,
-                } => {
+                Step::CloseFolder { first, name } => {
                     let Some(last) = timeline.features.len().checked_sub(1) else {
                         continue;
                     };
@@ -231,20 +211,6 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         first: index(first)?,
                         last: index(last)?,
                     });
-                    let in_run = |child: &records::Feature| {
-                        emitted_at
-                            .get(child.id.as_str())
-                            .or_else(|| closed_at.get(child.id.as_str()))
-                            .is_some_and(|at| (first..=last).contains(at))
-                    };
-                    let members = children
-                        .iter()
-                        .filter(|child| in_run(child))
-                        .map(|child| neutral_feature_id(&child.id))
-                        .collect::<Result<_, _>>()?;
-                    closed_at.insert(record, first);
-                    timeline.folder_records.push(neutral_feature_id(record)?);
-                    timeline.folder_children.push(members);
                 }
             }
         }

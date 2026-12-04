@@ -12,7 +12,6 @@
 use super::is_class_token;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::extents::ExtrudeStart;
 use std::collections::BTreeMap;
 
 /// The start type that names the profile plane.
@@ -148,16 +147,6 @@ pub(crate) fn insert_condition(
         properties.insert(key, UNRESOLVED.to_owned());
     }
     Ok(())
-}
-
-/// The definition start of an extrusion from its history properties: the
-/// profile plane when no other start was recorded.
-pub(crate) fn extrude_start(properties: &BTreeMap<NonBlankString, String>) -> ExtrudeStart {
-    if properties.contains_key(START_CONDITION) {
-        ExtrudeStart::Unresolved {}
-    } else {
-        ExtrudeStart::ProfilePlane {}
-    }
 }
 
 #[cfg(test)]

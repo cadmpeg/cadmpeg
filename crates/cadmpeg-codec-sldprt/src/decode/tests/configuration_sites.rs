@@ -70,10 +70,10 @@ fn decode_preserves_unresolved_active_configuration() {
 
     assert!(decoded
         .ir()
-        .model
-        .configurations
+        .design
+        .scopes
         .iter()
-        .all(|configuration| !configuration.active));
+        .all(|scope| scope.active_configuration.is_none()));
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.message
             == "active configuration identity is unresolved; 0 of 3 configuration records are active."
@@ -92,8 +92,7 @@ fn decode_reports_partition_inferred_configuration() {
         )
         .unwrap();
 
-    assert_eq!(decoded.ir().model.configurations.len(), 1);
-    assert!(decoded.ir().model.configurations[0].native_ref.is_none());
+    assert!(decoded.ir().design.configurations.is_empty());
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.message
             == "1 configuration state(s) are inferred from geometry partitions without native configuration definitions."
@@ -113,20 +112,22 @@ fn decode_assigns_selected_partition_bodies_to_configuration() {
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap(),
     );
-    assert_eq!(decoded.ir().model.configurations.len(), 1);
-    assert!(decoded.ir().model.configurations[0].active);
+    let [configuration] = decoded.ir().design.configurations.as_slice() else {
+        panic!("one stated configuration")
+    };
+    let [scope] = decoded.ir().design.scopes.as_slice() else {
+        panic!("one scope")
+    };
+    assert_eq!(scope.active_configuration.as_ref(), Some(&configuration.id));
     assert_eq!(
-        decoded.ir().model.configurations[0].bodies.as_deref(),
-        Some(
-            decoded
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect::<Vec<_>>()
-                .as_slice()
-        )
+        scope.unproduced,
+        decoded
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
     );
     let mut written = Vec::new();
     crate::test_support::plan_inherited_write(
@@ -138,18 +139,22 @@ fn decode_assigns_selected_partition_bodies_to_configuration() {
     let round_trip = SldprtCodec
         .decode(&mut Cursor::new(written), &DecodeOptions::default())
         .unwrap();
+    let [configuration] = round_trip.ir().design.configurations.as_slice() else {
+        panic!("one stated configuration")
+    };
+    let [scope] = round_trip.ir().design.scopes.as_slice() else {
+        panic!("one scope")
+    };
+    assert_eq!(scope.active_configuration.as_ref(), Some(&configuration.id));
     assert_eq!(
-        round_trip.ir().model.configurations[0].bodies.as_deref(),
-        Some(
-            round_trip
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect::<Vec<_>>()
-                .as_slice()
-        )
+        scope.unproduced,
+        round_trip
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
     );
 }
 
@@ -170,30 +175,17 @@ fn decode_synthesizes_sparse_partition_configuration() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().model.configurations.len(), 1);
-    let configuration = &decoded.ir().model.configurations[0];
-    assert_eq!(configuration.ordinal, 0);
-    assert_eq!(configuration.source_index, Some(3));
-    assert!(configuration.active);
-    assert_eq!(configuration.name.as_deref(), Some("Config-3"));
+    assert!(decoded.ir().design.configurations.is_empty());
     assert_eq!(
-        configuration.bodies.as_deref(),
-        Some(
-            decoded
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect::<Vec<_>>()
-                .as_slice()
-        )
+        decoded.ir().source.as_ref().unwrap().attributes["active_parasolid_block"],
+        "Contents/Config-3-Partition"
     );
+    assert!(!decoded.ir().geometry.bodies.is_empty());
 
     let (mut edited, _, fidelity) = decoded.into_parts();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -381,25 +373,21 @@ fn decode_uses_the_namespaced_manifest_site_without_source_indices() {
         .unwrap();
     let second = result
         .ir()
-        .model
+        .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name.as_deref() == Some("Second"))
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Second")
+        })
         .expect("manifest configuration is projected");
-
-    assert!(second.active);
-    assert_eq!(second.source_index, Some(1));
-    assert!(second
-        .bodies
-        .as_deref()
-        .is_some_and(|bodies| !bodies.is_empty()));
-    assert!(result
-        .ir()
-        .model
-        .configurations
-        .iter()
-        .filter(|configuration| configuration.name.as_deref() == Some("First"))
-        .all(|configuration| !configuration.active));
+    let [scope] = result.ir().design.scopes.as_slice() else {
+        panic!("one scope")
+    };
+    assert_eq!(scope.active_configuration.as_ref(), Some(&second.id));
+    assert!(!result.ir().geometry.bodies.is_empty());
     assert_eq!(
         result.ir().source.as_ref().unwrap().attributes["sw_configuration_name"],
         "Second"
@@ -432,7 +420,12 @@ fn multiple_model_names_without_manifest_rows_do_not_mark_the_first_active() {
         .unwrap()
         .attributes
         .contains_key("sw_configuration_name"));
-    assert!(decoded.ir().model.configurations.iter().all(|c| !c.active));
+    assert!(decoded
+        .ir()
+        .design
+        .scopes
+        .iter()
+        .all(|scope| scope.active_configuration.is_none()));
 }
 
 #[test]
@@ -446,27 +439,8 @@ fn decode_preserves_saved_manifest_name_and_body_without_keywords_or_fresh_desig
         let decoded = SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap();
-        let configurations = &decoded.ir().model.configurations;
-        assert_eq!(configurations.len(), 1);
-        let configuration = &configurations[0];
-        assert_eq!(configuration.name.as_deref(), Some("Saved"));
-        assert_eq!(configuration.source_index, Some(0));
-        assert!(configuration.active);
-        assert!(configuration.native_ref.is_none());
-        assert!(configuration.feature_states.is_empty());
-        assert_eq!(
-            configuration.bodies.as_deref(),
-            Some(
-                decoded
-                    .ir()
-                    .geometry
-                    .bodies
-                    .iter()
-                    .map(|body| body.id.clone())
-                    .collect::<Vec<_>>()
-                    .as_slice()
-            )
-        );
+        assert!(decoded.ir().design.configurations.is_empty());
+        assert!(!decoded.ir().geometry.bodies.is_empty());
         assert_eq!(
             decoded.ir().source.as_ref().unwrap().attributes["active_parasolid_block"],
             "Contents/Config-0-Partition"
@@ -485,14 +459,8 @@ fn a_single_saved_inactive_manifest_does_not_become_active_from_body_count() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().model.configurations.len(), 1);
-    let configuration = &decoded.ir().model.configurations[0];
-    assert_eq!(configuration.name.as_deref(), Some("Saved"));
-    assert_eq!(configuration.source_index, Some(0));
-    assert!(!configuration.active);
-    assert!(configuration.bodies.is_some());
-    assert!(configuration.native_ref.is_none());
-    assert!(configuration.feature_states.is_empty());
+    assert!(decoded.ir().design.configurations.is_empty());
+    assert!(!decoded.ir().geometry.bodies.is_empty());
     let attributes = &decoded.ir().source.as_ref().unwrap().attributes;
     assert_eq!(
         attributes
