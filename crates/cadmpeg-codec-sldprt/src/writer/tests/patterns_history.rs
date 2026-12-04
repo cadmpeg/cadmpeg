@@ -657,7 +657,7 @@ fn semantic_writer_preserves_parametric_history() {
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x,
             moved.y,
             moved.z + 1.0,
@@ -710,7 +710,7 @@ fn semantic_writer_applies_design_edits_beside_geometry_edits() {
         let mut ir_edit = decoded.ir_mut();
         let moved = ir_edit.geometry.points[0].position().get();
         ir_edit.geometry.points[0].set_position(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 moved.x,
                 moved.y,
                 moved.z + 1.0,

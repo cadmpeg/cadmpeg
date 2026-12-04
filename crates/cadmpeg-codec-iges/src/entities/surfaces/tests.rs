@@ -10,7 +10,6 @@ use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::geometry::CurveGeometry;
@@ -20,6 +19,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
@@ -380,7 +380,7 @@ fn decode_solves_a_parameter_matched_ruled_surface() {
             0.25,
             0.75
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0))
     );
     assert!(result

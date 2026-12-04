@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{
     nurbs::NurbsError, sampled::GeometryLayoutError, CurveGeometry, SolvedCurveGeometry,
     SolvedSurfaceGeometry, SurfaceGeometry,
@@ -12,6 +11,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::tessellation::TessellationError;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
@@ -252,7 +252,7 @@ fn placed_point(transform: Transform, point: FinitePoint3) -> Result<FinitePoint
 fn placed_vector(transform: Transform, vector: Vector3) -> Result<Vector3, CodecError> {
     transform
         .apply_vector(vector)
-        .map(cadmpeg_ir::features::geometry::FiniteVector3::get)
+        .map(cadmpeg_ir::units::FiniteVector3::get)
         .ok_or_else(non_finite_vector)
 }
 
@@ -509,7 +509,6 @@ fn transform_curve(geometry: &mut CurveGeometry, transform: Transform) -> Result
 mod tests {
     use super::{placed_point, placed_vector, transform_curve, transform_surface};
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::sampled::{PolygonalSurface, PolylineCurve, PolylineSamples};
     use cadmpeg_ir::geometry::{
@@ -517,6 +516,7 @@ mod tests {
     };
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::transform::Transform;
+    use cadmpeg_ir::units::FinitePoint3;
 
     fn maximum_translation() -> Transform {
         Transform::affine([
@@ -633,7 +633,7 @@ mod tests {
                 &geometry,
                 0.0
             )
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+            .map(cadmpeg_ir::units::FinitePoint3::get),
             Ok(Point3::new(0.0, 0.0, -2.0))
         );
     }

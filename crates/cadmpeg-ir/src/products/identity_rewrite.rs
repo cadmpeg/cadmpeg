@@ -35,7 +35,7 @@ rewrite_enum!(MemberAction, []; {
 });
 rewrite_scalar!(RepresentationDetail);
 rewrite_record!(InstanceBodies, []; {occurrence, bodies});
-rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, sketches, units, general_tolerance, unstated, active, native_ref});
+rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, units, general_tolerance, unstated, active, native_ref});
 rewrite_scalar!(ProductDefinitionKind);
 rewrite_scalar!(GeneralTolerance);
 rewrite_scalar!(LinearGeneral);

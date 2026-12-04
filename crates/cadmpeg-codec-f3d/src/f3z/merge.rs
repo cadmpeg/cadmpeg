@@ -2266,8 +2266,10 @@ impl MemberDefinition {
                 Ok(joint)
             })
             .collect::<Result<Vec<_>, CodecError>>()?;
-        let mut instance = Model::default();
-        instance.occurrences = occurrences;
+        let instance = Model {
+            occurrences,
+            ..Model::default()
+        };
         Ok((instance, joints))
     }
 }
@@ -2777,7 +2779,6 @@ mod tests {
     mod contained;
     mod fidelity;
     mod occurrence;
-    mod sketches;
     mod unplaced;
 
     use super::define_member;
@@ -2837,7 +2838,6 @@ mod tests {
                 bom_properties: std::collections::BTreeMap::new(),
                 generated_from: None,
                 bodies: vec![body.clone()],
-                sketches: Vec::new(),
                 native_ref: None,
                 storage: cadmpeg_ir::products::Storage::Embedded,
                 occurrences: Vec::new(),

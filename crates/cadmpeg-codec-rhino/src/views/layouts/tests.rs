@@ -2,7 +2,6 @@
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed, Sheet, SheetSize, View};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{
@@ -10,6 +9,7 @@ use cadmpeg_ir::pmi::{
     PresentationForm, TextAnchor, VerticalAnchor,
 };
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::Exactness;
 

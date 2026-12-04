@@ -4,7 +4,6 @@ use crate::document::CadIr;
 use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use crate::report::check::Finding;
 use crate::transform::Transform;
-use cadmpeg_core::serde_erase::json;
 
 fn occurrence(id: &str, prototype: &str) -> Occurrence {
     Occurrence::new(
@@ -202,56 +201,4 @@ fn product_validation_keeps_definition_occurrence_finding_order() {
             ),
         ]
     );
-}
-
-#[test]
-fn product_sketch_references_exist_and_have_one_definition() {
-    let mut ir = CadIr::empty();
-    let sketch = "test:model:sketch#one";
-    ir.model.sketches.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": sketch, "placement": {"kind": "unresolved"}, "profiles": []
-        }))
-        .unwrap(),
-    );
-    let with_sketch = |id: &str| {
-        let mut row = definition(id, &[]);
-        row.sketches.push(sketch.try_into().unwrap());
-        row
-    };
-    ir.model
-        .product_definitions
-        .push(with_sketch("test:model:product#one"));
-    assert!(findings(&ir).is_empty());
-    ir.model
-        .product_definitions
-        .push(with_sketch("test:model:product#two"));
-    assert!(findings(&ir)
-        .iter()
-        .any(|finding| finding.message == "sketch has multiple product definitions"));
-    ir.model.product_definitions.pop();
-    ir.model.sketches.clear();
-    assert!(findings(&ir)
-        .iter()
-        .any(|finding| finding.message == "invalid product sketch reference"));
-}
-
-#[test]
-fn product_sketch_reference_cannot_repeat_in_one_definition() {
-    let mut ir = CadIr::empty();
-    let sketch = "test:model:sketch#one";
-    ir.model.sketches.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": sketch, "placement": {"kind": "unresolved"}, "profiles": []
-        }))
-        .unwrap(),
-    );
-    let mut row = definition("test:model:product#one", &[]);
-    row.sketches = vec![sketch.try_into().unwrap(); 3];
-    ir.model.product_definitions.push(row);
-    let found = findings(&ir);
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].message, "duplicate product sketch reference");
-    assert_eq!(found[0].entity.as_deref(), Some("test:model:product#one"));
-    assert_eq!(found[0].severity, crate::report::Severity::Error);
 }
