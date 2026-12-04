@@ -570,6 +570,17 @@ macro_rules! declare_homes {
     };
 }
 
+macro_rules! declare_home_zero {
+    ($home:ident, {$($field:ident),* $(,)?}) => {
+        impl crate::one_zero::OneZero for $home {
+            fn one_zero(&mut self) {
+                let Self { $($field,)* } = self;
+                $(crate::one_zero::OneZero::one_zero($field);)*
+            }
+        }
+    };
+}
+
 /// Methods every home struct derives from its own arenas.
 macro_rules! declare_home_arenas {
     ($home:ident, $($field:ident: $ty:ty;)*) => {
@@ -677,6 +688,7 @@ macro_rules! declare_topology {
         }
 
         declare_home_arenas!(Topology, $($field: $ty;)*);
+        declare_home_zero!(Topology, {$($field,)*});
         declare_home_rewrite!(Topology, $($field: $ty;)*);
 
         impl crate::schema::rewrite::typed::RewriteIdentities for Topology {
@@ -943,6 +955,7 @@ macro_rules! declare_model {
         }
 
         declare_home_arenas!(Model, $($field: $ty;)*);
+        declare_home_zero!(Model, {$($field,)*});
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
@@ -994,6 +1007,7 @@ macro_rules! declare_design {
         }
 
         declare_home_arenas!(Design, $($field: $ty;)*);
+        declare_home_zero!(Design, {$($field,)* names});
 
         /// Every design arena borrowed in canonical identity order.
         #[derive(Serialize)]
@@ -1061,6 +1075,7 @@ macro_rules! declare_process {
         }
 
         declare_home_arenas!(Process, $($field: $ty;)*);
+        declare_home_zero!(Process, {$($field,)*});
 
         /// Every process arena borrowed in canonical identity order.
         #[derive(Serialize)]
@@ -2447,6 +2462,28 @@ pub struct CadIr {
     pub process: Process,
     /// Per-format native namespaces, each an arena map.
     pub native: Native,
+}
+
+impl crate::one_zero::OneZero for CadIr {
+    fn one_zero(&mut self) {
+        let Self {
+            fragment: _,
+            scope: _,
+            source: _,
+            tolerances,
+            up_axis: _,
+            geometry,
+            model,
+            design,
+            process,
+            native: _,
+        } = self;
+        crate::one_zero::OneZero::one_zero(tolerances);
+        crate::one_zero::OneZero::one_zero(geometry);
+        crate::one_zero::OneZero::one_zero(model);
+        crate::one_zero::OneZero::one_zero(design);
+        crate::one_zero::OneZero::one_zero(process);
+    }
 }
 
 /// A breach of the scope rules of §2.1, the detail of a part 10 finding.

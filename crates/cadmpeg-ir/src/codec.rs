@@ -313,6 +313,7 @@ impl DecodeResult {
             };
             return Err(DecodeFailure::StrictRejected { rejection });
         }
+        crate::one_zero::OneZero::one_zero(&mut result.ir);
         Ok(result)
     }
 
