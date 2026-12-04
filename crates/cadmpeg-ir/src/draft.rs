@@ -916,7 +916,6 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
                 (format, &self.state.unknowns),
                 allowed.annotations().then_some(annotations),
                 allowed,
-                Vec::new(),
             )?,
         };
         if reuse

@@ -52,7 +52,7 @@ fn periodic_nurbs_parameters_preserve_phase_and_wrap_for_evaluation() {
     ir.geometry.edges[0].carrier =
         crate::topology::EdgeCarrier::new(ir.geometry.edges[0].curve().cloned(), Some([0.5, 2.5]))
             .unwrap();
-    assert!(!validate_neutral(&ir, Vec::new())
+    assert!(!validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -63,7 +63,7 @@ fn periodic_nurbs_parameters_preserve_phase_and_wrap_for_evaluation() {
         Some([0.5, 2.500_001]),
     )
     .unwrap();
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -94,7 +94,7 @@ fn periodic_nurbs_parameters_preserve_phase_and_wrap_for_evaluation() {
     ir.geometry.edges[0].carrier =
         crate::topology::EdgeCarrier::new(ir.geometry.edges[0].curve().cloned(), Some([0.5, 2.5]))
             .unwrap();
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()

@@ -371,8 +371,7 @@ A CADIR read with losses places its report in `decode_report`. When a matching
 sidecar supplies an earlier decode report, `read_report` holds the current
 read's losses and `decode_report` holds the earlier decode. `sidecar_stale`
 holds the loss for an ignored sidecar. A `diff` report places these reports in
-`inputs`, in the order of its two arguments. A check report also includes the
-load losses in `check_report.losses`.
+`inputs`, in the order of its two arguments.
 
 `inspect`, `check`, `diff`, and `measure` produce no artifact beside the
 report, so they
