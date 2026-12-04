@@ -1532,7 +1532,7 @@ fn linear_nurbs_is_simple_closed(
             context
                 .transform
                 .apply_point(point)
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+                .map(cadmpeg_ir::units::FinitePoint3::get)
         })
         .collect::<Option<Vec<_>>>()
     else {
@@ -1690,7 +1690,7 @@ fn bounded_plane_curve_is_simple(
                     context
                         .transform
                         .apply_point(point.get())
-                        .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+                        .map(cadmpeg_ir::units::FinitePoint3::get)
                 })
                 .collect::<Option<Vec<_>>>();
             let Some(points) = points else {
@@ -1878,7 +1878,6 @@ fn plane_face_draft(
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         let ring_coedges = vec![coedge_id];
         let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(ring_coedges, Vec::new()) else {
@@ -1890,7 +1889,6 @@ fn plane_face_draft(
             id: loop_id.clone(),
             face: face_id.clone(),
             boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-            native_ref: None,
         });
         loop_ids.push(loop_id);
     }
@@ -1911,7 +1909,6 @@ fn plane_face_draft(
         name: None,
         color: None,
         tolerance,
-        native_ref: None,
     });
     let shell = Shell::new(shell_id.clone(), region_id.clone());
 
@@ -1934,7 +1931,6 @@ fn plane_face_draft(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     candidate.model_mut().finalize();

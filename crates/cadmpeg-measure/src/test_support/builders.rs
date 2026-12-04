@@ -219,15 +219,13 @@ impl Builder {
         let [x, y, z] = position;
         self.ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, y, z))
-                .expect("finite"),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite"),
             None,
         ));
         self.ir.geometry.vertices.push(Vertex {
             id: vertex.clone(),
             point,
             tolerance: None,
-            native_ref: None,
         });
         vertex
     }
@@ -258,7 +256,6 @@ impl Builder {
             geometry: CurveGeometry::Solved(geometry),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
         curve
     }
@@ -271,7 +268,6 @@ impl Builder {
             carrier,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
             tolerance: None,
-            native_ref: None,
         });
         edge
     }
@@ -544,7 +540,6 @@ impl Builder {
             id: pcurve.clone(),
             geometry,
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         let loop_id = self
             .ir
@@ -638,7 +633,6 @@ impl Builder {
                 )),
             },
             source_object: None,
-            native_ref: None,
         });
         surface
     }
@@ -662,7 +656,6 @@ impl Builder {
                     vertex: vertex.clone(),
                     pcurves: Vec::new(),
                 },
-                native_ref: None,
             });
             loops.push(loop_id);
         }
@@ -747,7 +740,6 @@ impl Builder {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         surface
     }
@@ -779,7 +771,6 @@ impl Builder {
                     sense: *coedge_sense,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
                 coedges.push(coedge);
             }
@@ -787,7 +778,6 @@ impl Builder {
                 id: loop_id.clone(),
                 face: face.clone(),
                 boundary: LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).expect("ring")),
-                native_ref: None,
             });
             loops.push(loop_id);
         }
@@ -807,7 +797,6 @@ impl Builder {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         self.faces.push(face.clone());
         face
@@ -868,7 +857,6 @@ impl Builder {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         let coedges = self.ir.geometry.coedges.clone();

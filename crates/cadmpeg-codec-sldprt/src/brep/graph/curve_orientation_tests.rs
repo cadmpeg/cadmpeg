@@ -473,13 +473,11 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
         id: curve_id.clone(),
         geometry: unit_circle(),
         source_object: None,
-        native_ref: None,
     });
     let point_id = PointId::mint("test:model:point#seam").expect("point id");
     brep.points.push(Point::new(
         point_id.clone(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, -1.0, 0.0))
-            .expect("finite point"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, -1.0, 0.0)).expect("finite point"),
         None,
     ));
     let vertex_id = VertexId::mint("test:model:vertex#seam").expect("vertex id");
@@ -487,7 +485,6 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
         id: vertex_id.clone(),
         point: point_id,
         tolerance: None,
-        native_ref: None,
     });
     // A sentinel closed circle starts at its reference direction; its vertex
     // has since moved to θ = 3π/2.
@@ -503,7 +500,6 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
             vertex_id,
         )),
         tolerance: None,
-        native_ref: None,
     });
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     super::phase_full_turn_edge_ranges(&mut brep, &mut annotations).expect("phase");
@@ -527,8 +523,7 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
     // A vertex off the circle does not phase the range.
     brep.points[0] = Point::new(
         brep.points[0].id.clone(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 1.0, 0.0))
-            .expect("finite point"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 1.0, 0.0)).expect("finite point"),
         None,
     );
     super::phase_full_turn_edge_ranges(&mut brep, &mut cadmpeg_ir::AnnotationBuilder::new())

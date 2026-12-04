@@ -1319,15 +1319,17 @@ macro_rules! id_type {
         #[serde(transparent)]
         pub struct $name($crate::ids::Identity);
 
+        impl $crate::one_zero::OneZero for $name {
+            fn one_zero(&mut self) {}
+        }
+
         impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
             fn rewrite_native_value(ctx: &cadmpeg_core::decode::DecodeContext<'_>, value: &mut serde_json::Value, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<(), cadmpeg_core::CodecError> {
                 <$crate::ids::Identity as $crate::schema::rewrite::typed::RewriteIdentities>::rewrite_native_value(ctx, value, map)
             }
 
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::visiting_id_type(std::any::type_name::<Self>(), || {
-                    $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
-                })
+                $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
             }
             fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
                 $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map).map(Self)
@@ -1441,6 +1443,10 @@ macro_rules! local_id_type {
         )]
         #[serde(transparent)]
         pub struct $name(#[serde(deserialize_with = "crate::ids::deserialize_local_id")] String);
+
+        impl $crate::one_zero::OneZero for $name {
+            fn one_zero(&mut self) {}
+        }
 
         impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
@@ -1677,10 +1683,6 @@ id_type!(
 id_type!(
     /// Identifies a [`crate::point_cloud::PointCloud`].
     PointCloudId, compose
-);
-id_type!(
-    /// Identifies a [`crate::history_body::HistoryBody`].
-    HistoryBodyId, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::MassProperties`] record.

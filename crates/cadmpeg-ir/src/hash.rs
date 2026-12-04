@@ -9,7 +9,9 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::document::{CadIr, SortedDesign, SortedModel, SortedTopology, SourceMeta};
+use crate::document::{
+    CadIr, SortedDesign, SortedModel, SortedProcess, SortedTopology, SourceMeta,
+};
 use crate::native::{Native, NativeConvertError, NativeRecord};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
@@ -242,8 +244,6 @@ impl From<DigestError> for cadmpeg_core::CodecError {
 /// Covers the document in canonical arena order, without `scope` and `repro`,
 /// with the `format` unknown arena reduced to identities and links and
 /// `source_image_id` excluded. Retained source bytes never reach the digest.
-/// The arenas the CADIR wire omits count only where they differ from the
-/// baseline the decode wrapper recorded ([`omitted_arenas_local_sha256`]).
 /// `source` states the metadata to include, including metadata not assigned
 /// to `ir` yet. Normalization, ordering, serialization and hashing use `ctx`.
 ///
@@ -274,7 +274,6 @@ pub fn document_local_sha256_without_carried(
     carried: &[&str],
 ) -> Result<String, CodecError> {
     let unknowns = reduced_unknowns(ctx, ir, format, source_image_id)?;
-    let omitted_arenas = edited_omitted_arenas(ctx, ir)?;
     let document = NormalizedDocument {
         ir_version: ir.ir_version(),
         fragment: ir.fragment,
@@ -285,8 +284,8 @@ pub fn document_local_sha256_without_carried(
         geometry: ir.geometry.sorted(),
         model: ir.model.sorted(),
         design: ir.design.sorted(),
+        process: ir.process.sorted(),
         native: normalized_native(ctx, &ir.native, format, &unknowns, carried),
-        omitted_arenas,
     };
     match canonical_json_sha256(ctx, &document) {
         Ok(digest) => Ok(digest),
@@ -298,50 +297,6 @@ pub fn document_local_sha256_without_carried(
             }
         }
     }
-}
-
-/// Returns the machine-local digest of the arenas the CADIR wire omits
-/// ([`crate::document::ArenaName::WIRE_OMITTED`]) and the feature-parent
-/// relations of their features, as `ir` holds them in memory.
-///
-/// [`content_digest`] covers the wire form of a document. The decode wrapper
-/// records this digest beside it in memory, so an edit of these arenas still
-/// makes the document edited ([`omitted_arenas_edited`]) and changes
-/// [`document_local_sha256`]. Same bitwise, machine-local properties as
-/// [`document_local_sha256`].
-pub fn omitted_arenas_local_sha256(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<String, CodecError> {
-    canonical_json_sha256(ctx, &ir.model.sorted_omitted()).map_err(|error| {
-        ctx.resource_refusal()
-            .map_or_else(|| error.into(), Into::into)
-    })
-}
-
-/// The digest of the arenas the wire omits, where they differ from the
-/// baseline the decode wrapper recorded. A document read from CADIR JSON
-/// holds no baseline, so its digest is that of its wire form.
-fn edited_omitted_arenas(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<Option<String>, CodecError> {
-    let Some(baseline) = ir.model.omitted_arenas_baseline() else {
-        return Ok(None);
-    };
-    let digest = omitted_arenas_local_sha256(ctx, ir)?;
-    Ok((baseline != digest).then_some(digest))
-}
-
-/// Whether the arenas the CADIR wire omits differ from the baseline the
-/// decode wrapper recorded. A document with no baseline, such as one read
-/// from CADIR JSON, has no such edit.
-///
-/// # Errors
-///
-/// The arenas have no canonical JSON under `ctx`.
-pub fn omitted_arenas_edited(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<bool, CodecError> {
-    edited_omitted_arenas(ctx, ir).map(|digest| digest.is_some())
 }
 
 fn reduced_unknowns(
@@ -371,7 +326,8 @@ fn reduced_unknowns(
 ///
 /// Mirrors [`CadIr`]'s serialized shape field for field, borrowing what it can,
 /// except `scope`: decoders take this digest before the decode wrapper
-/// records the scope.
+/// records the scope. `process` is included, empty or not, because it is part
+/// of the document the canonical JSON hashes.
 #[derive(Serialize)]
 struct NormalizedDocument<'a, 'input> {
     ir_version: &'a str,
@@ -385,9 +341,8 @@ struct NormalizedDocument<'a, 'input> {
     geometry: SortedTopology<'a>,
     model: SortedModel<'a>,
     design: SortedDesign<'a>,
+    process: SortedProcess<'a>,
     native: BTreeMap<&'a str, BTreeMap<&'a str, DigestNativeArena<'a, 'input>>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    omitted_arenas: Option<String>,
 }
 
 /// Serializes one native arena in `NormalizedDocument.native.<format>.<arena>`.
@@ -868,39 +823,62 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
 
-    /// The document digest counts the arenas the wire omits where they differ
-    /// from the baseline the decode wrapper recorded, so an edit of them in
-    /// memory is seen, and a document read back from CADIR JSON digests as its
-    /// stamp.
+    /// A change in a process arena, a parameter program, or a publication
+    /// changes both the machine-local digest and the document digest.
     #[test]
-    fn omitted_arenas_count_in_memory_and_not_after_a_cadir_read() {
+    fn process_programs_and_publications_change_both_digests() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_core::text::NonBlankString;
+
+        use crate::design::configuration::Publication;
+        use crate::design::program::{ParameterProgram, ProgramBody};
+        use crate::design::selection::{PickTarget, Picked};
+        use crate::validate::design::fixture as design;
+
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let digest = |ir: &CadIr| {
+        let local = |ir: &CadIr| {
             document_local_sha256(&ctx, ir, None, "test", "test:file:source#0").unwrap()
         };
-        let mut decoded = crate::examples::unit_cube_with_history_body().unwrap();
-        decoded.finalize();
-        assert!(!decoded.model.history_bodies.is_empty());
-        let baseline = super::omitted_arenas_local_sha256(&ctx, &decoded).unwrap();
-        decoded.model.record_omitted_arenas_baseline(baseline);
-        let stamp = digest(&decoded);
+        let content = |ir: &CadIr| super::content_digest(&ctx, ir).unwrap().to_string();
+        let base = crate::validate::process::fixture::document();
+        let base_local = local(&base);
+        let base_content = content(&base);
 
-        let read = CadIr::from_json(&decoded.to_canonical_json().unwrap()).unwrap();
-        assert!(decoded.model.omitted_arenas_held());
-        assert!(!read.model.omitted_arenas_held());
-        assert!(read.model.history_bodies.is_empty());
-        assert_eq!(digest(&read), stamp);
+        let mut process = base.clone();
+        process.process.setups.clear();
+        assert_ne!(local(&process), base_local);
+        assert_ne!(content(&process), base_content);
 
-        let mut edited = decoded.clone();
-        edited.model.history_bodies.clear();
-        assert_ne!(digest(&edited), stamp);
+        let mut programs = base.clone();
+        programs.design.programs.push(ParameterProgram {
+            id: design::id("program", "relations"),
+            scope: design::id("definition", "part"),
+            owner: None,
+            stage: None,
+            name: None,
+            body: ProgramBody::Neutral(Vec::new()),
+        });
+        assert_ne!(local(&programs), base_local);
+        assert_ne!(content(&programs), base_content);
 
-        let mut unrecorded = edited.clone();
-        unrecorded.model.omitted = crate::document::OmittedArenas::default();
-        assert_eq!(digest(&unrecorded), stamp);
+        let mut publications = base.clone();
+        publications.design.publications.push(Publication {
+            id: design::id("publication", "entry"),
+            scope: design::id("definition", "part"),
+            name: NonBlankString::new("entry").unwrap(),
+            target: Some(Picked {
+                target: PickTarget::Native { within: None },
+                context: None,
+                native: None,
+                domain: None,
+                witness: None,
+                resolved: None,
+            }),
+        });
+        assert_ne!(local(&publications), base_local);
+        assert_ne!(content(&publications), base_content);
         ctx.finish_session().unwrap();
     }
 
@@ -1230,7 +1208,7 @@ mod tests {
                 &ir
             )
             .unwrap(),
-            "c92e37e494406f08a743ebc80dbc19fdf46f235f56935833395e5825cade625e"
+            "2aa1fabd2539372db7994cc1d5f16179c6019c3dbf27f6417f271f1937719925"
         );
         assert_eq!(
             document_local_sha256(
@@ -1241,7 +1219,7 @@ mod tests {
                 "pin:test:source-image#0"
             )
             .unwrap(),
-            "184ce28f8fa99b5699181f71368000555d0b4acaea8cfe3ae6b38612951275e4"
+            "cd5af94cc6deed731fcc012e554c5baae809f8ea7c821d56b853acdcbe7d121e"
         );
     }
 
@@ -1320,7 +1298,7 @@ mod tests {
         let independently_normalized = cloned_local_digest(&ir, "pin", "pin:test:source-image#0");
         assert_eq!(
             independently_normalized,
-            "9eafe80656ea00a7eb84d69d740f7fe33ba16ab478d6eaf252039cbb59a9a8ff"
+            "ae9bfe7422301a96c2b048d16c7d4428b191f3e16dddf5b4db4d6b41383e5ee1"
         );
         assert_eq!(
             document_local_sha256(
@@ -1558,7 +1536,6 @@ mod tests {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry.procedural_curves.push(ProceduralCurve::new(
                 construction,
@@ -1603,7 +1580,6 @@ mod tests {
                         cache: None,
                     },
                     source_object: None,
-                    native_ref: None,
                 });
             }
             let arena = DecodeArena::new();

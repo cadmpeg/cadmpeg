@@ -1,86 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
-use cadmpeg_ir::features::evaluation::{
-    FeatureEvaluation, FeatureResultMembers, FeatureResultTopology,
-};
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureContent, FeatureDefinition, FeatureOperation,
-};
-use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_test_support::polyhedron::polyhedron;
 
+use super::super::tests::{operation, project_history};
 use super::*;
+use crate::native::operation::{Definition, Extrude, Operation, ResultMembers};
 
 const A: &str = "nx:feature-history:feature#a";
 const B: &str = "nx:feature-history:feature#b";
-const EQUATIONS: &str = "nx:feature-history:feature#equations";
 
-fn feature(id: &str, ordinal: u64, operation: FeatureOperation) -> LegacyFeature {
-    LegacyFeature {
-        product_definition: None,
-        id: FeatureId::mint(id).unwrap(),
-        ordinal,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: Some("EXTRUDE".to_owned()),
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation)),
-        native_ref: None,
-    }
+fn extrude(key: &str) -> Operation {
+    operation(key, "EXTRUDE", Definition::Extrude(Extrude::default()))
 }
 
-fn extrude(id: &str, ordinal: u64) -> LegacyFeature {
-    feature(
-        id,
-        ordinal,
-        FeatureOperation::Native {
-            kind: "EXTRUDE".into(),
-            parameters: BTreeMap::new(),
-        },
-    )
-}
-
-fn result(
-    key: &str,
-    output_of: &str,
-    bodies: &[&str],
-    faces: &[&str],
-    edges: &[&str],
-    vertices: &[&str],
-) -> FeatureResultTopology {
+fn result(feature: &str, faces: &[&str], edges: &[&str], vertices: &[&str]) -> ResultState {
     let members = |ids: &[&str]| {
         ids.iter()
             .map(|id| NonBlankString::new((*id).to_owned()).unwrap())
             .collect()
     };
-    FeatureResultTopology::new(
-        FeatureResultTopologyId::mint(format!("nx:feature-history:result#{key}")).unwrap(),
-        FeatureId::mint(output_of).unwrap(),
-        FeatureResultMembers::new(
-            members(bodies),
-            members(faces),
-            members(edges),
-            members(vertices),
-        )
-        .unwrap(),
-        None,
-    )
+    ResultState {
+        feature: FeatureId::mint(feature).unwrap(),
+        members: ResultMembers {
+            faces: members(faces),
+            edges: members(edges),
+            vertices: members(vertices),
+        },
+    }
 }
 
 /// A tetrahedron whose faces, edges, and vertices are the members of the
-/// results of two extrudes and of the equations node. Feature `a` holds
-/// faces 0 and 1, edge 0, vertex 0, and a face that is not current; feature
-/// `b` holds faces 1 and 2, and a feature-local body with face 2 in a second
-/// result; the equations node holds face 3.
-fn part() -> CadIr {
-    let mut ir = polyhedron(
+/// results of two extrudes. Feature `a` holds faces 0 and 1, edge 0, vertex
+/// 0, and a face that is not current; feature `b` holds faces 1 and 2, and a
+/// a second result with face 2.
+fn part() -> (CadIr, History) {
+    let ir = polyhedron(
         &[
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -91,42 +47,25 @@ fn part() -> CadIr {
     )
     .unwrap();
     let face = |index: usize| ir.geometry.faces[index].id.as_str().to_owned();
-    let (f0, f1, f2, f3) = (face(0), face(1), face(2), face(3));
+    let (f0, f1, f2) = (face(0), face(1), face(2));
     let e0 = ir.geometry.edges[0].id.as_str().to_owned();
     let v0 = ir.geometry.vertices[0].id.as_str().to_owned();
-    ir.model.features = vec![
-        feature(
-            EQUATIONS,
-            0,
-            FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::Equations,
-                children: TreeChildren::default(),
-            },
-        ),
-        extrude(A, 1),
-        extrude(B, 2),
+    let results = vec![
+        result(A, &[&f0, &f1, "nx:s0:face#999"], &[&e0], &[&v0]),
+        result(B, &[&f1, &f2], &[], &[]),
+        result(B, &[&f2], &[], &[]),
     ];
-    ir.model.feature_result_topologies = vec![
-        result("a", A, &[], &[&f0, &f1, "nx:s0:face#999"], &[&e0], &[&v0]),
-        result("b", B, &[], &[&f1, &f2], &[], &[]),
-        result(
-            "b-body",
-            B,
-            &["nx:feature-history:body-identity#0000000001"],
-            &[&f2],
-            &[],
-            &[],
-        ),
-        result("equations", EQUATIONS, &[], &[&f3], &[], &[]),
-    ];
-    ir
+    let history = History {
+        operations: vec![extrude("a"), extrude("b")],
+        results,
+        ..History::default()
+    };
+    (ir, history)
 }
 
 fn project_part() -> (CadIr, Vec<LossNote>) {
-    let mut ir = part();
-    let (definition, _) = super::super::root_definition(&mut ir).unwrap();
-    let mut losses = Vec::new();
-    super::super::project(&mut ir, definition, &mut losses).unwrap();
+    let (mut ir, history) = part();
+    let losses = project_history(&mut ir, &history);
     (ir, losses)
 }
 
@@ -178,7 +117,7 @@ fn a_result_member_is_generated_by_its_feature_or_merged_from_its_features() {
         "{message}"
     );
     assert_eq!(
-        cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+        cadmpeg_ir::validate::validate_neutral(&ir)
             .unwrap()
             .findings
             .into_iter()
@@ -189,79 +128,21 @@ fn a_result_member_is_generated_by_its_feature_or_merged_from_its_features() {
     );
 }
 
-/// The equations node is no design feature: a face of its result keeps no
-/// name, and its result has no restater.
+/// A face of no result keeps no name.
 #[test]
-fn a_member_of_a_result_of_no_design_feature_is_unnamed() {
+fn a_member_of_no_result_is_unnamed() {
     let (ir, _) = project_part();
     assert_eq!(
         name_of(&ir, &EntityRef::Face(ir.geometry.faces[3].id.clone())),
         None
     );
-    assert!(ir
-        .model
-        .restated()
-        .get("nx:feature-history:result#equations")
-        .is_none());
 }
 
-/// Each result of a design feature is restated by its feature without its
-/// members; the name table restates the members of a result whose members
-/// are all current and named with the feature, and holds no body member.
+/// The names of current result members survive a CADIR round trip.
 #[test]
-fn a_result_is_restated_by_its_feature_and_by_the_names_that_hold_its_members() {
-    let (ir, _) = project_part();
-    let restated = ir.model.restated();
-    let members = BTreeSet::from(["members"]);
-    let a = restated.get("nx:feature-history:result#a").unwrap();
-    assert_eq!(
-        a.cut_by(|restater| restater == &Restater::Record(A.to_owned())),
-        Some(members.clone())
-    );
-    assert_eq!(a.cut_by(|restater| restater == &Restater::Names), None);
-    let b = restated.get("nx:feature-history:result#b").unwrap();
-    assert_eq!(
-        b.cut_by(|restater| restater == &Restater::Record(B.to_owned())),
-        Some(members)
-    );
-    assert_eq!(
-        b.cut_by(|restater| restater == &Restater::Names),
-        Some(BTreeSet::new())
-    );
-    let body = restated.get("nx:feature-history:result#b-body").unwrap();
-    assert_eq!(
-        body.cut_by(|restater| restater == &Restater::Record(B.to_owned())),
-        Some(BTreeSet::from(["members"]))
-    );
-    assert_eq!(body.cut_by(|restater| restater == &Restater::Names), None);
-}
-
-/// A CADIR write carries a result the name table holds, states in part a
-/// result whose members it does not hold, and omits a result no design
-/// record restates. The names read back.
-#[test]
-fn a_cadir_write_carries_the_results_the_design_restates() {
+fn a_cadir_write_carries_the_result_names() {
     let (ir, _) = project_part();
     let plan = CadirEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
-    let omitted = plan
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| {
-            loss.message
-                .contains("model arena `feature_result_topologies`")
-        })
-        .map(|loss| loss.message.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        omitted,
-        [
-            "the cadir write does not represent model arena `feature_result_topologies`: \
-             1 record(s) omitted: nx:feature-history:result#equations; \
-             2 record(s) stated in part: nx:feature-history:result#a (members), \
-             nx:feature-history:result#b-body (members)"
-        ]
-    );
     let mut written = Vec::new();
     plan.write_to(&mut written).unwrap();
     let read = CadIr::from_json(std::str::from_utf8(&written).unwrap()).unwrap();

@@ -9,7 +9,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
     pcurve::{Pcurve, PcurveGeometry, PcurveNurbs},
@@ -26,6 +25,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point, Region, Sense,
     Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::unknown::UnknownRecord;
 use serde::Serialize;
@@ -1869,7 +1869,7 @@ fn append_legacy_brep(
             &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
             legacy_identity_key(format!("{suffix}.slot-{index}"))?,
         );
-        let finite_position = cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+        let finite_position = cadmpeg_ir::units::FinitePoint3::new(position)
             .ok_or(Point::NON_FINITE_POSITION)
             .map_err(cadmpeg_core::CodecError::malformed)?;
         geometry
@@ -1884,7 +1884,6 @@ fn append_legacy_brep(
                         .ok_or_else(|| CodecError::malformed("vertex tolerance must be finite"))
                 })
                 .transpose()?,
-            native_ref: None,
         });
         vertex_by_class.insert(class, vertex_id);
     }
@@ -1917,7 +1916,6 @@ fn append_legacy_brep(
                 id: id.clone(),
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
                 source_object: None,
-                native_ref: None,
             });
             Some((id, domain))
         } else {
@@ -1950,7 +1948,6 @@ fn append_legacy_brep(
                         .ok_or_else(|| CodecError::malformed("edge tolerance must be finite"))
                 })
                 .transpose()?,
-            native_ref: None,
         });
         group_edges.insert(root, edge_id);
     }
@@ -1971,7 +1968,6 @@ fn append_legacy_brep(
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(face_record.surface)),
             source_object: None,
-            native_ref: None,
         });
         // Each V1 boundary record states its loop and its role together, so
         // the face's classification is folded from those rows and never
@@ -2055,7 +2051,6 @@ fn append_legacy_brep(
                             .transpose()
                             .map_err(cadmpeg_core::CodecError::malformed)?,
                     ),
-                    native_ref: None,
                 });
                 let coedge_id = cadmpeg_ir::ids::CoedgeId::compose(
                     &cadmpeg_ir::identity_namespace!("rhino", "object", "coedge"),
@@ -2093,7 +2088,6 @@ fn append_legacy_brep(
                         ),
                     }],
                     use_curve: None,
-                    native_ref: None,
                 });
                 global_trim += 1;
             }
@@ -2106,7 +2100,6 @@ fn append_legacy_brep(
                 id: loop_id.clone(),
                 face: face_id.clone(),
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
             match loop_record.role {
                 LoopBoundaryRole::Unspecified => {}
@@ -2149,7 +2142,6 @@ fn append_legacy_brep(
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         shell_faces.push(face_id);
     }
@@ -2168,7 +2160,7 @@ fn append_legacy_brep(
     }
     if shell_faces.is_empty() {
         return Err(cadmpeg_core::CodecError::Malformed(
-            cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
+            cadmpeg_ir::members::BodySelectionError::Empty.to_string(),
         ));
     }
     geometry
@@ -2186,7 +2178,6 @@ fn append_legacy_brep(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     draft.commit_model(ir, ctx)?.map_err(CodecError::malformed)
@@ -2733,7 +2724,6 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                 id: vertex_id.clone(),
                 point: point_id,
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.shells.push(Shell::with_free_vertex(
                 shell_id.clone(),
@@ -2752,7 +2742,6 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             });
             push_v1_record(
@@ -2884,7 +2873,6 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                             id: curve_id.clone(),
                             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(segment)),
                             source_object: None,
-                            native_ref: None,
                         });
                         let start = FinitePoint3::new(start)
                             .ok_or(Point::NON_FINITE_POSITION)
@@ -2901,13 +2889,11 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                                 id: start_vertex.clone(),
                                 point: start_point,
                                 tolerance: None,
-                                native_ref: None,
                             },
                             Vertex {
                                 id: end_vertex.clone(),
                                 point: end_point,
                                 tolerance: None,
-                                native_ref: None,
                             },
                         ]);
                         ir.geometry.edges.push(Edge {
@@ -2922,7 +2908,6 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                                 end_vertex,
                             )),
                             tolerance: None,
-                            native_ref: None,
                         });
                         ir.geometry.shells.push(Shell::with_wire_edge(
                             shell_id.clone(),
@@ -2941,7 +2926,6 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                             name: None,
                             color: None,
                             visible: None,
-                            native_ref: None,
                             unstated: None,
                         });
                         decoded_curves += 1;
@@ -3152,7 +3136,8 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
     Ok(Decoded {
         ir,
         body: DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(
+            transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
                 decoded > 0 || decoded_curves > 0 || decoded_meshes > 0 || decoded_breps > 0,
             ),
             coverage,
@@ -4297,7 +4282,7 @@ mod tests {
         assert_eq!(geometry.pcurves.len(), 4);
         assert_eq!(geometry.surfaces.len(), 1);
         assert_eq!(wire::coverage(result.report())["legacy_v1_breps"], 1);
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
+        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
     }
@@ -4316,7 +4301,7 @@ mod tests {
         );
         assert_eq!(result.ir().geometry.faces.len(), 1);
         assert_eq!(wire::coverage(result.report())["legacy_v1_breps"], 1);
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
+        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
     }

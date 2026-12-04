@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Datums stated from the records their properties stored.
+
+use std::collections::BTreeMap;
+
+use cadmpeg_ir::design::construction::{ConstructionKind, PlaneValue};
+use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::units::FinitePoint3;
+
+use crate::design::datum::{ReadDatum, ReadElement};
+
+use super::super::sketches::{attachment, leading_offset, Attached};
+use super::{
+    kinds, unread, AxisValue, Construction, ConstructionInput, Dimension, FeatureOperation,
+    FrameValue, InputReference, LossNote, NativeOption, PickTarget, Picks, Stating, UnitVector3,
+};
+
+/// The design datum of `read`, and whether a stored operand is not in it. Its
+/// attachment builds it, and its placement is its resolved value.
+pub(super) fn state(
+    read: &ReadDatum,
+    stating: &Stating<'_>,
+    losses: &mut Vec<LossNote>,
+) -> (FeatureOperation, bool) {
+    let mut source_settings = NativeOptions::new();
+    let mut frame = attachment(
+        stating.context.scope,
+        stating.context.targets,
+        &Attached {
+            feature: stating.feature,
+            object: Some(stating.object),
+            label: format!("feature {}", stating.feature),
+            sketch: false,
+            frame: None,
+        },
+        &mut source_settings,
+        losses,
+    );
+    let origin = FinitePoint3::new(read.origin);
+    let axis = UnitVector3::normalized;
+    let element = match read.element {
+        ReadElement::Plane => {
+            roles_of_a_plane(&mut frame, stating, losses);
+            leading_offset(&mut frame, stating.context.targets);
+            let resolved = origin.zip(axis(read.z_axis)).zip(axis(read.x_axis));
+            DatumElement::Plane(of_kind(
+                frame,
+                resolved.map(|((origin, normal), x_axis)| PlaneValue {
+                    origin,
+                    normal,
+                    x_axis,
+                }),
+                stating,
+            ))
+        }
+        ReadElement::Line => {
+            no_roles(&mut frame, stating, losses);
+            let resolved = origin.zip(axis(read.z_axis));
+            DatumElement::Axis(of_kind(
+                frame,
+                resolved.map(|(origin, direction)| AxisValue { origin, direction }),
+                stating,
+            ))
+        }
+        ReadElement::Point => {
+            no_roles(&mut frame, stating, losses);
+            DatumElement::Points(vec![of_kind(frame, origin, stating)])
+        }
+        ReadElement::Frame => {
+            leading_offset(&mut frame, stating.context.targets);
+            let axes = axis(read.x_axis)
+                .zip(axis(read.y_axis))
+                .zip(axis(read.z_axis));
+            let resolved = origin
+                .zip(axes)
+                .map(|(origin, ((x_axis, y_axis), z_axis))| FrameValue {
+                    origin,
+                    x_axis,
+                    y_axis,
+                    z_axis,
+                });
+            DatumElement::Frame(of_kind(frame, resolved, stating))
+        }
+    };
+    for (key, size) in [
+        (cadmpeg_ir::codec_name!("fcstd:Length"), read.length),
+        (cadmpeg_ir::codec_name!("fcstd:Width"), read.width),
+    ] {
+        if let Some(size) = size {
+            let name = key.as_str().trim_start_matches("fcstd:").to_owned();
+            let size = stating.dimension(&name, size, size.get());
+            source_settings.insert(key, NativeOption::Length(size));
+        }
+    }
+    if let Some(mode) = read.resize_mode.and_then(|mode| i64::try_from(mode).ok()) {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("fcstd:ResizeMode"),
+            NativeOption::Integer(Dimension::Literal(mode)),
+        );
+    }
+    let operation = FeatureOperation::Datum(Box::new(Datum {
+        element,
+        link: None,
+        native_options: NativeOptions::new(),
+        source_settings,
+    }));
+    (operation, false)
+}
+
+/// The construction that `frame` gives for an element of kind `K`.
+pub(super) fn of_kind<K: ConstructionKind>(
+    frame: Construction<kinds::Frame>,
+    resolved: Option<K::Value>,
+    stating: &Stating<'_>,
+) -> Construction<K> {
+    let mut inputs = frame.inputs;
+    if inputs.is_empty() && frame.after.is_empty() && resolved.is_none() {
+        inputs.push(ConstructionInput {
+            role: None,
+            reference: Some(InputReference::Picks(unread(None, &stating.anchor))),
+            value: None,
+            reversed: None,
+        });
+    }
+    Construction {
+        inputs,
+        after: frame.after,
+        solution: frame.solution,
+        mode: frame.mode,
+        resolved,
+        resolved_in: BTreeMap::new(),
+    }
+}
+
+/// An axis and a point have the roles of a frame on no input.
+fn no_roles(
+    frame: &mut Construction<kinds::Frame>,
+    stating: &Stating<'_>,
+    losses: &mut Vec<LossNote>,
+) {
+    let roles = frame
+        .inputs
+        .iter_mut()
+        .filter_map(|input| input.role.take())
+        .count();
+    if roles > 0 {
+        stating.note(&["attachment mode"], losses);
+    }
+}
+
+/// A plane is not coincident with a whole frame.
+fn roles_of_a_plane(
+    frame: &mut Construction<kinds::Frame>,
+    stating: &Stating<'_>,
+    losses: &mut Vec<LossNote>,
+) {
+    let mut dropped = false;
+    for input in &mut frame.inputs {
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            continue;
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            continue;
+        };
+        if picks.as_slice().iter().any(|pick| {
+            matches!(
+                &pick.target,
+                PickTarget::Datum { feature, .. } if stating.context.is_frame(feature)
+            )
+        }) {
+            dropped |= input.role.take().is_some();
+        }
+    }
+    if dropped {
+        stating.note(&["attachment mode"], losses);
+    }
+}

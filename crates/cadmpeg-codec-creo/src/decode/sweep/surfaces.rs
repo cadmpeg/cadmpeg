@@ -13,7 +13,6 @@ use super::super::sketch::geometry::{
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::sketch::radii::trim_segment_id;
 use super::super::sketch::skamp::complete_section_segment_rows;
-use super::super::sketch_ids::sketch_section_curve_id;
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_feature_section_transform,
 };
@@ -27,6 +26,7 @@ use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::pcurves::{
     linear_pcurve_carrier, unresolved_plane_chart_ids, ModelSurfaceIndex,
 };
+use crate::decode::operation::RevolutionAxis;
 use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
@@ -37,7 +37,6 @@ use crate::scalar;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::revolve::RevolutionAxis;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -54,9 +53,9 @@ const EPS_COPLANAR_RESIDUAL: f64 = 1.0e-9;
 const EPS_RADIAL_SPEED: f64 = 1.0e-10;
 const EPS_AXIAL_RATE: f64 = 1.0e-10;
 const EPS_MAJOR_RADIUS: f64 = 1.0e-10;
+use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition, SketchId};
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 use std::collections::BTreeSet;
 
@@ -70,7 +69,7 @@ fn push_saved_spline_loss(
 
 pub(in super::super) fn revolved_section_surface(
     transform: &crate::placement::FeatureSectionTransform,
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
     revolution_axis: &RevolutionAxis,
 ) -> Option<SurfaceGeometry> {
     let axis = normalize([
@@ -91,8 +90,8 @@ pub(in super::super) fn revolved_section_surface(
         (on_axis, radial)
     };
     let point = |values: [f64; 3]| Point3::from(values);
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
+    match geometry {
+        SectionGeometry::Line { start, end } => {
             let start = section_point_in_model(transform, [start.u, start.v]);
             let end = section_point_in_model(transform, [end.u, end.v]);
             let direction = normalize(std::array::from_fn(|index| end[index] - start[index]))?;
@@ -159,8 +158,8 @@ pub(in super::super) fn revolved_section_surface(
                 .ok()?,
             )))
         }
-        SketchGeometryDefinition::Arc { center, radius, .. }
-        | SketchGeometryDefinition::Circle { center, radius } => {
+        SectionGeometry::Arc { center, radius, .. }
+        | SectionGeometry::Circle { center, radius } => {
             let center = section_point_in_model(transform, [center.u, center.v]);
             let (on_axis, radial) = project(center);
             let major_radius = Vector3::from(radial).norm();
@@ -203,10 +202,10 @@ pub(in super::super) fn revolved_section_surface(
 
 pub(in super::super) fn placed_section_geometry_curve(
     transform: &crate::placement::FeatureSectionTransform,
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
 ) -> Option<CurveGeometry> {
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
+    match geometry {
+        SectionGeometry::Line { start, end } => {
             let start = section_point_in_model(transform, [start.u, start.v]);
             let end = section_point_in_model(transform, [end.u, end.v]);
             let direction = normalize(std::array::from_fn(|axis| end[axis] - start[axis]))?;
@@ -218,7 +217,7 @@ pub(in super::super) fn placed_section_geometry_curve(
                 .ok()?,
             )))
         }
-        SketchGeometryDefinition::ReferenceLine { origin, direction } => {
+        SectionGeometry::ReferenceLine { origin, direction } => {
             let origin = section_point_in_model(transform, [origin.u, origin.v]);
             let direction = normalize([
                 direction.u * transform.u_axis()[0] + direction.v * transform.v_axis()[0],
@@ -233,8 +232,8 @@ pub(in super::super) fn placed_section_geometry_curve(
                 .ok()?,
             )))
         }
-        SketchGeometryDefinition::Arc { center, radius, .. }
-        | SketchGeometryDefinition::Circle { center, radius } => {
+        SectionGeometry::Arc { center, radius, .. }
+        | SectionGeometry::Circle { center, radius } => {
             let center = section_point_in_model(transform, [center.u, center.v]);
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
@@ -248,17 +247,6 @@ pub(in super::super) fn placed_section_geometry_curve(
         }
         _ => None,
     }
-}
-
-pub(in super::super) fn placed_sketch_curve_ref(
-    transform: Option<&crate::placement::FeatureSectionTransform>,
-    sketch: &SketchId,
-    suffix: impl std::fmt::Display,
-    geometry: &SketchGeometry,
-) -> Option<String> {
-    let transform = transform?;
-    placed_section_geometry_curve(transform, geometry)?;
-    Some(sketch_section_curve_id(sketch, suffix))
 }
 
 fn unique_feature_surface_row(
@@ -363,7 +351,6 @@ pub(in super::super) fn transfer_saved_spline_curves(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -633,7 +620,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -696,7 +682,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -817,7 +802,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                             ))?,
                             instance_path: Vec::new(),
                         }),
-                        native_ref: None,
                     },
                 )?;
             }
@@ -868,7 +852,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             let Some((lower_knot, upper_knot)) = directrix_range else {
@@ -889,7 +872,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                     Some([lower_knot, upper_knot]),
                     Vector3::from(sweep),
                     None,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .map(|admitted_payload| {
                     ProceduralSurface::new(
@@ -1176,7 +1159,6 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -1719,7 +1701,6 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -2264,7 +2245,6 @@ pub(in crate::decode) fn transfer_hole_generators(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred.insert(id);

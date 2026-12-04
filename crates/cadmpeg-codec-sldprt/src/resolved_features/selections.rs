@@ -26,8 +26,9 @@ use crate::classification::{
 };
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputBodySelection, FeatureInputComponentPathEntry, FeatureInputEdgeSelection,
-    FeatureInputLane, FeatureInputOperandKind, FeatureInputSurfaceSelection, SketchInputKind,
+    BodyRetention, FeatureInputBodySelection, FeatureInputComponentPathEntry,
+    FeatureInputEdgeSelection, FeatureInputLane, FeatureInputOperandKind,
+    FeatureInputSurfaceSelection, SketchInputKind,
 };
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -199,7 +200,7 @@ pub(crate) fn compact_body_state_ids_for_selection(
 pub(crate) fn compact_body_retention_mode_for_selection(
     lane: &FeatureInputLane,
     selection: &FeatureInputBodySelection,
-) -> Option<cadmpeg_ir::features::operation_settings::BodyRetentionMode> {
+) -> Option<BodyRetention> {
     let token = compact_body_state_token(lane)?;
     let mut start = None;
     for name in &lane.names {
@@ -219,7 +220,7 @@ fn compact_body_retention_mode(
     start: usize,
     end: usize,
     token: u16,
-) -> Option<cadmpeg_ir::features::operation_settings::BodyRetentionMode> {
+) -> Option<BodyRetention> {
     const HEADER_LEN: usize = 83;
     let scan_end = end.checked_sub(HEADER_LEN - 1)?;
     (|| {
@@ -233,8 +234,8 @@ fn compact_body_retention_mode(
             return None;
         }
         match View::u32_le_at(field, 2)? {
-            0 => Some(cadmpeg_ir::features::operation_settings::BodyRetentionMode::KeepSelected),
-            1 => Some(cadmpeg_ir::features::operation_settings::BodyRetentionMode::DeleteSelected),
+            0 => Some(BodyRetention::KeepSelected),
+            1 => Some(BodyRetention::DeleteSelected),
             _ => None,
         }
     })()
@@ -1422,12 +1423,14 @@ fn cosmetic_thread_component_edge_wrapper_at(payload: &[u8], body: usize) -> boo
         && View::u32_le_at(payload, body + component_edge::COMPONENT_COUNT_COPY) == Some(count)
 }
 
+#[cfg(test)]
 #[derive(Debug, PartialEq)]
 pub(super) struct CylinderMarkerReference(
     pub usize,
     pub Option<Vec<FeatureInputComponentPathEntry>>,
 );
 
+#[cfg(test)]
 pub(super) fn cosmetic_thread_cylinder_marker_reference(
     ctx: &DecodeContext<'_>,
     feature: &crate::records::Feature,

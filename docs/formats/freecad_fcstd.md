@@ -695,9 +695,9 @@ Where the file does not determine the result's kind, as for a reference to anoth
 property with no stated quantity, or to a cell of a reference cycle, the product of a string and
 a `float` or a quantity, `Label` of a link that stores a sub-name, an ordering of a string and a
 number, of two different quantities, or of a quantity and a function result, and a comparison with
-a refused operand, the cell's kind is a real number, it emits `parameter.quantity-assumed`, and an expression that references it takes it as a
-real number. A display unit whose quantity is the cell's and whose words each have a symbol is
-the parameter's `unit`. Another display unit of a quantity cell is the native option
+a refused operand, the cell parameter has no `kind` and no `value`, it emits `parameter.kind-unread`,
+and its expression and an expression that references it are source text. A display unit whose
+quantity is the cell's and whose words each have a symbol is the parameter's `unit`. Another display unit of a quantity cell is the native option
 `fcstd:displayUnit` (Text, Rule N case (a)). Alignment, style, foreground and background colors, and the display unit of a
 text cell are source settings of the cell parameter (Rule N case (b)): `fcstd:alignment`,
 `fcstd:style`, `fcstd:foregroundColor`, `fcstd:backgroundColor`, and `fcstd:displayUnit`, each as
@@ -736,7 +736,9 @@ no occurrence of its own: a container, joint, or link that lists or names it doe
 an `App::LinkGroup` that lists it shows it at the link group's placement. An
 `App::LinkGroup` applies its placement to each object of its `ElementList`. The bodies of a
 definition come only from the `Shape` property of its object. Other shape payloads, such as
-`AddSubShape` and `InternalShape`, are not definition bodies. A datum (`PartDesign::Plane`,
+`AddSubShape` and `InternalShape`, are not definition bodies. The name of a design feature is
+the `Label` of its object, the name the user sees, and a feature whose object stores no `Label`
+states no name; the object's `name` attribute is its identity. A datum (`PartDesign::Plane`,
 `Line`, `Point`, or `CoordinateSystem`) is a feature: a container that lists it holds it as a
 member, and its `Shape` is its display shape, kept in its shape payload record. When `Shape` holds a
 non-null shape whose root location is a rigid transform, that transform is the restored
@@ -960,20 +962,10 @@ Each connector-frame and connector-offset carrier is an `App::PropertyPlacement`
 most one `PropertyPlacement` value and the same representation discriminator, null-axis fallback,
 and finite position and rotation-component rules as product placements.
 
-CADIR assembly joints resolve local connector objects to component ids while retaining exact
-object and persistent subelement paths. Fixed, revolute, slider, cylindrical, ball, distance,
-parallel, perpendicular, angle, rack-pinion, screw, gears, belt, and grounded families are typed;
-an unfamiliar future family remains explicitly native. Connector frames, connector attachment
-offset frames, suppression and detach flags, linear offsets, and enabled limit intervals are
-independent fields.
-Persisted degree values convert to radians for neutral angles and angular limits. An angle joint's
-angle is the magnitude of the stored angle reflected into a half turn, the angle that the solver
-holds by its cosine. The angular offset of a fixed, revolute, or cylindrical joint is its signed
-stored `Angle`. A joint's suppression is the negation of `Activated`, and `Suppressed` where the
-joint stores no `Activated`. Validation checks
-operand/frame cardinality, component references, finite values, and ordered intervals.
+A paired joint is stated once, as a design `Joint`. A grounded object is the occurrence's
+`grounded` flag. The decode does not fill an assembly-joint list.
 
-Each paired joint is a v11 `Joint` feature whose identity is the assembly joint's identity. The
+Each paired joint is a design `Joint` feature whose identity is minted from the joint object. The
 `Assembly` that lists the joint, directly or in its `JointGroup`, is the feature's component, and
 connector paths start at its definition. A connector is a frame construction on the elements of
 `Reference1` or `Reference2`: the reference object and each leading sub-name segment that names an
@@ -1581,6 +1573,65 @@ result, point, material, inspection, or toolpath value from these bytes. The exa
 property, XML value, and complete member remain authoritative, and the logical member span remains
 `named_opaque`.
 
+A CAM object is a `Path::` or `CAM::` object whose `Proxy` names a Python class. A design-depth
+decode of a document with one reads the manufacturing data into `CadIr.process` and holds
+`scope.process`. A `Path::Feature` with no proxy is a stored path and stays a native payload. An
+enumeration stores an index and, beside it, the list that the index selects from; the list differs
+by version and by operation, and the stored list names the item.
+
+A job is one setup and one program. The setup's coordinate system is the document's. The job's
+`Model` group holds clones; each is a workpiece that selects the cloned object under the clone's
+placement. Its `Operations` group holds the steps in order; a nested group is a folder. `Stop`,
+`Comment`, and `Fixture` objects are function steps. Of these only a `Fixture` stores `Active`,
+which an expression can drive. A `Fixture` code `G54` to `G59` is work offset 1 to 6, and `G59.1`
+to `G59.9` is 7 to 15. `JobType` `2D` states no motion: a new job stores it. `StockFromBase` is a
+box of the size of the models' box, extended by signed distances. Its placement is the low corner
+before them; it is set when the stock is made, and no edit of a model moves it. `StockCreateBox`
+and `StockCreateCylinder` are solids under the stored placement. A stock with none of these classes
+is a clone whose `PathResource` is `Stock`, and its placement places the cloned solid's result.
+
+A tool controller is a preset and its `Tool` a tool. A controller whose tool was deleted stores an
+empty `Tool` link, and its preset has no tool. `HorizFeed` and `VertFeed` are the cutting and
+plunge feeds in millimetres per second, and `SpindleSpeed` is a float in revolutions per minute.
+Before 1.1 the spindle turns as the controller's `SpindleDir`, whatever the tool stores. From 1.1 it
+turns as the tool's `SpindleDirection`, a probe does not turn, and `SpindleDir` has no effect.
+A tool stores `Diameter`, `CuttingEdgeHeight`, `Length`, `ShankDiameter`, and the dimensions of its
+shape as properties. Before 1.1 the shape is `ShapeName`, the tool's library entry is `File`, and
+`Flutes` is 0 where nothing states it. From 1.1 they are `ShapeType` with `ShapeID`, and
+`ToolBitID`.
+
+An operation stores `StartDepth`, `FinalDepth`, `ClearanceHeight`, `SafeHeight`, and, where it
+drills, `RetractHeight`, as absolute Z levels. `UseComp`, `Side`, and `Direction` of a profile place
+the tool left or right of the contour along the travel. A drilling cycle is `G85` with
+`feedRetractEnabled`, `G73` with `PeckEnabled` and `chipBreakEnabled`, `G83` with `PeckEnabled`,
+`G82` with `DwellEnabled`, and `G81` otherwise, in this precedence. `PeckDepth` and `DwellTime` (a
+float in seconds) apply where their flags are set; the application outputs no hole where a dwell is
+set with a peck or with `feedRetractEnabled`. `ExtraOffset` `Drill Tip` takes the cylinder to
+the final depth, and `2x Drill Tip` one tip length below that. `Disabled` names holes as
+`OBJECT.SUBELEMENT`, and `Locations` is a vector list. A `Custom` is an operation with a tool and a
+path whose `Gcode` is what it runs where `Source` is `Text`.
+
+An engraving cuts the whole objects of `BaseShapes` where `Base` is empty, and a V-carving cuts
+those and `Base`. A slot with an empty `Base` runs from `CustomPoint1` to `CustomPoint2`.
+`LayerMode` `Single-pass` cuts one level at the final depth, whatever `StepDown` is. A profile with
+a `Stepover` of 0 makes one pass, whatever `NumPasses` is. `OffsetExtra` of a profile or a helix is
+the radial stock left, and `DepthOffset` of a surface or a waterline moves the pass up. A profile on
+edges offsets a closed contour as it does a face's, and the model an open one lies on decides its
+side.
+
+A CAM object whose `Base` is a whole-object link takes the path of the operations it links. A ramp's
+`Angle` is measured from the tool axis. From 1.1 a lead stores a radius, an angle, and a style for
+each end; before 1.1 it stores a length and a style for each end, and an arc's sweep is 90°. A lead's
+extension lengthens its straight move. A tag dressup stores `Positions`, and `Disabled` lists the
+indices of the positions that make no tag. An array or a copy leaves its base in the operation list.
+
+A value with an expression is bound to the values the expression names. A value that an expression
+drives or names is a parameter, and so is each value that no field of its record states. An empty
+text, list, or link is no value. A field whose stored value the record cannot state marks the record
+unstated and charges a loss. A `Path::PropertyPath` is the content of the operation's toolpath; its
+G-code is not read into motions. The toolpath is stale where the object is stored as touched. A
+shallower decode reads none of this.
+
 `Mesh::PropertyMeshKernel` contains exactly one direct `Mesh` value root. A duplicate or missing
 root is malformed. That root has zero or one non-empty lowercase `file` attribute; a non-empty
 attribute identifies the property's only binary side entry. A non-empty file attribute on another
@@ -1633,79 +1684,148 @@ its global entry identity, exact name, complete logical bytes, length, and SHA-2
 reconstructs the complete preservation graph from authoritative object, property, and entry arenas
 and rejects any byte, digest, ownership, ordering, link, or payload mismatch.
 
-The native namespace separates semantic annotation records from their drawing presentation.
-Annotation, dimension, balloon, leader, and symbol objects retain ordered visible text, all model
-and subelement references grouped by source property, exact parameter records, and referenced
-assets. Drawing records independently retain every link-valued relationship, including projection
-and section parents rather than only page membership and model sources. Validation requires exact
-annotation-object coverage and resolves both annotation and drawing relationships.
+The native namespace holds one annotation record for each annotation, dimension, balloon, leader,
+symbol, and picture object, apart from the drawing records. The record retains ordered visible text,
+all model and subelement references grouped by source property, exact parameter records, and
+referenced assets. Validation requires exact annotation-object coverage and resolves the annotation
+relationships.
 
-The format-neutral drawing arena contains pages, templates, model views, projection groups,
-sections, details, dimensions, annotations, balloons, symbols, leaders, images, and registered
-extension drawing records. Records retain runtime classification. Local drawing
-relationships resolve to neutral drawing identities, model sources resolve to their local object
-identities, and external document/object pairs remain explicit without being treated as local
-references. A runtime type outside the registry remains in the native object and property records
-and does not enter the drawing arena.
+The format-neutral drawing arena holds the structure of a drawing: sheets, templates, views,
+projection groups, clips, and registered records with no such meaning, which keep their runtime
+type. A dimension, annotation, balloon, leader, symbol, or picture is no drawing record: it is a PMI
+annotation, placed on the drawing record it lies on. A runtime type outside the registry remains in
+the native object and property records and does not enter the drawing arena.
 
-Core drawing dispatch uses exact runtime names. `TechDraw::DrawPage` is a page;
-`DrawSVGTemplate`, `DrawDXFTemplate`, and `DrawParametricTemplate` are templates;
-`DrawViewPart`, `DrawViewSpreadsheet`, `DrawViewClip`, `DrawViewMulti`, `DrawBrokenView`,
-`DrawViewArch`, and `DrawViewDraft` are model views; `DrawProjGroup` and `DrawProjGroupItem` are
-projections; `DrawViewSection` and `DrawComplexSection` are sections; `DrawViewDetail` is a detail;
-`DrawViewDimension`, `DrawViewDimExtent`, and `LandmarkDimension` are dimensions;
-`DrawViewAnnotation`, `DrawViewAnnotationPython`, `DrawRichAnno`, and `DrawRichAnnoPython` are
-annotations; `DrawViewBalloon` is a balloon; `DrawLeaderLine` and `DrawLeaderLinePython` are
-leaders; `DrawViewSymbol`, `DrawViewSymbolPython`, `DrawWeldSymbol`, and `DrawWeldSymbolPython`
-are symbols; and `DrawViewImage` is an image. `DrawView`, `DrawViewCollection`, `DrawHatch`,
-`DrawGeomHatch`, `DrawTile`, and `DrawTileWeld` are registered extension records with kind `other`.
-Python variants of the registered classes use the same kind. Drawing property names and registered
+Core drawing dispatch uses exact runtime names. `TechDraw::DrawPage` is a sheet; `DrawTemplate`,
+`DrawSVGTemplate`, `DrawDXFTemplate`, and `DrawParametricTemplate` are templates; `DrawProjGroup` is
+a projection group; `DrawViewClip` is a clip; `DrawViewPart`, `DrawViewSpreadsheet`,
+`DrawViewMulti`, `DrawBrokenView`, `DrawViewArch`, `DrawViewDraft`, `DrawProjGroupItem`,
+`DrawViewSection`, `DrawComplexSection`, and `DrawViewDetail` are views. `DrawView`,
+`DrawViewCollection`, `DrawHatch`, `DrawGeomHatch`, `DrawTile`, and `DrawTileWeld` are native
+drawing records. `DrawViewDimension`, `DrawViewDimExtent`, and `LandmarkDimension` are dimensions;
+`DrawViewAnnotation` and `DrawRichAnno` are annotations; `DrawViewBalloon` is a balloon;
+`DrawLeaderLine` is a leader; `DrawViewSymbol` and `DrawWeldSymbol` are symbols; and `DrawViewImage`
+is an image.
+Python variants of the registered classes have the same meaning. Drawing property names and registered
 value grammars provide carrier cardinality; projection does not select a carrier by source-order
 precedence. A page `Template` property is one `App::PropertyLink` with at most one target. A page
 `Views` property is one `App::PropertyLinkList` whose targets retain serialized order. Other runtime
-types do not supply page template or page-view carriers. CADIR decision: only
-`TechDraw::DrawPage` and `TechDraw::DrawPagePython` populate `Drawing.template`; a non-page
-`Template` relationship remains in the drawing relationship map and does not populate that page
-field.
+types do not supply page template or page-view carriers.
 
-For a page, the persisted `Template` link is represented as an optional local template identity only
-when its nonempty target resolves to a registered template drawing; the relationship map then holds no
-`Template` entry, and otherwise retains the explicit null, external target, or non-template target. The
-`Views` link list of a page or a view collection (`DrawProjGroup`, `DrawViewClip`,
-`DrawViewCollection`) is represented by `Drawing.views`, in serialized order, for each target that is
-a drawing record other than a page or a template; the relationship map retains the other entries. The
-`BaseView` link of a section or a detail is `Drawing.base_view` when it names a view, projection,
-section, or detail record. Every other local link that names a drawing record is a drawing reference,
-and one that names an `App::Annotation` or `App::AnnotationLabel` a semantic-annotation reference; a
-dimension object, which is both, is named as its drawing record. A subelement of a drawing record
-(`Front.Edge3`) is an unread part of it, its name retained: TechDraw numbers projected edges and
-vertices that are runtime geometry, so no drawing curve holds them.
+Each stored property of a drawing object is stated once: by the member whose meaning it has, or
+under its own name in `native_options` or `source_settings`. A property that neither can hold (a
+picture stored as text, a link to another document, an expression, a Python proxy) is named in the
+record's one `drawing.fact-unstated` loss. A page's `Template` is the sheet's template where it
+names a template. The `Views` list of a page, a group, or a clip is its `items`, in serialized
+order, each record once: views, groups, clips, and native records on a page and in a clip, views and
+native records in a group. A page does not list what a group or a clip lists. The lister states the
+item's `X` and `Y` as its position and its `Rotation`; a group has no rotation on its page, and a
+record that no lister lists keeps the three as options. A link that a record cannot state marks it
+`unstated` and is named in its loss: a listed page, a listed annotation whose own placement is not
+stated, a template link to another object, an anchor the group does not list. A listed annotation
+that states its placement is stated by it.
 
-The format-neutral semantic-annotation arena maps an exact core runtime-type registry. Text records
-are `App::Annotation`, `App::AnnotationLabel`, `TechDraw::DrawViewAnnotation`,
-`TechDraw::DrawViewAnnotationPython`, `TechDraw::DrawRichAnno`, and
-`TechDraw::DrawRichAnnoPython`. Dimension records are `TechDraw::DrawViewDimension`,
-`TechDraw::DrawViewDimExtent`, and `TechDraw::LandmarkDimension`. Balloon records are
-`TechDraw::DrawViewBalloon`. Leader records are `TechDraw::DrawLeaderLine` and
-`TechDraw::DrawLeaderLinePython`. Symbol records are `TechDraw::DrawViewSymbol`,
-`TechDraw::DrawViewSymbolPython`, `TechDraw::DrawWeldSymbol`, and
-`TechDraw::DrawWeldSymbolPython`. Other runtime types remain application objects and do not enter
-the semantic-annotation arena. The core registry has no semantic datum or geometric-tolerance
-runtime type.
+`Source`, `XSource`, and `Sources` are what a view or a group shows, in that order. A link to another
+document is an external object. A local one is the one occurrence that is that object, with the path
+of container occurrences that leads to it from the document, since a view draws an object where it
+stands; where no occurrence is that object it is the one feature, which stands in the document. A
+view draws an `App::Link` by the placement of the link alone, so in a container that the document
+moves the link has no path and stands in its container's coordinates. An object that stands in other
+coordinates than the rest of the view, and one whose path the records do not give, stay an
+unresolved name and are named in `drawing.fact-unstated`. Every other local object is an unresolved
+name, and a sub-element selection stays the name `Object.Element`. What an annotation names is its
+one occurrence, product definition, or feature, in that order. `Anchor` is the group's anchor, and each other item of the group is projected
+from it. `BaseView` is the view a section or a detail is derived from. A section's mark is
+`SectionSymbol`, and its plane `SectionOrigin` and `SectionNormal`; a complex section cuts along a
+profile and states no plane. A detail's mark is `Reference`, its radius `Radius`, and its centre
+`AnchorPoint` in the base view's frame, where that point has Z equal to zero. `ScaleType`
+`Page`, `Automatic`, and `Custom` are the scale of the sheet, a fit, and the record's own; a group
+item's `ScaleType` is not read and is a source setting. A view or a group states its `Scale` where
+that scale is in force. A `Page` scale is the page's, and a group item's the group's: the `Scale`
+such a record stores is then a source setting. `XDirection` parallel to `Direction` states no axis,
+stays an option, and reports `drawing.view-axis-not-transferred`. `ProjectionType` is the projection angle;
+`Default` on a group is the page's. `Perspective` true makes `Focus` over the scale in force the view's
+perspective distance, since the application projects the scaled shape from an eye at `Focus`;
+without such a scale both properties stay under their own names. The application centres a view on
+a point it computes and does not store, so a view states no model point at its origin. `CoarseView` selects the
+hidden-line method. `SmoothVisible`, `SeamVisible`, `IsoVisible`, `HardHidden`, `SmoothHidden`,
+`SeamHidden`, and `IsoHidden` state the edge classes the view draws, and `IsoCount` the
+iso-parameter curves it draws of each face in each direction. The window of a clip is centred on the
+clip's `X` and `Y` with `Width` and `Height`.
 
-`TechDraw::DrawViewSpreadsheet` is a model view, not a semantic annotation. `DrawViewArch` and
-`DrawViewDraft` are model views with no semantic annotation kind. `DrawViewCollection` is a drawing
-extension record with no semantic annotation kind. Datums and geometric-tolerance application
-objects likewise remain native application records.
+### Annotations
 
-`App::Annotation` uses `App::PropertyStringList` `LabelText` and `App::PropertyVector` `Position`.
-`App::AnnotationLabel` uses `App::PropertyStringList` `LabelText` and `App::PropertyVector`
-`TextPosition`. TechDraw annotations retain inherited `X` and `Y` in `parameters`. A drawing record
-requires both coordinates when either is present. TechDraw
-annotation text uses `Text`, rich annotation text uses `AnnoText`, balloon text uses `Text`, weld
-symbol text uses `TailText`, and dimension display text and format use `FormatSpec`. A persisted
-TechDraw dimension has no scalar measurement property; its measurement is computed from its
-references, so decode does not select `Value`, `Measurement`, `Distance`, or `Angle` by name.
+The PMI arena maps an exact core runtime-type registry. Notes are `App::Annotation`,
+`App::AnnotationLabel`, `TechDraw::DrawViewAnnotation`, and `TechDraw::DrawRichAnno`. Dimensions are
+`TechDraw::DrawViewDimension`, `TechDraw::DrawViewDimExtent`, and `TechDraw::LandmarkDimension`.
+Balloons are `TechDraw::DrawViewBalloon`, leaders `TechDraw::DrawLeaderLine`, symbols
+`TechDraw::DrawViewSymbol` and `TechDraw::DrawWeldSymbol`, and pictures `TechDraw::DrawViewImage`.
+Python variants of the registered classes have the same meaning. Other runtime types remain
+application objects. The core registry has no datum or geometric-tolerance runtime type.
+
+`TechDraw::DrawViewSpreadsheet`, `DrawViewArch`, and `DrawViewDraft` are model views, and
+`DrawViewCollection` is a native drawing record; none is an annotation. Datum and
+geometric-tolerance application objects remain native application records.
+
+A dimension object is two annotations: the dimension, with what it measures, and the presentation
+that depicts it. The dimension has the object's label and the presentation its visibility. Every
+other object is one presentation. Each stored property is stated once, by a member, in
+`native_options`, or in `source_settings`, and a property that none can hold is named in
+`drawing.fact-unstated`, as for a drawing record.
+
+An annotation lies on what one property names: `References2D` of a dimension, `SourceView` of a
+balloon, `LeaderParent` of a leader, `AnnoParent` of a rich annotation, `Leader` of a weld symbol,
+and `Owner` of the others. The target is a page, a clip, a view, a group, or another annotation. An
+annotation with no such link lies on the clip, else the page, whose `Views` lists it. A dimension, a
+balloon, a leader, or a weld symbol so listed states no position, since its coordinates are not from
+that page. `App::Annotation` and `App::AnnotationLabel` lie on no drawing record; the first is at
+the model point `Position`, and the second at `BasePosition` plus `TextPosition`, the base being
+where its line starts. An annotation whose parents lead to no drawing record states no placement.
+
+`X` and `Y` are sheet millimetres from the origin of what the annotation lies on, with these
+exceptions. A balloon's `X` and `Y`, and a leader's, are multiplied by the view's scale, and a
+leader's are also turned by the view's rotation. A weld symbol's are from its leader's attach
+point from FreeCAD 1.0 on, and are unused before. They are the position of the centre of a note, a
+symbol, a picture, a balloon, or a dimension's text, which is the presentation's `anchor`. What lies
+on another annotation is offset along the sheet's axes, whatever that one's `Rotation`; FreeCAD
+before 1.0 turns a symbol or a picture with all that lies on it about the centre of the whole, so on
+a turned one it states no position. A balloon's `OriginX` and `OriginY` are its `tip` in the view frame, which FreeCAD before 1.0
+draws unturned, so in a turned view they state a tip only where `ProgramVersion` is 1.0 or later. A rich annotation whose
+`OriginCentered` is false states no position. An annotation on a dimension or a balloon states no
+position, since it is not drawn from that label's stored position. `Rotation` turns a note, a
+symbol, and a picture; the rotation of the others stays in `native_options`. A drawing object
+requires both coordinates when either is present.
+
+A leader's `WayPoints` run from its attach point with y down. `Scalable` multiplies them by the
+view's scale, and `RotatesWithParent` turns them with the view. `AutoHorizontal` lays the last
+segment along the sheet's x axis with its length kept. The path states the result of the three and
+they are then consumed. The path is not stated where the view turns and `AutoHorizontal` is true, or
+where the points are pixels: FreeCAD before 1.0 stores pixels and no `RotatesWithParent`, and the
+view provider's `UseOldCoords` states them in a later file. The points and the flags then stay in
+`native_options`. An annotation's property of a type that its reader does not expect states no
+member, and stays an option or is named in `drawing.fact-unstated`.
+
+`References3D` are what a dimension measures, and `References2D` where it has none: the projected
+elements of a view, each by the name FreeCAD gives it (`Edge0`, `Vertex2`). An extent dimension that
+names no element measures the whole view. A link that names no element and no model entity is named
+in `drawing.fact-unstated`, and the dimension is `unstated`. Two references are a side each.
+`MeasureType` `True` measures the model and `Projected` the view. An extent's `DirExtent` is an
+integer, where 0 is the sheet's x axis and 1 its y axis.
+
+A note's text is its lines joined by line breaks: `LabelText`, `Text`, or `AnnoText`. A line of
+`Text` that contains `\x` is Python `unicode_escape` text. `AnnoText` is HTML, and the text is the
+characters it shows; where that differs from the stored text, the stored text is a source setting. A
+balloon's text is `Text`, and a weld symbol's `TailText`. `Font` is the family of the text style and
+`TextSize` its height, the height of a capital letter. FreeCAD before 0.21 draws the text with
+`TextSize` as the em, so a file that such a release wrote states no height.
+A file that an annotation includes (a picture, the files of a symbol) is an asset, which the
+presentation names. A file that a drawing record includes (a template's file, the pattern of a
+hatch) is an asset, which the drawing names. A file that the archive does not hold, or that is
+inline, is not an asset and stays with its property. A symbol's `Symbol` text is named in `drawing.fact-unstated`.
+
+Neither a persisted TechDraw dimension nor its presentation has a scalar measurement property; the
+measurement is computed from the references, so decode does not select `Value`, `Measurement`,
+`Distance`, or `Angle` by name.
 Each registered scalar, vector, position, or format carrier has at most one property with that name
 and exactly one root value when present. Duplicate named carriers or duplicate root values are
 invalid. Text-list carriers retain all ordered text values; this cardinality rule applies only to
@@ -1788,13 +1908,15 @@ The native namespace holds attachment records. Support links retain ordered obje
 subelement identity separately from the map mode. The persisted resolved `Placement` and local
 `AttachmentOffset` remain distinct matrices. The native `effective_frame` summary contains
 `Placement × AttachmentOffset` when both are present, and the sole present matrix otherwise.
-The neutral primitive frame uses the resolved `Placement`.
+The frame of a primitive is the resolved `Placement`.
+FreeCAD rejects a pitch outside [-90, 90] degrees, so an expression that gives
+`AttachmentOffset.Rotation.Pitch` such a value leaves the stored rotation unchanged.
 Validation checks support identity, finite matrices, and the native effective-frame rule. Each named attachment
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
 A primitive with `MapMode` can use `Support` in place of `AttachmentSupport`, with the same
-carrier grammar. Simultaneous support names retain the primitive natively and emit
-`feature.primitive-placement-unresolved`.
+carrier grammar. Simultaneous support names retain the primitive natively in the feature arena and
+emit `feature.primitive-placement-unresolved`; the design operation is typed.
 `MapMode` is an
 `App::PropertyEnumeration` with one `Integer` value; its zero-based index selects, in order,
 `Deactivated`, `Translate`, `ObjectXY`, `ObjectXZ`, `ObjectYZ`, `FlatFace`, `TangentPlane`,
@@ -1885,12 +2007,14 @@ be ordered. Incomplete or invalid primitive definitions remain attributable nati
 The neutral primitive placement maps the primitive feature frame into the document model frame.
 `Placement` carries the resolved object frame. In attached modes this value includes the support
 frame and attachment-local `AttachmentOffset`. The offset is not multiplied into this frame again.
-`MapMode` indices 0, 1, and 5 admit the persisted resolved frame. Other indices retain the operation natively and emit
+The design operation is typed in each mode. The feature arena admits the persisted resolved frame at
+`MapMode` indices 0, 1, and 5; other indices retain its operation natively and emit
 `feature.primitive-placement-unresolved`. The native attachment record retains the support links,
 mode, placement and offset as distinct fields. The frame of each coordinate-system group that holds
 the object in turn premultiplies the member frame. A placement path requires finite rigid
-placements and no cycle. Missing frames and cyclic placement paths emit
-`feature.primitive-placement-unresolved`; no identity frame replaces a missing placement.
+placements and no cycle. Missing frames and cyclic placement paths retain the operation natively in
+the feature arena and emit `feature.primitive-placement-unresolved`; no identity frame replaces a
+missing placement.
 
 Part cut, fuse, common, multi-fuse, and multi-common objects transfer as neutral Boolean combine
 operations. Two-input forms retain distinct `Base` and `Tool` property identities. Multi-input
@@ -1912,10 +2036,10 @@ property carrier names it. Forward links have the same meaning as backward links
 inputs. A native dependency, parent, or expression graph can contain cycles.
 The dependency envelope has no neutral cycle ordinal or edge-discard field.
 CADIR decision: when acyclic admission cannot progress, the remaining cycle-affected objects receive
-ordinals in persisted object order for stable identity, but they have no neutral feature dependency,
-parent, or expression-derived parameter dependency. Their typed definitions are replaced by native
-definitions. The exact ObjectDeps, parent-membership, property-link, and expression records remain
-in the native graph, and each cycle-affected feature reports blocking loss
+ordinals in persisted object order for stable identity. The design operation of each is typed,
+and an operand of an object in a dependency cycle names its source with no resolved entity. The
+exact ObjectDeps, parent-membership, property-link, and expression records remain
+in the native graph, and each feature of an object in a dependency cycle reports blocking loss
 `feature.cyclic-history`. The decoder does not choose a source-order cycle break or assign a
 producer recompute order.
 
@@ -1997,10 +2121,18 @@ values, a zero binormal, or a missing auxiliary path leave the operation attribu
 
 PartDesign ShapeBinder and SubShapeBinder operations retain their ordered support links and
 subelement selectors. A SubShapeBinder `Context` property is optional and, when present, is one
-`App::PropertyXLink` carrier with at most one link target. A duplicate `Context` carrier, another
-runtime type, multiple link targets, or a subelement selector is malformed for this operation. An
-admissible carrier with an unresolved target leaves the binder attributable and native; the
-decoder does not select a target by source order.
+`App::PropertyXLink` carrier with at most one link target, and an optional path from the target to
+the binder. The path names objects and ends in a point (`Binder.`). A duplicate `Context` carrier,
+another runtime type, multiple link targets, or a subelement selector that is no such path is
+malformed for this operation. An admissible carrier with an unresolved target leaves the binder
+attributable and native; the decoder does not select a target by source order. The feature arena
+keeps a binder whose context has a path native.
+
+`Placement` moves the copy of a SubShapeBinder, and the design link states it in `transform`. In
+two cases it does not move the copy. Below `_Version` 1, a relative binder that a group holds
+computes it, and the design does not state it. Where `Relative` is false and the binder copies one
+shape, it takes the place of that shape's own location, and the design states it as a native
+option. An absent `_Version` is 0.
 
 ShapeBinder `TraceSupport` is an exact `App::PropertyBool` carrier with absent value `false`.
 SubShapeBinder `Fuse`, `MakeFace`, `OffsetFill`, `OffsetOpenResult`, `OffsetIntersection`,
@@ -2017,7 +2149,41 @@ with another runtime type, without exactly one direct value, with an invalid boo
 non-finite offset, or an unsupported enumeration index leaves the binder attributable and native.
 The offset controls are retained even when no offset is active.
 
-In a version 11 native binder, `fcstd:Support` is the ordered support selection and `fcstd:Context` is the context selection. Rule N(a) native options use the source property names `fcstd:TraceSupport`, `fcstd:BindMode`, `fcstd:Relative`, `fcstd:BindCopyOnChange`, `fcstd:ClaimChildren`, `fcstd:Fuse`, `fcstd:MakeFace`, `fcstd:PartialLoad`, `fcstd:Refine`, `fcstd:Offset`, `fcstd:OffsetJoinType`, `fcstd:OffsetFill`, `fcstd:OffsetOpenResult`, and `fcstd:OffsetIntersection` for the construction values not stated by the feature definition. An imported feature uses `fcstd:FileName` and `fcstd:format` for its source path and format. A derived feature uses `fcstd:BaseFeature` for its source selection; refine and reverse use `fcstd:Source`. Other native operation parameters and source properties use `fcstd:<property name>` in the same map.
+The design operations keep these native options and source settings. A key is `fcstd:` and the
+source property name. Case (a) is an option whose meaning is not established, and case (b) an
+option with no design meaning; a named field is the typed fact a key holds while its carrier has no
+place for the stored value.
+
+| Operation | Keys in `native_options` | Keys in `source_settings`, case (b) |
+| --- | --- | --- |
+| Import | `FileName` (a), `format` (a): the format of its class, `step`, `iges`, or `brep` | |
+| Shape binder | `TraceSupport` (a) | |
+| Sub-shape binder | `Relative`, `Fuse`, `MakeFace`, `Offset`, `OffsetJoinType`, `OffsetFill`, `OffsetOpenResult`, `OffsetIntersection`, `BindCopyOnChange` (a), `Context` (a), a selection that names the object and the path, `BindMode` (a) where it is detached and has a support, and `Placement` (a) where it takes the place of a location | `ClaimChildren`, `PartialLoad` |
+| Extrusion | `FaceMakerClass` (field `loops`), `InnerWireTaper` (field `draft`) | |
+| Revolution, groove | `FaceMakerClass` (field `loops`), `FuseOrder` (a) | |
+| Loft | `AllowMultiFace` (a) | `Linearize` |
+| Pipe, sweep | `SpineTangent` (field `path`), `AllowMultiFace` (a), and where the operation is a loft `Transition` (a) | `Linearize`, `Transformation`, `Sections` |
+| Helical sweep | `AllowMultiFace` (a) | `Tolerance` |
+| Hole | `TaperedAngle` (field `taper`), `AllowMultiFace` (a), `CosmeticThread` (a), `CustomThreadClearance` (a), `ThreadSize` (field `size`) and `ThreadClass` and `ThreadFit` (field `class`) where the stored text is blank, and for a clearance hole `ModelThread`, `ThreadDirection`, `ThreadDepth`, `ThreadDepthType` (a) | |
+| Thickness | | `Mode`, `SelfIntersection` |
+| Offset of a solid or a face | `Fill` (a) | `Mode`, `SelfIntersection` |
+| Offset in a plane, an unresolved operation | `Source`, `Value`, `Join`, `Intersection`, `Fill`, `Mode`, `SelfIntersection` (the operands of the offset) | |
+| Cylinder, prism | `FirstAngle`, `SecondAngle` (a), where the side is not normal to the base | |
+| Scale with a reflection, an unresolved operation | `Base`, `XScale`, `YScale`, `ZScale` (the operands of the scale) | |
+| Ellipse | `MajorRadius`, `MinorRadius`, `Angle1`, `Angle2` (the operands of the curve) | |
+| Polygon | `Nodes`, `Close` (the operands of the curve) | |
+| Helix, spiral | `Style` (a), `SegmentLength` (a) | |
+| Section | `Approximation` (a) | |
+| Projection on a surface | `Mode`, `Height`, `Offset` (a) | |
+| Face | `FaceMakerClass` (field `loops`) | |
+| Datum | | `Length`, `Width`, `ResizeMode`, `MapMode` where the datum has no support |
+| Sketch | | `MapMode` where the sketch has no support |
+| Attachment in mode `MidPoint` | | `MapReversed` |
+| Sketch constraint | `orientation`, `value`, `metadata`, `alignment`, `alignment_index` (a) | `visible`, `virtual_space`, `label_distance`, `label_position` |
+| Parameter of a sketch constraint | `constraint_name` (a), where an earlier constraint of the sketch has the name | |
+
+The other keys of a native operation are `fcstd:<property name>` in `native_options`, one for each
+stored property that no field of the feature states.
 
 Part scale operations retain their source-shape selection and model-origin scale center. Uniform
 mode carries one factor; anisotropic mode carries independent x, y, and z factors. Finite nonzero
@@ -2109,12 +2275,6 @@ construction. STEP, IGES, B-rep, and curve-network
 import features instead retain their exact external path and source model format as replayable
 import intent; an absent or empty source path leaves the feature attributable and native.
 
-The native design census contains one record for every object admitted to the design projection.
-Each record binds the persisted object type and neutral feature identity to its CADIR semantic
-family, native-versus-neutral status, and post-processing composition. Native validation derives
-the census again from the object and feature graphs; missing projections and stale classifications
-are errors rather than coverage-report omissions.
-
 Native document, object, property, payload, ledger, product, drawing, and application identities
 use canonical CADIR ids. Persisted names form percent-escaped id keys while the exact unescaped
 name remains in its typed record. Child records derive their key from the owning record instead of
@@ -2142,7 +2302,8 @@ PartDesign linear and polar patterns retain both uniform and explicitly spaced i
 sequences. Explicit sequences are cumulative transforms beginning at the unchanged seed; per-gap
 values override defaults, while multi-value spacing patterns repeat cyclically for unspecified
 gaps. A second linear direction is an ordered Cartesian-product stage with its own direction,
-reversal, mode, occurrence count, and spacing sequence. Invalid counts, list cardinalities,
+reversal, mode, occurrence count, and spacing sequence. A `Spacings` list longer than the gaps is
+cut, and a shorter one is padded with the value that selects the default. Invalid counts,
 directions, and non-positive intervals leave the operation attributable and native. Axis and plane
 references use one scalar `PropertyLink` or `PropertyLinkSub` carrier, including their scalar
 runtime variants, with one target and at most one subelement selector. Link-list carriers,
@@ -2245,13 +2406,15 @@ admitted size. `EditableTexts`, an `App::PropertyMap`, contains a counted `Map`
 of `Item` elements. Each `key` names a title-block field and each `value` gives
 its text. Neutral sheet fields retain this order and empty values; names must be
 nonblank and unique. A blank field name has a `drawing.title-block-not-transferred`
-loss. A page obtains its sheet through its template identity.
+loss. A sheet obtains its size through its template. A template with no admitted SVG size has
+the size its `Width` and `Height` state; where both state one and they differ, the properties are
+source settings.
 
 Neutral view curves use a two-dimensional Cartesian frame with origin at the
 view origin, positive X to the right, and positive Y up. Coordinates are
 millimetres before view scale and rotation. Curve order follows property and
-record order. Each curve has a mandatory hidden-line class (`visible` or
-`hidden`) and source class (`projected_model_edge`, `cosmetic`, or `center_line`).
+record order. Each curve states its hidden-line class (`visible` or `hidden`) and
+its source class (`cosmetic` or `center_line`).
 The optional `displayed` flag retains presentation visibility separately.
 Neutral geometry admits lines, circles, and circular arcs. An arc has a center,
 positive radius, and distinct start, middle, and end points. The middle point
@@ -2277,30 +2440,28 @@ per record. Empty lists emit no loss. A model view stores its model references
 and view parameters, without projected hidden-line edges. Source B-rep edges and selected dimension caches are not complete projected
 visible/hidden edge collections.
 
-The semantic-annotation arena owns dimension category, measurement, format,
-replacement text, tolerances, and text position. A dimension drawing retains its
-relationships but has no duplicate typed text position. The dimension `Type` property contains an
-`Integer` selector. A `CustomEnumList`, when present, supplies ordered `Enum`
-labels indexed from zero by that selector. Labels `Distance`, `DistanceX`,
-`DistanceY`, `Radius`, `Diameter`, `Angle`, and `Angle3Pt` select distance,
-horizontal distance, vertical distance, radius, diameter, angle, and three-point
-angle. Without a custom list, selectors 0, 1, 2, 4, 5, and 6 select distance,
-horizontal distance, vertical distance, radius, diameter, and angle. Other selectors or
-labels select neutral `other` with the native selector or label and emit
-`drawing.dimension-kind-not-transferred`.
+A dimension's `Type` property contains an `Integer` selector. A `CustomEnumList`, when present,
+supplies ordered `Enum` labels indexed from zero by that selector. Without one, the labels are
+`Distance`, `DistanceX`, `DistanceY`, `DistanceZ`, `Radius`, `Diameter`, `Angle`, `Angle3Pt`, and
+`Area`, and a dimension that stores no `Type` has the first. `Distance`, `DistanceX`, and
+`DistanceY` are linear dimensions; the second and third, measured in a view, are along the sheet's x
+and y axes. `Angle` and `Angle3Pt` are angular, and `UseActualArea` true leaves the holes out of an
+`Area`. An extent dimension is an `Extent` along the axis `DirExtent` selects. `DistanceZ` and
+another selection are `Other`, by the name with the prefix `fcstd:`.
 
-`FormatSpec` supplies the dimension format. `Arbitrary` true also selects it as
-replacement text. `OverTolerance` and `UnderTolerance` are
-`App::PropertyQuantityConstraint` properties with direct `Float` values. Finite
-nonzero values supply signed upper and lower tolerances when
-`ArbitraryTolerances` is false or absent. Zero means unset. Numeric tolerance
-values under `ArbitraryTolerances` true remain native and emit
-`drawing.dimension-tolerance-not-transferred`. Under that flag, the present
-`FormatSpecOverTolerance` and `FormatSpecUnderTolerance` strings also remain native
-with this loss. Linear dimension values and
-tolerances use millimetres; angular values and tolerances use degrees. The
-existing `X` and `Y` pair stays in `parameters`; it is not a model-space position. View and subelement
-references retain their existing relationship roles.
+`FormatSpec` is the presentation's number format where its specifier reads, and its text where
+`Arbitrary` is true. A specifier of another conversion stays in `native_options`. `ShowUnits` is the
+format's `unit_shown`. `Inverted` selects the larger angle of an angular dimension, whose nominal
+is then the rest of the turn, and shows the negative of another dimension's value. `AngleOverride` true makes `LineAngle` and `ExtensionAngle`
+the line directions.
+
+`TheoreticalExact` true is a basic dimension. `OverTolerance` and `UnderTolerance` are
+`App::PropertyQuantityConstraint` properties with direct `Float` values, or
+`App::PropertyQuantity` or `App::PropertyFloat` in older releases, in millimetres, or degrees for an angle. They are the tolerance's deviations where `ArbitraryTolerances` and `TheoreticalExact`
+are not true and the upper exceeds the lower; a deviation that is not stored is zero. `EqualTolerance`
+true makes the lower deviation the negative of `OverTolerance`. Nonzero values that the tolerance
+does not state stay in `native_options`, with `FormatSpecOverTolerance` and
+`FormatSpecUnderTolerance` where `ArbitraryTolerances` is true.
 
 `SavedGeometry` is a `Part::PropertyTopoShapeList` with ordered `TopoShape` file
 references. An empty saved shape with `TShapes 0` and null root `*` supplies no
@@ -2310,11 +2471,11 @@ an exact value. Format text and arbitrary property names do not give measurement
 
 ### Template geometry and positioned text
 
-`Drawing.template_geometry` contains physical template geometry. Its coordinates
-are page millimetres, X right and Y up. `Drawing.curves` remains in the view frame.
+A template's `geometry` contains physical template geometry. Its coordinates
+are sheet millimetres, X right and Y up. A view's `curves` are in the view frame.
 Template curves reuse the line, circle, and three-point arc geometry types. They
-have no hidden-line or view-source classification. Each template retains its
-sheet through `Drawing.sheet`; pages link to that template.
+have no hidden-line or view-source classification. Each template states
+its size; pages link to that template.
 
 The normalized SVG viewport has explicit `width` and `height` in `mm` and a
 matching `viewBox="0 0 width height"`. Coordinates are `(svg_x, height-svg_y)`.
@@ -2352,24 +2513,22 @@ unrotated projected geometry. With `theta = rotation_degrees`, page position is
 `position + scale * R(theta) * (r-c)`, where `R` is a counterclockwise 2D rotation.
 Centring precedes rotation. The final rotated bounds need not be centred at
 `position`. For a view placed directly on a page, X/Y are page millimetres. Scale is dimensionless. `XDirection`
-supplies `Drawing.x_direction`, a finite nonzero model-space vector.
+supplies `View.x_direction`, a finite nonzero model-space vector.
 
 `DrawProjGroup` X/Y is a page origin. A `DrawProjGroupItem` X/Y pair is an offset
 from that origin in page millimetres. Add the group position once to obtain the
-child page origin. Its stored Scale is the resolved child scale; it has no second
-factor from the group Scale. The group's ordered `Views` relationship identifies
-its children. A clip member has coordinates relative to the clip, and a balloon has
-coordinates relative to its source view. These relative X/Y values remain in `parameters`;
-`Drawing.position` is absent. Section and Detail X/Y pairs placed directly on a page
+child page origin. The group's scale is the item's, and the item's stored Scale
+repeats it. The group's ordered `Views` relationship identifies
+its children. A clip member has coordinates relative to the clip, whose window is
+centred on the clip's origin. The group and the clip state these positions.
+Section and Detail X/Y pairs placed directly on a page
 are page positions independent of BaseView. Perspective and section/detail construction
 have additional controls.
 
 ### Exact saved reference measurements
 
 An exact reference measurement has `MeasureType=1` (projected) without a custom
-enumeration list, and `Bool value="false"` for `Arbitrary`, `Inverted`, and
-`AngleOverride`, and local `References2D` entries
-that all target one `DrawViewPart` with stored false `Perspective`. Horizontal
+enumeration list, and local `References2D` entries that all target one `DrawViewPart` with stored false `Perspective`. Horizontal
 and vertical distance require zero Rotation. Distance, radius, diameter, and
 the admitted right angle are rotation invariant. Each saved shape has one root
 edge with identity location, no degeneration, and one located-at-zero 3D curve
@@ -2391,26 +2550,23 @@ source does not establish a current measurement.
 One planar line gives distance, absolute X distance, or absolute Y distance
 from its trimmed endpoints. One planar circle gives radius or twice radius.
 Two perpendicular planar line directions with a positive first-cross-second
-component in the saved XY frame give a 90-degree angle. The annotation uses
-`dimension_kind` and the existing canonical units: millimetres for linear
-measurements and degrees for angular measurements.
+component in the saved XY frame give a 90-degree angle. The value is the dimension's nominal, a
+derived field.
 
-Saved reference coordinates are centred and unscaled, with Y down. At zero
-rotation, page anchors for a view placed directly on a page are `(view.X + view.Scale*reference.x,
-view.Y - view.Scale*reference.y)`. Position and positive scale are required for
-anchors. A value is independent of anchor placement. Line anchors are trimmed
-endpoints. Radius anchors are the centre and its positive reference-axis point.
-Diameter anchors are opposite points on that axis. Circular anchors require the
-full-circle interval `[0,2*pi]`. Angles have no point anchors. The annotation's
-`reference_anchors` contains at most one page-space point, or two ordered points on a dimension with a dimension kind. These
-are reference points, not dimension-line endpoints or a complete presentation.
+Saved reference coordinates are centred and unscaled, with Y down. They are the view frame with y
+turned over, and the presentation's `anchors` are in that frame: a line's trimmed endpoints, the
+centre of a radius and its positive reference-axis point, and the opposite points of a diameter on
+that axis. Circular anchors require the full-circle interval `[0,2*pi]`. Angles have no point
+anchors. A presentation that is on no view states no anchors. These are reference points, not
+dimension-line endpoints.
 
 ### Physical annotation text
 
 A TechDraw annotation's `TextSize` has physical millimetre units with the
-`App::PropertyLength` carrier. A positive value gives `text_style.height`.
+`App::PropertyLength` carrier. A positive value gives `text_style.height`, the
+height of a capital letter, where `ProgramVersion` is not before 0.21.
 Its `App::PropertyFont` `Font` string gives `text_style.font_family` with that
-height. GUI point and pixel sizes are distinct from physical em height.
+height. GUI point and pixel sizes are distinct from the physical height.
 
 ## 13. Codec digests
 

@@ -14,14 +14,14 @@ use super::{
 #[must_use]
 pub fn service_decode_context() -> DecodeContext<'static> {
     let arena = Box::leak(Box::new(DecodeArena::new()));
-    DecodeContext::new(arena, &DecodePolicy::service(), DecodeDepth::Full)
+    DecodeContext::new(arena, &DecodePolicy::service(), DecodeDepth::Design)
 }
 
 /// A desktop-policy decode context, the session of a write under the default
 /// limits, for a test that reads in memory under those limits.
 pub fn desktop_decode_context() -> DecodeContext<'static> {
     let arena = Box::leak(Box::new(DecodeArena::new()));
-    DecodeContext::new(arena, &DecodePolicy::desktop(), DecodeDepth::Full)
+    DecodeContext::new(arena, &DecodePolicy::desktop(), DecodeDepth::Design)
 }
 
 #[derive(Debug)]

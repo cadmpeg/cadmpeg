@@ -427,10 +427,10 @@ mod tests {
     use cadmpeg_asm::brep::AsmBrep;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::ids::{BodyId, PointId};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::{Body, BodyKind, Point};
+    use cadmpeg_ir::units::FinitePoint3;
     use std::collections::HashSet;
 
     fn graph() -> Brep {
@@ -443,7 +443,6 @@ mod tests {
                     name: Some("f3d:brep:entity#1".into()),
                     color: None,
                     visible: None,
-                    native_ref: None,
                     unstated: None,
                 }],
                 points: vec![Point::new(
@@ -533,7 +532,6 @@ mod tests {
             id: support.clone(),
             geometry: geometry.surfaces[0].geometry.clone(),
             source_object: None,
-            native_ref: None,
         });
         let definition = ProceduralSurface::new(
             "f3d:brep:procedure#replica".try_into().unwrap(),

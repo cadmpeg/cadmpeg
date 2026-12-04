@@ -110,10 +110,10 @@ const MESH_CLASS: [u8; 16] = [
 const LAYER_CLASS: [u8; 16] = [
     0x13, 0x98, 0x80, 0x95, 0x85, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22, 0xf0,
 ];
-const CHANNEL_UV: u32 = 0x5248_0001;
-const CHANNEL_COLOR: u32 = 0x5248_0002;
-const CHANNEL_SURFACE_PARAMETERS: u32 = 0x5248_0003;
-const CHANNEL_CURVATURE: u32 = 0x5248_0004;
+const CHANNEL_UV: &str = "rhino:uv";
+const CHANNEL_COLOR: &str = "rhino:color";
+const CHANNEL_SURFACE_PARAMETERS: &str = "rhino:surface-parameters";
+const CHANNEL_CURVATURE: &str = "rhino:curvature";
 const DEFAULT_RELATIVE_TOLERANCE: f64 = 0.01;
 /// The angular tolerance openNURBS states by default, written where the
 /// document states one above pi.
@@ -789,7 +789,7 @@ fn placed_brep(
     let rigid = transform.is_proper_rigid();
     let unplaceable =
         || CodecError::NotImplemented("the placed body leaves the finite range".into());
-    let point = |point: cadmpeg_ir::features::geometry::FinitePoint3| {
+    let point = |point: cadmpeg_ir::units::FinitePoint3| {
         transform.apply_point(point.get()).ok_or_else(unplaceable)
     };
     let direction = |direction: cadmpeg_ir::units::UnitVector3| {
@@ -843,13 +843,11 @@ fn placed_brep(
             let along = *line.direction().as_raw();
             let at = |parameter: f64| {
                 point(
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(
-                        cadmpeg_ir::math::Point3::new(
-                            origin.x + along.x * parameter,
-                            origin.y + along.y * parameter,
-                            origin.z + along.z * parameter,
-                        ),
-                    )
+                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        origin.x + along.x * parameter,
+                        origin.y + along.y * parameter,
+                        origin.z + along.z * parameter,
+                    ))
                     .ok_or_else(unplaceable)?,
                 )
             };
@@ -1379,7 +1377,10 @@ fn prepare_write(
         records.file.write_all(&record)?;
         written_carriers.insert(curve.id.as_str());
         if let CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)) = &curve.geometry {
-            if polyline.chordal_deflection().get() > 0.0 {
+            if polyline
+                .chordal_deflection()
+                .is_some_and(|value| value.get() > 0.0)
+            {
                 deflected.push(curve.id.as_str().to_owned());
             }
         }
@@ -2299,7 +2300,7 @@ fn generated_projected_brep_c2_curve(
                     let mut point = point.get();
                     let uv = plane_uv(point, origin, normal, u_axis);
                     point = cadmpeg_ir::math::Point3::new(uv[0], uv[1], 0.0);
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+                    cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                         cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                             "control_points contains a non-finite point".into(),
                         )
@@ -2996,7 +2997,7 @@ fn class_wrapper(class_uuid: [u8; 16], payload: &[u8]) -> Result<Vec<u8>, CodecE
 /// What a mesh is written with: its admitted channel kinds, and the mesh
 /// values a 3DM mesh does not hold.
 struct MeshAdmission {
-    channels: BTreeSet<u32>,
+    channels: BTreeSet<String>,
     omitted: Vec<String>,
 }
 
@@ -3051,13 +3052,13 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
             _ => None,
         };
         let admitted = expected.is_some_and(|expected| {
-            channel.flags() == 0
+            channel.flags().is_none()
                 && channel.item_size() == expected
                 && usize::try_from(channel.count()).is_ok_and(|count| count == vertex_count)
-                && channels.insert(channel.kind())
+                && channels.insert(channel.kind().to_owned())
         });
         if !admitted {
-            omitted.push(format!("channel {:#x}", channel.kind()));
+            omitted.push(format!("channel {}", channel.kind()));
         }
     }
     Ok(MeshAdmission { channels, omitted })
@@ -3606,15 +3607,15 @@ struct MeshPayload {
 /// (a triangle repeats its third), its vertex normals, and the bytes of its
 /// texture, curvature, colour, and surface-parameter channels.
 struct MeshRows<'a> {
-    vertices: Vec<cadmpeg_ir::features::geometry::FinitePoint3>,
+    vertices: Vec<cadmpeg_ir::units::FinitePoint3>,
     faces: Vec<[u32; 4]>,
-    normals: Vec<cadmpeg_ir::features::geometry::FiniteVector3>,
+    normals: Vec<cadmpeg_ir::units::FiniteVector3>,
     channels: [&'a [u8]; 4],
 }
 
 impl<'a> MeshRows<'a> {
     /// The rows of `mesh`, with the channels in `channels`.
-    fn of(mesh: &'a cadmpeg_ir::tessellation::Tessellation, channels: &BTreeSet<u32>) -> Self {
+    fn of(mesh: &'a cadmpeg_ir::tessellation::Tessellation, channels: &BTreeSet<String>) -> Self {
         Self {
             vertices: mesh.vertices(),
             faces: mesh
@@ -3635,7 +3636,7 @@ impl<'a> MeshRows<'a> {
 }
 
 /// Whether a 3DM `f32` vertex changes a coordinate of `vertices`.
-fn quantizes(vertices: &[cadmpeg_ir::features::geometry::FinitePoint3]) -> bool {
+fn quantizes(vertices: &[cadmpeg_ir::units::FinitePoint3]) -> bool {
     vertices.iter().any(|point| {
         [point.x, point.y, point.z]
             .into_iter()
@@ -3804,12 +3805,12 @@ fn mesh_mapping_tag() -> Result<Vec<u8>, CodecError> {
 /// admit the kind.
 fn mesh_channel<'a>(
     mesh: &'a cadmpeg_ir::tessellation::Tessellation,
-    channels: &BTreeSet<u32>,
-    kind: u32,
+    channels: &BTreeSet<String>,
+    kind: &str,
 ) -> &'a [u8] {
     mesh.channels()
         .iter()
-        .find(|channel| channel.kind() == kind && channels.contains(&kind))
+        .find(|channel| channel.kind() == kind && channels.contains(kind))
         .map_or(&[], |channel| channel.data())
 }
 

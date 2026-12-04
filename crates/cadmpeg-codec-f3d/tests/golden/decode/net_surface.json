@@ -4,7 +4,8 @@
     "fragment": false,
     "scope": {
       "model": true,
-      "design": true
+      "design": true,
+      "process": false
     },
     "source": {
       "identity": {
@@ -912,7 +913,6 @@
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -942,10 +942,25 @@
       "parameters": [],
       "spreadsheets": [],
       "sheet_metal_rules": [],
+      "programs": [],
       "configurations": [],
       "arrangements": [],
+      "publications": [],
       "evaluations": [],
       "names": []
+    },
+    "process": {
+      "setups": [],
+      "operations": [],
+      "features": [],
+      "groups": [],
+      "tools": [],
+      "presets": [],
+      "machines": [],
+      "programs": [],
+      "parameters": [],
+      "toolpaths": [],
+      "states": []
     },
     "native": {
       "f3d": {
@@ -1008,6 +1023,7 @@
         "design_loft_legacy_body_carriers": [],
         "design_material_assignments": [],
         "design_mesh_features": [],
+        "design_new_components": [],
         "design_parameter_companions": [],
         "design_parameter_owners": [],
         "design_parameter_scopes": [],
@@ -1194,7 +1210,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},

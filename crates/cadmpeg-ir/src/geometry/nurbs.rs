@@ -8,9 +8,9 @@ pub mod bounds;
 
 pub(super) mod admitted;
 
-use crate::features::geometry::FinitePoint3;
 use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonZeroReal};
+use crate::units::FinitePoint3;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -853,6 +853,7 @@ impl<'de> Deserialize<'de> for BsplineSurface {
 
 /// Structural error in a NURBS knot or pole carrier.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum NurbsError {
     /// A source stated a weight lane that does not cover its pole lane.
     #[error("{field}: {poles} pole(s) against {weights} weight(s)")]

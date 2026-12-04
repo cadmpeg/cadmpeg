@@ -19,7 +19,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 use cadmpeg_ir::geometry::pcurve::{
@@ -37,6 +36,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::cmp::Ordering;
@@ -287,7 +287,6 @@ fn create_boundary_vertices(
             tolerance: Some(
                 cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(tolerance),
             ),
-            native_ref: None,
         });
         let mut derivation_endpoints = Vec::new();
         for member in &cluster.members {
@@ -1924,7 +1923,6 @@ pub(super) fn clone_boundary_edge(edge: &Edge) -> Edge {
         carrier,
         ends: edge.ends.clone(),
         tolerance: edge.tolerance,
-        native_ref: None,
     }
 }
 
@@ -2999,7 +2997,6 @@ pub(super) fn project(
                             checked_sewing_tolerance,
                         ),
                     ),
-                    native_ref: None,
                 });
                 if item
                     .pcurves
@@ -3041,7 +3038,6 @@ pub(super) fn project(
                             cadmpeg_ir::units::FiniteVector::new(parameter_range),
                             None,
                         ),
-                        native_ref: None,
                     });
                     pcurve_uses.push(PcurveUse {
                         pcurve: id,
@@ -3065,7 +3061,6 @@ pub(super) fn project(
                     },
                     pcurves: pcurve_uses,
                     use_curve: None,
-                    native_ref: None,
                 });
             }
             if runs_backward {
@@ -3086,7 +3081,6 @@ pub(super) fn project(
                 id: loop_id.clone(),
                 face: face_id.clone(),
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
             if explicit_outer_sequence == Some(sequence) {
                 explicit_outer_loop = Some(loop_id.clone());
@@ -3176,7 +3170,6 @@ pub(super) fn project(
                         continue;
                     }
                 }),
-                native_ref: None,
             });
             let record_bounds = match support_parameter_bounds
                 .map(RecordBounds::try_new)
@@ -3263,7 +3256,6 @@ pub(super) fn project(
             name: None,
             color: None,
             tolerance: checked_face_tolerance,
-            native_ref: None,
         });
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         let shell = Shell::new(shell_id.clone(), region_id.clone());
@@ -3283,7 +3275,6 @@ pub(super) fn project(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         candidate.model_mut().finalize();

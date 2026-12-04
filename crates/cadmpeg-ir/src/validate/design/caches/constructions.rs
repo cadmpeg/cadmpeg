@@ -36,11 +36,11 @@ use crate::design::construction::{
 use crate::design::dimension::Dimension;
 use crate::design::refs::EntityRef;
 use crate::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::report::check::Finding;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 /// A value a subject or a reference supplies.
@@ -109,7 +109,7 @@ pub(in crate::validate::design) fn check_construction<'a>(
     let active = scope
         .and_then(|scope| index.scopes.get(scope))
         .and_then(|scope| scope.active_configuration.as_ref())
-        .map(crate::features::ConfigurationId::as_str);
+        .map(crate::design::ids::ConfigurationId::as_str);
     let mut values: Vec<(Option<&'a str>, Value)> = Vec::new();
     if let Some(value) = value_of(construction, None) {
         values.push((None, value));
@@ -121,9 +121,12 @@ pub(in crate::validate::design) fn check_construction<'a>(
     }
     let inputs = construction.inputs();
     for (configuration, value) in values {
+        let Some(chain) = index.configuration_chain(scope, configuration.or(active)) else {
+            continue;
+        };
         let reader = Reader {
             index,
-            chain: index.configuration_chain(configuration.or(active)),
+            chain,
             configuration,
             frame: frame(configuration.filter(|configuration| Some(*configuration) != active)),
             current,
@@ -245,7 +248,7 @@ fn configurations(construction: ConstructionView<'_>) -> Vec<&str> {
     construction
         .resolved_in()
         .into_iter()
-        .map(crate::features::ConfigurationId::as_str)
+        .map(crate::design::ids::ConfigurationId::as_str)
         .collect()
 }
 

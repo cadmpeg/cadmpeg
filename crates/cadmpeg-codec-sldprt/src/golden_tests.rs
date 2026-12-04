@@ -14,8 +14,6 @@ use std::io::Cursor;
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
-use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::export::WritePath;
 use cadmpeg_measure::test_support::round_trip::{measures_agree_with, measures_decide};
 use cadmpeg_test_support::golden::{snapshot_text, snapshots_agree, Branch, Harness};
@@ -171,26 +169,21 @@ fn fixtures_survive_the_semantic_write_path() {
             // The writer writes it active without assuming one, and generates
             // the envelope that states it; the history is the source's.
             let history = |ir: &cadmpeg_ir::CadIr| {
-                (
-                    ir.model
-                        .features
-                        .iter()
-                        .map(|feature| {
-                            (
-                                feature.ordinal,
-                                feature.name.clone(),
-                                feature.source_tag.clone(),
-                                feature.suppressed,
-                            )
-                        })
-                        .collect::<Vec<_>>(),
-                    ir.model
-                        .parameters
-                        .iter()
-                        .map(|parameter| (parameter.name.clone(), parameter.expression.clone()))
-                        .collect::<Vec<_>>(),
-                    ir.geometry.faces.len(),
-                )
+                let native = crate::test_support::native::sldprt_native(ir);
+                native
+                    .feature_histories
+                    .iter()
+                    .flat_map(|history| &history.features)
+                    .map(|feature| {
+                        (
+                            feature.ordinal,
+                            feature.name.clone(),
+                            feature.xml_tag.clone(),
+                            feature.suppressed,
+                            feature.parameters.clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
             };
             let source = decode_container(&bytes).expect("legacy history decodes");
             let fixture = bytes.as_slice();
@@ -208,16 +201,45 @@ fn fixtures_survive_the_semantic_write_path() {
                         report.losses
                     );
                     let written = decode_container(bytes).expect("the written part decodes");
-                    let [configuration] = written.ir().model.configurations.as_slice() else {
+                    let [configuration] = written.ir().design.configurations.as_slice() else {
                         panic!("fixture `{name}`: one configuration");
                     };
-                    assert_eq!(configuration.name.as_deref(), Some("Default"));
-                    assert!(configuration.active);
-                    assert_eq!(configuration.source_index, Some(0));
+                    assert_eq!(
+                        configuration
+                            .name
+                            .as_ref()
+                            .map(cadmpeg_core::text::NonBlankString::as_str),
+                        Some("Default")
+                    );
+                    assert_eq!(
+                        written.ir().design.scopes[0].active_configuration.as_ref(),
+                        Some(&configuration.id)
+                    );
                     assert_eq!(history(written.ir()), history(source.ir()));
                 }
                 SemanticOutcome::Refused { error } => {
                     panic!("fixture `{name}`: the legacy part writes from its partition: {error}")
+                }
+            });
+            continue;
+        }
+        if name == "written_history_summary" {
+            // The part states no active configuration, so its partition is
+            // written from the document.
+            let source = decode_container(&bytes);
+            let fixture = bytes.as_slice();
+            semantic_roundtrip(&SldprtCodec, &name, &bytes, |outcome| match outcome {
+                SemanticOutcome::Written { report, bytes, .. } => {
+                    written_count += 1;
+                    assert_members_carried_or_named(&name, fixture, bytes, &report.losses);
+                    assert!(written_measures_agree(
+                        &name,
+                        &source,
+                        &decode_container(bytes)
+                    ));
+                }
+                SemanticOutcome::Refused { error } => {
+                    panic!("fixture `{name}`: the part writes: {error}")
                 }
             });
             continue;
@@ -280,10 +302,7 @@ fn fixtures_survive_the_semantic_write_path() {
             }
             SemanticOutcome::Refused { error } => {
                 assert!(
-                matches!(
-                    error,
-                    cadmpeg_ir::codec::write::EncodeError::Backend(CodecError::NotImplemented(_))
-                ),
+                error.to_string().starts_with("not implemented yet: "),
                 "fixture `{name}`: the semantic writer may decline an edit it has not built, but this \
                  refusal reports a defect in what it already retains: {error}"
             );
@@ -379,20 +398,13 @@ fn omits_every_body(
 fn brep_free_text(bytes: &[u8], decoded: &DecodeResult) -> String {
     let mut ir = decoded.ir().clone();
     ir.geometry = cadmpeg_ir::document::Topology::default();
-    let configured = !ir.model.configurations.is_empty();
     for definition in &mut ir.model.product_definitions {
         definition.bodies.clear();
-        if configured && definition.id.as_str() == ROOT_DEFINITION {
-            definition.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
-        }
     }
     let scan = crate::test_support::container::scan(bytes);
     let sections = section_identities(&scan).expect("unique admitted source member identities");
     snapshot_text(&normalized_document(&ir, &sections))
 }
-
-/// The id of a part's root definition, the part file itself.
-const ROOT_DEFINITION: &str = "sldprt:model:product-definition#root";
 
 /// Whether `message` names record `id` as a whole token.
 fn names_record(message: &str, id: &str) -> bool {
@@ -427,47 +439,6 @@ fn written_measures_agree(
 /// How far the mutation lane moves an extrusion depth, in millimetres.
 const MUTATION_MM: f64 = 3.0;
 
-/// Every statement of a one-sided blind extrusion depth in `ir`.
-fn visit_blind_extrude_lengths(
-    ir: &mut cadmpeg_ir::CadIr,
-    mut visit: impl FnMut(&mut cadmpeg_ir::scalar::NonZeroLength),
-) -> usize {
-    fn depth(definition: &mut FeatureDefinition) -> Option<&mut cadmpeg_ir::scalar::NonZeroLength> {
-        let FeatureDefinition::Operation(FeatureOperation::Extrude {
-            extent: ExtrudeExtent::OneSided { side },
-            ..
-        }) = definition
-        else {
-            return None;
-        };
-        match &mut side.termination {
-            LinearTermination::Blind { length } => Some(length),
-            _ => None,
-        }
-    }
-    let mut count = 0;
-    for feature in &mut ir.model.features {
-        feature.evaluation.edit(|definition, _| {
-            if let Some(length) = depth(definition) {
-                count += 1;
-                visit(length);
-            }
-        });
-    }
-    for state in ir
-        .model
-        .configurations
-        .iter_mut()
-        .flat_map(|configuration| configuration.feature_states.values_mut())
-    {
-        if let Some(length) = depth(&mut state.definition) {
-            count += 1;
-            visit(length);
-        }
-    }
-    count
-}
-
 /// A blind-depth edit is written as edited over the stored B-rep, which the
 /// export names as the state before the edit.
 #[test]
@@ -487,10 +458,16 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
             &bytes,
             ExpectedWritePath::Patched,
             |ir| {
-                visit_blind_extrude_lengths(ir, |depth| {
-                    *depth =
-                        cadmpeg_ir::scalar::NonZeroLength::new(depth.get() + MUTATION_MM).unwrap();
-                }) != 0
+                let depths = depths(ir);
+                for (_, depth) in &depths {
+                    crate::test_support::set_dimension(
+                        ir,
+                        "Depth",
+                        depth + MUTATION_MM,
+                        cadmpeg_ir::design::units::UnitSymbol::Mm,
+                    );
+                }
+                !depths.is_empty()
             },
             |outcome| match outcome {
                 MutationOutcome::Written {
@@ -503,10 +480,8 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
                         .unwrap_or_else(|error| {
                             panic!("fixture `{name}`: written container does not decode: {error}")
                         });
-                    let mut written = cadmpeg_test_support::EditableDecodeResult::from(written);
-                    let mut expected = edited.clone();
-                    let moved = depths(&mut expected);
-                    let returned = depths(&mut written.ir_mut());
+                    let moved = depths(edited);
+                    let returned = depths(written.ir());
                     assert_eq!(
                         returned.len(),
                         moved.len(),
@@ -515,7 +490,9 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
                         returned.len(),
                         moved.len()
                     );
-                    for (index, (returned, moved)) in returned.iter().zip(&moved).enumerate() {
+                    for (index, ((_, returned), (_, moved))) in
+                        returned.iter().zip(&moved).enumerate()
+                    {
                         assert!(
                             (returned - moved).abs() <= 1.0e-9,
                             "fixture `{name}`: blind depth {index} came back as {returned} rather than \
@@ -529,8 +506,10 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
                          or invented"
                     );
                     assert!(
-                        report.losses.iter().any(|loss| loss.code
-                            == crate::loss::SldprtLossCode::WriterSolidStaleAfterEdit.kind()),
+                        report
+                            .losses
+                            .iter()
+                            .any(|loss| loss.code.local_code() == "evaluation.stale"),
                         "fixture `{name}`: the stored B-rep shows the depth before the edit, and no \
                          loss says so: {:?}",
                         report.losses
@@ -548,15 +527,23 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
     assert_eq!(
         edited_count, FIXTURES_WITH_A_BLIND_DEPTH,
         "the number of fixtures carrying a one-sided blind extrusion changed; this lane is the only \
-         one that reaches `sync_neutral_features` from the corpus, so a drop here narrows it silently"
+         one that writes a design edit of the corpus, so a drop here narrows it silently"
     );
 }
 
-/// Every blind depth in `ir`, by value.
-fn depths(ir: &mut cadmpeg_ir::CadIr) -> Vec<f64> {
-    let mut values = Vec::new();
-    visit_blind_extrude_lengths(ir, |length| values.push(length.get()));
-    values
+/// Every design parameter `Depth` of `ir`, with its value.
+fn depths(ir: &cadmpeg_ir::CadIr) -> Vec<(cadmpeg_ir::design::ids::ParameterId, f64)> {
+    ir.design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.name.as_ref().is_some_and(|name| *name == "Depth"))
+        .filter_map(|parameter| match parameter.value {
+            Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => {
+                Some((parameter.id.clone(), value.get()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The size of each topological arena, so a rewrite that loses one fails.
@@ -633,7 +620,7 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
     let keywords = scan
         .blocks
         .iter()
-        .find(|block| block.section.name() == Some("Contents/Keywords"))
+        .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .expect("frozen Keywords block");
     assert_eq!(keywords.payload.as_slice(), br#"<Keywords Name="Bracket"><Configuration Name="Default" Material="Steel" DisplayState="Shaded"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Scope="Body1"><Dimension Name="Depth">12.5mm</Dimension><EquationDrivenCurve Name="Profile" id="8"/></Extrusion></Keywords>"#);
     let partition = scan
@@ -659,11 +646,18 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
     let result = SldprtCodec
         .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
         .expect("historical history fixture retains its source");
-    let [configuration] = result.ir().model.configurations.as_slice() else {
+    let [configuration] = result.ir().design.configurations.as_slice() else {
         panic!("the lone Keywords configuration");
     };
-    assert!(configuration.active);
-    assert_eq!(configuration.source_index, Some(0));
+    assert_eq!(
+        result.ir().design.scopes[0].active_configuration.as_ref(),
+        Some(&configuration.id)
+    );
+    let native = crate::test_support::native::sldprt_native(result.ir());
+    assert_eq!(
+        native.feature_histories[0].configurations[0].partition_index(),
+        Some(0)
+    );
     // The FACE names a loop whose VERTEX records do not resolve, so the face
     // stays in partial form under a derived body hierarchy.
     let [face] = result.ir().geometry.faces.as_slice() else {
@@ -678,9 +672,8 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
         .iter()
         .any(|loss| loss.code == crate::loss::SldprtLossCode::TopologyBodyHierarchyDerived.kind()));
     assert!(result.ir().source.is_some());
-    let mut ir = result.ir().clone();
     assert!(
-        !depths(&mut ir).is_empty(),
+        !depths(result.ir()).is_empty(),
         "legacy blind-depth coverage remains explicit"
     );
     verbatim_replay_holds(&SldprtCodec, "body_history", bytes);
@@ -716,7 +709,11 @@ fn complete_authored_golden_inputs_have_typed_geometry_and_active_configuration(
             "{name}: exact topological arenas"
         );
         assert_eq!(
-            ir.model.configurations.iter().filter(|c| c.active).count(),
+            ir.design
+                .scopes
+                .iter()
+                .filter(|scope| scope.active_configuration.is_some())
+                .count(),
             1,
             "{name}"
         );
@@ -769,11 +766,10 @@ fn complete_authored_golden_inputs_have_typed_geometry_and_active_configuration(
             _ => unreachable!(),
         }
         if name == "authored_complete_history" {
-            assert_eq!(ir.model.features.len(), 2);
-            let mut ir = ir.clone();
-            let lengths = depths(&mut ir);
-            assert!(!lengths.is_empty());
-            assert!(lengths.iter().all(|length| *length == 12.5));
+            assert_eq!(ir.design.features.len(), 2);
+            let depths = depths(ir);
+            assert!(!depths.is_empty());
+            assert!(depths.iter().all(|(_, depth)| *depth == 12.5));
         }
     }
     assert_eq!(
@@ -905,44 +901,13 @@ fn normalized_document(
     ir: &cadmpeg_ir::CadIr,
     sections: &BTreeMap<u64, String>,
 ) -> serde_json::Value {
-    normalized(ir, sections, false)
+    normalized(ir, sections)
 }
 
-/// [`normalized_document`] with the arenas the CADIR wire omits restated
-/// under `model`, as the document holds them in memory.
-fn normalized_in_memory(
-    ir: &cadmpeg_ir::CadIr,
-    sections: &BTreeMap<u64, String>,
-) -> serde_json::Value {
-    normalized(ir, sections, true)
-}
-
-/// The JSON form of `model`, with the arenas the wire omits where `omitted`.
-fn model_value(model: &cadmpeg_ir::document::Model, omitted: bool) -> serde_json::Value {
-    let mut value = json::to_value(model).expect("serialize model");
-    if omitted {
-        let serde_json::Value::Object(arenas) = model
-            .omitted_arenas_value()
-            .expect("serialize the omitted arenas")
-        else {
-            panic!("the omitted arenas serialize as an object");
-        };
-        value
-            .as_object_mut()
-            .expect("the model serializes as an object")
-            .extend(arenas);
-    }
-    value
-}
-
-fn normalized(
-    ir: &cadmpeg_ir::CadIr,
-    sections: &BTreeMap<u64, String>,
-    omitted: bool,
-) -> serde_json::Value {
+fn normalized(ir: &cadmpeg_ir::CadIr, sections: &BTreeMap<u64, String>) -> serde_json::Value {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let original_geometry = json::to_value(&ir.geometry).expect("serialize original geometry");
-    let original_model = model_value(&ir.model, omitted);
+    let original_model = json::to_value(&ir.model).expect("serialize original model");
     let mut opaque_references = BTreeMap::new();
     let mut declared_replacements = BTreeMap::new();
     let mut geometry = cadmpeg_ir::document::Topology::default();
@@ -960,7 +925,7 @@ fn normalized(
         .extend_rewritten(ir.model.clone(), &mut rewrite)
         .expect("rewrite only schema-declared source identities");
     let mut normalized_geometry = json::to_value(&geometry).expect("serialize geometry");
-    let mut normalized_model = model_value(&model, omitted);
+    let mut normalized_model = json::to_value(&model).expect("serialize model");
     for (original, normalized) in [
         (&original_geometry, &mut normalized_geometry),
         (&original_model, &mut normalized_model),
@@ -1069,19 +1034,23 @@ fn normalized_comparison_preserves_references_depth_values_and_nested_order() {
     let result = SldprtCodec
         .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
         .expect("complete history decode");
-    let original = normalized_in_memory(result.ir(), &sections);
+    let original = normalized_document(result.ir(), &sections);
     let mut changed = result.ir().clone();
     changed.geometry.coedges[0].owner_loop =
         cadmpeg_ir::ids::LoopId::mint("sldprt:brep:loop#999").expect("authored distinct reference");
-    assert_ne!(original, normalized_in_memory(&changed, &sections));
+    assert_ne!(original, normalized_document(&changed, &sections));
     let mut changed = result.ir().clone();
-    assert!(
-        visit_blind_extrude_lengths(&mut changed, |length| {
-            *length = cadmpeg_ir::scalar::NonZeroLength::new(length.get() + 1.0)
-                .expect("positive changed depth");
-        }) > 0
+    let (_, depth) = depths(&changed).into_iter().next().expect("a blind depth");
+    crate::test_support::set_dimension(
+        &mut changed,
+        "Depth",
+        depth + 1.0,
+        cadmpeg_ir::design::units::UnitSymbol::Mm,
     );
-    assert_ne!(original, normalized_in_memory(&changed, &sections));
+    assert_ne!(
+        json::to_value(&result.ir().design).unwrap(),
+        json::to_value(&changed.design).unwrap()
+    );
     let mut ordered = cadmpeg_core::json!({"model": {"entities": [
         {"id": "b", "members": ["a", "b"]}, {"id": "a", "members": []}
     ]}});
@@ -1152,55 +1121,6 @@ impl cadmpeg_ir::document::EntityRewrite for DeclaredSectionIdentityRewrite<'_, 
     }
 }
 
-#[test]
-fn section_normalization_preserves_identity_shaped_labels_and_unowned_properties() {
-    let fixtures = harness().fixture_inputs();
-    let (_, bytes) = fixtures
-        .iter()
-        .find(|(name, _)| name == "authored_complete_history")
-        .expect("authored complete history fixture");
-    let indexed = crate::test_support::container::scan(bytes);
-    let sections = section_identities(&indexed).expect("unique authored source members");
-    let result = SldprtCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .expect("complete history source decode");
-    let mut labeled = result.ir().clone();
-    let source_id = labeled.model.features[0].id.as_str().to_owned();
-    let rewritten_id = normalize_identifier(&source_id, &sections)
-        .expect("physical source section in declared ID");
-    assert_ne!(source_id, rewritten_id);
-    labeled.model.features[0].name = Some(source_id.clone());
-    let normalized = normalized_in_memory(&labeled, &sections);
-    let feature = normalized["model"]["features"]
-        .as_array()
-        .expect("feature arena")
-        .iter()
-        .find(|feature| feature["id"] == rewritten_id)
-        .expect("declared ID normalized");
-    assert_eq!(feature["name"], source_id);
-    let mut changed = labeled.clone();
-    changed.model.features[0].name = Some(rewritten_id.clone());
-    assert_ne!(normalized, normalized_in_memory(&changed, &sections));
-
-    let key = cadmpeg_core::nonblank_literal!("unowned_identity_shaped_text");
-    labeled.model.features[0]
-        .source_properties
-        .insert(key.clone(), source_id.clone());
-    let normalized = normalized_in_memory(&labeled, &sections);
-    let feature = normalized["model"]["features"]
-        .as_array()
-        .expect("feature arena")
-        .iter()
-        .find(|feature| feature["id"] == rewritten_id)
-        .expect("declared ID normalized");
-    assert_eq!(feature["source_properties"][key.as_str()], source_id);
-    let mut changed = labeled.clone();
-    changed.model.features[0]
-        .source_properties
-        .insert(key, rewritten_id);
-    assert_ne!(normalized, normalized_in_memory(&changed, &sections));
-}
-
 /// Restore only a leaf changed by the preceding typed owner walk. This paired
 /// structural check never classifies an unchanged ordinary string as a reference.
 fn restore_typed_opaque_references(
@@ -1247,58 +1167,4 @@ fn restore_typed_opaque_references(
         }
         _ => {}
     }
-}
-
-#[test]
-fn section_normalization_preserves_qualified_native_reference_grammar() {
-    let fixtures = harness().fixture_inputs();
-    let (_, bytes) = fixtures
-        .iter()
-        .find(|(name, _)| name == "authored_complete_history")
-        .expect("authored complete history fixture");
-    let indexed = crate::test_support::container::scan(bytes);
-    let sections = section_identities(&indexed).expect("unique source members");
-    let result = SldprtCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .expect("complete history source decode");
-    let mut source = result.ir().clone();
-    let reference = "0:sldprt:brep:edge#40";
-    source.model.features[0].native_ref = Some(reference.to_owned());
-    source.model.features[0].name = Some(reference.to_owned());
-    let id = normalize_identifier(source.model.features[0].id.as_str(), &sections)
-        .expect("source-backed feature identity");
-    let normalized = normalized_in_memory(&source, &sections);
-    let feature = normalized["model"]["features"]
-        .as_array()
-        .expect("feature arena")
-        .iter()
-        .find(|feature| feature["id"] == id)
-        .expect("normalized feature");
-    assert_eq!(feature["native_ref"], reference);
-    assert_eq!(feature["name"], reference);
-    for changed_reference in ["1:sldprt:brep:edge#40", "0:sldprt:brep:edge#41"] {
-        let mut changed = source.clone();
-        changed.model.features[0].native_ref = Some(changed_reference.to_owned());
-        assert_ne!(normalized, normalized_in_memory(&changed, &sections));
-    }
-    let mut changed = source.clone();
-    changed.model.features[0].name = Some("1:sldprt:brep:edge#40".to_owned());
-    assert_ne!(normalized, normalized_in_memory(&changed, &sections));
-    let token = format!(
-        "sldprt:golden-opaque:reference#{}",
-        hex_reference(reference)
-    );
-    source.model.features[0].name = Some(token.clone());
-    let normalized = normalized_in_memory(&source, &sections);
-    let feature = normalized["model"]["features"]
-        .as_array()
-        .expect("feature arena")
-        .iter()
-        .find(|feature| feature["id"] == id)
-        .expect("normalized feature");
-    assert_eq!(
-        feature["name"], token,
-        "ordinary text equal to a temporary token stays exact"
-    );
-    assert_eq!(feature["native_ref"], reference);
 }

@@ -764,7 +764,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
             ),
         ),
     ]);
-    let (_, _, one_sided) = b5_edge_support_definition(
+    let (_, one_sided) = b5_edge_support_definition(
         &[(
             10,
             20,
@@ -777,7 +777,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
     .expect("one-sided surface curve");
     assert!(matches!(
         one_sided,
-        ProceduralCurveDefinition::SurfaceCurve { family }
+        ProceduralCurveDefinition::SurfaceCurve { family, .. }
             if family.context().parameter_range().endpoints() == [2.0, 4.0]
                 && family.context().sides()[0].surface == Some(surfaces[&10].clone())
                 && family.context().sides()[0]
@@ -788,7 +788,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
                 && family.context().sides()[1].surface.is_none()
     ));
 
-    let (_, _, intersection) = b5_edge_support_definition(
+    let (_, intersection) = b5_edge_support_definition(
         &[
             (
                 10,
@@ -820,7 +820,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
                 .iter()
                 .all(|side| side.pcurve_parameter_range().is_none())
     ));
-    let (_, _, independently_parameterized) = b5_edge_support_definition(
+    let (_, independently_parameterized) = b5_edge_support_definition(
         &[
             (
                 10,
@@ -845,7 +845,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
             && context.sides()[0].pcurve_parameter_range().map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints) == Some([2.0, 4.0])
             && context.sides()[1].pcurve_parameter_range().map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints) == Some([5.0, 2.0])
     ));
-    let (_, _, distance_parameterized) = b5_edge_support_definition(
+    let (_, distance_parameterized) = b5_edge_support_definition(
         &[(
             10,
             20,
@@ -858,7 +858,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
     .expect("distance-parameterized surface curve");
     assert!(matches!(
         distance_parameterized,
-        ProceduralCurveDefinition::SurfaceCurve { family }
+        ProceduralCurveDefinition::SurfaceCurve { family, .. }
             if family.context().parameter_range().endpoints() == [0.0, 8.0]
             && family.context().sides()[0].pcurve_parameter_range().map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints) == Some([2.0, 4.0])
     ));

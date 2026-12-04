@@ -22,8 +22,12 @@ use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr::{
     BinaryOp, Expression, Measure, MeasureKind, MeasureTarget, Neutral, Node,
 };
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, Link, StoredOrigin};
 use crate::design::ids::{ArrangementId, ContainerId, SheetMetalRuleId, SpatialSketchConstraintId};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 use crate::design::names::{CodecId, CodecName, NativeNameValue};
 use crate::design::ops::shared::Span;
 use crate::design::ops::sheet_metal::{BendSpec, SheetMetalRule};
@@ -40,17 +44,13 @@ use crate::design::selection::{
 };
 use crate::design::units::ValueKind;
 use crate::document::Design;
-use crate::features::geometry::FinitePoint3;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::ProductDefinitionId;
 use crate::math::{Point2, Point3};
 use crate::report::check::Check;
 use crate::report::Severity;
 use crate::scalar::Length;
-use crate::sketches::{
-    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-};
 use crate::units::FinitePoint2;
+use crate::units::FinitePoint3;
 use crate::validate::design::ops::{options, sketches};
 use crate::validate::design::records::DesignRecords;
 
@@ -251,7 +251,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         direction: Some(ExtrudeDirection::ProfileNormal { reversed: None }),
         origin: Some(ExtrudeOrigin::ProfilePlane),
         span: Some(Span::Symmetric {
-            amount: Dimension::Literal(Length::new(10.0).unwrap()),
+            amount: Some(Dimension::Literal(Length::new(10.0).unwrap())),
             measure: None,
         }),
         draft: None,
@@ -267,6 +267,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
     }));
 
     ir.design.features.push(Feature {
+        unstated: None,
         id: fid.clone(),
         name: None,
         suppressed: None,
@@ -304,10 +305,12 @@ fn wire_walk_matches_legacy_json_walk_identically() {
             resolved_in: BTreeMap::new(),
         })),
         component: None,
+        driven_by: None,
         native_ref: None,
     });
 
     ir.design.features.push(Feature {
+        unstated: None,
         id: fid2.clone(),
         name: None,
         suppressed: None,
@@ -323,10 +326,49 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         },
         placement: None,
         component: None,
+        driven_by: None,
+        native_ref: None,
+    });
+
+    ir.design.features.push(Feature {
+        unstated: None,
+        id: id("f_stored"),
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::Stored {
+                bodies: Some(Vec::new()),
+                tessellations: Vec::new(),
+                origin: StoredOrigin::Linked(Box::new(Link {
+                    source: Some(Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(
+                            Members::new(vec![region_pick("sk_link", "bad_link")]).unwrap(),
+                        ),
+                        native: None,
+                    }),
+                    document: None,
+                    transform: None,
+                    scale: None,
+                    associative: None,
+                    state: None,
+                    native_ref: None,
+                })),
+                native_options: opt_map(&["sel", "st_dup"], Some(("sk_st_nat", "bad_st_nat"))),
+                source_settings: opt_map(&["sel", "st_dup"], Some(("sk_st_set", "bad_st_set"))),
+            },
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
         native_ref: None,
     });
 
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id::<ContainerId>("c_ord"),
         kind: OrderedKind::Timeline,
         members: Vec::new(),
@@ -347,6 +389,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         })),
     });
     ir.design.containers.push(Container::Unordered {
+        name: None,
         id: id::<ContainerId>("c_unord"),
         kind: UnorderedKind::Group,
         members: BTreeSet::new(),
@@ -358,7 +401,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         owner: None,
         position: None,
         name: None,
-        kind: ValueKind::Integer,
+        kind: Some(ValueKind::Integer),
         unit: None,
         definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Binary {
             op: BinaryOp::Equal,
@@ -368,6 +411,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: opt_map(&["p_dup"], None),
         source_settings: opt_map(&["p_dup"], None),
@@ -377,7 +421,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
     ir.design.configurations.push(DesignConfiguration {
         id: id::<ConfigurationId>("cfg1"),
         scope: def_id.clone(),
-        name: "C".to_owned(),
+        name: NonBlankString::new("C".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -420,13 +464,14 @@ fn wire_walk_matches_legacy_json_walk_identically() {
             material: MaterialRef::Named(NonBlankString::new("Steel").unwrap()),
         }],
         native_ref: None,
+        unstated: None,
     });
 
     ir.design.arrangements.push(Arrangement {
         id: id::<ArrangementId>("arr1"),
         scope: def_id.clone(),
-        name: NonBlankString::new("A").unwrap(),
-        kind: ArrangementKind::Positional,
+        name: NonBlankString::new("A".to_owned()),
+        kind: Some(ArrangementKind::Positional),
         configuration: None,
         overrides: Overrides {
             parameters: BTreeMap::new(),
@@ -453,6 +498,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
 
     ir.design.sheet_metal_rules.push(SheetMetalRule {

@@ -5,10 +5,10 @@ use crate::vecmath::unit_length;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::container::ContainerScan;
 use crate::decode::quadratic::{real_roots, Coefficient};
@@ -1132,7 +1132,6 @@ mod tests {
                     .expect("valid LineCurve fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Curve {
                 parameter_range: None,
@@ -1145,7 +1144,6 @@ mod tests {
                     .expect("valid LineCurve fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
 
@@ -1180,7 +1178,6 @@ mod tests {
                 id: CurveId::mint(id.to_owned()).expect("identity grammar"),
                 geometry: line.clone(),
                 source_object: None,
-                native_ref: None,
             });
         }
         let index = VisibleModelCurves::new(&ir.geometry.curves);

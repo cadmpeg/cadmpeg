@@ -219,7 +219,7 @@ impl<'a> Approximator<'a> {
                         model_surface_point_by_id(admission, index, owner, u, v)
                     }),
             )
-            .map(crate::features::geometry::FinitePoint3::get)
+            .map(crate::units::FinitePoint3::get)
         };
         if !trims_meet_vertices(
             ir,
@@ -356,7 +356,7 @@ impl<'a> Approximator<'a> {
                     },
                 ),
             )
-            .map(crate::features::geometry::FinitePoint3::get)
+            .map(crate::units::FinitePoint3::get)
         };
         let Grid {
             rows,
@@ -436,7 +436,7 @@ impl<'a> Approximator<'a> {
                         model_curve_point_by_id(admission, index, owner, u)
                     }),
             )
-            .map(crate::features::geometry::FinitePoint3::get)
+            .map(crate::units::FinitePoint3::get)
         };
         // A uniform fit cannot converge across a corner that falls between its samples, so
         // supply known corner parameters as axis breaks.
@@ -480,6 +480,7 @@ fn spline_through_plane(
                 context,
                 tail: None,
             },
+        ..
     } = definition
     else {
         return None;
@@ -512,7 +513,7 @@ fn spline_through_plane(
                     model_surface_point_by_id(admission, index, surface, u, v)
                 }),
         )
-        .map(crate::features::geometry::FinitePoint3::get)
+        .map(crate::units::FinitePoint3::get)
     };
     let origin = on_plane(0.0, 0.0)?;
     let along_u = on_plane(1.0, 0.0)?;
@@ -544,6 +545,7 @@ fn spline_through_plane(
 fn curve_corner_parameters(definition: &ProceduralCurveDefinition, range: [f64; 2]) -> Vec<f64> {
     let ProceduralCurveDefinition::SurfaceCurve {
         family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
+        ..
     } = definition
     else {
         return Vec::new();
@@ -579,6 +581,7 @@ fn isocurve_of_spline_surface(
                 context,
                 tail: None,
             },
+        ..
     } = definition
     else {
         return None;
@@ -680,6 +683,7 @@ fn isocurve_of_linear_sweep(
                 context,
                 tail: None,
             },
+        ..
     } = definition
     else {
         return None;
@@ -1183,6 +1187,7 @@ fn curve_domain(ir: &CadIr, index: &ModelIndex<'_>, curve: &CurveId) -> Option<[
     }
     if let Some(ProceduralCurveDefinition::SurfaceCurve {
         family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
+        ..
     }) = index
         .procedural_curves_for_curve(curve.as_str(), StandardIndex)
         .and_then(|curves| curves.first())

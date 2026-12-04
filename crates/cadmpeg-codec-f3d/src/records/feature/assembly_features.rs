@@ -7,6 +7,7 @@ use crate::records::identity::{Located, IDENTITY_MATRIX};
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_ir::ids::OccurrenceId;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
@@ -288,6 +289,29 @@ impl From<DesignComponentInsertConstruction> for DesignComponentInsertConstructi
             transform_offset,
             carrier_transform_offset,
         }
+    }
+}
+
+/// The projected occurrences that a scope places, in stored order, each once.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignPlacedOccurrences {
+    pub(crate) occurrences: Vec<OccurrenceId>,
+    /// Records of the placed sources that join no projected occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unjoined: Vec<u64>,
+}
+
+impl DesignPlacedOccurrences {
+    pub(crate) fn joined(occurrence: OccurrenceId) -> Self {
+        Self {
+            occurrences: vec![occurrence],
+            unjoined: Vec::new(),
+        }
+    }
+
+    pub(crate) fn complete(&self) -> bool {
+        !self.occurrences.is_empty() && self.unjoined.is_empty()
     }
 }
 

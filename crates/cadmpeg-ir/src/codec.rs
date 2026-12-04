@@ -97,7 +97,8 @@ impl fmt::Display for Confidence {
     }
 }
 
-/// Options controlling source decoding.
+/// Options controlling source decoding. Build them with
+/// `..DecodeOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DecodeOptions {
     /// How much of the source to transfer.
@@ -266,6 +267,7 @@ impl DecodeResult {
     ///
     /// Intended for internal read-back validation that inspects only `ir()`
     /// and discards `source_fidelity().content_digest`.
+    #[doc(hidden)]
     pub fn from_decoded_without_digests(
         ctx: &DecodeContext<'_>,
         decoded: Decoded,
@@ -292,7 +294,6 @@ impl DecodeResult {
         }
         if record_digests {
             result.record_content_digest(ctx, format)?;
-            result.record_omitted_arenas_baseline(ctx.policy());
         }
         if result.report().format() != format.as_str() {
             return Err(CodecError::WrongFormat(format!(
@@ -312,6 +313,7 @@ impl DecodeResult {
             };
             return Err(DecodeFailure::StrictRejected { rejection });
         }
+        crate::one_zero::OneZero::one_zero(&mut result.ir);
         Ok(result)
     }
 
@@ -427,19 +429,6 @@ impl DecodeResult {
         })
     }
 
-    /// Records the digest of the arenas the CADIR wire omits as the
-    /// document returns, beside the content digest, which covers the wire
-    /// form alone. Where it cannot be taken, the content digest decides alone.
-    fn record_omitted_arenas_baseline(&mut self, policy: &DecodePolicy) {
-        let arena = DecodeArena::new();
-        let Ok((digest_ctx, _)) = DecodeContext::from_root_bytes(&[], &arena, policy) else {
-            return;
-        };
-        if let Ok(digest) = crate::hash::omitted_arenas_local_sha256(&digest_ctx, &self.ir) {
-            self.ir.model.record_omitted_arenas_baseline(digest);
-        }
-    }
-
     /// States one copy of each id a decoder emitted more than once in one
     /// arena where the copies hold one value, and none where they differ
     /// (§2.8): the id is given up as a part (§3.3), and one
@@ -480,7 +469,7 @@ impl DecodeResult {
                     copies.get(seed).copied().unwrap_or_default(),
                     seed.arena,
                     retained.stub,
-                    released.tail(&[&seed.id])
+                    released.tail(&seed.id)
                 ))
             },
         )?;
@@ -666,7 +655,7 @@ impl DecodeResult {
                     seed.id,
                     seed.arena,
                     bounds.get(seed).map_or("", String::as_str),
-                    released.tail(&[&seed.id])
+                    released.tail(&seed.id)
                 ))
             },
         )?;
@@ -934,7 +923,7 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         let policy = DecodePolicy {
             limits: options.limits,
         };
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Full)?;
+        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Design)?;
         let result = self.inspect_impl(&ctx, root);
         ctx.finish_session()?;
         let result = result?;
@@ -957,7 +946,7 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         let policy = DecodePolicy {
             limits: options.limits,
         };
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Full)?;
+        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Design)?;
         let result = self.classify_impl(&ctx, root);
         ctx.finish_session()?;
         result
@@ -994,9 +983,19 @@ pub mod write;
 #[cfg(test)]
 mod tests;
 
-/// The scope a decode records: the delivered scope, less each class the
-/// request excludes whose arenas the document leaves empty.
+/// The scope a decode records.
+///
+/// `process` is not a requested class. A decode that holds design holds it
+/// too, and the fold then drops it where the request excludes it and the
+/// process arenas are empty. A geometry-depth scope cannot hold it: process
+/// requires design.
 fn recorded_scope(ir: &CadIr, delivered: ContentScope, requested: ContentScope) -> ContentScope {
+    let with_process = delivered.with(ArenaClass::Process, true);
+    let delivered = if with_process.unmet_requirement().is_none() {
+        with_process
+    } else {
+        delivered
+    };
     ArenaClass::ALL
         .into_iter()
         .rev()

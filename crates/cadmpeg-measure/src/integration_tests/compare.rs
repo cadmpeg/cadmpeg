@@ -2,10 +2,10 @@
 //! ID-free comparison of measured documents: copies, renamed and moved
 //! copies, coincident bodies, signature bodies and occurrence placement.
 
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::compare::{compare, CompareOptions, Comparison, Operand, Rule, Verdict};
@@ -305,6 +305,7 @@ fn a_nested_override_places_its_instance() {
                 transform: Some(shifted(x, 0.0)),
                 suppressed: None,
                 visible: None,
+                representation: None,
             });
         }
         ir.model.product_definitions.push(assembly);

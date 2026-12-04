@@ -114,7 +114,7 @@ fn tessellation_counts_must_be_consistent() {
         }),
     );
     ir.finalize();
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report
         .findings
         .iter()
@@ -191,7 +191,7 @@ fn tessellation_triangle_groups_and_texture_assignments_validate() {
     );
     ir.model.tessellations.extend([valid, invalid_texture]);
     ir.finalize();
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     let errors_for = |entity: &str| {
         report
             .findings
@@ -230,7 +230,7 @@ fn finite_nonzero_signed_sphere_radius_is_valid_without_a_size_floor() {
         .unwrap(),
     ));
     crate::examples::add_document_root(&mut ir);
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 
@@ -329,7 +329,7 @@ fn listing(mesh: Tessellation, faces: Vec<crate::ids::FaceId>) -> Tessellation {
 fn tessellation_errors(ir: &mut crate::document::CadIr) -> Vec<String> {
     use crate::report::{check::Check, Severity};
     ir.finalize();
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .into_iter()
@@ -472,13 +472,13 @@ fn a_pmi_mesh_names_an_annotation_and_an_unresolved_one_states_no_state() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.model.tessellations.push(meshed(
         "test:model:tessellation#pmi",
-        Meshed::Pmi {
-            pmi: "test:model:pmi#missing".try_into().unwrap(),
+        Meshed::Presentation {
+            presentation: "test:model:pmi#missing".try_into().unwrap(),
         },
     ));
     assert_eq!(
         tessellation_errors(&mut ir),
-        ["references a missing tessellation PMI annotation"]
+        ["references a missing presentation"]
     );
 
     ir.model.tessellations[0].of = Meshed::Unresolved;
@@ -486,7 +486,7 @@ fn a_pmi_mesh_names_an_annotation_and_an_unresolved_one_states_no_state() {
     ir.model.tessellations[0].state = Some(crate::design::refs::StateRef {
         configuration: None,
         of: crate::design::refs::Evaluated::Tool(
-            crate::features::FeatureId::mint("test:design:feature#3").unwrap(),
+            crate::design::ids::FeatureId::mint("test:design:feature#3").unwrap(),
         ),
     });
     assert_eq!(

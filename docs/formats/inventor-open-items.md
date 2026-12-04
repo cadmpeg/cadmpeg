@@ -178,7 +178,7 @@ Records of type `553a6b21d31123656000f587346bfbb0` in the `AmDc` segment start w
 
 **Need.** Schema declarations must establish property ownership, channel precedence, ambiguity behavior, and omission semantics before material values can be transferred.
 
-**Note.** The current projection supplies schema-independent values when mapping properties are absent: map channel 1, UVW source 0, zero offsets and rotation, unit scale, enabled repeat, zero real-world mapping values and bump depth, and unit normal scale. These values are not yet established as the omission semantics of each Protein schema.
+**Note.** A texture mapping states only the properties that the asset holds. The decoder copies `UOffset`, `VOffset`, `UScale`, `VScale`, and `WAngle` and marks each copy `inferred`: that Protein applies them in the order and sense of `TextureMap2d` is open (DR-1095 in [`f3d-open-items.md`](f3d-open-items.md)).
 
 ### DE-01. Feature and history record graph
 
@@ -388,7 +388,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** At least three distinct designs with stored states before and after the Cut. The profile, active depth parameter or termination rule, sheet-normal relation, and direction require exact joins that reproduce each stored result. Controlled changes must separate a zero depth, an inactive parameter, and a sheet-thickness termination.
 
-**Note.** The decoder reports `feature.extrusion-operands-native` for this form. Projection and validation use the same extrusion-operand predicate.
+**Note.** The decoder reports `feature.extrusion-operands-native` for this form.
 
 ### DE-28. DeleteFace healing controls
 
@@ -412,7 +412,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Question.** Which angle sign narrows the outer boundary, and which plane keeps the profile cross-section for each drafted extent form?
 
-**Known.** Section 13 defines slot 5 as the forward taper angle and slot 28 as the opposite-side taper angle. Both parameters use radians. The v10 operation retains these values in its side drafts. The v11 operation retains a drafted extrusion as native operands and reports `feature.design-operation-native`.
+**Known.** Section 13 defines slot 5 as the forward taper angle and slot 28 as the opposite-side taper angle. Both parameters use radians. The v11 operation retains a drafted extrusion as native operands and reports `feature.design-operation-native`.
 
 **Need.** Controlled positive and negative taper settings, with profile and result cross-sections, for profile-plane and from-plane origins and each extent form.
 

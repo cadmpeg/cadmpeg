@@ -75,6 +75,35 @@ fn suppressed_occurrence_is_an_inactive_prim() {
 }
 
 #[test]
+fn an_instance_of_an_inactive_definition_is_an_inactive_prim() {
+    let source = decode(&format!(
+        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
+    ));
+    let mut ir = source.ir().clone();
+    let prototype = ir.model.occurrences[0].prototype.clone();
+    ir.model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == prototype)
+        .unwrap()
+        .active = Some(false);
+    let (text, report) = encode(&ir);
+    assert!(
+        text.contains("def Mesh \"A\" (\n    active = false\n)"),
+        "{text}"
+    );
+    assert_eq!(text.matches("active = false").count(), 1, "{text}");
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("deactivation")),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
 fn a_joint_does_not_target_a_suppressed_occurrence() {
     let source = decode("#usda 1.0\ndef Xform \"A\"\n{\n}\ndef Xform \"B\"\n{\n}\ndef PhysicsFixedJoint \"J\"\n{\n    rel physics:body0 = </A>\n    rel physics:body1 = </B>\n}\n");
     let mut ir = source.ir().clone();
@@ -168,34 +197,62 @@ fn nested_override_changes_only_one_use_of_a_shared_definition() {
         .unwrap()
         .id
         .clone();
-    ir.model.assembly_joints.push(grounded_joint(child));
+    ir.design.features.push(grounded_joint(child));
     let (text, report) = encode(&ir);
     assert!(!text.contains("PhysicsFixedJoint"), "{text}");
     assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
 }
 
-fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::AssemblyJoint {
-    use cadmpeg_ir::products::{AssemblyJoint, JointConnector, JointOperand, OperandContainer};
-    AssemblyJoint::grounded(
-        cadmpeg_ir::products::JointId::mint("test:model:joint#ground").unwrap(),
-        JointConnector {
-            operand: JointOperand {
-                container: OperandContainer::Occurrence {
-                    occurrence: id,
-                    occurrence_path: Vec::new(),
-                },
-                object: String::new(),
-                subelements: Vec::new(),
-            },
-            frame: cadmpeg_ir::transform::Transform::identity(),
-            detached: false,
-        },
-        None,
-    )
+fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feature::Feature {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::JointConnector;
+    use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
+    let source = decode("#usda 1.0\ndef Xform \"Body\" {}\ndef PhysicsFixedJoint \"Ground\" {\n    rel physics:body1 = </Body>\n}\n");
+    let mut feature = source
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
+        .unwrap()
+        .clone();
+    let FeatureOperation::Joint(joint) = &mut feature.definition.operation else {
+        unreachable!()
+    };
+    let JointConnector::Frame(frame) = &mut joint.connectors[1] else {
+        unreachable!()
+    };
+    let Some(InputReference::Picks(selection)) = &mut frame.inputs[0].reference else {
+        unreachable!()
+    };
+    let Picks::Named(members) = &mut selection.picks else {
+        unreachable!()
+    };
+    let mut picks = members.as_slice().to_vec();
+    let Some(PickContext::Occurrence(path)) = &mut picks[0].context else {
+        unreachable!()
+    };
+    path.0.last_mut().unwrap().occurrence = StepRef::Occurrence(id);
+    *members = cadmpeg_ir::design::selection::Members::new(picks).unwrap();
+    feature
 }
 
 #[test]
-fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
+fn an_unnamed_joint_takes_no_name_from_its_native_record() {
+    let source = decode("#usda 1.0\ndef Xform \"Body\" {}\ndef PhysicsFixedJoint \"Ground\" {\n    rel physics:body1 = </Body>\n}\n");
+    let mut ir = source.ir().clone();
+    let [feature] = ir.design.features.as_mut_slice() else {
+        panic!("one joint feature");
+    };
+    feature.name = None;
+    feature.native_ref = cadmpeg_ir::native::native_record_id("other:stream/part.dat:scope#12");
+    let (text, _) = encode(&ir);
+    assert!(text.contains("def PhysicsFixedJoint \"Joint\""), "{text}");
+}
+
+#[test]
+fn authored_world_frame_survives_a_nested_transform_override() {
     let source = decode(&format!("#usda 1.0\ndef Xform \"Parent\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\n"));
     let mut ir = source.ir().clone();
     let child = ir
@@ -209,7 +266,7 @@ fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
     for occurrence in &mut ir.model.occurrences {
         occurrence.transform = Some(cadmpeg_ir::transform::Transform::identity());
     }
-    ir.model.assembly_joints.push(grounded_joint(child.clone()));
+    ir.design.features.push(grounded_joint(child.clone()));
     let (before, report) = encode(&ir);
     assert!(before.contains("PhysicsFixedJoint"), "{before}");
     assert!(!has_loss(&report, UsdLossCode::ExportJointNotWritten));
@@ -227,8 +284,9 @@ fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
         .overrides
         .push(nested);
     let (text, report) = encode(&ir);
-    assert!(!text.contains("PhysicsFixedJoint"), "{text}");
-    assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
+    assert!(text.contains("PhysicsFixedJoint"), "{text}");
+    assert!(!has_loss(&report, UsdLossCode::ExportJointNotWritten));
+    assert!(text.contains("physics:localPos0 = (0, 0, 0)"), "{text}");
 }
 
 #[test]
@@ -633,4 +691,43 @@ fn alternate_shader_context_writes_encoded_input_as_linear() {
     let (text, _) = encode(source.ir());
     assert!(!text.contains("colorSpace"), "{text}");
     assert!(text.contains("inputs:diffuseColor = (0.214"), "{text}");
+}
+
+#[test]
+fn an_external_definition_with_no_path_charges_its_unwritten_reference() {
+    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+    let source = decode(&format!(
+        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Xform \"B\"\n{{\n}}\n"
+    ));
+    let mut ir = source.ir().clone();
+    let id = cadmpeg_ir::ids::ProductDefinitionId::mint("usd:test:product#external").unwrap();
+    for (document, charged) in [
+        (
+            ExternalDocument::document_id("document").with_object("BRACKET"),
+            true,
+        ),
+        (ExternalDocument::path("bracket.usda"), false),
+    ] {
+        ir.model
+            .product_definitions
+            .retain(|definition| definition.id != id);
+        ir.model.product_definitions.push(ProductDefinition::new(
+            id.clone(),
+            Storage::External(document),
+        ));
+        let occurrence = ir
+            .model
+            .occurrences
+            .iter_mut()
+            .find(|item| item.name.as_deref() == Some("B"))
+            .unwrap();
+        occurrence.prototype = id.clone();
+        let (text, report) = encode(&ir);
+        assert_eq!(
+            has_loss(&report, UsdLossCode::ExportReferenceNotWritten),
+            charged,
+            "{text}"
+        );
+        assert_eq!(text.contains("prepend references = @"), !charged, "{text}");
+    }
 }

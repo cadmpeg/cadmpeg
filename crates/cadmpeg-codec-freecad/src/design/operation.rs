@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What one design object does, as its properties store it.
+
+use std::collections::BTreeMap;
+
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
+
+use super::binder::ReadBinder;
+use super::body::{ReadBody, ReadImport};
+use super::combine::ReadCombine;
+use super::curve::{ReadCurve, ReadHelix, ReadProjection, ReadSection};
+use super::datum::ReadDatum;
+use super::dressup::{ReadChamfer, ReadDraft, ReadFillet, ReadThickness};
+use super::extrude::ReadExtrude;
+use super::helical_sweep::ReadHelicalSweep;
+use super::hole::ReadHole;
+use super::loft::ReadLoft;
+use super::operand::{ReadBoolean, ReadSelection, Resolvable};
+use super::pattern::ReadPattern;
+use super::pipe::{ReadOrientation, ReadPipe};
+use super::primitive::{ReadPlane, ReadPrimitive};
+use super::revolve::ReadRevolve;
+use super::shape_copy::{ReadMirror, ReadOffset, ReadScale};
+use super::surface::{ReadFace, ReadRuled};
+
+/// The operation of one design object, with its operands in their roles.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ReadOperation {
+    /// An object whose operation is not read, and its scalar properties.
+    Native(BTreeMap<NonBlankString, String>),
+    Sketch(SketchId),
+    Spreadsheet,
+    Body(ReadBody),
+    /// An object whose only content is its shape.
+    Stored,
+    /// The copy of a feature of another body.
+    FeatureBase(FeatureId),
+    Import(ReadImport),
+    Refine(ReadSelection),
+    Reverse(ReadSelection),
+    Datum(ReadDatum),
+    Extrude(ReadExtrude),
+    Revolve(ReadRevolve),
+    Loft(ReadLoft),
+    Pipe(ReadPipe),
+    HelicalSweep(ReadHelicalSweep),
+    Primitive(ReadPrimitive),
+    Plane(ReadPlane),
+    Hole(ReadHole),
+    Fillet(ReadFillet),
+    Chamfer(ReadChamfer),
+    Thickness(ReadThickness),
+    Draft(ReadDraft),
+    Combine(ReadCombine),
+    Compound(ReadSelection),
+    Binder(ReadBinder),
+    Pattern(ReadPattern),
+    Mirror(ReadMirror),
+    Scale(ReadScale),
+    Offset(ReadOffset),
+    Face(ReadFace),
+    Ruled(ReadRuled),
+    Curve(ReadCurve),
+    Helix(ReadHelix),
+    Section(ReadSection),
+    Projection(ReadProjection),
+}
+
+impl ReadOperation {
+    /// The selections that the current model can hold.
+    pub(super) fn selections(&mut self) -> Vec<Resolvable<'_>> {
+        match self {
+            Self::Fillet(read) => vec![Resolvable::Edges(&mut read.edges)],
+            Self::Chamfer(read) => vec![Resolvable::Edges(&mut read.edges)],
+            Self::Thickness(read) => vec![Resolvable::Faces(&mut read.faces)],
+            Self::Draft(read) => vec![Resolvable::Faces(&mut read.faces)],
+            Self::Pipe(read) => {
+                let mut paths = vec![Resolvable::Path(&mut read.path)];
+                if let Some(ReadOrientation::Auxiliary { path, .. }) = &mut read.orientation {
+                    paths.push(Resolvable::Path(path));
+                }
+                paths
+            }
+            Self::Mirror(read) => vec![Resolvable::Mirror(read)],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether the operation removes material from the body it changes.
+    pub(super) fn removes(&self) -> bool {
+        let boolean = match self {
+            Self::Extrude(read) => Some(read.boolean),
+            Self::Revolve(read) => Some(read.boolean),
+            Self::Loft(read) => Some(read.boolean),
+            Self::Pipe(read) => read.boolean,
+            Self::HelicalSweep(read) => Some(read.boolean),
+            Self::Primitive(read) => Some(read.boolean),
+            Self::Hole(_) => Some(ReadBoolean::Cut),
+            _ => None,
+        };
+        boolean.is_some_and(ReadBoolean::removes)
+    }
+}

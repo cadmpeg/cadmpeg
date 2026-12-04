@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::design::sketches::SketchGeometry;
+use crate::design::test_support::project_sketch_design;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::decode::sketch::bind_sketch_graph;
 use crate::design::decode::sketch::parse_sketch_placement_candidates;
-use crate::design::sketch_project::{project_sketch_design, SketchProjectInputs};
+use crate::design::sketch_project::SketchProjectInputs;
 use crate::records::entity_header::DesignEntityHeader;
 use crate::records::entity_header::DESIGN_MODULE_SKETCH;
 use crate::records::sketch_geometry::SketchCurveGeometry;
@@ -76,6 +79,14 @@ fn candidates(
             .expect("valid entity ID"),
         record_index,
         &records,
+    )
+}
+
+fn frame(sketch: &crate::design::sketches::Sketch) -> (Point3, Vector3, Vector3) {
+    (
+        sketch.frame.origin.get(),
+        sketch.frame.normal.get(),
+        sketch.frame.u_axis.get(),
     )
 }
 
@@ -300,21 +311,18 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
             1.0e-6,
         )
     })
-    .expect("sketch lanes pair")
-    .into_tuple();
+    .expect("sketch lanes pair");
     assert_eq!(sketches.len(), 1);
     assert_eq!(
-        sketches[0]
-            .resolved_placement()
-            .map(|(origin, normal, u_axis)| (origin.get(), normal.get(), u_axis.get())),
-        Some((
+        frame(&sketches[0]),
+        (
             Point3::new(260.0, 0.0, 0.0),
             Vector3::new(1.0, 0.0, 0.0),
             Vector3::new(0.0, 1.0, 0.0),
-        ))
+        )
     );
-    assert!(matches!(*entities[0].geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Point { position }
+    assert!(matches!(entities[0].geometry,
+        SketchGeometry::Curve(PlanarCurve::Point(position))
             if position == Point2::new(120.0, 30.0)
     ));
     assert_eq!(
@@ -338,14 +346,8 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
             1.0e-6,
         )
     })
-    .expect("sketch lanes pair")
-    .into_tuple();
-    assert_eq!(
-        sketches[0]
-            .resolved_placement()
-            .map(|(origin, _, _)| origin.get()),
-        Some(Point3::new(260.0, 0.0, 0.0))
-    );
+    .expect("sketch lanes pair");
+    assert_eq!(sketches[0].frame.origin.get(), Point3::new(260.0, 0.0, 0.0));
 }
 
 #[test]
@@ -1567,12 +1569,13 @@ fn null_reference_sketch_head_preserves_its_solved_plane() {
             EPS_PROFILE_SEARCH,
         )
     })
-    .unwrap()
-    .into_tuple();
+    .unwrap();
     assert_eq!(sketches.len(), 1);
-    let (origin, normal, _) = sketches[0].resolved_placement().expect("resolved plane");
-    assert_eq!(origin.get(), Point3::new(10.0, 20.0, 30.0));
-    assert_eq!(normal.get(), Vector3::new(0.0, 1.0, 0.0));
+    assert_eq!(
+        sketches[0].frame.origin.get(),
+        Point3::new(10.0, 20.0, 30.0)
+    );
+    assert_eq!(sketches[0].frame.normal.get(), Vector3::new(0.0, 1.0, 0.0));
     for at in [head + 150, head + 151] {
         let mut invalid = bytes.clone();
         invalid[at] = 1;
@@ -1664,11 +1667,67 @@ fn scope_placement_accepts_typed_container_and_frame_references() {
             EPS_PROFILE_SEARCH,
         )
     })
-    .unwrap()
-    .into_tuple();
-    let (origin, normal, u_axis) = sketches[0].resolved_placement().expect("resolved plane");
-    assert_eq!(origin.get(), Point3::new(120.0, 340.0, 560.0));
-    assert_eq!(normal.get(), Vector3::new(1.0, 0.0, 0.0));
-    assert_eq!(u_axis.get(), Vector3::new(0.0, 1.0, 0.0));
+    .unwrap();
+    assert_eq!(
+        frame(&sketches[0]),
+        (
+            Point3::new(120.0, 340.0, 560.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0)
+        )
+    );
     assert!(parse(&bytes[..scope_end - 1]).is_none());
+}
+
+fn foot_origin_test_placement() -> DesignSketchPlacement {
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, SketchPlacementMatrix,
+    };
+    // u = +x, v = -z, normal = +y; the stored translation is (5, 10, 2.5) mm.
+    let rows = [
+        [1.0, 0.0, 0.0, 0.5],
+        [0.0, 0.0, 1.0, 1.0],
+        [0.0, -1.0, 0.0, 0.25],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    DesignSketchPlacement {
+        frame: DesignSketchFrame::new(
+            0,
+            DesignSketchFrameForm::ScopeExplicit(SketchPlacementMatrix::try_from(rows).unwrap()),
+        )
+        .unwrap(),
+        id: "f3d:native:design-sketch-placement#0".into(),
+        scope_record_index: Some(10),
+        entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
+            .expect("valid entity ID"),
+        visibility: None,
+        display_name: None,
+        class_tag: crate::records::references::DesignClassTag::try_from("293".to_owned()).unwrap(),
+        record_index: 11,
+        paired_class_tag: crate::records::references::DesignClassTag::try_from("261".to_owned())
+            .unwrap(),
+    }
+}
+
+#[test]
+fn a_sketch_on_a_foot_origin_plane_measures_from_the_foot_of_the_design_origin() {
+    let origin_of = |foot_origin: bool| {
+        let placement = foot_origin_test_placement();
+        let foot_origin_ids: std::collections::BTreeSet<String> = foot_origin
+            .then(|| placement.id.clone())
+            .into_iter()
+            .collect();
+        let (sketches, _) = crate::test_support::with_decode_context(|decode_ctx| {
+            project_sketch_design(
+                decode_ctx,
+                &SketchProjectInputs::new(std::slice::from_ref(&placement), &[], &[], &[], &[])
+                    .with_foot_origin(&foot_origin_ids),
+                1.0e-6,
+            )
+        })
+        .expect("placement projects");
+        sketches[0].frame.origin.get()
+    };
+    assert_eq!(origin_of(false), Point3::new(5.0, 10.0, 2.5));
+    assert_eq!(origin_of(true), Point3::new(0.0, 10.0, 0.0));
 }

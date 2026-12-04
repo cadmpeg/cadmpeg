@@ -4,17 +4,19 @@
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 // Named presentation layers and their model-item membership.
 
 use crate::ids::{
-    BodyId, CurveId, EdgeId, FaceId, LayerId, OccurrenceId, PmiId, PointCloudId, PointId,
+    BodyId, CurveId, EdgeId, FaceId, Identity, LayerId, OccurrenceId, PmiId, PointCloudId, PointId,
     ProductDefinitionId, SurfaceId, VertexId,
 };
 
 /// A model or presentation object assigned to a layer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -119,15 +121,36 @@ pub struct PresentationLayer {
     )]
     pub visible: Option<bool>,
     /// Assigned items, each in the placed instance and the state that hold
-    /// it, in deterministic projection order; order has no semantic meaning.
-    pub items: Vec<crate::references::InstanceTarget<PresentationItem>>,
+    /// it.
+    #[serde(with = "cadmpeg_core::distinct_keys::set")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "BTreeSet<crate::references::InstanceTarget<PresentationItem>>")
+    )]
+    pub items: BTreeSet<crate::references::InstanceTarget<PresentationItem>>,
     /// Identifier of the full-fidelity source record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
+}
+
+impl PresentationLayer {
+    /// Changes each item by `change`.
+    pub(crate) fn each_item_mut(
+        &mut self,
+        mut change: impl FnMut(&mut crate::references::InstanceTarget<PresentationItem>),
+    ) {
+        self.items = std::mem::take(&mut self.items)
+            .into_iter()
+            .map(|mut item| {
+                change(&mut item);
+                item
+            })
+            .collect();
+    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_parent, LayerId, "parent");
@@ -206,15 +229,15 @@ mod tests {
             parent: None,
             description: None,
             visible: None,
-            items: vec![PresentationItem::Source {
+            items: std::collections::BTreeSet::from([PresentationItem::Source {
                 source_id: cadmpeg_core::nonblank_literal!("#{}", 42),
             }
-            .into()],
+            .into()]),
             native_ref: None,
         });
 
         crate::examples::add_document_root(&mut ir);
-        assert!(validate_neutral(&ir, Vec::new())
+        assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -228,15 +251,15 @@ mod tests {
             parent: None,
             description: None,
             visible: None,
-            items: vec![PresentationItem::Source {
+            items: std::collections::BTreeSet::from([PresentationItem::Source {
                 source_id: cadmpeg_core::nonblank_literal!("#{}", 42),
             }
-            .into()],
+            .into()]),
             native_ref: None,
         });
 
         crate::examples::add_document_root(&mut ir);
-        assert!(validate_neutral(&ir, Vec::new())
+        assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -250,14 +273,14 @@ mod tests {
             parent: None,
             description: None,
             visible: None,
-            items: vec![PresentationItem::Face {
+            items: std::collections::BTreeSet::from([PresentationItem::Face {
                 face: FaceId::mint("test:model:face#missing").expect("valid identity"),
             }
-            .into()],
+            .into()]),
             native_ref: None,
         });
 
-        assert!(validate_neutral(&ir, Vec::new())
+        assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .findings
             .iter()
@@ -272,7 +295,7 @@ mod tests {
             parent: parent.map(id),
             description: None,
             visible,
-            items: Vec::new(),
+            items: std::collections::BTreeSet::new(),
             native_ref: None,
         }
     }
@@ -314,7 +337,7 @@ mod tests {
     #[test]
     fn a_layer_parent_resolves() {
         let unresolved = |ir: &CadIr| {
-            validate_neutral(ir, Vec::new())
+            validate_neutral(ir)
                 .expect("validate the neutral model")
                 .findings
                 .iter()
@@ -332,7 +355,7 @@ mod tests {
     #[test]
     fn layer_parents_form_no_cycle() {
         let on_cycle = |ir: &CadIr| {
-            let mut layers: Vec<String> = validate_neutral(ir, Vec::new())
+            let mut layers: Vec<String> = validate_neutral(ir)
                 .expect("validate the neutral model")
                 .findings
                 .into_iter()
@@ -383,7 +406,7 @@ mod tests {
 }
 
 // Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_description, String, "description");
 

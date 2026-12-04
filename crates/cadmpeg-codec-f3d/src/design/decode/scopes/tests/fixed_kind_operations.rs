@@ -21,15 +21,9 @@ use crate::records::parameters::{
     DesignParameter, DesignParameterDraft, DesignParameterOwner, DesignParameterOwnerWire,
     DesignParameterSource,
 };
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
-use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::lp_utf16;
-use cadmpeg_ir::features::FeatureDefinition;
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -1421,18 +1415,6 @@ fn fixed_kind_edge_and_revolve_operations(
         crate::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X21,
         );
-    assert_eq!(
-        crate::design::feature_project::revolve::project_fixed_revolve_with_entities(
-            &revolve_scope,
-            &[revolve_profile, revolve_axis],
-            &[],
-            &[],
-            &[],
-            (&[], &[]),
-            &[],
-        ),
-        None
-    );
 
     indexed_revolve_scope.id = "f3d:Design/BulkStream.dat:indexed-revolve".into();
     {
@@ -1471,7 +1453,7 @@ fn fixed_kind_edge_and_revolve_operations(
         crate::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::BODIES_A,
         );
-    let mut axis_selection =
+    let axis_selection =
         crate::records::topology::entity_selection::DesignEntitySelectionOperand::try_new(
             crate::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
                 id: "f3d:Design/BulkStream.dat:indexed-axis-selection".into(),
@@ -1513,321 +1495,11 @@ fn fixed_kind_edge_and_revolve_operations(
             },
         )
         .unwrap();
-    let axis_placement = DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
-            0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
-        )
-        .unwrap(),
-
-        id: "f3d:Design/BulkStream.dat:indexed-axis-placement".into(),
-        scope_record_index: Some(10),
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_100".to_owned())
-            .expect("valid entity ID"),
-
-        visibility: None,
-        display_name: None,
-
-        class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned()).unwrap(),
-        record_index: 904,
-
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("258".to_owned())
-            .unwrap(),
-    };
-    let axis_curve = SketchCurveIdentity {
-        id: "f3d:Design/BulkStream.dat:indexed-axis-curve".into(),
-        record_index: 905,
-        owner_reference: Some(100),
-        geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("450".to_owned()).unwrap(),
-        byte_offset: 0,
-        geometry_offset: 0,
-        entity_genesis: None,
-        primary_id: std::num::NonZeroU64::new(104).unwrap(),
-        secondary_id: 0,
-        geometry: Some(
-            SketchCurveGeometry::line(
-                Point3::new(1.0, 2.0, 3.0),
-                Point3::new(1.0, -3.0, 3.0),
-                Vector3::new(0.0, -1.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-            )
-            .unwrap(),
-        ),
-        planar_z_noise: None,
-        tail_marker: None,
-        construction: None,
-    };
-    let projected = crate::design::feature_project::revolve::project_fixed_revolve_with_entities(
-        &indexed_revolve_scope,
-        &[
-            indexed_profile.clone(),
-            indexed_axis.clone(),
-            indexed_bodies.clone(),
-        ],
-        &[],
-        std::slice::from_ref(&axis_selection),
-        &[],
-        (&[axis_placement], &[axis_curve]),
-        &[],
-    );
-    assert!(matches!(
-        projected,
-        Some(FeatureDefinition::Operation(FeatureOperation::Revolve {
-            ref construction,
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::Cut,
-        })) if construction.axis().is_some_and(|axis|
-            axis.origin == Point3::new(1.0, 2.0, 3.0)
-                && axis.direction == Vector3::new(0.0, -1.0, 0.0))
-    ));
     let mut draft = axis_selection.into_draft();
     draft.secondary = None;
     draft.primary_identity_offset = draft.identity_record_offset + 21;
     draft.next_byte_offset = draft.identity_record_offset + 29;
-    axis_selection =
-        crate::records::topology::entity_selection::DesignEntitySelectionOperand::try_new(draft)
-            .unwrap();
-    axis_selection.historical_face_candidates = vec![
-        crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
-            history_id: "history".into(),
-            historical: crate::records::topology::fillet::HistoricalBinding {
-                kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
-                entity_ref: 40,
-                state_ids: vec![1],
-            },
-            face_slot: 40,
-        },
-    ];
-    let historical_definition =
-        crate::design::feature_project::revolve::project_fixed_revolve_with_entities(
-            &indexed_revolve_scope,
-            &[
-                indexed_profile.clone(),
-                indexed_axis.clone(),
-                indexed_bodies.clone(),
-            ],
-            &[],
-            std::slice::from_ref(&axis_selection),
-            &[],
-            (&[], &[]),
-            &[],
-        )
-        .unwrap();
-    assert!(matches!(
-        historical_definition,
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            ref construction,
-            ..
-        }) if construction.axis().is_none()
-    ));
-    let mut feature = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: crate::ids::neutral_feature_id(&indexed_revolve_scope),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: Default::default(),
 
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            historical_definition,
-        ),
-        native_ref: Some(indexed_revolve_scope.id.clone()),
-    };
-    let surface_id =
-        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#53").expect("identity grammar");
-    let mut unknown_feature = feature.clone();
-    crate::design::feature_project::revolve::bind_revolve_face_axes(
-        std::slice::from_mut(&mut unknown_feature),
-        std::slice::from_ref(&indexed_revolve_scope),
-        &[indexed_profile.clone(), indexed_axis.clone()],
-        std::slice::from_ref(&axis_selection),
-        &[],
-        (
-            &[cadmpeg_ir::topology::Face {
-                id: cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#40").expect("identity grammar"),
-                shell: cadmpeg_ir::ids::ShellId::mint("test:model:shell#1")
-                    .expect("identity grammar"),
-                surface: surface_id.clone(),
-                sense: cadmpeg_ir::topology::Sense::Forward,
-                loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-                name: None,
-                color: None,
-                tolerance: None,
-                native_ref: None,
-            }],
-            &[cadmpeg_ir::geometry::Surface {
-                id: surface_id.clone(),
-                geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Plane(
-                        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                            Point3::new(4.0, 5.0, 6.0),
-                            Vector3::new(0.0, 0.0, -2.0).unit().unwrap(),
-                            Vector3::new(1.0, 0.0, 0.0),
-                        )
-                        .unwrap(),
-                    ),
-                ),
-                source_object: None,
-                native_ref: None,
-            }],
-        ),
-        &[],
-    );
-    assert!(matches!(
-        unknown_feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            ref construction,
-            ..
-        }) if construction.axis().is_none()
-    ));
-    crate::design::feature_project::revolve::bind_revolve_face_axes(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&indexed_revolve_scope),
-        &[indexed_profile.clone(), indexed_axis.clone()],
-        std::slice::from_ref(&axis_selection),
-        &[],
-        (
-            &[cadmpeg_ir::topology::Face {
-                id: cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#40").expect("identity grammar"),
-                shell: cadmpeg_ir::ids::ShellId::mint("test:model:shell#1")
-                    .expect("identity grammar"),
-                surface: surface_id.clone(),
-                sense: cadmpeg_ir::topology::Sense::Forward,
-                loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-                name: None,
-                color: None,
-                tolerance: None,
-                native_ref: None,
-            }],
-            &[cadmpeg_ir::geometry::Surface {
-                id: surface_id.clone(),
-                geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Plane(
-                        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                            Point3::new(4.0, 5.0, 6.0),
-                            Vector3::new(0.0, 0.0, -2.0).unit().unwrap(),
-                            Vector3::new(1.0, 0.0, 0.0),
-                        )
-                        .unwrap(),
-                    ),
-                ),
-                source_object: None,
-                native_ref: None,
-            }],
-        ),
-        &crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 500),
-    );
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            ref construction,
-            ..
-        }) if construction.axis().is_some_and(|axis|
-            axis.origin == Point3::new(4.0, 5.0, 6.0)
-                && axis.direction == Vector3::new(0.0, 0.0, -1.0))
-    ));
-
-    let face_axis_operand =
-        DesignFaceOperand::try_new(crate::records::topology::face::DesignFaceOperandDraft {
-            id: "f3d:Design/BulkStream.dat:indexed-face-axis".into(),
-            scope_record_index: indexed_revolve_scope.record_index,
-            scope_reference_ordinal: 2,
-            group: Some(crate::records::topology::body_recipe::DesignOperandGroup {
-                group_record_index: indexed_axis.record_index,
-                group_member_ordinal: 0,
-            }),
-            record_index: 900,
-            byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
-                .unwrap(),
-            paired_byte_offset: 16,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                "262".to_owned(),
-            )
-            .unwrap(),
-            recipe_record_index: 903,
-            recipe_record_byte_offset: 32,
-            recipe_id: "f3d:Design/BulkStream.dat:indexed-face-axis-recipe".into(),
-            recipe_prefix_offset: 43,
-            recipe_prefix_bytes: Vec::new(),
-            recipe_references: Vec::new(),
-            recipe_kind: ConstructionRecipeKind::Face,
-            recipe_program_offset: 0,
-            recipe_program: vec![0, -1],
-
-            recipe_nodes: Vec::new(),
-            candidate_faces: vec![
-                cadmpeg_ir::ids::FaceId::mint("test:model:face#axis-a").expect("identity grammar"),
-                cadmpeg_ir::ids::FaceId::mint("test:model:face#axis-b").expect("identity grammar"),
-            ],
-            unreferenced_candidate_faces: Vec::new(),
-            alternate_selector_candidate_faces: Vec::new(),
-            preceding_candidate_faces: Vec::new(),
-            changed_candidate_faces: Vec::new(),
-            historical_support_contexts: Vec::new(),
-            resolved_face_slots: Vec::new(),
-            resolved_active_face: None,
-            next_record_index: 905,
-            next_byte_offset: 200,
-        })
-        .unwrap();
-    let face_axis_definition =
-        crate::design::feature_project::revolve::project_fixed_revolve_with_entities(
-            &indexed_revolve_scope,
-            &[
-                indexed_profile.clone(),
-                indexed_axis.clone(),
-                indexed_bodies,
-            ],
-            &[],
-            &[],
-            std::slice::from_ref(&face_axis_operand),
-            (&[], &[]),
-            &[],
-        )
-        .expect("face-recipe axis retains a neutral Revolve before geometry binding");
-    let mut face_axis_feature = cadmpeg_ir::features::Feature {
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            face_axis_definition.clone(),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                (feature.clone()).evaluation.outputs().clone(),
-            )
-            .unwrap(),
-        ),
-        ..feature.clone()
-    };
-    let axis_faces = [
-        cadmpeg_ir::topology::Face {
-            id: cadmpeg_ir::ids::FaceId::mint("test:model:face#axis-a").expect("identity grammar"),
-            shell: cadmpeg_ir::ids::ShellId::mint("test:model:shell#axis")
-                .expect("identity grammar"),
-            surface: cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#axis-a")
-                .expect("identity grammar"),
-            sense: cadmpeg_ir::topology::Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-            native_ref: None,
-        },
-        cadmpeg_ir::topology::Face {
-            id: cadmpeg_ir::ids::FaceId::mint("test:model:face#axis-b").expect("identity grammar"),
-            shell: cadmpeg_ir::ids::ShellId::mint("test:model:shell#axis")
-                .expect("identity grammar"),
-            surface: cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#axis-b")
-                .expect("identity grammar"),
-            sense: cadmpeg_ir::topology::Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-            native_ref: None,
-        },
-    ];
     let mut axis_surfaces = [
         cadmpeg_ir::geometry::Surface {
             id: cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#axis-a")
@@ -1844,7 +1516,6 @@ fn fixed_kind_edge_and_revolve_operations(
                 ),
             ),
             source_object: None,
-            native_ref: None,
         },
         cadmpeg_ir::geometry::Surface {
             id: cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#axis-b")
@@ -1861,37 +1532,8 @@ fn fixed_kind_edge_and_revolve_operations(
                 ),
             ),
             source_object: None,
-            native_ref: None,
         },
     ];
-    crate::design::feature_project::revolve::bind_revolve_face_axes(
-        std::slice::from_mut(&mut face_axis_feature),
-        std::slice::from_ref(&indexed_revolve_scope),
-        &[indexed_profile.clone(), indexed_axis.clone()],
-        &[],
-        std::slice::from_ref(&face_axis_operand),
-        (&axis_faces, &axis_surfaces),
-        &[],
-    );
-    assert!(matches!(
-        face_axis_feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            ref construction,
-            ..
-        }) if construction.axis().is_some_and(|axis|
-            axis.origin == Point3::new(1.0, 2.0, 3.0)
-                && axis.direction == Vector3::new(0.0, 0.0, 1.0))
-    ));
-    let mut conflicting_face_axis_feature = cadmpeg_ir::features::Feature {
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            face_axis_definition,
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                (feature).evaluation.outputs().clone(),
-            )
-            .unwrap(),
-        ),
-        ..feature
-    };
     axis_surfaces[1].geometry =
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
@@ -1902,22 +1544,6 @@ fn fixed_kind_edge_and_revolve_operations(
             )
             .unwrap(),
         ));
-    crate::design::feature_project::revolve::bind_revolve_face_axes(
-        std::slice::from_mut(&mut conflicting_face_axis_feature),
-        std::slice::from_ref(&indexed_revolve_scope),
-        &[indexed_profile, indexed_axis],
-        &[],
-        std::slice::from_ref(&face_axis_operand),
-        (&axis_faces, &axis_surfaces),
-        &[],
-    );
-    assert!(matches!(
-        conflicting_face_axis_feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            ref construction,
-            ..
-        }) if construction.axis().is_none()
-    ));
 
     (bytes, scope)
 }

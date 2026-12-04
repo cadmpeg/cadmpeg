@@ -11,7 +11,6 @@ use cadmpeg_registry::Format;
 
 use crate::application::artifact_store::FileDestination;
 use crate::application::document::LoadedDocument;
-#[cfg(any(feature = "iges", feature = "rhino", feature = "step"))]
 use crate::application::refusal::ConversionRefusal;
 
 #[cfg(any(feature = "iges", feature = "rhino", feature = "step"))]
@@ -129,8 +128,7 @@ fn prepared(
     encoder: Box<dyn Encoder>,
     flags: StrictnessFlags,
 ) -> PreparedConversion {
-    let validation =
-        cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
     PreparedConversion {
         document: LoadedDocument::neutral(ir, 0),
         validation: Validation::Complete(validation),
@@ -264,17 +262,13 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#pin").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            0.0, 0.0, 0.0,
-        ))
-        .expect("finite position"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+            .expect("finite position"),
         None,
     ));
     ir.model
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition {
-            sketches: Vec::default(),
-
             id: "cadir:model:product#group"
                 .try_into()
                 .expect("valid identity"),
@@ -283,13 +277,20 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
             label: None,
             description: None,
             part_number: None,
+            title: None,
             bom_properties: std::collections::BTreeMap::new(),
+            generated_from: None,
             bodies: Vec::new(),
             native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
+            default_representation: None,
             units: None,
+            general_tolerance: None,
+            unstated: None,
+            active: None,
         });
     let conversion = prepared(
         ir,
@@ -323,7 +324,7 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
     const FORMAT: cadmpeg_ir::codec::FormatId =
         cadmpeg_ir::codec::FormatId::new("notimplementedtest");
     const NAME: &'static str = "test";
-    const REQUEST: cadmpeg_core::decode::DecodeDepth = cadmpeg_core::decode::DecodeDepth::Full;
+    const REQUEST: cadmpeg_core::decode::DecodeDepth = cadmpeg_core::decode::DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = cadmpeg_ir::codec::write::target::DialectFree;
     const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
@@ -338,6 +339,32 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
             "writer path is not implemented".into(),
         ))
     }
+}
+
+#[test]
+fn a_writer_failure_is_a_typed_plan_refusal_with_the_completed_reports() {
+    let conversion = prepared(
+        CadIr::empty(),
+        Format::Cadir,
+        Box::new(NotImplementedEncoder),
+        StrictnessFlags::default(),
+    );
+    let Err(error) = conversion.plan() else {
+        panic!("the writer fails");
+    };
+    let refusal = error.refusal().expect("a writer failure is a refusal");
+    let report = cadmpeg_core::serde_erase::json::to_value(refusal.report()).unwrap();
+    assert_eq!(report["code"], "encode_failed");
+    assert_eq!(report["stage"], "plan");
+    assert!(
+        report["message"]
+            .as_str()
+            .unwrap()
+            .contains("writer path is not implemented"),
+        "{report}"
+    );
+    assert!(refusal.evidence().reports.check.is_some());
+    assert_eq!(error.exit_code(), 2);
 }
 
 /// A writer implementation failure is not evidence of an export loss,
@@ -355,9 +382,12 @@ fn not_implemented_plan_failure_is_not_reclassified_as_export_loss() {
     };
     assert_eq!(
         error.to_string(),
-        "not implemented yet: writer path is not implemented"
+        "encode failed: not implemented yet: writer path is not implemented"
     );
-    assert!(error.refusal().is_none());
+    assert!(matches!(
+        error.refusal(),
+        Some(ConversionRefusal::EncodeFailed { .. })
+    ));
 }
 
 /// A failed plan returns its own refusal, whatever the check found and
@@ -389,9 +419,12 @@ fn a_failed_plan_returns_its_own_refusal_under_reject_errors() {
         };
         assert_eq!(
             error.to_string(),
-            "not implemented yet: writer path is not implemented"
+            "encode failed: not implemented yet: writer path is not implemented"
         );
-        assert!(error.refusal().is_none());
+        assert!(matches!(
+            error.refusal(),
+            Some(ConversionRefusal::EncodeFailed { .. })
+        ));
     }
 }
 
@@ -720,8 +753,10 @@ fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
         parameters,
         spreadsheets,
         sheet_metal_rules,
+        programs,
         configurations,
         arrangements,
+        publications,
         evaluations,
     );
     assert!(
@@ -811,7 +846,7 @@ fn an_error_without_an_entity_refuses_a_step_export_under_reject_errors() {
     };
 
     let (document, _) = checked_design_history();
-    let feature_id = document.ir.model.features[0].id.to_string();
+    let feature_id = document.ir.design.features[0].id.to_string();
     for include_design_error in [false, true] {
         let mut conversion = prepared(
             document.ir.clone(),
@@ -867,7 +902,7 @@ fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
     };
 
     let (document, validation) = checked_design_history();
-    let feature_id = document.ir.model.features[0].id.to_string();
+    let feature_id = document.ir.design.features[0].id.to_string();
     for inject_error in [false, true] {
         let target = super::export_target(TargetSelection::new(Format::Fcstd, None));
         let mut conversion = PreparedConversion {
@@ -1000,7 +1035,7 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
 fn empty_decode_report() -> cadmpeg_ir::report::decode::DecodeReport {
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "identity": {"kind": "unclassified", "format": "test"},
-        "transfer": {"kind": "full", "geometry_transferred": false},
+        "transfer": {"kind": "design", "geometry_transferred": false},
         "coverage": {},
         "losses": [],
         "notes": [],
@@ -1033,6 +1068,8 @@ fn sidecar_keys_of_cadir_write(
     .unwrap();
     let mut keys: Vec<String> = sidecar
         .fidelity
+        .as_ref()
+        .unwrap()
         .annotations
         .provenance
         .keys()
@@ -1099,88 +1136,4 @@ fn the_sidecar_of_a_document_written_after_a_give_up_names_no_removed_record() {
     );
 
     assert_eq!(keys, [kept]);
-}
-
-/// A CADIR write leaves the annotation of a record of an arena the wire
-/// omits out of the sidecar, and keeps that of a written design record that
-/// shares its id with one (§3.2, §3.4).
-#[test]
-fn the_sidecar_keeps_the_annotations_of_a_written_record_that_shares_an_omitted_id() {
-    use cadmpeg_ir::design::feature::{
-        Feature, FeatureDefinition, FeatureOperation, OperationFamily,
-    };
-    use cadmpeg_ir::features::FeatureId;
-
-    const SHARED: &str = "test:writer:feature#shared";
-    const OMITTED: &str = "test:writer:feature#omitted";
-    let legacy = |id: &str| cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::StoredGeometry {},
-            ),
-        ),
-        native_ref: None,
-    };
-    let directory = tempfile::tempdir().unwrap();
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    ir.set_scope(cadmpeg_core::decode::ContentScope::full());
-    let point = ir.geometry.points[0].id.as_str().to_owned();
-    ir.model.features.push(legacy(OMITTED));
-    ir.model.features.push(legacy(SHARED));
-    ir.design.features.push(Feature {
-        id: FeatureId::mint(SHARED).unwrap(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        native_ref: None,
-    });
-    ir.finalize();
-    let stream =
-        cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test:source"));
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    for key in [point.as_str(), SHARED, OMITTED] {
-        annotations.note(
-            cadmpeg_ir::ids::Identity::new(key).expect("identity grammar"),
-            &stream,
-            0,
-            None,
-        );
-    }
-    let mut fidelity =
-        cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source"));
-    fidelity.annotations = annotations.build();
-    let origin = crate::application::document::LoadOrigin::Restored {
-        report: empty_decode_report().into(),
-        fidelity: Box::new(fidelity.clone()),
-    };
-
-    let keys = sidecar_keys_of_cadir_write(
-        &directory.path().join("written.cadir.json"),
-        &ir,
-        &origin,
-        Some(&fidelity),
-    );
-
-    let mut expected = vec![point, SHARED.to_owned()];
-    expected.sort_unstable();
-    assert_eq!(keys, expected);
 }

@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -1057,7 +1059,6 @@
         {
           "id": "usd:stage:occurrence#/Scene",
           "name": "Scene",
-          "native_ref": "/Scene",
           "overrides": [],
           "prototype": "usd:stage:definition#/Scene",
           "transform": [
@@ -1084,7 +1085,6 @@
         {
           "id": "usd:stage:occurrence#/Scene/Box",
           "name": "Box",
-          "native_ref": "/Scene/Box",
           "overrides": [],
           "prototype": "usd:stage:definition#/Scene/Box",
           "transform": [
@@ -1111,7 +1111,6 @@
         {
           "id": "usd:stage:occurrence#/Scene/Robot",
           "name": "Robot",
-          "native_ref": "/Scene/Robot",
           "overrides": [],
           "prototype": "usd:stage:definition#/Scene/Robot",
           "transform": [
@@ -1138,7 +1137,6 @@
         {
           "id": "usd:stage:occurrence#/Scene/Robot:arc0",
           "name": "./robot/payload.usd",
-          "native_ref": "/Scene/Robot payload @./robot/payload.usd@",
           "overrides": [],
           "prototype": "usd:stage:external#%40./robot/payload.usd%40/Robot",
           "transform": [
@@ -1165,7 +1163,6 @@
         {
           "id": "usd:stage:occurrence#/Scene/Shelf",
           "name": "Shelf",
-          "native_ref": "/Scene/Shelf",
           "overrides": [],
           "prototype": "usd:stage:definition#/Scene/Shelf",
           "transform": [
@@ -1192,7 +1189,6 @@
         {
           "id": "usd:stage:occurrence#/Scene/Shelf:arc0",
           "name": "shelf.usda",
-          "native_ref": "/Scene/Shelf reference @shelf.usda@",
           "overrides": [],
           "prototype": "usd:stage:external#%40shelf.usda%40",
           "transform": [
@@ -1229,7 +1225,6 @@
           "id": "usd:stage:definition#/Scene",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Scene",
           "occurrences": [
             "usd:stage:occurrence#/Scene/Robot",
             "usd:stage:occurrence#/Scene/Shelf",
@@ -1248,7 +1243,6 @@
           "id": "usd:stage:definition#/Scene/Box",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Scene/Box",
           "occurrences": [],
           "source_name": "Box",
           "storage": {
@@ -1261,7 +1255,6 @@
           "id": "usd:stage:definition#/Scene/Robot",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Scene/Robot",
           "occurrences": [
             "usd:stage:occurrence#/Scene/Robot:arc0"
           ],
@@ -1276,7 +1269,6 @@
           "id": "usd:stage:definition#/Scene/Shelf",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Scene/Shelf",
           "occurrences": [
             "usd:stage:occurrence#/Scene/Shelf:arc0"
           ],
@@ -1325,14 +1317,27 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
     "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -1485,7 +1490,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

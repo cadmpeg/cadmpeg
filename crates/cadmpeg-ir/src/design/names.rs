@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use super::ids::ContainerId;
 use super::refs::EntityRef;
-use crate::features::FeatureId;
-use crate::sketches::{SketchEntityId, SpatialSketchEntityId};
+use crate::design::ids::FeatureId;
+use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
 
 /// A text `codec:name` (§2.7): a codec id, `:`, and a name that holds a
 /// character that is not white space. Build a compile-time name with
@@ -28,6 +28,8 @@ use crate::sketches::{SketchEntityId, SpatialSketchEntityId};
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub struct CodecName(String);
+
+one_zero_wrapper!(CodecName);
 
 /// A static `codec:name` whose form was admitted during const evaluation:
 /// a codec id, `:`, and a name that starts with an ASCII character that is
@@ -193,6 +195,8 @@ pub struct NameTable(
     BTreeMap<EntityRef, NameEntry>,
 );
 
+one_zero_wrapper!(NameTable);
+
 impl NameTable {
     /// The entries, in entity order.
     #[must_use]
@@ -239,6 +243,17 @@ pub struct NativeName {
     pub codec: CodecId,
     /// The name as the source stores it.
     pub value: NativeNameValue,
+}
+
+impl NativeName {
+    /// A text name of `codec`.
+    #[must_use]
+    pub fn text(codec: CodecId, name: NonBlankString) -> Self {
+        Self {
+            codec,
+            value: NativeNameValue::Text(name),
+        }
+    }
 }
 
 /// The stored form of a native name.
@@ -655,6 +670,7 @@ pub enum GenerationRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HoleFaceRole {
     /// The bore's wall, a tapered bore's cone included.
     BoreWall,

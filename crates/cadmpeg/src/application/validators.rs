@@ -21,19 +21,11 @@ pub(crate) fn validate_loaded(
     let arena = DecodeArena::new();
     let result = (|| {
         let ctx = DecodeContext::for_loaded_input(&arena, policy, document.input_bytes)?;
-        let mut losses = document
-            .decode_report()
-            .map_or_else(Vec::new, |report| report.losses.clone());
-        if let Some(report) = &document.read_report {
-            losses.extend(report.losses.iter().cloned());
-        }
-        losses.extend(document.stale_sidecar.clone());
         let report = cadmpeg_registry::check_with_context(
             &ctx,
             inputs,
             &document.ir,
             document.fidelity(),
-            losses,
             work,
         )?;
         ctx.finish_session()?;
