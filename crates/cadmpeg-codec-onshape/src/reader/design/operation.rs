@@ -193,7 +193,9 @@ pub(super) fn project<'a>(
             .map_err(|refusal| unresolved(source, refusal));
     }
     if !features::is_custom(source.record) {
-        if Source::independently_projected(source.record) {
+        if Source::independently_projected(source.record)
+            || kind.is_some_and(|value| value.starts_with("sheetMetal"))
+        {
             distinct_parameters(source.record)
                 .map_err(|reason| unresolved(source, Refusal::new(Cause::Parameters, reason)))?;
         }
@@ -201,9 +203,18 @@ pub(super) fn project<'a>(
             Some(kind) if kind.starts_with("sheetMetal") => {
                 return sheet_metal::project(source, context)
                     .map(|operation| (operation, None))
-                    .map_err(|refusal| Fallback {
-                        operation: native(source, source.stored()),
-                        refusal: Some(Box::new((refusal, OnshapeLossCode::SheetMetalNative))),
+                    .map_err(|refusal| {
+                        if matches!(refusal.cause, Cause::Parameter(_) | Cause::Parameters) {
+                            unresolved(source, refusal)
+                        } else {
+                            Fallback {
+                                operation: native(source, source.stored()),
+                                refusal: Some(Box::new((
+                                    refusal,
+                                    OnshapeLossCode::SheetMetalNative,
+                                ))),
+                            }
+                        }
                     });
             }
             Some("extrude") => Some(extrude(source, context)),

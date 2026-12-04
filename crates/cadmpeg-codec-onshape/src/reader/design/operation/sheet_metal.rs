@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored sheet-metal construction controls.
 
-use super::{bound, picks, source_profile, Context, Source};
+use super::{bound, picks, signed, source_profile, Context, Source};
 use crate::reader::refusal::Reading;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::{
@@ -10,6 +10,42 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 };
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 
+fn owned(source: &Source<'_>, role: &str) -> Option<cadmpeg_ir::features::ParameterId> {
+    source.parameters.iter().find_map(|parameter| {
+        matches!(parameter.kind, crate::reader::parameter::Kind::Quantity(value) if value == role)
+            .then(|| parameter.id.clone())
+    })
+}
+
+fn role(key: &str) -> &str {
+    match key {
+        "thickness" => "Thickness",
+        "radius" | "bendRadius" | "innerRadius" => "Radius",
+        "kFactor" => "KFactor",
+        "minimalClearance" => "MinimalClearance",
+        "distance" => "Distance",
+        "length" => "Length",
+        "tipGap" => "Gap",
+        "angle" | "bendAngle" => "Angle",
+        "depth" => "AlongDistance",
+        "secondDirectionDepth" => "AgainstDistance",
+        _ => unreachable!(),
+    }
+}
+
+fn required_flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
+    if source
+        .record
+        .get("parameters")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|rows| rows.iter().any(|row| row["parameterId"] == key))
+    {
+        source.flag(key)
+    } else {
+        Err(format!("{key} is absent; its default is unresolved").into())
+    }
+}
+
 pub(super) fn project<'a>(
     source: &Source<'a>,
     context: &Context<'_, 'a>,
@@ -17,8 +53,28 @@ pub(super) fn project<'a>(
     let positive = |key| {
         source
             .quantity(key, PositiveLength::new)
-            .map(|v| bound(None, v))
+            .map(|v| bound(context.owned(source, role(key)), v))
     };
+    match source.kind() {
+        Some("sheetMetalStart") => {
+            required_flag(source, "oppositeDirection")?;
+            if source.tag("process") == Some("EXTRUDE") {
+                for key in [
+                    "oppositeExtrudeDirection",
+                    "symmetric",
+                    "hasSecondDirection",
+                ] {
+                    required_flag(source, key)?;
+                }
+            }
+        }
+        Some("sheetMetalHem") => {
+            if required_flag(source, "oppositeDirection")? {
+                return Err("oppositeDirection hem placement is unresolved".into());
+            }
+        }
+        _ => {}
+    }
     let shared = governing(source, context);
     let rule_id = shared.map(rule_id).transpose()?;
     let kind = match source.kind() {
@@ -59,7 +115,7 @@ pub(super) fn project<'a>(
         Some("sheetMetalFlange") => {
             if source.tag("limitType") != Some("BLIND")
                 || source.tag("angleControlType") != Some("BEND_ANGLE")
-                || source.flag("isPartialFlange")?
+                || required_flag(source, "isPartialFlange")?
             {
                 return Err("sheetMetalFlange requires a blind full-edge bend-angle form".into());
             }
@@ -68,27 +124,35 @@ pub(super) fn project<'a>(
             let ids = picks::ids(source, "edges")?;
             let edges =
                 picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
-            let mut angle = source.quantity("bendAngle", Angle::new)?;
-            if source.flag("oppositeDirection")? {
-                angle = Angle::new(-angle.get()).ok_or("invalid bend angle")?;
-            }
-            let radius = if source.flag("useDefaultRadius")? {
+            let reverse = required_flag(source, "oppositeDirection")?;
+            let angle = signed(
+                source,
+                "bendAngle",
+                context.owned(source, "Angle"),
+                || source.quantity("bendAngle", |v| Angle::new(if reverse { -v } else { v })),
+                reverse,
+            )?;
+
+            let radius = if required_flag(source, "useDefaultRadius")? {
                 Some(bound(
-                    None,
+                    context.owned(
+                        shared.ok_or("shared sheet-metal radius is unresolved")?,
+                        "Radius",
+                    ),
                     shared
                         .ok_or("shared sheet-metal radius is unresolved")?
                         .quantity_value("radius", NonNegativeLength::new)?,
                 ))
             } else {
                 Some(bound(
-                    None,
+                    context.owned(source, "Radius"),
                     source.quantity("bendRadius", NonNegativeLength::new)?,
                 ))
             };
             SheetMetalKind::Flange(Flange {
                 edges,
                 height: Some(FlangeHeight::Distance(positive("distance")?)),
-                angle: Some(bound(None, angle)),
+                angle: Some(angle),
                 width: None,
                 bend: BendSpec {
                     radius,
@@ -138,7 +202,7 @@ fn flange_position(value: Option<&str>) -> Reading<BendPosition> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{flange_position, BendPosition};
     #[test]
     fn flange_alignment_forms() {
         assert_eq!(
@@ -161,28 +225,34 @@ fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm
     let positive = |key| {
         source
             .quantity(key, PositiveLength::new)
-            .map(|v| bound(None, v))
+            .map(|v| bound(owned(source, role(key)), v))
     };
     let form = match source.tag("hemType") {
         Some("ROLLED") => HemForm::Rolled {
             radius: Some(positive("innerRadius")?),
-            angle: Some(bound(None, source.quantity("angle", Angle::new)?)),
+            angle: Some(bound(
+                owned(source, "Angle"),
+                source.quantity("angle", Angle::new)?,
+            )),
         },
         Some("TEAR_DROP") => HemForm::Teardrop {
             radius: Some(positive("innerRadius")?),
             length: Some(positive("length")?),
-            gap: Some(if source.flag("useMinimalGapForTipGap")? {
+            gap: Some(if required_flag(source, "useMinimalGapForTipGap")? {
                 minimal_gap(shared)?
             } else {
                 positive("tipGap")?
             }),
         },
         Some("STRAIGHT") => {
-            if source.flag("useMinimalGapForStraight")? {
+            if required_flag(source, "useMinimalGapForStraight")? {
                 return Ok(HemForm::Open {
                     length: Some(positive("length")?),
                     gap: Some(minimal_gap(shared)?),
                 });
+            }
+            if owned(source, "Radius").is_some() {
+                return Err("explicit straight hem radius requires a scaled gap expression".into());
             }
             let radius = source.quantity("innerRadius", PositiveLength::new)?;
             HemForm::Open {
@@ -200,7 +270,7 @@ fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm
 
 #[cfg(test)]
 mod hem_tests {
-    use super::*;
+    use super::{hem_form, HemForm, Source};
     use crate::reader::{history::History, parameter_usage::ParameterUsage};
     use serde_json::json;
 
@@ -285,7 +355,7 @@ fn shared_bend(source: &Source<'_>) -> BendSpec {
         radius: source
             .quantity("radius", NonNegativeLength::new)
             .ok()
-            .map(|v| bound(None, v)),
+            .map(|v| bound(owned(source, "Radius"), v)),
         radius_side: Some(RadiusSide::Inside),
         relief: None,
     }
@@ -302,12 +372,12 @@ pub(in crate::reader::design) fn rule(
         thickness: source
             .quantity("thickness", PositiveLength::new)
             .ok()
-            .map(|v| bound(None, v)),
+            .map(|v| bound(owned(source, "Thickness"), v)),
         bend: shared_bend(source),
         allowance: source
             .quantity("kFactor", FiniteReal::new)
             .ok()
-            .map(|v| BendAllowance::KFactor(bound(None, v))),
+            .map(|v| BendAllowance::KFactor(bound(owned(source, "KFactor"), v))),
         native_options: super::super::options::stored(
             source
                 .record
@@ -326,7 +396,10 @@ fn minimal_gap(
     shared: Option<&Source<'_>>,
 ) -> Reading<cadmpeg_ir::design::dimension::Dimension<PositiveLength>> {
     Ok(bound(
-        None,
+        owned(
+            shared.ok_or("shared minimal clearance is unresolved")?,
+            "MinimalClearance",
+        ),
         shared
             .ok_or("shared minimal clearance is unresolved")?
             .quantity_value("minimalClearance", PositiveLength::new)?,
@@ -340,7 +413,13 @@ fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::share
     let amount = |key, reverse| {
         source
             .quantity(key, |v| Length::new(if reverse { -v } else { v }))
-            .map(|v| bound(None, v))
+            .map(|v| {
+                let parameter = owned(source, role(key));
+                match parameter {
+                    Some(id) if reverse => cadmpeg_ir::design::dimension::Dimension::Negated(id),
+                    _ => bound(parameter, v),
+                }
+            })
     };
     let end = match source.tag("endBound") {
         Some("BLIND") => Limit::Amount(amount("depth", reversed)?),
@@ -382,7 +461,7 @@ fn conversion(
         body: picks::selected(source, "parts")?,
         fixed: picks::selected(source, "faces")?,
         thickness: Some(bound(
-            None,
+            owned(source, "Thickness"),
             source.quantity("thickness", PositiveLength::new)?,
         )),
         from: ConvertFrom::ThinSolid,
@@ -395,7 +474,10 @@ fn conversion(
 
 #[cfg(test)]
 mod shared_tests {
-    use super::*;
+    use super::{
+        bound, conversion, extrusion_span, hem_form, rule, rule_id, BendAllowance, FiniteReal,
+        HemForm, Length, NonNegativeLength, PositiveLength, Source,
+    };
     use crate::reader::{history::History, parameter_usage::ParameterUsage};
     use serde_json::json;
 

@@ -23,6 +23,7 @@ mod restated_exactness;
 mod review;
 mod rollback;
 mod second_review;
+mod sheet_metal;
 mod shell;
 mod source_operands;
 mod sweep;
