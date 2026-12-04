@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Plane and cylinder rows of the faces of one historical state.
+//! Plane, cylinder and cone rows of the faces of one historical state.
 
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
@@ -8,7 +8,7 @@ use crate::history_records::{
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
-pub(super) enum Carrier<'a> {
+pub(crate) enum Carrier<'a> {
     Plane(&'a AsmHistoricalPlane),
     Cylinder(&'a AsmHistoricalCylinder),
     Cone(&'a AsmHistoricalCone),
@@ -29,8 +29,8 @@ fn unique_rows<'a, R>(
     unique
 }
 
-/// The face bindings and the plane and cylinder rows of one state.
-pub(super) struct StateRows<'a> {
+/// The face bindings and the plane, cylinder and cone rows of one state.
+pub(crate) struct StateRows<'a> {
     bindings: HashMap<i64, Option<&'a AsmHistoricalCarrierBinding>>,
     planes: HashMap<i64, Option<&'a AsmHistoricalPlane>>,
     cylinders: HashMap<i64, Option<&'a AsmHistoricalCylinder>>,
@@ -38,7 +38,7 @@ pub(super) struct StateRows<'a> {
 }
 
 impl<'a> StateRows<'a> {
-    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+    pub(crate) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         Self {
             bindings: unique_rows(&topology.face_surfaces, |row| row.entity),
             planes: unique_rows(&topology.surface_planes, |row| row.surface),
@@ -47,8 +47,16 @@ impl<'a> StateRows<'a> {
         }
     }
 
+    pub(crate) fn surface(&self, face: i64) -> Option<i64> {
+        self.bindings
+            .get(&face)
+            .copied()
+            .flatten()
+            .map(|binding| binding.carrier)
+    }
+
     /// The one plane or cylinder row of a face's surface.
-    pub(super) fn carrier(&self, face: i64) -> Option<Carrier<'a>> {
+    pub(crate) fn carrier(&self, face: i64) -> Option<Carrier<'a>> {
         let surface = (*self.bindings.get(&face)?)?.carrier;
         match (self.planes.get(&surface), self.cylinders.get(&surface)) {
             (Some(plane), None) => plane.map(Carrier::Plane),
@@ -58,7 +66,7 @@ impl<'a> StateRows<'a> {
     }
 
     /// The one plane, cylinder or cone row of a face's surface.
-    pub(super) fn moving_carrier(&self, face: i64) -> Option<Carrier<'a>> {
+    pub(crate) fn moving_carrier(&self, face: i64) -> Option<Carrier<'a>> {
         if let Some(carrier) = self.carrier(face) {
             return Some(carrier);
         }

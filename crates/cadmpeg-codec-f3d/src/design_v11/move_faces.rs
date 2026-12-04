@@ -336,7 +336,6 @@ fn matrix_axis_angle(transform: &[[f64; 4]; 4]) -> Option<AxisAngle> {
 }
 
 pub(super) mod binding;
-mod surface_rows;
 
 const EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E12: f64 = 1.0e-12;
 const EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E8: f64 = 1.0e-8;
