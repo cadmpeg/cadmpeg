@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::ids::ContainerId;
-use crate::features::{ConfigurationId, FeatureId};
+use crate::design::ids::{ConfigurationId, FeatureId};
 use crate::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SubdId, SurfaceId, VertexId,
@@ -73,6 +73,7 @@ impl AsRef<str> for EntityRef {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RecordRef {
     /// A record of the `bodies` arena.
     Body(BodyId),

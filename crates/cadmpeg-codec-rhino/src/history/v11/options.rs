@@ -10,11 +10,11 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
-use cadmpeg_ir::features::geometry::{FeatureCoordinateFrame, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::units::{FeatureCoordinateFrame, FinitePoint3, FiniteVector3};
 
 use crate::curves::DecodedCurve;
 use crate::settings::{MillimeterScale, Xform};

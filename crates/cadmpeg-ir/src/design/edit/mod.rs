@@ -52,10 +52,10 @@ mod tests;
 use crate::design::container::Container;
 use crate::design::dimension::ParameterRef;
 use crate::design::feature::FeatureDefinition;
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::ids::{ContainerId, ParameterProgramId};
 use crate::design::refs::Member;
 use crate::document::Design;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::report::check::{Finding, ValidationReport};
 use crate::report::strictness::Strictness;
@@ -234,7 +234,7 @@ impl CadIr {
 }
 
 fn validate(document: &CadIr) -> Result<ValidationReport, EditError> {
-    crate::validate::validate_neutral(document, Vec::new()).map_err(|error| match error {
+    crate::validate::validate_neutral(document).map_err(|error| match error {
         cadmpeg_core::CodecError::ResourceLimit(limit) => EditError::ResourceLimit(limit),
         error => EditError::Validation(error.to_string()),
     })

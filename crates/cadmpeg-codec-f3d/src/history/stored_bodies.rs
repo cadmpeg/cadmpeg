@@ -68,7 +68,7 @@ impl<'a> ActiveBodies<'a> {
         &self,
         slots: &[i64],
         source: Option<&str>,
-    ) -> Option<cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
+    ) -> Option<cadmpeg_ir::members::DistinctMembers<BodyId>> {
         let mut bodies = Vec::new();
         for slot in slots {
             let body = self.unique_member(*slot, source)?;

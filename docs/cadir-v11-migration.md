@@ -2,7 +2,7 @@
 
 # CADIR v11: migration from the branch types
 
-`docs/cadir-v11.md` states the v11 wire. This note maps the v10 types to their v11 form for the codec ports that move a decoder or writer from one to the other. It is not part of the specification: where the two differ, the specification holds. The section numbers are the specification's.
+`docs/cadir-v11.md` states the v11 wire. This note maps the v10 types, which the code no longer holds, to their v11 form. It is not part of the specification: where the two differ, the specification holds. The section numbers are the specification's.
 
 | Branch | v11 |
 |---|--- |

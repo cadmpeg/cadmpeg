@@ -66,13 +66,17 @@ fuzz_target!(|data: &[u8]| {
         }
         assert!(encoder
             .plan(
-                EncodeInput::new(&ir, Some(&source_fidelity)).with_target(TargetRequest::Explicit(version.descriptor().id.as_str())))
+                EncodeInput::new(&ir, Some(&source_fidelity))
+                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str()))
+            )
             .is_err());
         return;
     }
 
     let Ok(plan) = encoder.plan(
-        EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(version.descriptor().id.as_str()))) else {
+        EncodeInput::new(&ir, None)
+            .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
+    ) else {
         return;
     };
     let mut encoded = Vec::new();
@@ -92,11 +96,9 @@ fuzz_target!(|data: &[u8]| {
     let decoded = codec
         .decode(&mut decode, &DecodeOptions::default())
         .expect("writer output must decode");
-    assert!(
-        cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
     let (mut decoded_ir, _decode_report, source_fidelity) = decoded.into_parts();
 
     if control & 0x40 != 0 {
@@ -111,7 +113,9 @@ fuzz_target!(|data: &[u8]| {
     }
 
     let Ok(replay) = encoder.plan(
-        EncodeInput::new(&decoded_ir, Some(&source_fidelity)).with_target(TargetRequest::Explicit(version.descriptor().id.as_str()))) else {
+        EncodeInput::new(&decoded_ir, Some(&source_fidelity))
+            .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
+    ) else {
         return;
     };
     if control & 0x40 == 0 {
@@ -136,10 +140,8 @@ fuzz_target!(|data: &[u8]| {
         let edited = codec
             .decode(&mut edited_decode, &DecodeOptions::default())
             .expect("edited writer output must decode");
-        assert!(
-            cadmpeg_ir::validate_neutral(edited.ir(), edited.report().losses.clone())
-                .expect("validate the neutral model")
-                .is_ok()
-        );
+        assert!(cadmpeg_ir::validate_neutral(edited.ir())
+            .expect("validate the neutral model")
+            .is_ok());
     }
 });

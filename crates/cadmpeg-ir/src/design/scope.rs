@@ -15,13 +15,14 @@ use super::configuration::{ArrangementRef, ParameterOverride};
 use super::evaluation::CurrentState;
 use super::ids::{ArrangementId, ContainerId};
 use super::refs::ConfigurationRef;
-use crate::features::{ConfigurationId, ParameterId};
+use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 
 /// The design of one product definition.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct DesignScope {
     /// The product definition whose design this is.
     pub definition: ProductDefinitionId,
@@ -64,6 +65,7 @@ pub struct DesignScope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct OccurrenceDesign {
     /// The configuration of its prototype that the occurrence uses. With none
     /// the occurrence uses its prototype's active configuration.

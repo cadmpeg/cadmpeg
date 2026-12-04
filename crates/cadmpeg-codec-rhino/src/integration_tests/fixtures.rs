@@ -39,7 +39,6 @@ pub(super) fn retained_hatch(
     result: &EditableDecodeResult,
 ) -> &cadmpeg_ir::design::feature::Feature {
     let feature = native_feature(result.ir(), "hatch");
-    assert!(result.ir().model.features.is_empty());
     assert!(!result.ir().geometry.curves.is_empty());
     assert!(result
         .report()

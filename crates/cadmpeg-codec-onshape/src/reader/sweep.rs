@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
