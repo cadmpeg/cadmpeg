@@ -53,7 +53,7 @@ fn recipe_sketch_bspline_knots_and_points() {
             let pad = design
                 .features
                 .iter()
-                .find(|f| f.name.as_deref() == Some("Pad"))
+                .find(|f| crate::test_support::of_object(f, "Pad"))
                 .unwrap();
             let container = design
                 .containers

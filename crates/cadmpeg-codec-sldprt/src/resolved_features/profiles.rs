@@ -76,9 +76,9 @@ use crate::records::{
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
@@ -329,8 +329,12 @@ pub(crate) fn bind_sketch_profiles(
             if sketch.native_ref.as_deref() != Some(lane.id.as_str()) {
                 continue;
             }
-            if let Some(source) = annotations.provenance.get(sketch.id.as_str()) {
-                lane_sketches.push((source.offset, position));
+            if let Some(offset) = annotations
+                .provenance
+                .get(sketch.id.as_str())
+                .and_then(|source| source.offset)
+            {
+                lane_sketches.push((offset, position));
             }
         }
         lane_sketches.sort_unstable();
@@ -4218,12 +4222,12 @@ mod detached_legacy_sketch_tests {
         Feature, FeatureHistory, FeatureInputClass, FeatureInputRelationFamily,
         FeatureInputRelationInstance,
     };
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::SketchEntityId;
-    use cadmpeg_ir::sketches::SketchId;
     use cadmpeg_ir::transform::Transform;
     use std::collections::BTreeMap;
     use std::collections::HashMap;
@@ -4251,7 +4255,7 @@ mod detached_legacy_sketch_tests {
 
     fn sketch_node(id: &str, name: &str, native: &str) -> Node {
         Node {
-            id: cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar"),
+            id: cadmpeg_ir::design::ids::FeatureId::mint(id).expect("identity grammar"),
             name: Some(name.into()),
             suppressed: false,
             native_ref: native.into(),
@@ -4312,7 +4316,8 @@ mod detached_legacy_sketch_tests {
             sketch_entities: Vec::new(),
         };
         let feature = Node {
-            id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#profile-feature").unwrap(),
+            id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#profile-feature")
+                .unwrap(),
             name: None,
             suppressed: false,
             native_ref: "feature".into(),
@@ -4382,8 +4387,11 @@ mod detached_legacy_sketch_tests {
             sketch_entities: Vec::new(),
         };
         let neutral = natives.each_ref().map(|native| Node {
-            id: cadmpeg_ir::features::FeatureId::mint(format!("synthetic:test:id#{}", native.id))
-                .unwrap(),
+            id: cadmpeg_ir::design::ids::FeatureId::mint(format!(
+                "synthetic:test:id#{}",
+                native.id
+            ))
+            .unwrap(),
             name: None,
             suppressed: false,
             native_ref: native.id.clone(),
@@ -4492,7 +4500,8 @@ mod detached_legacy_sketch_tests {
                 .collect(),
         };
         let feature = crate::design_read::nodes::Node {
-            id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#profile-feature").unwrap(),
+            id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#profile-feature")
+                .unwrap(),
             name: None,
             suppressed: false,
             native_ref: "feature".into(),
@@ -5276,7 +5285,7 @@ mod detached_legacy_sketch_tests {
         use super::super::transforms::feature_sketch_marker_transform;
         use super::SupportFrame;
         use super::{project_detached_legacy_config_sketches, PlaneBinding, PlaneBindings};
-        use cadmpeg_ir::features::PrincipalPlane;
+        use crate::classification::PrincipalPlane;
 
         let histories = [FeatureHistory {
             id: "history".into(),

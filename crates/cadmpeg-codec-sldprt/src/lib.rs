@@ -110,7 +110,6 @@ mod decode;
 mod design_read;
 mod design_v11;
 mod dialect;
-pub mod exact_ledger;
 mod framed_string;
 #[doc(hidden)]
 pub mod fuzz;
@@ -129,6 +128,8 @@ mod rollback;
 mod scan;
 mod swift;
 mod tessellation;
+// Public only for cadmpeg-codec-ironcad, which reads Parasolid transmit bodies.
+#[doc(hidden)]
 pub mod transmit;
 mod writer;
 mod writer_patch;

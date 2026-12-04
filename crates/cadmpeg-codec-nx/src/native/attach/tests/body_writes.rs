@@ -524,9 +524,8 @@ fn repeated_body_identity_builds_output_lineage() {
             Some(u64::from(expected.frame.body_identity()))
         );
     }
-    let (ir, report, fidelity) = result.into_parts();
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses).unwrap();
+    let (ir, _report, fidelity) = result.into_parts();
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

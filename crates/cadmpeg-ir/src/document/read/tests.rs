@@ -807,7 +807,7 @@ fn a_record_past_the_expression_bound_is_given_up() {
     let shallow: crate::design::expr::Neutral =
         json::from_value(json!({"text": "1", "refs": [], "measures": []})).unwrap();
     let parameter = |id: &str| DesignParameter {
-        id: crate::features::ParameterId::mint(id).unwrap(),
+        id: crate::design::ids::ParameterId::mint(id).unwrap(),
         scope: crate::ids::ProductDefinitionId::mint("synthetic:test:product-definition#root")
             .unwrap(),
         owner: None,

@@ -381,25 +381,10 @@
         }
       },
       "provenance": {
-        "sldprt:brep:body#0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "synthetic_grouping"
-        },
         "sldprt:brep:face#10": {
           "offset": 91,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_0e"
-        },
-        "sldprt:brep:region#0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "synthetic_grouping"
-        },
-        "sldprt:brep:shell#0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "synthetic_grouping"
         },
         "sldprt:brep:surf#10": {
           "offset": 0,

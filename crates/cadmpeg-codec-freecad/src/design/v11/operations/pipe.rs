@@ -95,6 +95,7 @@ pub(super) fn state(
                 cadmpeg_ir::codec_name!("fcstd:Transition"),
                 NativeOption::Integer(Dimension::Literal(transition_value(transition))),
             );
+            stating.note(&["sweep corner transition"], losses);
         }
         let path = stating.path(&read.path);
         FeatureOperation::Loft(Box::new(Loft {
