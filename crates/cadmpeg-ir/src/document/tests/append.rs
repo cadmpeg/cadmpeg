@@ -2,7 +2,6 @@
 
 use crate::assets::{Asset, AssetContent, AssetData};
 use crate::document::{CadIr, Model, Topology};
-use crate::features::{Feature, FeatureDefinition, FeatureOperation};
 use crate::math::Point3;
 use crate::native::{Native, NativeRecord};
 use crate::topology::Point;
@@ -11,7 +10,7 @@ fn staged_document() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         "test:append:point#new".try_into().unwrap(),
-        crate::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        crate::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -24,30 +23,6 @@ fn staged_document() -> CadIr {
         },
         native_ref: None,
     });
-    for (ordinal, key) in ["parent", "child"].into_iter().enumerate() {
-        ir.model.features.push(Feature {
-            product_definition: None,
-            id: format!("test:append:feature#{key}").try_into().unwrap(),
-            ordinal: cadmpeg_core::decode::u64_from_index(ordinal),
-            name: None,
-            suppressed: None,
-            dependencies: crate::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: crate::features::FeatureContent::default(),
-            evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-            ),
-            native_ref: None,
-        });
-    }
-    ir.model
-        .set_feature_regeneration_parent(
-            &("test:append:feature#child".try_into().unwrap()),
-            &("test:append:feature#parent".try_into().unwrap()),
-        )
-        .unwrap();
     for (format, arena, key) in [
         ("test", "existing", "appended"),
         ("test", "new", "new-arena"),
@@ -70,7 +45,7 @@ fn staged_document() -> CadIr {
 }
 
 #[test]
-fn rejected_append_restores_neutral_native_and_parent_state() {
+fn rejected_append_restores_neutral_and_native_state() {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.native
         .namespace_mut(crate::codec_id!("test"))
@@ -92,10 +67,6 @@ fn rejected_append_restores_neutral_native_and_parent_state() {
             before.geometry.points.len() + 1
         );
         assert_eq!(combined.model.assets.len(), 1);
-        assert!(combined
-            .model
-            .feature_regeneration_parent(&"test:append:feature#child".try_into().unwrap())
-            .is_some());
         assert_eq!(
             combined.native.namespace("test").unwrap().arenas()["existing"].len(),
             2
@@ -108,7 +79,7 @@ fn rejected_append_restores_neutral_native_and_parent_state() {
 }
 
 #[test]
-fn accepted_append_preserves_all_staged_records_and_parent_relations() {
+fn accepted_append_preserves_all_staged_records() {
     let mut ir = CadIr::empty();
     let staged = staged_document();
     ir.try_append(
@@ -151,7 +122,7 @@ fn actual_admission_rejects_duplicate_identity_without_changing_the_document() {
 }
 
 #[test]
-fn resource_refused_append_restores_neutral_native_and_parent_state() {
+fn resource_refused_append_restores_neutral_and_native_state() {
     let mut ir = crate::examples::unit_cube().unwrap();
     let before = ir.clone();
     let staged = staged_document();

@@ -20,11 +20,11 @@ use super::stock::Wcs;
 use super::technology::Technology;
 use super::{Choice, ProcessConstruction, ProcessDimension, WorkpieceSelection};
 use crate::design::construction::{kinds, Construction};
+use crate::design::ids::ConfigurationId;
 use crate::design::ids::{MachiningFeatureId, OperationId, PresetId, ProcessGroupId, ToolId};
 use crate::design::names::NativeName;
 use crate::design::ops::sketch::BoundedCurve;
 use crate::design::selection::OrderedSelection;
-use crate::features::ConfigurationId;
 use crate::ids::Identity;
 
 /// One machining step with one tool, or a modifier of other operations'

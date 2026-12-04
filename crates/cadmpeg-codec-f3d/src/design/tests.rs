@@ -178,7 +178,7 @@ fn parameter_identity_distinguishes_repeated_source_ordinals() {
 
 #[test]
 fn sketch_geometry_identity_uses_owner_and_native_persistent_ids() {
-    use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
+    use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 
     let sketch = SketchId::mint("f3d:model:sketch#Design/A@10").unwrap();
     let other_sketch = SketchId::mint("f3d:model:sketch#Design/A@11").unwrap();
@@ -208,13 +208,13 @@ fn sketch_geometry_identity_uses_owner_and_native_persistent_ids() {
 
 #[test]
 fn governing_dimension_identity_uses_parameter_identity() {
-    let parameter = cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#Design/A:12")
+    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#Design/A:12")
         .expect("identity grammar");
     let relocated = neutral_dimension_constraint_id(&parameter, "pair");
     let same = neutral_dimension_constraint_id(&parameter, "pair");
     let other_form = neutral_dimension_constraint_id(&parameter, "null-pair");
     let other_parameter = neutral_dimension_constraint_id(
-        &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter:Design/A")
+        &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:Design/A")
             .expect("identity grammar"),
         "12:pair",
     );
@@ -368,7 +368,7 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
         crate::loss::F3dLossCode::SketchRelationOwnerUnresolved.kind()
     );
 
-    let (mut sketches, mut entities) = crate::test_support::with_decode_context(|decode_ctx| {
+    let (sketches, entities) = crate::test_support::with_decode_context(|decode_ctx| {
         project_sketch_design(
             decode_ctx,
             &SketchProjectInputs::new(&placements, &points, &[], &[], &[]),
@@ -376,7 +376,7 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
         )
     })
     .expect("sketch lanes pair");
-    let mut constraints = crate::test_support::with_decode_context(|decode_ctx| {
+    let constraints = crate::test_support::with_decode_context(|decode_ctx| {
         project_sketch_constraints(
             decode_ctx,
             &placements,
@@ -430,35 +430,26 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
         parameter.source_ordinal = record_index;
         parameter
     };
-    let crate::design::feature_project::ProjectedParameterDesign { parameters, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = &[];
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    native: &[
-                        parameter("A", 40, "Width", "1 mm"),
-                        parameter("A", 41, "Half", "Width / 2"),
-                        parameter("B", 40, "Width", "2 mm"),
-                    ],
-                    scopes,
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
+    let native = [
+        parameter("A", 40, "Width", "1 mm"),
+        parameter("A", 41, "Half", "Width / 2"),
+        parameter("B", 40, "Width", "2 mm"),
+    ];
+    let parameters = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &native,
+            ..Default::default()
+        },
+        &mut Vec::new(),
+    )
+    .unwrap();
     let half = parameters
         .iter()
         .find(|parameter| parameter.name == "Half")
         .expect("projected Half parameter");
     let a_width = parameters
         .iter()
-        .find(|parameter| {
-            parameter.name == "Width"
-                && parameter.native_ref.as_deref() == Some("f3d:A:parameter#40")
-        })
+        .find(|parameter| parameter.name == "Width" && parameter.record == "f3d:A:parameter#40")
         .expect("projected stream A Width parameter");
     assert_eq!(
         half.dependencies.as_slice(),
@@ -472,28 +463,4 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
             .len(),
         3
     );
-
-    for sketch in &mut sketches {
-        sketch.native_ref = None;
-    }
-    for entity in &mut entities {
-        entity.native_ref = None;
-    }
-    for constraint in &mut constraints {
-        constraint.native_ref = None;
-    }
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    crate::design::sketches::arena::fill(
-        &crate::design::sketches::Sketches {
-            planar: sketches,
-            entities,
-            constraints,
-            ..Default::default()
-        },
-        &mut ir.model,
-    );
-    ir.finalize();
-    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model");
-    assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }

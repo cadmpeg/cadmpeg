@@ -53,6 +53,8 @@ use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{
     Feature, FeatureDefinition as DesignDefinition, FeatureOperation, OperationFamily,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     BlockInstance, DefiningRole, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
     PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchPlane,
@@ -64,11 +66,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 use super::parameters::Entries;
 use super::profile_check;
@@ -1512,8 +1512,8 @@ fn needed_state_zero<'a>(
 mod tests {
     use super::endpoint_points;
     use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     #[test]
     fn block_entities_keep_translation_rotation_scale_and_native_refusals() {
@@ -1524,11 +1524,17 @@ mod tests {
         };
         use cadmpeg_ir::transform::Transform;
 
-        let (ir, _, _) = crate::design_v11::tests::sketch_and_extrude();
+        let (mut ir, read) = crate::design_v11::tests::state_zero::read_fixture(10.0);
+        crate::design_v11::tests::state_zero::project_extrude(
+            &mut ir,
+            &read,
+            &std::collections::HashSet::new(),
+        );
         let host = ir.design.sketches[0].id.clone();
         let definition = SketchId::mint("sldprt:model:sketch#definition").unwrap();
         let owner = Node {
-            id: cadmpeg_ir::features::FeatureId::mint("sldprt:model:feature#definition").unwrap(),
+            id: cadmpeg_ir::design::ids::FeatureId::mint("sldprt:model:feature#definition")
+                .unwrap(),
             name: None,
             suppressed: false,
             native_ref: String::new(),
@@ -1550,17 +1556,17 @@ mod tests {
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
-            profiles: Default::default(),
+            profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: None,
         });
         let mut read_entities = Vec::<SketchEntity>::new();
         let mut out = super::Sketches::default();
-        let mut stated = ir.design.sketches[0].clone();
-        stated.id = host.clone();
-        out.records.push(stated.clone());
-        stated.id = definition.clone();
-        stated.plane = SketchPlane::Block;
-        out.records.push(stated);
+        let mut record = ir.design.sketches[0].clone();
+        record.id = host.clone();
+        out.records.push(record.clone());
+        record.id = definition.clone();
+        record.plane = SketchPlane::Block;
+        out.records.push(record);
         let corners = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)];
         for index in 0..4 {
             let (u, v) = corners[index];
@@ -1626,7 +1632,7 @@ mod tests {
         ] {
             let mut feature = owner.clone();
             feature.id =
-                cadmpeg_ir::features::FeatureId::mint(format!("sldprt:model:feature#{key}"))
+                cadmpeg_ir::design::ids::FeatureId::mint(format!("sldprt:model:feature#{key}"))
                     .unwrap();
             feature.role = Role::Instance {
                 block: (key != "missing").then(|| (25, block.clone())),

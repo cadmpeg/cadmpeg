@@ -15,7 +15,7 @@ use super::expr::Expression;
 use super::ids::{ContainerId, ParameterProgramId};
 use super::options::NativeOptions;
 use super::units::{Unit, ValueKind};
-use crate::features::{FeatureId, ParameterId};
+use crate::design::ids::{FeatureId, ParameterId};
 use crate::ids::{AttributeId, Identity, ProductDefinitionId};
 use crate::pmi::LimitsAndFits;
 use crate::scalar::FiniteReal;

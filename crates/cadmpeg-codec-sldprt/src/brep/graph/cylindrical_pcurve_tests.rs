@@ -96,13 +96,13 @@ fn axial_line_fixture(
         points: vec![
             Point::new(
                 start_point,
-                cadmpeg_ir::features::geometry::FinitePoint3::new(trim_start)
+                cadmpeg_ir::units::FinitePoint3::new(trim_start)
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 end_point,
-                cadmpeg_ir::features::geometry::FinitePoint3::new(trim_end)
+                cadmpeg_ir::units::FinitePoint3::new(trim_end)
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -120,9 +120,7 @@ fn derive_axial(brep: &mut Brep) {
     )
     .unwrap();
     let mut annotations = AnnotationBuilder::new();
-    let source_stream =
-        cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test"));
-    derive_cylindrical_pcurves(&ctx, brep, &mut annotations, &source_stream)
+    derive_cylindrical_pcurves(&ctx, brep, &mut annotations)
         .expect("cylindrical pcurve derivation");
 }
 

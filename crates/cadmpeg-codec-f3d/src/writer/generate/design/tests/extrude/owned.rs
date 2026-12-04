@@ -8,13 +8,13 @@ use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::report::export::ExportReport;
-use cadmpeg_ir::sketches::SketchId;
 
 use crate::loss::F3dLossCode;
 
@@ -107,6 +107,7 @@ fn group(ir: &mut CadIr, name: &str) -> ContainerId {
     timeline(ir).retain(|candidate| *candidate != member);
     let id = ContainerId::mint("test:design:container#group").expect("identity grammar");
     ir.design.containers.push(Container::Unordered {
+        name: None,
         id: id.clone(),
         kind: UnorderedKind::Group,
         members: [member].into_iter().collect(),

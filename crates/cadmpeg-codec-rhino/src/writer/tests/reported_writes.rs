@@ -24,8 +24,7 @@ fn has_loss(losses: &[String], code: &str, needle: &str) -> bool {
 fn free_point(ir: &mut CadIr, name: &str, position: Point3) {
     ir.geometry.points.push(Point::new(
         PointId::mint(format!("cadir:model:point#{name}")).expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(position)
-            .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
         None,
     ));
 }

@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic configuration-table documents and Design configuration root records.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::features::parameters::{DesignParameter as NeutralParameter, ParameterValue};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::{Map, Value};
 
 use crate::design::configurations::{
-    CellValue, ConfigurationTargets, NeutralTargets, OwnFeature, OwnParameter, ParameterCell,
+    CellValue, ColumnRecords, ConfigurationTargets, OwnFeature, OwnParameter, ParameterCell,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
@@ -276,29 +274,6 @@ pub(crate) fn with_root_segment_in(archive: Vec<u8>, segment: &str, root: Vec<u8
     zip.finish().unwrap().into_inner()
 }
 
-/// The neutral configurations that the native configuration documents of `ir`
-/// project against its native and neutral records.
-pub(crate) fn project(
-    ir: &cadmpeg_ir::CadIr,
-) -> Vec<cadmpeg_ir::features::parameters::DesignConfiguration> {
-    let native = crate::test_support::native_fixture::f3d_native(ir);
-    crate::design::configurations::project(
-        &native.design_configurations,
-        &NeutralTargets {
-            targets: ConfigurationTargets {
-                parameters: &native.design_parameters,
-                owners: &native.design_parameter_owners,
-                scopes: &native.design_parameter_scopes,
-                document: None,
-            },
-            parameters: &ir.model.parameters,
-            features: &ir.model.features,
-        },
-    )
-    .expect("configuration projection")
-    .configurations
-}
-
 /// The rows that the native configuration documents of `ir` read as against
 /// its native and neutral records.
 pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations::Configuration> {
@@ -347,7 +322,7 @@ pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations:
 }
 
 /// Attach the active row `row_id` of table `1` to the first native
-/// configuration document and project again.
+/// configuration document.
 pub(crate) fn set_active_row(ir: &mut cadmpeg_ir::CadIr, row_id: &str) {
     crate::test_support::native_fixture::update_f3d_native(ir, |native| {
         native.design_configurations[0]
@@ -360,7 +335,6 @@ pub(crate) fn set_active_row(ir: &mut cadmpeg_ir::CadIr, row_id: &str) {
             )
             .unwrap();
     });
-    ir.model.configurations = project(ir);
 }
 
 /// Document parameter record `index` in the test parameter stream.
@@ -407,41 +381,40 @@ pub(crate) fn scope(index: u32) -> DesignParameterScope {
     )
 }
 
+/// A parameter of the design, as a configuration column names it.
+#[derive(Debug, Clone)]
+pub(crate) struct NeutralParameter {
+    pub(crate) id: ParameterId,
+    pub(crate) name: String,
+    pub(crate) expression: String,
+    pub(crate) value: Option<CellValue>,
+    pub(crate) native_ref: Option<String>,
+}
+
+/// A feature of the design, as a configuration column names it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct NeutralFeature {
+    pub(crate) id: FeatureId,
+    pub(crate) name: Option<String>,
+    pub(crate) suppressed: Option<bool>,
+    pub(crate) native_ref: Option<String>,
+}
+
 pub(crate) fn neutral_parameter(native: &DesignParameter) -> NeutralParameter {
     NeutralParameter {
-        product_definition: None,
         id: crate::ids::neutral_parameter_id(native),
-        owner: None,
-        ordinal: 0,
         name: native.name().to_owned(),
         expression: "10 mm".into(),
-        display: None,
         value: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        properties: BTreeMap::new(),
-        pmi: None,
         native_ref: None,
     }
 }
 
-pub(crate) fn neutral_feature(scope: &DesignParameterScope, dependency: &str) -> Feature {
-    Feature {
-        product_definition: None,
+pub(crate) fn neutral_feature(scope: &DesignParameterScope) -> NeutralFeature {
+    NeutralFeature {
         id: crate::ids::neutral_feature_id(scope),
-        ordinal: 1,
         name: Some("Extrusion 2".into()),
         suppressed: Some(false),
-        dependencies: std::iter::once(FeatureId::mint(dependency).unwrap()).collect(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Extrude".into(),
-                parameters: BTreeMap::new(),
-            }),
-        ),
         native_ref: None,
     }
 }
@@ -453,7 +426,7 @@ pub(crate) struct Natives {
     pub(crate) owners: Vec<DesignParameterOwner>,
     pub(crate) scopes: Vec<DesignParameterScope>,
     pub(crate) neutral_parameters: Vec<NeutralParameter>,
-    pub(crate) neutral_features: Vec<Feature>,
+    pub(crate) neutral_features: Vec<NeutralFeature>,
 }
 
 impl Natives {
@@ -462,7 +435,7 @@ impl Natives {
         let scopes = vec![scope(314)];
         Self {
             neutral_parameters: parameters.iter().map(neutral_parameter).collect(),
-            neutral_features: vec![neutral_feature(&scopes[0], "f3d:model:feature#sketch")],
+            neutral_features: vec![neutral_feature(&scopes[0])],
             owners: vec![owner(STREAM, 330, 329)],
             parameters,
             scopes,
@@ -470,12 +443,12 @@ impl Natives {
     }
 
     /// Run the decoder's design attachment over `documents` and these
-    /// records: the configurations it states, with the neutral features in
-    /// the state that it leaves them.
+    /// records, and keep the parameter scopes in the state that it leaves
+    /// them.
     pub(crate) fn attach(
         &mut self,
         documents: &[crate::records::configuration::DesignConfiguration],
-    ) -> Vec<cadmpeg_ir::features::parameters::DesignConfiguration> {
+    ) {
         let mut native = crate::native::F3dNative {
             design_configurations: documents.to_vec(),
             design_parameters: self.parameters.clone(),
@@ -486,9 +459,22 @@ impl Natives {
             ),
             ..Default::default()
         };
+        let parameters = crate::design::parameters::read(
+            &crate::design::parameters::Inputs {
+                parameters: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes: &native.design_parameter_scopes,
+                ordinals: crate::design::features::ordinals(
+                    &native.design_parameter_scopes,
+                    &native.design_feature_timelines,
+                ),
+                annotation_frames: &native.design_dimension_annotation_frames,
+                presentation_frames: &native.design_dimension_presentation_frames,
+            },
+            &mut Vec::new(),
+        )
+        .unwrap();
         let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.model.parameters = self.neutral_parameters.clone();
-        ir.model.features = std::mem::take(&mut self.neutral_features);
         let archive = super::zip_fixture::f3d_with_configurations(
             &super::smbh_geometry_fixture::synthetic_geometry_smbh(),
             &[],
@@ -500,15 +486,14 @@ impl Natives {
                     scan,
                     &mut native,
                     &crate::design::sketches::Sketches::default(),
+                    &parameters,
                     &mut ir,
                     &mut Vec::new(),
                 )
             })
         })
         .unwrap();
-        self.neutral_features = ir.model.features;
         self.scopes = native.design_parameter_scopes;
-        ir.model.configurations
     }
 
     pub(crate) fn records(&self) -> ConfigurationTargets<'_> {
@@ -530,7 +515,7 @@ impl Natives {
                     cell: ParameterCell {
                         expression: parameter.expression.clone(),
                         value: match parameter.value {
-                            Some(ParameterValue::Length(length)) => Some(CellValue::Length(length)),
+                            Some(CellValue::Length(length)) => Some(CellValue::Length(length)),
                             _ => None,
                         },
                     },
@@ -560,5 +545,42 @@ impl Natives {
             parameters: &self.neutral_parameters,
             features: &self.neutral_features,
         }
+    }
+}
+
+/// Configuration columns resolved against neutral parameter and feature
+/// records.
+pub(crate) struct NeutralTargets<'a> {
+    targets: ConfigurationTargets<'a>,
+    parameters: &'a [NeutralParameter],
+    features: &'a [NeutralFeature],
+}
+
+impl ColumnRecords for NeutralTargets<'_> {
+    fn parameter(
+        &self,
+        _column: &str,
+        target: &crate::records::configuration::table::ColumnTarget,
+    ) -> Option<(ParameterId, Option<Quantity>)> {
+        let id = crate::ids::neutral_parameter_id(self.targets.parameter(target)?);
+        let parameter = self
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id == id)?;
+        let quantity = parameter.value.as_ref().and_then(|value| match value {
+            CellValue::Length(_) => Some(Quantity::LENGTH),
+            CellValue::Angle(_) => Some(Quantity::ANGLE),
+            CellValue::Real(_) => Some(Quantity::REAL),
+            CellValue::Integer(_) | CellValue::Boolean(_) | CellValue::String(_) => None,
+        });
+        Some((id, quantity))
+    }
+
+    fn feature(&self, _column: &str, scope: u32) -> Option<FeatureId> {
+        let id = crate::ids::neutral_feature_id(self.targets.scope(scope)?);
+        self.features
+            .iter()
+            .any(|feature| feature.id == id)
+            .then_some(id)
     }
 }

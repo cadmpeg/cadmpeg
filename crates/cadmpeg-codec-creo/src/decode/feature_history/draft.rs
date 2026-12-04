@@ -59,11 +59,11 @@ use crate::feature::schema::SchemaClass;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveLength};
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The tolerance a feature definition's `local_sys` parameter frame is written to.
@@ -144,7 +144,7 @@ fn hole_face_selection(
     feature_id: u32,
     surface_id: u32,
     result_surface_ids: &BTreeMap<u32, Vec<u32>>,
-    available_features: &BTreeSet<cadmpeg_ir::features::FeatureId>,
+    available_features: &BTreeSet<cadmpeg_ir::design::ids::FeatureId>,
 ) -> Result<Faces, cadmpeg_core::CodecError> {
     let native = format!("creo:visibgeom:surface#{surface_id}");
     let candidate_id = format!("creo:visibgeom:face#{surface_id}");

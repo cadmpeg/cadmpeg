@@ -79,8 +79,6 @@ fn product_descriptions_transfer_from_product_and_definition() {
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.model.product_definitions = vec![cadmpeg_ir::products::ProductDefinition {
-        sketches: Vec::default(),
-
         id: "test:model:product#described"
             .try_into()
             .expect("valid identity"),

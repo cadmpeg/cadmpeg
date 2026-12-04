@@ -23,7 +23,7 @@ use super::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use super::program::{ParameterProgram, ProgramBody, Statement};
 use super::refs::ConfigurationRef;
 use super::selection::{OccurrencePath, Picked, SetSelection};
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{AppearanceId, Identity, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
 use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::Fraction;

@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::SketchConstraintDefinitionInput;

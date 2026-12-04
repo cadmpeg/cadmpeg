@@ -22,7 +22,7 @@ fn feature_ids_preserve_native_key_escaping() {
     ] {
         assert_eq!(
             neutral_feature_id(native).unwrap(),
-            cadmpeg_ir::features::FeatureId::mint(expected).unwrap()
+            cadmpeg_ir::design::ids::FeatureId::mint(expected).unwrap()
         );
     }
 }
@@ -480,7 +480,7 @@ fn principal_plane_requires_the_reference_plane_native_class() {
     plane.input_class = Some("moRefPlane_c".into());
     assert_eq!(
         crate::classification::principal_plane(&plane),
-        Some(cadmpeg_ir::features::PrincipalPlane::Front)
+        Some(crate::classification::PrincipalPlane::Front)
     );
 }
 #[test]
@@ -523,7 +523,7 @@ fn legacy_principal_plane_requires_a_complete_matching_triplet() {
         .collect::<HashMap<_, _>>();
     assert_eq!(
         principal_plane_in_history(&front, &features, &[]),
-        Some(cadmpeg_ir::features::PrincipalPlane::Front)
+        Some(crate::classification::PrincipalPlane::Front)
     );
 
     let mut mismatched = right.clone();
@@ -545,7 +545,7 @@ fn idless_legacy_principal_planes_require_an_exact_bounded_triplet() {
 
     assert_eq!(
         principal_plane_in_history(&front, &HashMap::new(), &records),
-        Some(cadmpeg_ir::features::PrincipalPlane::Front)
+        Some(crate::classification::PrincipalPlane::Front)
     );
 
     let mut unbounded = records.clone();

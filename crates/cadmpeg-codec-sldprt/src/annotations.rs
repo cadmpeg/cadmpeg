@@ -40,7 +40,7 @@ pub(crate) fn note(
     annotations: &mut Annotations,
     key: impl Into<AnnotationKey>,
     stream: &StreamName,
-    offset: u64,
+    offset: impl Into<Option<u64>>,
     tag: &str,
     exactness: Exactness,
 ) -> Result<(), CodecError> {
@@ -48,4 +48,11 @@ pub(crate) fn note(
     let result = builder.annotate(key, stream.as_str(), offset, tag, exactness);
     *annotations = builder.build();
     result
+}
+
+/// Mark `key` as a record the decoder derived, which has no provenance.
+pub(crate) fn derived(annotations: &mut Annotations, key: impl Into<AnnotationKey>) {
+    let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+    builder.exactness(key, Exactness::Derived);
+    *annotations = builder.build();
 }

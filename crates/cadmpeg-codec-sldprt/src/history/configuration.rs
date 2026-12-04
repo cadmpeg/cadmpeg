@@ -18,7 +18,7 @@ use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReferenc
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::records::FeatureHistory;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -474,7 +474,7 @@ fn bind_shared_spatial_sketches(
                     Some((prefix, suffix)) => format!("{prefix}:model:spatial-sketch#{suffix}"),
                     None => id.to_owned(),
                 };
-                cadmpeg_ir::sketches::SpatialSketchId::mint(text).ok()
+                cadmpeg_ir::design::ids::SpatialSketchId::mint(text).ok()
             }
             Role::Sketch(None) => base.get(&node.id).map(|sketch| (*sketch).clone()),
             _ => None,
