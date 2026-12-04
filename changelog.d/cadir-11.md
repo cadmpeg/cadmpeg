@@ -1,5 +1,7 @@
 ### Breaking
 
+- The CADIR Rust API hides workspace tools, seals internal traits, and changes arena names, report bodies, edit values, and repro types for extensibility. `diff` reports fragment changes.
+
 - `ValidationReport.losses` is removed. Read losses from the decode, read, and stale sections of the command report.
 
 - No tool converts a CADIR 10 document to CADIR 11: keep the source CAD files. [Upgrading from CADIR 10](https://github.com/cadmpeg/cadmpeg/blob/main/docs/upgrading-to-cadir-11.md) lists the layout changes and the new arena paths.

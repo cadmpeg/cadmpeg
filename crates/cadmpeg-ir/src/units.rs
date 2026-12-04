@@ -75,12 +75,12 @@ pub const COINCIDENCE_TOLERANCE: f64 = 0.01;
 
 /// The rounding that binary64 evaluation leaves on a position, as a share of
 /// the largest magnitude that enters the evaluation: 2⁻⁴⁴.
-pub const EVALUATION_RESOLUTION: f64 = 5.684_341_886_080_802e-14;
+pub(crate) const EVALUATION_RESOLUTION: f64 = 5.684_341_886_080_802e-14;
 
 /// The tolerance in force where a rule compares positions of faces, edges,
 /// and vertices: the largest of their `tolerances`, each that states none
 /// taking `linear`, and `linear` where the rule compares none.
-pub fn tolerance_in_force(
+pub(crate) fn tolerance_in_force(
     linear: crate::scalar::PositiveLength,
     tolerances: &[Option<f64>],
 ) -> f64 {
@@ -95,7 +95,7 @@ pub fn tolerance_in_force(
 /// fit tolerance of each stored approximation the two positions are
 /// evaluated through, plus the [`EVALUATION_RESOLUTION`] of `magnitude`, the
 /// largest magnitude that enters their evaluation.
-pub fn coincidence_allowance(in_force: f64, fits: &[Option<f64>], magnitude: f64) -> f64 {
+pub(crate) fn coincidence_allowance(in_force: f64, fits: &[Option<f64>], magnitude: f64) -> f64 {
     in_force + fits.iter().flatten().sum::<f64>() + EVALUATION_RESOLUTION * magnitude
 }
 

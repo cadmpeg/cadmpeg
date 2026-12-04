@@ -261,8 +261,8 @@ fn canonical(value: f64, unit: &Unit) -> Option<(f64, Quantity)> {
         unit: unit.clone(),
     };
     match cadmpeg_ir::design::edit::evaluate(&literal, &mut |_| None).ok()? {
-        Value::Number { value, quantity } => Some((value, quantity)),
-        Value::Boolean(_) | Value::Text(_) => None,
+        Value::Number { value, quantity } => Some((value.get(), quantity)),
+        _ => None,
     }
 }
 

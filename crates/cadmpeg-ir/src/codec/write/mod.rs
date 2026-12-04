@@ -34,14 +34,19 @@ use cadmpeg_core::target::{TargetCatalog, TargetRefusal};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
+#[doc(hidden)]
 pub mod approximation;
 mod cages;
 mod canonical;
+#[doc(hidden)]
 pub use cages::{cage_bodies, cage_bodies_clause, remove_cage_bodies, without_cage_bodies};
+#[doc(hidden)]
 pub mod capacity;
 mod carried;
 mod coverage;
+#[doc(hidden)]
 pub mod edge_ranges;
+#[doc(hidden)]
 pub mod edge_recovery;
 mod encode_set;
 mod loss;
@@ -55,8 +60,10 @@ pub use loss::{
     solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
+#[doc(hidden)]
 pub use partial::{without_faces_and_bodies, without_partial_topology};
 mod scene;
+#[doc(hidden)]
 pub mod subset_lowering;
 pub mod target;
 
@@ -1289,6 +1296,7 @@ impl WritePath {
 /// Identity is not here: the wrapper stamps the resolved target, and the
 /// fidelity resolution, onto the report it builds from this body.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ExportBody {
     /// The complete materialized payload.
     pub bytes: Vec<u8>,
@@ -1296,7 +1304,7 @@ pub struct ExportBody {
     pub census: EntityCensus,
     /// How the payload was produced.
     pub write_path: WritePath,
-    /// Which model arenas the payload carries. The wrapper charges a loss for
+    /// Which arenas the payload carries. The wrapper charges a loss for
     /// every non-empty arena this coverage omits.
     pub coverage: ArenaCoverage,
     /// What the payload does with each native record. The wrapper charges
@@ -1322,23 +1330,19 @@ pub struct ExportBody {
 }
 
 impl ExportBody {
-    /// A synthesized payload counted on IR arenas that consumes no fidelity.
+    /// A payload with the stated census, write path, coverage, and native dispositions.
     #[must_use]
-    pub fn synthesized(
+    pub fn new(
         bytes: Vec<u8>,
-        ir: &CadIr,
+        census: EntityCensus,
+        write_path: WritePath,
         coverage: ArenaCoverage,
         native: NativeDispositions,
     ) -> Self {
         Self {
             bytes,
-            census: EntityCensus {
-                basis: CensusBasis::IrArenas,
-                counts: ir.census(),
-            },
-            write_path: WritePath::Synthesized {
-                consumption: Consumption::NotConsumed,
-            },
+            census,
+            write_path,
             coverage,
             native,
             losses: Vec::new(),
@@ -1347,6 +1351,28 @@ impl ExportBody {
             written_row: None,
             annotations: None,
         }
+    }
+
+    /// A synthesized payload counted on IR arenas that consumes no fidelity.
+    #[must_use]
+    pub fn synthesized(
+        bytes: Vec<u8>,
+        ir: &CadIr,
+        coverage: ArenaCoverage,
+        native: NativeDispositions,
+    ) -> Self {
+        Self::new(
+            bytes,
+            EntityCensus {
+                basis: CensusBasis::IrArenas,
+                counts: ir.census(),
+            },
+            WritePath::Synthesized {
+                consumption: Consumption::NotConsumed,
+            },
+            coverage,
+            native,
+        )
     }
 }
 
@@ -1428,7 +1454,7 @@ impl ExportPlan {
 
     /// Charges `export:record.invalid` for each Error of `report` that this
     /// payload carries ([`Self::carried_errors`]): with the kind of the
-    /// record's model arena where the finding names one, and naming the rule
+    /// record's arena where the finding names one, and naming the rule
     /// otherwise (§3.4, Refusals).
     fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
         let carried = self.carried_errors(ir, report);

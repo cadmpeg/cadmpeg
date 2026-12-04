@@ -19,6 +19,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
+#[doc(hidden)]
 pub mod admit;
 pub use pmi::PmiContexts;
 mod annotations_native;
