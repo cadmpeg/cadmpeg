@@ -458,6 +458,24 @@ fn a_kind_with_no_typed_form_for_what_is_read_keeps_its_family() {
     }
 }
 
+#[test]
+fn unread_extrusion_direction_names_its_feature_in_a_loss() {
+    use crate::decode::operation::{Effect, Extrude, Profile, Travel};
+    let extrude = Operation::Extrude(Extrude {
+        profile: Profile::Unread,
+        travel: Travel::Unread,
+        extent: None,
+        effect: Effect::Unread,
+        solid: None,
+    });
+    let (ir, losses) = project_model(vec![record(40, extrude)], Vec::new());
+    let note = losses
+        .iter()
+        .find(|loss| loss.code == crate::loss::CreoLossCode::ExtrudeDirectionUnresolved.kind())
+        .expect("direction loss");
+    assert!(note.message.contains(ir.design.features[0].id.as_str()));
+}
+
 fn literal<T>(value: T) -> cadmpeg_ir::design::dimension::Dimension<T> {
     cadmpeg_ir::design::dimension::Dimension::Literal(value)
 }
