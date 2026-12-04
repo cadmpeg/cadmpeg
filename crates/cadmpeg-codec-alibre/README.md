@@ -10,11 +10,17 @@ it as an occurrence.
 
 <!-- generated: capability alibre -->
 
-Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-adprt-and-adasm)).
+Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-ad_prt-and-ad_asm)).
 
 <!-- /generated: capability alibre -->
 
 The format specification is `docs/formats/alibre.md` in the cadmpeg repository.
+
+## Install
+
+```sh
+cargo add cadmpeg-codec-alibre cadmpeg-ir cadmpeg-core
+```
 
 ```no_run
 use std::fs::File;

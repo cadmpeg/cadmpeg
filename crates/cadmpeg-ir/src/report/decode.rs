@@ -32,7 +32,7 @@ pub struct DecodeReport {
 /// Mutually exclusive source-transfer states for a decode report.
 ///
 /// The backend reports the state it delivered; the sealed decode wrapper
-/// records its [`depth`](Self::depth) on the document.
+/// records the matching scope on the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -285,6 +285,7 @@ impl TransferLedger {
     }
 
     /// Verifies every produced target against a finalized model index.
+    #[doc(hidden)]
     pub fn verify(&self, index: &crate::index::ModelIndex<'_>) -> Result<(), String> {
         for entry in &self.entries {
             if let Some(target) = entry

@@ -1009,7 +1009,8 @@ impl GivenUpPart {
 /// Restates the give-up loss of the part whose stub id changed
 /// from `from` to `to`, as when a decoder composing several documents
 /// rescopes one document's records. Returns whether `loss` names `from`.
-pub fn restate_loss(loss: &mut LossNote, from: &str, to: &str) -> bool {
+#[cfg(test)]
+pub(crate) fn restate_loss(loss: &mut LossNote, from: &str, to: &str) -> bool {
     charged(loss).is_some_and(|(named, _)| named.as_str() == from)
         && rescope_give_up(loss, |id| Ok(if id == from { to } else { id }.to_owned())).is_ok()
 }
@@ -1058,8 +1059,13 @@ pub fn link_committed(
     Ok(true)
 }
 
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for cadmpeg_core::decode::DecodeContext<'_> {}
+}
+
 /// Gives up the parts a decoder cannot read.
-pub trait DecodeParts {
+pub trait DecodeParts: sealed::Sealed {
     /// Gives up `part` after its decode, run inside
     /// [`DecodeContext::run_part`], failed with `error`, for `cause`. A
     /// resource refusal of the part's scope is a bound, so its give-up

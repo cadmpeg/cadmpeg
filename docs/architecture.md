@@ -1,6 +1,6 @@
 # cadmpeg architecture
 
-cadmpeg routes native CAD through format codecs into `CadIr` version 11. Source fidelity rides beside the product document as a sidecar. Codecs may validate and encode afterward. [cad-ir.md](cad-ir.md) defines the IR. Crate docs and `cadmpeg --help` define APIs and CLI options. [dialects.toml](dialects.toml) owns dialect identity, [dialect-support.toml](../crates/cadmpeg-registry/docs/dialect-support.toml) owns per-dialect capability, and [format-support.md](format-support.md) renders aggregate format capability.
+cadmpeg routes native CAD through format codecs into `CadIr` version 11. Source fidelity rides beside the product document as a sidecar. Codecs may validate and encode afterward. [cad-ir.md](cad-ir.md) defines the IR. Crate docs and `cadmpeg --help` define APIs and CLI options. [dialects.toml](../crates/cadmpeg-registry/docs/dialects.toml) owns dialect identity, [dialect-support.toml](../crates/cadmpeg-registry/docs/dialect-support.toml) owns per-dialect capability, and [format-support.md](format-support.md) renders aggregate format capability.
 
 ## Pipeline
 
@@ -75,7 +75,7 @@ Source decoders return `DecodeReport`, including a typed `DecodeTransfer`, a dec
 
 Each codec owns a `*LossCode` enum in `src/loss.rs`. Every reported drop goes through `code.note(message)`, which pins the namespaced local code, `LossTaxonomy`, severity, and strict floor. Shared taxonomy is the category used for subsystem reporting; the stable machine-readable identifier is the codec-local `family.detail` string.
 
-Every encoder returns an `ExportReport` with its format id, entity census, loss notes, informational notes, and a `write_path`. STEP reports reductions and omitted IR data. CADIR export reports records that its wire does not restate. IGES, F3D, and SLDPRT select among preservation and semantic generation according to their own delivery laws. FreeCAD patches a retained document. Rhino and STEP synthesize from neutral IR. Unsupported delivery is refused atomically. Decode losses remain in the command report when convert started from native CAD.
+Every encoder returns an `ExportReport` with its format id, entity census, loss notes, informational notes, and a `write_path`. STEP reports reductions and omitted IR data. CADIR export reports records it cannot write and those the read gave up. IGES, F3D, and SLDPRT select among preservation and semantic generation according to their own delivery laws. FreeCAD patches a retained document. Rhino and STEP synthesize from neutral IR. Unsupported delivery is refused atomically. Decode losses remain in the command report when convert started from native CAD.
 
 `write_path` names which of an encoder's write paths produced the bytes: `verbatim_replay` copies retained source bytes out unchanged, `patched` runs the writer over retained source content, and `synthesized` runs the writer over neutral IR content alone. The encoder sets it at the branch it takes. The distinction is not recoverable from the output, because a patch that changes nothing observable reproduces its input byte for byte. F3D and SLDPRT take all three paths. IGES takes `verbatim_replay` and `synthesized`. FreeCAD is always `patched`. CADIR, STEP, and Rhino are always `synthesized`.
 
@@ -118,13 +118,16 @@ These hold across every codec, every dialect, and every release. A change that b
 | Crate                    | Responsibility                                                                                                                         |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `cadmpeg`                | CLI orchestration, conversion workflow, native validators, and output dispatch.                                                        |
-| `cadmpeg-registry`       | Codec registration, prefix detection, `identify`, the output-format vocabulary, and the embedded dialect registries.                   |
+| `cadmpeg-registry`       | Codec registration, prefix detection, `resolve_and_inspect_with`, the output-format vocabulary, and the embedded dialect registries.                   |
 | `cadmpeg-ir`             | `CadIr` version 11, validation, diff, codec traits, reports, and source-fidelity sidecars.                                              |
 | `cadmpeg-measure`        | Geometric measurement of decoded models and ID-free comparison of measured bodies; an oracle; the Fusion writer may read body boxes.   |
 | `cadmpeg-tessellate`     | Display meshes and parameter-space boundary traces of B-rep faces, for writers that need a proxy mesh or a pcurve.                     |
-| `cadmpeg-core`           | Shared decode budgets, arenas, views, container summaries, checked text, serialization helpers, and I/O helpers.                      |
+| `cadmpeg-core`           | Shared decode budgets, arenas, views, container entries, checked text, serialization helpers, and I/O helpers.                      |
 | `cadmpeg-derive`         | The `DeserializeName` derive, which reads a data-free wire enum from its variant's name alone, and the `DeserializeTagged` derive, which reads a tagged wire enum's payload from JSON text. |
 | `cadmpeg-container`      | Shared archive and compression helpers for container codecs.                                                                           |
+| `cadmpeg-asm`            | Shared ASM and ACIS header and SAB record framing. |
+| `cadmpeg-layout-tables`  | Typed access to generated format layout tables. |
+| `cadmpeg-test-support`   | Shared fixtures and golden-test helpers. |
 | `cadmpeg-parasolid`      | Shared Parasolid schema-token grammar, embedded-layer identity, native pointers, schema field lists, and node-sequence and Deltas reading. |
 | `cadmpeg-protein`        | Shared schema and paged instance-property decoding for Protein asset packages.                                                         |
 | `cadmpeg-codec-freecad`  | FreeCAD `.FCStd` inspection, decode, retained-document patching, and repacking.                                                         |
@@ -138,9 +141,12 @@ These hold across every codec, every dialect, and every release. A change that b
 | `cadmpeg-codec-sat`      | Bare ASM/ACIS `.sat`/`.smt`/`.smb`/`.sab` stream inspection and B-rep transfer outside any container.                                  |
 | `cadmpeg-codec-pvz`      | Creo View `.pvz` package inspection, product structure, exact B-rep, tessellation, and appearance decode.                              |
 | `cadmpeg-codec-iges`     | IGES Fixed ASCII, Compressed ASCII, and Binary decode; retained replay; and bounded Fixed ASCII semantic writing.                       |
-| `cadmpeg-codec-usd`      | `OpenUSD` USDA layer parsing, single-layer composition, mesh, curve, and NURBS patch decode, and USDA semantic writing.               |
+| `cadmpeg-codec-usd`      | `OpenUSD` USDA and USDC layer parsing, layer-stack composition, mesh, curve, and NURBS patch decode, and USDA, USDC, and USDZ semantic writing.               |
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` package inspection, HOOPS model stream decode, faceted B-rep from display meshes, product structure, and display states.                  |
 | `cadmpeg-codec-alibre`   | Alibre Design `.AD_PRT` and `.AD_ASM` compound-file inspection, ACIS body decode, and assembly expansion.                              |
+| `cadmpeg-codec-onshape`  | Onshape document decode. |
+| `cadmpeg-codec-solidedge` | Solid Edge document decode. |
+| `cadmpeg-codec-ironcad` | IronCAD scene decode. |
 | `cadmpeg-codec-step`     | STEP Part 21 inspection, decode, semantic writing, and export loss accounting.                                                         |
 | `cadmpeg-fuzz`           | Nightly `cargo-fuzz` targets outside the default workspace.                                                                            |
 

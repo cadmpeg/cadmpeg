@@ -15,6 +15,12 @@ use cadmpeg_core::CodecError;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
+#[derive(Clone, Default)]
+pub(crate) struct ScopeOrder<'a> {
+    pub(crate) positions: HashMap<(&'a str, u32), u64>,
+    pub(crate) datum_envelopes: HashMap<(&'a str, u32), u32>,
+}
+
 /// Authored scope ordinals evaluated independently for every Design stream.
 pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     scopes: &'a [DesignParameterScope],
@@ -33,7 +39,9 @@ pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     }
     let mut out = HashMap::new();
     for stream_scopes in streams.into_values() {
-        for (key, ordinal) in authored_scope_ordinals_for_stream(&stream_scopes, timelines)? {
+        for (key, ordinal) in
+            authored_scope_ordinals_for_stream(&stream_scopes, timelines)?.positions
+        {
             if out.insert(key, ordinal).is_some() {
                 return Err(CodecError::Malformed(
                     "Design scope record identity is not unique".into(),
@@ -47,10 +55,11 @@ pub(crate) fn authored_scope_ordinals_per_stream<'a>(
 pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     scopes: &[&'a DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
-) -> Result<HashMap<(&'a str, u32), u64>, CodecError> {
+) -> Result<ScopeOrder<'a>, CodecError> {
     let mut out = HashMap::new();
+    let mut datum_envelopes = HashMap::new();
     let Some(first_scope) = scopes.first().copied() else {
-        return Ok(out);
+        return Ok(ScopeOrder::default());
     };
     let stream = native_stream(&first_scope.id).unwrap_or(ids::DEFAULT_STREAM);
     let mut scopes_by_record = HashMap::<u32, &DesignParameterScope>::new();
@@ -136,7 +145,10 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
                 ));
             }
         }
-        return Ok(out);
+        return Ok(ScopeOrder {
+            positions: out,
+            datum_envelopes,
+        });
     }
 
     if !stream_timelines
@@ -200,6 +212,9 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
         let Some(source_ordinal) = out.remove(&source_key) else {
             continue;
         };
+        if items.contains(&u64::from(scope.record_index)) {
+            datum_envelopes.insert(source_key, target.record_index);
+        }
         let target_key = (stream, target.record_index);
         if item_ordinals.contains_key(&u64::from(target.record_index)) {
             continue;
@@ -211,7 +226,10 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
         }
     }
     thread_companions::insert_positions(stream, &scopes_by_record, &mut out)?;
-    Ok(out)
+    Ok(ScopeOrder {
+        positions: out,
+        datum_envelopes,
+    })
 }
 
 /// The authored position of every record of a Design stream's timeline run:

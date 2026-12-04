@@ -75,12 +75,12 @@ pub const COINCIDENCE_TOLERANCE: f64 = 0.01;
 
 /// The rounding that binary64 evaluation leaves on a position, as a share of
 /// the largest magnitude that enters the evaluation: 2⁻⁴⁴.
-pub const EVALUATION_RESOLUTION: f64 = 5.684_341_886_080_802e-14;
+pub(crate) const EVALUATION_RESOLUTION: f64 = 5.684_341_886_080_802e-14;
 
 /// The tolerance in force where a rule compares positions of faces, edges,
 /// and vertices: the largest of their `tolerances`, each that states none
 /// taking `linear`, and `linear` where the rule compares none.
-pub fn tolerance_in_force(
+pub(crate) fn tolerance_in_force(
     linear: crate::scalar::PositiveLength,
     tolerances: &[Option<f64>],
 ) -> f64 {
@@ -95,7 +95,7 @@ pub fn tolerance_in_force(
 /// fit tolerance of each stored approximation the two positions are
 /// evaluated through, plus the [`EVALUATION_RESOLUTION`] of `magnitude`, the
 /// largest magnitude that enters their evaluation.
-pub fn coincidence_allowance(in_force: f64, fits: &[Option<f64>], magnitude: f64) -> f64 {
+pub(crate) fn coincidence_allowance(in_force: f64, fits: &[Option<f64>], magnitude: f64) -> f64 {
     in_force + fits.iter().flatten().sum::<f64>() + EVALUATION_RESOLUTION * magnitude
 }
 
@@ -1311,6 +1311,11 @@ macro_rules! checked_feature_geometry {
         #[serde(transparent)]
         pub struct $name($raw);
         rewrite_scalar!($name);
+        impl crate::one_zero::OneZero for $name {
+            fn one_zero(&mut self) {
+                crate::one_zero::OneZero::one_zero(&mut self.0);
+            }
+        }
 
         impl $name {
             /// Admit a value that satisfies the feature geometry bounds.
@@ -1483,9 +1488,9 @@ impl FiniteVector3 {
 checked_feature_geometry!(
     /// A direction whose squared norm is finite and nonzero, so its length and
     /// every product of two of its components are representable.
-    FeatureDirection3, Vector3, value,
+    NonzeroVector3, Vector3, value,
     value.dot(value).is_finite() && value.dot(value) > 0.0,
-    "FeatureDirection3 norm must be finite and nonzero", get
+    "NonzeroVector3 norm must be finite and nonzero", get
 );
 
 impl From<UnitVector3> for FiniteVector3 {
@@ -1532,15 +1537,15 @@ impl Transform {
     }
 }
 
-impl From<FeatureDirection3> for FiniteVector3 {
+impl From<NonzeroVector3> for FiniteVector3 {
     /// Carry an admitted direction as a finite displacement. A finite squared
     /// norm states finite components, so no admission can refuse it.
-    fn from(value: FeatureDirection3) -> Self {
+    fn from(value: NonzeroVector3) -> Self {
         Self(value.0)
     }
 }
 
-impl From<UnitVector3> for FeatureDirection3 {
+impl From<UnitVector3> for NonzeroVector3 {
     /// Carry an admitted unit direction. Its components are finite and its
     /// squared norm is within rounding of one, so no admission can refuse it.
     fn from(value: UnitVector3) -> Self {
@@ -1548,7 +1553,7 @@ impl From<UnitVector3> for FeatureDirection3 {
     }
 }
 
-impl FeatureDirection3 {
+impl NonzeroVector3 {
     /// The unit +z direction.
     pub const Z_AXIS: Self = Self(Vector3 {
         x: 0.0,
@@ -1588,11 +1593,11 @@ impl FeatureDirection3 {
 
 checked_feature_geometry!(
     /// A finite right-handed rigid feature placement.
-    FeatureRigidPlacement, Transform, value, value.is_proper_rigid(),
-    "FeatureRigidPlacement must be a finite right-handed rigid transform"
+    ProperRigidTransform, Transform, value, value.is_proper_rigid(),
+    "ProperRigidTransform must be a finite right-handed rigid transform"
 );
 
-impl FeatureRigidPlacement {
+impl ProperRigidTransform {
     /// Return the identity placement.
     pub fn identity() -> Self {
         Self(Transform::identity())
@@ -1616,8 +1621,8 @@ impl FeatureRigidPlacement {
 /// A finite origin and two perpendicular unit directions.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(try_from = "FeatureUnitPlaneFrameWire")]
-pub struct FeatureUnitPlaneFrame {
+#[serde(try_from = "PerpendicularUnitPlaneFrameWire")]
+pub struct PerpendicularUnitPlaneFrame {
     origin: FinitePoint3,
     u_axis: UnitVector3,
     v_axis: UnitVector3,
@@ -1626,7 +1631,7 @@ pub struct FeatureUnitPlaneFrame {
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-struct FeatureUnitPlaneFrameWire {
+struct PerpendicularUnitPlaneFrameWire {
     /// Model-space origin.
     origin: Point3,
     /// First unit direction.
@@ -1635,7 +1640,7 @@ struct FeatureUnitPlaneFrameWire {
     v_axis: Vector3,
 }
 
-impl FeatureUnitPlaneFrame {
+impl PerpendicularUnitPlaneFrame {
     /// Admit a finite origin and perpendicular unit axes within the feature tolerance.
     pub fn new(origin: Point3, u_axis: Vector3, v_axis: Vector3) -> Option<Self> {
         let origin = FinitePoint3::new(origin)?;
@@ -1678,9 +1683,9 @@ impl FeatureUnitPlaneFrame {
     }
 }
 
-impl TryFrom<FeatureUnitPlaneFrameWire> for FeatureUnitPlaneFrame {
+impl TryFrom<PerpendicularUnitPlaneFrameWire> for PerpendicularUnitPlaneFrame {
     type Error = &'static str;
-    fn try_from(wire: FeatureUnitPlaneFrameWire) -> Result<Self, Self::Error> {
+    fn try_from(wire: PerpendicularUnitPlaneFrameWire) -> Result<Self, Self::Error> {
         Self::new(wire.origin, wire.u_axis, wire.v_axis)
             .ok_or("feature plane requires a finite origin and perpendicular unit axes")
     }
@@ -1690,18 +1695,18 @@ impl TryFrom<FeatureUnitPlaneFrameWire> for FeatureUnitPlaneFrame {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
-    try_from = "FeatureCoordinateFrameWire",
-    into = "FeatureCoordinateFrameWire"
+    try_from = "RightHandedUnitCoordinateFrameWire",
+    into = "RightHandedUnitCoordinateFrameWire"
 )]
-pub struct FeatureCoordinateFrame {
-    plane: FeatureUnitPlaneFrame,
+pub struct RightHandedUnitCoordinateFrame {
+    plane: PerpendicularUnitPlaneFrame,
     z_axis: UnitVector3,
 }
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-struct FeatureCoordinateFrameWire {
+struct RightHandedUnitCoordinateFrameWire {
     /// Model-space origin.
     origin: Point3,
     /// First unit axis of the frame.
@@ -1712,16 +1717,16 @@ struct FeatureCoordinateFrameWire {
     z_axis: Vector3,
 }
 
-impl FeatureCoordinateFrame {
+impl RightHandedUnitCoordinateFrame {
     /// Admit a finite right-handed frame within the feature unit-axis tolerance.
     pub fn new(origin: Point3, x_axis: Vector3, y_axis: Vector3, z_axis: Vector3) -> Option<Self> {
-        let plane = FeatureUnitPlaneFrame::new(origin, x_axis, y_axis)?;
+        let plane = PerpendicularUnitPlaneFrame::new(origin, x_axis, y_axis)?;
         let z_axis = UnitVector3::new(z_axis)?;
         Self::from_parts(plane, z_axis)
     }
 
     /// Build a frame from admitted axes and an admitted plane origin.
-    pub fn from_parts(plane: FeatureUnitPlaneFrame, z_axis: UnitVector3) -> Option<Self> {
+    pub fn from_parts(plane: PerpendicularUnitPlaneFrame, z_axis: UnitVector3) -> Option<Self> {
         let x_axis = *plane.u_axis().as_raw();
         let y_axis = *plane.v_axis().as_raw();
         let z = *z_axis.as_raw();
@@ -1757,16 +1762,16 @@ impl FeatureCoordinateFrame {
     }
 }
 
-impl TryFrom<FeatureCoordinateFrameWire> for FeatureCoordinateFrame {
+impl TryFrom<RightHandedUnitCoordinateFrameWire> for RightHandedUnitCoordinateFrame {
     type Error = &'static str;
-    fn try_from(wire: FeatureCoordinateFrameWire) -> Result<Self, Self::Error> {
+    fn try_from(wire: RightHandedUnitCoordinateFrameWire) -> Result<Self, Self::Error> {
         Self::new(wire.origin, wire.x_axis, wire.y_axis, wire.z_axis)
             .ok_or("feature coordinate frame requires finite origin and right-handed perpendicular unit axes")
     }
 }
 
-impl From<FeatureCoordinateFrame> for FeatureCoordinateFrameWire {
-    fn from(frame: FeatureCoordinateFrame) -> Self {
+impl From<RightHandedUnitCoordinateFrame> for RightHandedUnitCoordinateFrameWire {
+    fn from(frame: RightHandedUnitCoordinateFrame) -> Self {
         Self {
             origin: frame.origin().get(),
             x_axis: frame.x_axis().into(),
@@ -1780,9 +1785,9 @@ impl From<FeatureCoordinateFrame> for FeatureCoordinateFrameWire {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "[Point2; 2]", into = "[Point2; 2]")]
-pub struct FeatureImageBounds([FinitePoint2; 2]);
+pub struct NondegenerateImageBounds([FinitePoint2; 2]);
 
-impl FeatureImageBounds {
+impl NondegenerateImageBounds {
     /// Admit finite corners with nonzero width and height, in either order.
     pub fn new(corners: [Point2; 2]) -> Option<Self> {
         let [first, second] = corners;
@@ -1798,15 +1803,15 @@ impl FeatureImageBounds {
     }
 }
 
-impl TryFrom<[Point2; 2]> for FeatureImageBounds {
+impl TryFrom<[Point2; 2]> for NondegenerateImageBounds {
     type Error = &'static str;
     fn try_from(corners: [Point2; 2]) -> Result<Self, Self::Error> {
         Self::new(corners).ok_or("image bounds require finite corners and nonzero width and height")
     }
 }
 
-impl From<FeatureImageBounds> for [Point2; 2] {
-    fn from(bounds: FeatureImageBounds) -> Self {
+impl From<NondegenerateImageBounds> for [Point2; 2] {
+    fn from(bounds: NondegenerateImageBounds) -> Self {
         bounds.0.map(FinitePoint2::get)
     }
 }
@@ -1815,80 +1820,85 @@ impl From<FeatureImageBounds> for [Point2; 2] {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct FeaturePlaneFrameWire {
+    /// Model-space origin.
     origin: Point3,
+    /// Plane normal.
     normal: Vector3,
+    /// In-plane direction.
     u_axis: Vector3,
 }
 
-macro_rules! checked_feature_plane_frame {
-    ($(#[$meta:meta])* $name:ident, $normal_length:ident, $u_length:ident, $bound:expr) => {
-        $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-        #[cfg_attr(feature = "schema", derive(JsonSchema))]
-        #[serde(try_from = "FeaturePlaneFrameWire", into = "FeaturePlaneFrameWire")]
-        pub struct $name {
-            origin: FinitePoint3,
-            normal: FeatureDirection3,
-            u_axis: FeatureDirection3,
-        }
-        rewrite_scalar!($name);
-        impl $name {
-            /// Admit finite origin and nonzero perpendicular directions without normalizing them.
-            pub fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
-                let origin = FinitePoint3::new(origin)?;
-                let normal = FeatureDirection3::new(normal)?;
-                let u_axis = FeatureDirection3::new(u_axis)?;
-                Self::from_parts(origin, normal, u_axis)
-            }
-            /// Build a plane frame from admitted parts; only perpendicularity remains to check.
-            pub fn from_parts(origin: FinitePoint3, normal: FeatureDirection3, u_axis: FeatureDirection3) -> Option<Self> {
-                let $normal_length = normal.norm();
-                let $u_length = u_axis.norm();
-                if normal.dot(u_axis.get()).abs() > $bound { return None; }
-                Some(Self { origin, normal, u_axis })
-            }
-            /// Replace the origin and keep the admitted directions. The
-            /// orthogonality bound depends only on the directions, so the
-            /// result needs no new admission.
-            #[must_use]
-            pub fn with_origin(self, origin: FinitePoint3) -> Self { Self { origin, ..self } }
-            /// Return the model-space origin.
-            pub fn origin(self) -> FinitePoint3 { self.origin }
-            /// Return the plane normal with its original magnitude.
-            pub fn normal(self) -> FeatureDirection3 { self.normal }
-            /// Return the in-plane direction with its original magnitude.
-            pub fn u_axis(self) -> FeatureDirection3 { self.u_axis }
-        }
-        impl TryFrom<FeaturePlaneFrameWire> for $name {
-            type Error = &'static str;
-            fn try_from(wire: FeaturePlaneFrameWire) -> Result<Self, Self::Error> {
-                Self::new(wire.origin, wire.normal, wire.u_axis)
-                    .ok_or("plane frame requires finite origin and nonzero perpendicular directions")
-            }
-        }
-        impl From<$name> for FeaturePlaneFrameWire {
-            fn from(frame: $name) -> Self {
-                Self {
-                    origin: frame.origin().get(),
-                    normal: frame.normal().get(),
-                    u_axis: frame.u_axis().get(),
-                }
-            }
-        }
-    };
+/// A finite origin and two nonzero directions orthogonal within relative tolerance.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(try_from = "FeaturePlaneFrameWire", into = "FeaturePlaneFrameWire")]
+pub struct OrthogonalPlaneFrame {
+    origin: FinitePoint3,
+    normal: NonzeroVector3,
+    u_axis: NonzeroVector3,
 }
+rewrite_scalar!(OrthogonalPlaneFrame);
+one_zero_record!(OrthogonalPlaneFrame; {origin, normal, u_axis});
 
-checked_feature_plane_frame!(
-    /// A datum-plane frame whose orthogonality bound scales with the product of direction norms.
-    FeatureDatumPlaneFrame, normal_length, u_length,
-    { let scale = normal_length * u_length; if !scale.is_finite() { return None; } EPS_FEATURE_PLANE_ORTHOGONAL * scale }
-);
-
-checked_feature_plane_frame!(
-    /// A resolved support-plane frame whose relative orthogonality bound scales each norm in order.
-    FeatureSupportPlaneFrame, normal_length, u_length,
-    EPS_FEATURE_PLANE_ORTHOGONAL * normal_length * u_length
-);
+impl OrthogonalPlaneFrame {
+    /// Admit a finite origin and nonzero perpendicular directions without normalizing them.
+    pub fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
+        Self::from_parts(
+            FinitePoint3::new(origin)?,
+            NonzeroVector3::new(normal)?,
+            NonzeroVector3::new(u_axis)?,
+        )
+    }
+    /// Build a plane frame from admitted parts; only perpendicularity remains to check.
+    pub fn from_parts(
+        origin: FinitePoint3,
+        normal: NonzeroVector3,
+        u_axis: NonzeroVector3,
+    ) -> Option<Self> {
+        let bound = EPS_FEATURE_PLANE_ORTHOGONAL * normal.norm() * u_axis.norm();
+        if normal.dot(u_axis.get()).abs() > bound {
+            return None;
+        }
+        Some(Self {
+            origin,
+            normal,
+            u_axis,
+        })
+    }
+    /// Replace the origin and keep the admitted directions.
+    #[must_use]
+    pub fn with_origin(self, origin: FinitePoint3) -> Self {
+        Self { origin, ..self }
+    }
+    /// Return the model-space origin.
+    pub fn origin(self) -> FinitePoint3 {
+        self.origin
+    }
+    /// Return the plane normal with its original magnitude.
+    pub fn normal(self) -> NonzeroVector3 {
+        self.normal
+    }
+    /// Return the in-plane direction with its original magnitude.
+    pub fn u_axis(self) -> NonzeroVector3 {
+        self.u_axis
+    }
+}
+impl TryFrom<FeaturePlaneFrameWire> for OrthogonalPlaneFrame {
+    type Error = &'static str;
+    fn try_from(wire: FeaturePlaneFrameWire) -> Result<Self, Self::Error> {
+        Self::new(wire.origin, wire.normal, wire.u_axis)
+            .ok_or("plane frame requires finite origin and nonzero perpendicular directions")
+    }
+}
+impl From<OrthogonalPlaneFrame> for FeaturePlaneFrameWire {
+    fn from(frame: OrthogonalPlaneFrame) -> Self {
+        Self {
+            origin: frame.origin().get(),
+            normal: frame.normal().get(),
+            u_axis: frame.u_axis().get(),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

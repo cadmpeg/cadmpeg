@@ -10,10 +10,7 @@ Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-s
 
 A layer is a USDA text file or a USDC binary file; the first bytes select the
 encoding. The codec classifies the layer from its header version. A USDC layer
-is identified and refused. A USDA layer is parsed and composed within itself:
-selected variants, internal references and payloads, inherits, specializes,
-`over`, `class`, `active`, and instancing. Arcs to other layers stay external
-prototypes, and sublayers are not composed.
+is read for versions 0.0.1 through 0.15.0. USDA and USDC layers are parsed and the root layer stack is composed, including sublayers, selected variants, references, payloads, inherits, specializes, and instancing. USDZ packages are also read.
 
 ## Decode
 
@@ -36,7 +33,7 @@ Every construct with no neutral form is named by a `usd/*` loss.
 
 ## Encode
 
-The writer emits a USDA layer in metres, or in the units and with the up axis
+The writer emits USDA, USDC 0.8.0, or USDZ in metres, or in the units and with the up axis
 that the scene options of the write (`EncodeInput::scene`) select, with one
 root prim per root occurrence. Each occurrence becomes an `Xform` prim with a `matrix4d` placement, and a
 definition placed more than once is written once under the abstract

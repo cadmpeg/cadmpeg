@@ -56,7 +56,7 @@ fn binding(target: AppearanceTarget) -> AppearanceBinding {
 
 /// The messages of the design findings on `entity`.
 fn design_findings(ir: &CadIr, entity: &str) -> Vec<String> {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -426,7 +426,7 @@ fn two_bindings_of_one_target_with_different_appearances_are_a_warning() {
     second.id = "test:model:appearance-binding#2".try_into().unwrap();
     second.appearance = other.id;
     ir.model.appearance_bindings.extend([first, second]);
-    let findings = validate_neutral(&ir, Vec::new()).unwrap().findings;
+    let findings = validate_neutral(&ir).unwrap().findings;
     let warned: Vec<_> = findings
         .iter()
         .filter(|finding| {
@@ -451,7 +451,7 @@ fn two_unresolved_bindings_with_different_appearances_name_no_one_target() {
     second.source_entity_id = Some("#20".into());
     second.appearance = other.id;
     ir.model.appearance_bindings.extend([first, second]);
-    let findings = validate_neutral(&ir, Vec::new()).unwrap().findings;
+    let findings = validate_neutral(&ir).unwrap().findings;
     assert!(
         findings
             .iter()

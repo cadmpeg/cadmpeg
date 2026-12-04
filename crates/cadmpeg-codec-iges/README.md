@@ -60,7 +60,7 @@ validates topology ownership, edge spans, radial incidence, and supported
 surface and pcurve geometry before output. Model content IGES has no place
 for (features, parameters, sketches, attributes, appearances, product
 structure, meshes, SubD) is left out and reported as `export:arena.omitted`.
-Unsupported geometry or native content is explicitly refused. Edited source documents may report
+Unsupported model and native content is omitted and reported as `export:arena.omitted`. Edited source documents may report
 `passthrough_record_omitted` losses for native direction, display, or
 occurrence-expansion records that are not regenerated. The bounded full-file
 gate is [`scripts/verify-iges-bounded.py`](../../scripts/verify-iges-bounded.py).

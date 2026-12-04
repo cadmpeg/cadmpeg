@@ -99,7 +99,7 @@ impl<'a> Unread<'a> {
         }
         self.native.charge(
             NxLossCode::FeatureNativeKindRetained,
-            "The label of these NX feature operations assigns no construction",
+            "The construction of these NX feature operations is not stated; their labels are retained as native",
             losses,
         );
         self.unresolved.charge(
