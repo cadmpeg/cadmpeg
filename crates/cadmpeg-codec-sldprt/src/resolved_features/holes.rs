@@ -257,46 +257,67 @@ fn hole_profile_from_position_source<'a>(
     };
     let serialized_successor = || -> Option<(&'a crate::records::Feature, u8)> {
         let position = unique_position()?;
-        let mut profile: Option<&crate::records::Feature> = None;
+        let hole_source = feature.source_value();
+        let next_hole = hole_source.and_then(|source| {
+            history
+                .features
+                .iter()
+                .filter(|other| classify(other) == Some(FeatureClass::Hole))
+                .filter_map(crate::records::Feature::source_value)
+                .filter(|other| *other > source)
+                .min()
+        });
+        let mut profile: Option<(&crate::records::Feature, u8)> = None;
         for lane in lanes {
             if hole_position_sketch_source(feature, lane) != Some(source) {
                 continue;
             }
             let names = FeatureObjectNames::new(&lane.names);
             let position_offset = names.of(position).map(|name| name.offset)?;
-            let mut minimum = None;
+            let mut successors = history
+                .features
+                .iter()
+                .filter_map(|candidate| {
+                    let offset = names.of(candidate)?.offset;
+                    (offset > position_offset).then_some((offset, candidate))
+                })
+                .collect::<Vec<_>>();
+            successors.sort_unstable_by_key(|(offset, _)| *offset);
+            let mut skipped_threads = false;
             let mut successor = None;
-            let mut ambiguous = false;
-            for candidate in &history.features {
-                let Some(offset) = names.of(candidate).map(|name| name.offset) else {
-                    continue;
-                };
-                if offset <= position_offset {
+            for (index, &(offset, candidate)) in successors.iter().enumerate() {
+                if successors
+                    .get(index + 1)
+                    .is_some_and(|next| next.0 == offset)
+                {
+                    return None;
+                }
+                if classify(candidate) == Some(FeatureClass::CosmeticThread) {
+                    let thread = candidate.source_value()?;
+                    if !(hole_source? < thread && thread < next_hole?) {
+                        return None;
+                    }
+                    skipped_threads = true;
                     continue;
                 }
-                if minimum.is_none_or(|minimum| offset < minimum) {
-                    minimum = Some(offset);
-                    successor = Some(candidate);
-                    ambiguous = false;
-                } else if minimum == Some(offset) {
-                    ambiguous = true;
+                if classify(candidate) != Some(FeatureClass::Sketch) || !profile_matches(candidate)
+                {
+                    return None;
                 }
+                successor = Some((candidate, if skipped_threads { 3 } else { 4 }));
+                break;
             }
             let successor = successor?;
-            if ambiguous
-                || classify(successor) != Some(FeatureClass::Sketch)
-                || !profile_matches(successor)
+            if profile
+                .is_some_and(|profile| profile.0.id != successor.0.id || profile.1 != successor.1)
             {
-                return None;
-            }
-            if profile.is_some_and(|profile| profile.id != successor.id) {
                 return None;
             }
             if profile.is_none() {
                 profile = Some(successor);
             }
         }
-        profile.map(|profile| (profile, 4))
+        profile
     };
     if let Some(profile) = serialized_successor() {
         return Some(profile);
@@ -390,7 +411,7 @@ pub(crate) fn serialized_hole_profiles<'a>(
                 && !hole.properties.contains_key("DissectableChildren")
         })
         .filter_map(|hole| {
-            let (profile, _) =
+            let (profile, rank) =
                 hole_profile_from_position_source(hole, history, lanes, profile_matches, true)?;
             let position = lanes
                 .iter()
@@ -403,7 +424,9 @@ pub(crate) fn serialized_hole_profiles<'a>(
             let following = position < source
                 && source - position <= 2
                 && profile_source > source
-                && (profile_source - source <= 2 || position.checked_add(1) == Some(source));
+                && (profile_source - source <= 2
+                    || position.checked_add(1) == Some(source)
+                    || rank == 3);
             let following_position = source.checked_add(1) == Some(position)
                 && position.checked_add(2) == Some(profile_source);
             if !between && !preceding && !following && !following_position {

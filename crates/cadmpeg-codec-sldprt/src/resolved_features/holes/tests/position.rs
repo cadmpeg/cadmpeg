@@ -529,6 +529,63 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
         .is_empty()
     );
 
+    let mut threaded = history.clone();
+    threaded.features[0].source_id = FeatureSource::from_value(14);
+    let mut thread = threaded.features[0].clone();
+    thread.id = "thread".into();
+    thread.source_id = FeatureSource::from_value(15);
+    thread.xml_tag = "CosmeticThread".into();
+    thread.kind = "CosmeticThread".into();
+    thread.input_class = Some("moCosmeticThread_c".into());
+    threaded.features.push(thread);
+    let mut next_hole = threaded.features[0].clone();
+    next_hole.id = "next-hole".into();
+    next_hole.source_id = FeatureSource::from_value(20);
+    next_hole.properties.insert(
+        cadmpeg_core::nonblank_literal!("DissectableChildren"),
+        "unrelated".into(),
+    );
+    threaded.features.push(next_hole);
+    let mut thread_lane = lane.clone();
+    thread_lane.names[0].object_id = ObjectId::from_value(14);
+    thread_lane.native_payload[hole_trailer + 8..hole_trailer + 12]
+        .copy_from_slice(&14u32.to_le_bytes());
+    thread_lane.names.push(FeatureInputName {
+        id: "thread-name".into(),
+        parent: "lane".into(),
+        ordinal: 3,
+        offset: 150,
+        value: "Thread".into(),
+        object_id: ObjectId::from_value(15),
+    });
+    assert_eq!(
+        serialized_hole_profiles(&threaded, &[thread_lane.clone()], &|candidate| {
+            candidate.id == "native-profile-sketch"
+        })
+        .len(),
+        1
+    );
+    threaded.features[3].kind = "Extrusion".into();
+    threaded.features[3].xml_tag = "Extrusion".into();
+    threaded.features[3].input_class = Some("moExtrusion_c".into());
+    assert!(
+        serialized_hole_profiles(&threaded, &[thread_lane.clone()], &|candidate| {
+            candidate.id == "native-profile-sketch"
+        })
+        .is_empty()
+    );
+    threaded.features[3].kind = "CosmeticThread".into();
+    threaded.features[3].xml_tag = "CosmeticThread".into();
+    threaded.features[3].input_class = Some("moCosmeticThread_c".into());
+    threaded.features[3].source_id = FeatureSource::from_value(21);
+    thread_lane.names[3].object_id = ObjectId::from_value(21);
+    assert!(
+        serialized_hole_profiles(&threaded, &[thread_lane], &|candidate| {
+            candidate.id == "native-profile-sketch"
+        })
+        .is_empty()
+    );
+
     let mut competing = bounded.clone();
     let mut second_hole = competing.features[0].clone();
     second_hole.id = "other-hole".into();
