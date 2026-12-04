@@ -16387,17 +16387,18 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 21 | 11 | `first_leading_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
 | 32 | 11 | `second_leading_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
-| 43 | 4 | `locator_count` | `u32` | little | spec | An ownerless As-built scope |
-| 47 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
-| 58 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
-| 69 | 11 | `joint_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
-| 159 | 4 | `reference_count` | `u32` | little | spec | An ownerless As-built scope |
+| 43 | 4 | `additional_owner_count` | `u32` | little | spec | An ownerless As-built scope |
+| 47 | 4 | `locator_count` | `u32` | little | spec | An ownerless As-built scope |
+| 51 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 62 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 73 | 11 | `joint_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 163 | 4 | `reference_count` | `u32` | little | spec | An ownerless As-built scope |
 
 Unstated regions:
 
 - `0..21` (21 B): Fields outside the connector reference run.
-- `80..159` (79 B): Fields outside the connector reference run.
-- `163..334` (171 B): Reference members, family name and scope tail.
+- `84..163` (79 B): Fields outside the connector reference run.
+- `167..334` (167 B): Reference members, family name and scope tail.
 
 ## Not tabulated
 

@@ -1286,18 +1286,21 @@ fn ownerless_as_built_reads_registered_wide_connectors() {
     bytes.extend([0; 10]);
     push_marked(&mut bytes, 70);
     push_marked(&mut bytes, 71);
+    bytes.extend(0_u32.to_le_bytes());
     bytes.extend(2_u32.to_le_bytes());
     push_marked(&mut bytes, 64);
     push_marked(&mut bytes, 67);
     push_marked(&mut bytes, 9);
     push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
     bytes.extend([0; 3]);
+    assert_eq!(bytes.len(), 163);
     bytes.extend(5_u32.to_le_bytes());
     for member in [70, 72, 73, 75, 76] {
         push_marked(&mut bytes, member);
     }
     bytes.extend(u32::MAX.to_le_bytes());
     push_lp_utf16(&mut bytes, "As-built");
+    assert_eq!(bytes.len(), 246);
     push_ordinary_tail(&mut bytes, true, true);
     assert_eq!(bytes.len(), 334);
     push_header(&mut bytes, b"262", 10);
@@ -1308,17 +1311,18 @@ fn ownerless_as_built_reads_registered_wide_connectors() {
     ] {
         let start = bytes.len();
         push_wide_operand_path(&mut bytes, index, 10, guid);
+        bytes[start + 67] = 0;
+        let mut rows = cadmpeg_ir::transform::Transform::identity().rows();
         if index == 67 {
-            bytes[start + 67] = 0;
-            let mut rows = cadmpeg_ir::transform::Transform::identity().rows();
             rows[0][3] = 7.0;
-            let matrix: Vec<_> = rows
-                .iter()
-                .flatten()
-                .flat_map(|v| v.to_le_bytes())
-                .collect();
-            bytes.splice(start + 68..start + 68, matrix);
         }
+        let matrix: Vec<_> = rows
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        bytes.splice(start + 68..start + 68, matrix);
+        assert_eq!(bytes.len() - start, 225 + 425 + 37);
     }
     push_header(&mut bytes, b"300", 74);
     let records = IndexedRecordOffsets::build(&bytes);
@@ -1359,8 +1363,11 @@ fn ownerless_as_built_reads_registered_wide_connectors() {
     let mut unregistered = types.clone();
     unregistered.remove(&10);
     assert!(read(&bytes, &unregistered).is_none());
+    let mut wrong_owner_count = bytes.clone();
+    wrong_owner_count[43..47].copy_from_slice(&1_u32.to_le_bytes());
+    assert!(read(&wrong_owner_count, &types).is_none());
     let mut wrong_joint = bytes.clone();
-    wrong_joint[70..74].copy_from_slice(&8_u32.to_le_bytes());
+    wrong_joint[74..78].copy_from_slice(&8_u32.to_le_bytes());
     assert!(read(&wrong_joint, &types).is_none());
 
     use crate::records::feature::assembly_features::{

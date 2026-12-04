@@ -187,6 +187,7 @@ fn legacy_assembly_alignment(
                 super::shared_frames::marked_record_reference(bytes, start + offset)
                     .is_none_or(|target| target == 0)
             })
+            || View::u32_le_at(bytes, start + layout::ADDITIONAL_OWNER_COUNT) != Some(0)
             || super::shared_frames::marked_record_reference(bytes, start + layout::JOINT_REFERENCE)
                 != scope.record_index.checked_sub(1)
         {

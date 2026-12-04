@@ -57309,46 +57309,53 @@ source = "spec"
 anchor = "An ownerless As-built scope"
 
 [[record.field]]
-name = "locator_count"
+name = "additional_owner_count"
 offset = 43
 type = "u32"
 source = "spec"
 anchor = "An ownerless As-built scope"
 
 [[record.field]]
-name = "first_locator_reference"
+name = "locator_count"
 offset = 47
+type = "u32"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "first_locator_reference"
+offset = 51
 type = "bytes[11]"
 source = "spec"
 anchor = "An ownerless As-built scope"
 
 [[record.field]]
 name = "second_locator_reference"
-offset = 58
+offset = 62
 type = "bytes[11]"
 source = "spec"
 anchor = "An ownerless As-built scope"
 
 [[record.field]]
 name = "joint_reference"
-offset = 69
+offset = 73
 type = "bytes[11]"
 source = "spec"
 anchor = "An ownerless As-built scope"
 
 [[record.gap]]
-offset = 80
+offset = 84
 size = 79
 note = "Fields outside the connector reference run."
 
 [[record.field]]
 name = "reference_count"
-offset = 159
+offset = 163
 type = "u32"
 source = "spec"
 anchor = "An ownerless As-built scope"
 
 [[record.gap]]
-offset = 163
-size = 171
+offset = 167
+size = 167
 note = "Reference members, family name and scope tail."

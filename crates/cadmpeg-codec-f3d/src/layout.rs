@@ -13855,12 +13855,14 @@ pub(crate) mod assembly_ownerless_as_built_scope {
     pub(crate) const FIRST_LEADING_REFERENCE: usize = 21;
     /// Offset of `second_leading_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const SECOND_LEADING_REFERENCE: usize = 32;
+    /// Offset of `additional_owner_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const ADDITIONAL_OWNER_COUNT: usize = 43;
     /// Offset of `first_locator_reference` (`bytes[11]`). Spec §Assembly operands.
-    pub(crate) const FIRST_LOCATOR_REFERENCE: usize = 47;
+    pub(crate) const FIRST_LOCATOR_REFERENCE: usize = 51;
     /// Offset of `second_locator_reference` (`bytes[11]`). Spec §Assembly operands.
-    pub(crate) const SECOND_LOCATOR_REFERENCE: usize = 58;
+    pub(crate) const SECOND_LOCATOR_REFERENCE: usize = 62;
     /// Offset of `joint_reference` (`bytes[11]`). Spec §Assembly operands.
-    pub(crate) const JOINT_REFERENCE: usize = 69;
+    pub(crate) const JOINT_REFERENCE: usize = 73;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const REFERENCE_COUNT: usize = 159;
+    pub(crate) const REFERENCE_COUNT: usize = 163;
 }
