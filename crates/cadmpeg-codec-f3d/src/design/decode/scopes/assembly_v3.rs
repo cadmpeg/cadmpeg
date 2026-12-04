@@ -101,7 +101,7 @@ impl VersionLayout {
                 reference_width: Some(11),
                 frame_guid: scope.frame_length() == u64_from_index(four_guid::LEN)
                     && scope.reference_count_offset()
-                        == scope.byte_offset + u64_from_index(four_guid::REFERENCE_COUNT),
+                        == scope.byte_offset() + u64_from_index(four_guid::REFERENCE_COUNT),
                 angle_zeros: 0,
                 tail_reference: true,
                 tail_marker: true,
