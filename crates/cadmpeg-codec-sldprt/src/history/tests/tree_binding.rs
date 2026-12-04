@@ -511,9 +511,6 @@ fn keywords_root_id_does_not_create_feature_parentage() {
 
 #[test]
 fn decode_types_feature_surface_body_folder() {
-    use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -533,15 +530,14 @@ fn decode_types_feature_surface_body_folder() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let features = &decoded.ir().model.features;
-    assert_eq!(features.len(), 1);
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::SurfaceBodies,
-            ..
-        })
-    ));
+    assert!(decoded.ir().design.features.is_empty());
+    assert!(decoded.ir().design.containers.is_empty());
+    assert_eq!(
+        crate::classification::native_object_class("moFeatSurfaceBodyFolder_c"),
+        crate::classification::NativeClassKind::TreeNode(
+            crate::classification::TreeNodeRole::SurfaceBodies
+        )
+    );
     assert_eq!(
         sldprt_native(decoded.ir()).feature_histories[0].features[0]
             .input_class
