@@ -261,7 +261,7 @@ fn a_configuration_storing_the_active_configurations_values_states_no_override()
             && lane
                 .scalars
                 .iter()
-                .any(|scalar| scalar.value.get() == active
+                .any(|scalar| scalar.value.unwrap().get() == active
                     && lane
                         .names
                         .iter()

@@ -270,17 +270,17 @@ fn finish(
     let mut native = NativeDispositions::dropped("which the FCStd writer does not write");
     native.namespace("fcstd", NativeDisposition::Written);
     outcome.omitted.declare(&mut native);
-    Ok(ExportBody {
-        bytes,
-        synthesis_cause: None,
-        census: outcome.census,
-        losses,
-        write_path,
-        coverage: ArenaCoverage::Complete,
-        native,
-        notes: outcome.notes,
-        written_row: None,
-        annotations: None,
+    Ok({
+        let mut body = ExportBody::new(
+            bytes,
+            outcome.census,
+            write_path,
+            ArenaCoverage::Complete,
+            native,
+        );
+        body.losses = losses;
+        body.notes = outcome.notes;
+        body
     })
 }
 

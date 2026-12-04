@@ -44,8 +44,61 @@ fn profiled_hole_construction(
             _ => {}
         }
     }
-    axial_hole_profile(profile, &geometry)
-        .map(crate::resolved_features::hole_profile::HoleProfile::values)
+    axial_hole_profile(
+        profile,
+        &geometry,
+        &crate::resolved_features::hole_profile::display_length,
+    )
+    .map(crate::resolved_features::hole_profile::HoleProfile::values)
+}
+
+#[test]
+fn axial_profile_uses_read_lengths_instead_of_unscaled_display_numbers() {
+    let mut profile = native_history().features.remove(0);
+    profile.parameters = [
+        (
+            cadmpeg_core::nonblank_literal!("bore"),
+            "<MOD-DIAM>0.415".into(),
+        ),
+        (cadmpeg_core::nonblank_literal!("depth"), "1.25".into()),
+        (
+            cadmpeg_core::nonblank_literal!("recess"),
+            "<MOD-DIAM>0.625".into(),
+        ),
+        (
+            cadmpeg_core::nonblank_literal!("recess_depth"),
+            "0.5".into(),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let point = |u, v| cadmpeg_ir::units::FinitePoint2::new(Point2::new(u, v)).unwrap();
+    let geometry = ProfileGeometry {
+        lines: vec![
+            (point(0.0, 7.9375), point(-12.7, 7.9375)),
+            (point(-12.7, 7.9375), point(-12.7, 5.2705)),
+            (point(-12.7, 5.2705), point(-31.75, 5.2705)),
+        ],
+        points: Vec::new(),
+    };
+    let lengths = |name: &str, _: &str| {
+        let mm = match name {
+            "bore" => 10.541,
+            "depth" => 31.75,
+            "recess" => 15.875,
+            "recess_depth" => 12.7,
+            _ => return None,
+        };
+        cadmpeg_ir::scalar::PositiveLength::new(mm)
+    };
+    let hole = axial_hole_profile(&profile, &geometry, &lengths).unwrap();
+    assert_eq!(hole.depth, None);
+    assert_eq!(hole.diameter.name, Some("bore"));
+    assert!(
+        matches!(hole.head, HoleHead::Counterbore { diameter, depth }
+        if diameter.name == Some("recess") && depth.name == Some("recess_depth"))
+    );
+    assert!(axial_hole_profile(&profile, &geometry, &|_, _| None).is_none());
 }
 
 #[test]
@@ -466,7 +519,12 @@ fn axial_profile_names_the_dimension_of_each_role() {
             ],
             points: Vec::new(),
         };
-        let hole = axial_hole_profile(&profile, &geometry).expect("exact profile");
+        let hole = axial_hole_profile(
+            &profile,
+            &geometry,
+            &crate::resolved_features::hole_profile::display_length,
+        )
+        .expect("exact profile");
         assert_eq!(hole.diameter.name, Some("e"));
         assert_eq!(hole.depth.unwrap().name, Some("d"));
         let HoleHead::Counterbore { diameter, depth } = hole.head else {

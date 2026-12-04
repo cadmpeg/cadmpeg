@@ -614,10 +614,12 @@ fn a_dimension_that_no_operand_holds_leaves_an_extrude_marked() {
     let free = "a dimension that no operand holds";
     let thin = boss(&[("D1", "10"), ("D5", "2")], None, |_, _| {});
     assert!(thin.unread(free));
+    assert!(thin.unread("the body form of an extrude"));
     assert_eq!(thin.extrude.output.body, None);
     let offset = boss(&[("D1", "10"), ("D19", "8")], None, |_, _| {});
     assert!(offset.unread(free));
     assert_eq!(offset.extrude.output.body, Some(BodyForm::Solid));
     let held = boss(&[("D1", "10")], None, |_, _| {});
     assert!(!held.unread(free));
+    assert!(!held.unread("the body form of an extrude"));
 }

@@ -18107,7 +18107,7 @@
       ]
     },
     "FeatureId": {
-      "description": "Identifies a neutral construction feature.",
+      "description": "Identifies a design feature.",
       "$ref": "#/$defs/Identity"
     },
     "FeatureOperation": {
@@ -31760,7 +31760,7 @@
       ]
     },
     "Model": {
-      "description": "Product structure, presentation, physics, assets, drawings, PMI, and the design records that build the model, connected by typed IDs.",
+      "description": "Product structure, presentation, physics, assets, drawings, and PMI, connected by typed IDs.",
       "type": "object",
       "properties": {
         "assets": {

@@ -61,9 +61,9 @@ fn circle_dimension_driver_supplies_the_center_operand() {
         feature_ref: Some("feature".into()),
         ordinal: 0,
         offset,
-        object_id: 1,
+        object_id: Some(1),
         name: "dimension-name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Native,
         operands,
         archive_class: None,
@@ -377,9 +377,9 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         feature_ref: Some("native-feature".into()),
         ordinal: 0,
         offset: 10,
-        object_id: 1,
+        object_id: Some(1),
         name: "name".into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(0.012).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.012).expect("finite test scalar")),
         role: FeatureInputScalarRole::Display,
         operands: Vec::new(),
         archive_class: None,
@@ -565,7 +565,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     driving_scalar.id = "driving-by-name".into();
     driving_scalar.ordinal = 1;
     driving_scalar.offset = 20;
-    driving_scalar.object_id = 2;
+    driving_scalar.object_id = Some(2);
     driving_scalar.name = "driving-name".into();
     driving_scalar.role = FeatureInputScalarRole::Driving;
     let driving_relation = FeatureInputRelationInstance {

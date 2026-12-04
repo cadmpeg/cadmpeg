@@ -2637,6 +2637,7 @@ pub(crate) fn decode_scanned(
                 ctx,
                 &mut decoded.ir,
                 &mut decoded.joints,
+                &mut decoded.records.design_parameter_scopes,
                 &std::collections::BTreeMap::new(),
             )?;
             decoded.body.losses.extend(owned);
