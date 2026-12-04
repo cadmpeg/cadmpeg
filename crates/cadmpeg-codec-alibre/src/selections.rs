@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{
     GenerationRole, NameEntry, NameKind, NativeName, NativeNameValue, TopoName,
 };
