@@ -591,11 +591,9 @@ fn decode_retains_role_scoped_om_record_area_header() {
         combine.tools.native.as_deref(),
         Some(["nx:om-object-indices#6476,127".to_owned()].as_slice())
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]

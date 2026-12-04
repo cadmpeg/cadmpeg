@@ -286,7 +286,7 @@ fn cadir_encoder_writes_a_repeated_id_once() {
 #[test]
 fn cadir_encoder_census_matches_validation_counts() {
     let ir = directed_subd_sum().unwrap();
-    let validation_counts = validate_neutral(&ir, Vec::new())
+    let validation_counts = validate_neutral(&ir)
         .expect("validate the neutral model")
         .entity_counts;
     let plan = CadirEncoder
@@ -1015,7 +1015,6 @@ fn validation_report(findings: Vec<Finding>) -> ValidationReport {
     ValidationReport {
         entity_counts: std::collections::BTreeMap::new(),
         findings,
-        losses: Vec::new(),
     }
 }
 
