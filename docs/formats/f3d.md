@@ -2276,8 +2276,11 @@ A version-2 `JointOrigin` scope can store its solved frame in a separate placeme
 | 6 | 369 | 60 | 358 |
 | 6 | 391 | 60 | 380 |
 | 8 | 412 | 61 | 401 |
+| 16 | 399 | 69 | 388 |
 
 The 369- and 391-byte carriers store 34 zero bytes after the indexed header, a marked construction-record reference at offset 45, and four zero bytes after that reference. The 412-byte carrier stores 35 zero bytes after the indexed header, a marked construction-record reference at offset 46, and the bytes `00 00 01 00` after that reference. The matrix columns give the axes and the origin in centimetres.
+
+The version-16 placement carrier stores 37 zero bytes after the indexed header, byte `1` at offset 48, a marked construction-record reference at offset 49, and nine zero bytes at offset 60. Its solved matrix includes the Joint Origin offsets and rotation; its origin is in centimetres.
 
 The marked scope reference in an `Assemble` datum envelope identifies its `JointOrigin`. For a carrier-backed `JointOrigin`, the carrier matrix is the solved frame even when the datum envelope stores a different matrix at offset 36.
 
