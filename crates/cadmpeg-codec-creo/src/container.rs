@@ -3234,20 +3234,19 @@ pub(crate) fn scan_bytes<'a>(
     )?;
     // Linked sides are needed only when the two admitted cap boxes differ.
     // Avoid probing unrelated side envelopes and reporting their parse losses.
+    let mut cap_envelopes = BTreeMap::new();
+    for record in plane_envelopes.iter().chain(&nonvisible_plane_envelopes) {
+        cap_envelopes
+            .entry(record.surface_id)
+            .and_modify(|value| *value = None)
+            .or_insert(Some(record));
+    }
     let side_ids = feature_entity_tables
         .iter()
         .filter_map(|table| {
             let (start, end) = table.ordered_extrusion_caps()?;
-            let find_cap = |id| {
-                let mut records = plane_envelopes
-                    .iter()
-                    .chain(&nonvisible_plane_envelopes)
-                    .filter(|record| record.surface_id == id);
-                let first = records.next()?;
-                records.next().is_none().then_some(first)
-            };
-            let a = find_cap(start.entity_id)?;
-            let b = find_cap(end.entity_id)?;
+            let a = cap_envelopes.get(&start.entity_id)?.as_ref()?;
+            let b = cap_envelopes.get(&end.entity_id)?.as_ref()?;
             let surface::PlaneEnvelope::Standard {
                 corners_3d: first, ..
             } = &a.envelope
