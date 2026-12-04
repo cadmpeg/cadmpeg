@@ -273,6 +273,8 @@ pub(super) fn exact_as_built_operand_frame(
                 registered, length,
             )?,
         )
+    } else if crate::design::assembly::ownerless_as_built_scope(scope) {
+        Some(crate::design::assembly::RigidGroupLocatorLayout::admit_assemble(registered, length)?)
     } else if crate::design::assembly::rigid_as_built_scope(scope) {
         Some(crate::design::assembly::RigidGroupLocatorLayout::admit(
             registered, length,

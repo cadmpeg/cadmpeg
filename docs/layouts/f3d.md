@@ -16417,6 +16417,27 @@ Unstated regions:
 - `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
 - `197..388` (191 B): Carrier fields outside the solved-frame prefix and backlink.
 
+## `assembly_ownerless_as_built_scope_378`
+
+Spec §Assembly operands · layout: byte offsets · size: 378 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 43 | 4 | `additional_owner_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 47 | 22 | `additional_owners` | `bytes[22]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 69 | 4 | `locator_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 73 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 84 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 95 | 11 | `joint_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 185 | 4 | `reference_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 189 | 77 | `reference_members` | `bytes[77]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+
+Unstated regions:
+
+- `0..43` (43 B): Fields outside the counted owner and connector runs.
+- `106..185` (79 B): Fields outside the counted owner and connector runs.
+- `266..378` (112 B): Scope state, family name and tail.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

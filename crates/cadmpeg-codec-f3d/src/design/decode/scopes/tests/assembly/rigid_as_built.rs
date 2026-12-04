@@ -1275,6 +1275,12 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
 
 #[test]
 fn ownerless_as_built_reads_registered_wide_connectors() {
+    for (count, null_construction) in [(0, false), (0, true), (2, false)] {
+        assert_ownerless_connectors(count, null_construction);
+    }
+}
+
+fn assert_ownerless_connectors(count: u32, null_construction: bool) {
     use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
     use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
     use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
@@ -1286,23 +1292,29 @@ fn ownerless_as_built_reads_registered_wide_connectors() {
     bytes.extend([0; 10]);
     push_marked(&mut bytes, 70);
     push_marked(&mut bytes, 71);
-    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend(count.to_le_bytes());
+    for ordinal in 0..count {
+        push_marked(&mut bytes, 90 + 3 * ordinal);
+    }
     bytes.extend(2_u32.to_le_bytes());
     push_marked(&mut bytes, 64);
     push_marked(&mut bytes, 67);
     push_marked(&mut bytes, 9);
     push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
     bytes.extend([0; 3]);
-    assert_eq!(bytes.len(), 163);
-    bytes.extend(5_u32.to_le_bytes());
+    assert_eq!(bytes.len(), 163 + 11 * count as usize);
+    bytes.extend((5 + count).to_le_bytes());
     for member in [70, 72, 73, 75, 76] {
         push_marked(&mut bytes, member);
     }
+    for ordinal in 0..count {
+        push_marked(&mut bytes, 90 + 3 * ordinal);
+    }
     bytes.extend(u32::MAX.to_le_bytes());
     push_lp_utf16(&mut bytes, "As-built");
-    assert_eq!(bytes.len(), 246);
+    assert_eq!(bytes.len(), 246 + 22 * count as usize);
     push_ordinary_tail(&mut bytes, true, true);
-    assert_eq!(bytes.len(), 334);
+    assert_eq!(bytes.len(), 334 + 22 * count as usize);
     push_header(&mut bytes, b"262", 10);
     bytes.extend([0; 19]);
     for (index, guid) in [
@@ -1322,7 +1334,13 @@ fn ownerless_as_built_reads_registered_wide_connectors() {
             .flat_map(|v| v.to_le_bytes())
             .collect();
         bytes.splice(start + 68..start + 68, matrix);
-        assert_eq!(bytes.len() - start, 225 + 425 + 37);
+        if null_construction {
+            bytes.splice(start + 56..start + 67, [0]);
+        }
+        assert_eq!(
+            bytes.len() - start,
+            (if null_construction { 215 } else { 225 }) + 425 + 37
+        );
     }
     push_header(&mut bytes, b"300", 74);
     let records = IndexedRecordOffsets::build(&bytes);
@@ -1342,9 +1360,32 @@ fn ownerless_as_built_reads_registered_wide_connectors() {
         (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
         (68, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
     ]);
+    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+    let owners: Vec<_> = (0..count)
+        .map(|ordinal| {
+            let at = 5000 + u64::from(ordinal) * 200;
+            DesignParameterOwner::try_from(DesignParameterOwnerWire {
+                id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{at}"),
+                byte_offset: at,
+                frame_length: 103,
+                class_tag: "321".to_owned().try_into().unwrap(),
+                record_index: 90 + 3 * ordinal,
+                scope_record_index: 10,
+                local_ordinal: ordinal,
+                evaluated_value: f64::from(ordinal),
+                evaluated_value_offset: at + 40,
+                parameter_record_index: 91 + 3 * ordinal,
+                owned_ordinal: ordinal,
+                variant: None,
+                companion_record_index: 92 + 3 * ordinal,
+            })
+            .unwrap()
+        })
+        .collect();
     let read = |bytes: &[u8], types: &std::collections::HashMap<u64, (&str, u32)>| {
         crate::test_support::with_decode_context(|ctx| {
-            exact_assembly_alignment_with_types(ctx, bytes, &records, &scope, &[], types).unwrap()
+            exact_assembly_alignment_with_types(ctx, bytes, &records, &scope, &owners, types)
+                .unwrap()
         })
     };
     let alignment = read(&bytes, &types).unwrap();
@@ -1357,6 +1398,18 @@ fn ownerless_as_built_reads_registered_wide_connectors() {
             .map(|p| p.record_index),
         [65, 68]
     );
+    if count != 0 {
+        let run = alignment.additional_owner_run.as_ref().unwrap();
+        assert_eq!(run.count.value, count);
+        assert_eq!(run.count.offset, 43);
+        assert_eq!(
+            run.references.iter().map(|r| r.value).collect::<Vec<_>>(),
+            vec![90, 93]
+        );
+        let mut wrong_reference = bytes.clone();
+        wrong_reference[48..52].copy_from_slice(&95_u32.to_le_bytes());
+        assert!(read(&wrong_reference, &types).is_none());
+    }
     let frames = alignment.operand_frames().unwrap();
     assert!(frames[0].transform.rows()[0][3].abs() < f64::EPSILON);
     assert!((frames[1].transform.rows()[0][3] - 7.0).abs() < f64::EPSILON);
@@ -1364,10 +1417,11 @@ fn ownerless_as_built_reads_registered_wide_connectors() {
     unregistered.remove(&10);
     assert!(read(&bytes, &unregistered).is_none());
     let mut wrong_owner_count = bytes.clone();
-    wrong_owner_count[43..47].copy_from_slice(&1_u32.to_le_bytes());
+    wrong_owner_count[43..47].copy_from_slice(&(count + 1).to_le_bytes());
     assert!(read(&wrong_owner_count, &types).is_none());
     let mut wrong_joint = bytes.clone();
-    wrong_joint[74..78].copy_from_slice(&8_u32.to_le_bytes());
+    wrong_joint[74 + 11 * count as usize..78 + 11 * count as usize]
+        .copy_from_slice(&8_u32.to_le_bytes());
     assert!(read(&wrong_joint, &types).is_none());
 
     use crate::records::feature::assembly_features::{
@@ -1412,7 +1466,7 @@ fn ownerless_as_built_reads_registered_wide_connectors() {
         motion_record_index: 90,
         motion_byte_offset: 0,
         freedoms: vec![Located {
-            value: 2,
+            value: if count == 2 { 8 } else { 2 },
             offset: 0,
         }],
         entry_words: Vec::new(),
@@ -1437,6 +1491,8 @@ fn ownerless_as_built_reads_registered_wide_connectors() {
         );
         assert!(if motions.is_empty() {
             matches!(joint.form, JointForm::Fixed { .. })
+        } else if count == 2 {
+            matches!(joint.form, JointForm::Slider { .. })
         } else {
             matches!(joint.form, JointForm::Revolute { .. })
         });

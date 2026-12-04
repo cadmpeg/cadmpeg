@@ -57412,3 +57412,81 @@ offset = 388
 type = "bytes[11]"
 source = "spec"
 anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+
+[[record]]
+name = "assembly_ownerless_as_built_scope_378"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+size = 378
+
+[[record.gap]]
+offset = 0
+size = 43
+note = "Fields outside the counted owner and connector runs."
+
+[[record.field]]
+name = "additional_owner_count"
+offset = 43
+type = "u32"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "additional_owners"
+offset = 47
+type = "bytes[22]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "locator_count"
+offset = 69
+type = "u32"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "first_locator_reference"
+offset = 73
+type = "bytes[11]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "second_locator_reference"
+offset = 84
+type = "bytes[11]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "joint_reference"
+offset = 95
+type = "bytes[11]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.gap]]
+offset = 106
+size = 79
+note = "Fields outside the counted owner and connector runs."
+
+[[record.field]]
+name = "reference_count"
+offset = 185
+type = "u32"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "reference_members"
+offset = 189
+type = "bytes[77]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.gap]]
+offset = 266
+size = 112
+note = "Scope state, family name and tail."

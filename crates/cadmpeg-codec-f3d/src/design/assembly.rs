@@ -153,20 +153,20 @@ impl AssemblyScopeGeneration {
         if let Some(layout) = RigidGroupLayout::for_scope(scope) {
             Self {
                 operand_frame: None,
-                alignment: AssemblyAlignmentLanes::Fixed(Some((0, 0, 0))),
+                alignment: AssemblyAlignmentLanes::Fixed(Some((count, 0, 0))),
                 locator_offsets: Some([
                     layout.first_reference,
                     layout.first_reference + layout.stride,
                 ]),
             }
-        } else if ownerless_as_built_scope(scope) {
+        } else if let Some(count) = ownerless_as_built_owner_count(scope) {
             use crate::layout::assembly_ownerless_as_built_scope as layout;
             Self {
                 operand_frame: None,
                 alignment: AssemblyAlignmentLanes::Fixed(Some((0, 0, 0))),
                 locator_offsets: Some([
-                    layout::FIRST_LOCATOR_REFERENCE,
-                    layout::SECOND_LOCATOR_REFERENCE,
+                    layout::FIRST_LOCATOR_REFERENCE + 11 * count,
+                    layout::SECOND_LOCATOR_REFERENCE + 11 * count,
                 ]),
             }
         } else if let Some(shift) = compact_placement_as_built_prefix_shift(scope) {
@@ -864,18 +864,30 @@ fn wide_as_built_additional_owner_count(frame_length: u64) -> Option<usize> {
     }
 }
 
-pub(crate) fn ownerless_as_built_scope(scope: &DesignParameterScope) -> bool {
+pub(crate) fn ownerless_as_built_owner_count(scope: &DesignParameterScope) -> Option<usize> {
     use crate::layout::assembly_ownerless_as_built_scope as layout;
-    scope.kind() == crate::records::feature::scope::DesignFeatureKind::AsBuilt
-        && scope.canonical_name_frame_length()
-            == Some(cadmpeg_core::decode::u64_from_index(layout::LEN))
-        && scope.reference_members().len() == 5
+    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt {
+        return None;
+    }
+    let extra = scope
+        .canonical_name_frame_length()?
+        .checked_sub(cadmpeg_core::decode::u64_from_index(layout::LEN))?;
+    if extra % 22 != 0 {
+        return None;
+    }
+    let count = usize::try_from(extra / 22).ok()?;
+    (scope.reference_members().len() == 5 + count
         && scope
             .reference_count_offset()
             .checked_sub(scope.byte_offset())
             == Some(cadmpeg_core::decode::u64_from_index(
-                layout::REFERENCE_COUNT,
-            ))
+                layout::REFERENCE_COUNT + 11 * count,
+            )))
+    .then_some(count)
+}
+
+pub(crate) fn ownerless_as_built_scope(scope: &DesignParameterScope) -> bool {
+    ownerless_as_built_owner_count(scope).is_some()
 }
 
 pub(crate) fn wide_as_built_scope(scope: &DesignParameterScope) -> bool {
