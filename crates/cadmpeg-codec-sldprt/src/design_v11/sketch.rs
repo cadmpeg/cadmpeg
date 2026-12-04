@@ -398,9 +398,61 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                     .then(|| (placed, definition.id().clone(), curve.clone()))
             })
             .collect::<Option<Vec<_>>>();
-        let Some(mappings) = mappings else {
+        let Some(mut mappings) = mappings else {
             continue;
         };
+        let points = copies
+            .iter()
+            .filter_map(|copy| {
+                ends(&copy.geometry)?;
+                let [start, end] = copy.endpoint_refs.as_slice() else {
+                    return None;
+                };
+                Some([(copy, start, "start"), (copy, end, "end")])
+            })
+            .flatten()
+            .filter_map(|(copy, native, side)| {
+                let point_id = format!("{}/{side}-point", copy.id());
+                out.entities
+                    .iter()
+                    .position(|entity| {
+                        &entity.sketch == host_sketch && entity.id.as_str() == point_id
+                    })
+                    .map(|index| (index, native))
+            })
+            .map(|(index, native)| {
+                let native = native_record_id(native.clone())?;
+                let EntityDefinition::Free(curve @ PlanarCurve::Point(_)) =
+                    &out.entities[index].definition
+                else {
+                    return None;
+                };
+                if out.entities[index].native_ref.as_ref() != Some(&native) {
+                    return None;
+                }
+                let mut definitions = out.entities.iter().filter(|entity| {
+                    &entity.sketch == block_sketch
+                        && entity.native_ref.as_ref() == Some(&native)
+                        && matches!(
+                            &entity.definition,
+                            EntityDefinition::Free(PlanarCurve::Point(_))
+                                | EntityDefinition::Defined {
+                                    solved: Some(PlanarCurve::Point(_)),
+                                    ..
+                                }
+                        )
+                });
+                let definition = definitions.next()?;
+                if definitions.next().is_some() {
+                    return None;
+                }
+                Some((index, definition.id.clone(), curve.clone()))
+            })
+            .collect::<Option<Vec<_>>>();
+        let Some(points) = points else {
+            continue;
+        };
+        mappings.extend(points);
         if mappings
             .iter()
             .map(|(index, _, _)| index)
@@ -1655,6 +1707,60 @@ mod tests {
             && entity.sketch == host_sketch
             && matches!(&entity.definition, EntityDefinition::Defined { form, .. }
                 if matches!(form.as_ref(), EntityForm::BlockInstance(_)))));
+        let endpoint_native = "synthetic:native:point#start".to_owned();
+        let line_geometry = SketchGeometryDefinition::Line {
+            start: Point2::new(1.0, 2.0),
+            end: Point2::new(3.0, 2.0),
+        }
+        .try_into()
+        .unwrap();
+        read.sketch_entities[0].geometry = line_geometry;
+        read.sketch_entities[0].endpoint_refs = vec![
+            endpoint_native.clone(),
+            "synthetic:native:point#end".to_owned(),
+        ];
+        let endpoint_id = SketchEntityId::mint(format!("{copy_id}/start-point")).unwrap();
+        let source_point_id =
+            SketchEntityId::mint("synthetic:test:entity#definition-point").unwrap();
+        let point_entity = |id, sketch| {
+            let mut entity = output_entity(id, sketch, placed_curve.clone());
+            entity.native_ref = cadmpeg_ir::native::native_record_id(endpoint_native.clone());
+            entity
+        };
+        out.entities = vec![
+            output_entity(copy_id.clone(), host_sketch.clone(), placed_curve.clone()),
+            output_entity(
+                definition_id.clone(),
+                block_sketch.clone(),
+                placed_curve.clone(),
+            ),
+            point_entity(endpoint_id.clone(), host_sketch.clone()),
+            point_entity(source_point_id.clone(), block_sketch.clone()),
+        ];
+        block_instances(&Records::of(&read), &mut out);
+        assert!(matches!(&out.entities[2].definition,
+            EntityDefinition::Defined { form, solved: Some(curve) }
+                if matches!(form.as_ref(), EntityForm::Instanced { of, .. } if of == &source_point_id)
+                    && curve == &placed_curve));
+        out.entities = vec![
+            output_entity(copy_id.clone(), host_sketch.clone(), placed_curve.clone()),
+            output_entity(
+                definition_id.clone(),
+                block_sketch.clone(),
+                placed_curve.clone(),
+            ),
+            point_entity(endpoint_id, host_sketch.clone()),
+        ];
+        block_instances(&Records::of(&read), &mut out);
+        assert_eq!(out.entities.len(), 3);
+        assert!(matches!(
+            &out.entities[0].definition,
+            EntityDefinition::Free(_)
+        ));
+        assert!(matches!(
+            &out.entities[2].definition,
+            EntityDefinition::Free(_)
+        ));
         read.sketch_entities.push(read.sketch_entities[0].clone());
         out.entities = vec![
             output_entity(copy_id.clone(), host_sketch.clone(), placed_curve.clone()),
