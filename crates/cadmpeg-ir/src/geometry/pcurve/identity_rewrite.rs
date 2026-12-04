@@ -57,3 +57,13 @@ rewrite_scalar!(SphericalGreatCirclePcurve);
 rewrite_record!(TrimmedPcurve, []; {parameter_range, same_sense, basis, depth});
 rewrite_record!(WeightedPolarNurbsPole<P, S>, [P, S]; {radial, axial, weight});
 rewrite_record!(WeightedPole2<P>, [P]; {point, weight});
+
+one_zero_record!(CirclePcurve; {center, x_axis, y_axis, radius});
+one_zero_record!(EllipsePcurve; {center, x_axis, y_axis, major_radius, minor_radius});
+one_zero_record!(HarmonicPcurve; {center, cosine, sine});
+one_zero_record!(HyperbolaPcurve; {center, x_axis, y_axis, major_radius, minor_radius});
+one_zero_record!(HyperbolicPcurve; {center, cosine, sine});
+one_zero_record!(LinePcurve; {origin, direction});
+one_zero_record!(ParabolaPcurve; {vertex, x_axis, y_axis, focal_distance});
+one_zero_record!(PolarHarmonicPcurve; {radial_center, radial_cos, radial_sin, axial_origin, axial_cos, axial_sin});
+one_zero_record!(SphericalGreatCirclePcurve; {azimuth_origin, azimuth_rate, plane_phase, plane_slope});

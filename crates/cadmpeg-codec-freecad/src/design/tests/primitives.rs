@@ -1137,7 +1137,7 @@ pub(crate) fn transfers_part_and_partdesign_analytic_primitives() {
         .losses
         .iter()
         .all(|loss| loss.code.local_code() == "feature.primitive-placement-unresolved"));
-    let findings = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    let findings = cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings;
     assert!(

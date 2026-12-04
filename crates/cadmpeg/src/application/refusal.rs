@@ -819,7 +819,6 @@ mod tests {
             validation: Some(ValidationReport {
                 entity_counts: BTreeMap::new(),
                 findings: Vec::new(),
-                losses: Vec::new(),
             }),
         };
         assert_eq!(refusal.code(), RefusalCode::UnsupportedTarget);
@@ -979,7 +978,6 @@ mod tests {
             validation: ValidationReport {
                 entity_counts: BTreeMap::new(),
                 findings: Vec::new(),
-                losses: Vec::new(),
             },
         };
         assert_eq!(report_value(&refusal)["stage"], "check");

@@ -127,7 +127,6 @@ pub(super) fn assert_active_row_written(
     let mut expected = f3d_native(written).design_configurations;
     expected[0].set_active_row(active).unwrap();
     assert_eq!(documents, expected);
-    assert!(round_trip.ir().model.configurations.is_empty());
 }
 
 #[test]
@@ -186,7 +185,6 @@ fn a_source_row_of_a_table_document_with_no_rows_is_written_as_stated() {
                 .map(|row| (row.table_id.as_str(), row.row_id.as_str())),
             Some((table_id, "2"))
         );
-        assert!(ir.model.configurations.is_empty());
         assert!(listed(&ir, ROOT_RECORD));
         let (report, round_trip) = write_and_decode(&ir);
         assert!(
@@ -215,7 +213,6 @@ fn a_source_row_of_a_table_document_with_no_rows_is_written_as_stated() {
         );
         assert_eq!(written.payload(), document.payload());
         assert!(listed(round_trip.ir(), active.record_index));
-        assert!(round_trip.ir().model.configurations.is_empty());
     }
 }
 
@@ -430,9 +427,7 @@ fn two_populated_tables_and_a_root_record_are_written_as_the_decoder_states_them
     let documents = f3d_native(&ir).design_configurations;
     assert_eq!(documents.len(), 2);
     assert!(documents[0].active_row().is_some());
-    assert!(ir.model.configurations.is_empty());
-    let mut read = ir.clone();
-    read.model.drop_omitted_arenas();
+    let read = ir.clone();
     for ir in [&ir, &read] {
         let (report, round_trip) = write_and_decode(ir);
         assert_design_stream_written(&report);
@@ -457,7 +452,6 @@ fn two_populated_tables_and_a_root_record_are_written_as_the_decoder_states_them
         for (written, stated) in written.iter().zip(&documents) {
             assert_eq!(written.payload(), stated.payload());
         }
-        assert!(round_trip.ir().model.configurations.is_empty());
     }
 }
 
@@ -472,8 +466,6 @@ fn a_document_read_from_cadir_writes_its_tables_with_and_without_the_sidecar() {
             .expect("configuration decode"),
     );
     let mut read = decoded.ir().clone();
-    read.model.drop_omitted_arenas();
-    assert!(read.model.configurations.is_empty());
     crate::test_support::native_fixture::update_f3d_native(&mut read, |native| {
         let configuration = &mut native.design_configurations[0];
         let mut payload = configuration.payload().clone();
@@ -503,8 +495,7 @@ fn a_document_read_from_cadir_writes_its_tables_with_and_without_the_sidecar() {
 
 #[test]
 fn a_document_read_from_cadir_writes_the_root_record_its_tables_state() {
-    let mut ir = source_less(rooted());
-    ir.model.drop_omitted_arenas();
+    let ir = source_less(rooted());
     let (report, round_trip) = write_and_decode(&ir);
     assert_design_stream_written(&report);
     assert_eq!(generated_type_losses(&report), 0, "{:#?}", report.losses);

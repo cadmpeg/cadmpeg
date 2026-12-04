@@ -35,9 +35,9 @@ use crate::records::{
         sketch_profile::DesignSketchProfileRegionSelection,
     },
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{HashMap, HashSet};
 
 mod counted_regions;
@@ -233,7 +233,7 @@ fn profile_region_member(curve_primary_id: u32) -> DesignSketchProfileRegionMemb
 }
 
 fn spatial_line(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     primary_id: u64,
     start: Point3,
     end: Point3,
@@ -246,7 +246,7 @@ fn spatial_line(
 }
 
 fn spatial_profile(
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     primary_ids: &[u64],
 ) -> SpatialSketchProfile {
     SpatialSketchProfile::new(
@@ -268,7 +268,7 @@ fn spatial_profile(
 fn spatial_extrude_profile_uses_persistent_curve_member_without_history() {
     crate::test_support::with_decode_context(|decode_ctx| {
         let sketch_id =
-            cadmpeg_ir::sketches::SpatialSketchId::mint("f3d:model:spatial-sketch#selection")
+            cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#selection")
                 .unwrap();
         let sketch = SpatialSketch {
             id: sketch_id.clone(),
@@ -619,7 +619,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     else {
         unreachable!()
     };
-    *center = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3 {
+    *center = cadmpeg_ir::units::FinitePoint3::new(Point3 {
         x: 0.1,
         ..center.get()
     })
