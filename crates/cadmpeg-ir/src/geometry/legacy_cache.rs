@@ -72,6 +72,8 @@ pub(super) const fn clear_revision_form_tolerance<P>(
 #[serde(try_from = "f64", into = "f64")]
 pub struct FitTolerance(f64);
 
+one_zero_wrapper!(FitTolerance);
+
 impl FitTolerance {
     /// A zero fit tolerance.
     pub const ZERO: Self = Self(0.0);

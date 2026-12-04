@@ -143,8 +143,7 @@ pub(crate) use classified_arena_registry;
 /// token, without its class token.
 ///
 /// The records of the `design` and `process` homes have no identity rewrite,
-/// and a design record shares the id of the `model` record it restates, so
-/// identity indexes, drafts, and validators read only these.
+/// so identity indexes, drafts, and validators read only these.
 macro_rules! arena_registry {
     ($macro:ident) => {
         $crate::document::classified_arena_registry! {
@@ -571,6 +570,17 @@ macro_rules! declare_homes {
     };
 }
 
+macro_rules! declare_home_zero {
+    ($home:ident, {$($field:ident),* $(,)?}) => {
+        impl crate::one_zero::OneZero for $home {
+            fn one_zero(&mut self) {
+                let Self { $($field,)* } = self;
+                $(crate::one_zero::OneZero::one_zero($field);)*
+            }
+        }
+    };
+}
+
 /// Methods every home struct derives from its own arenas.
 macro_rules! declare_home_arenas {
     ($home:ident, $($field:ident: $ty:ty;)*) => {
@@ -678,6 +688,7 @@ macro_rules! declare_topology {
         }
 
         declare_home_arenas!(Topology, $($field: $ty;)*);
+        declare_home_zero!(Topology, {$($field,)*});
         declare_home_rewrite!(Topology, $($field: $ty;)*);
 
         impl crate::schema::rewrite::typed::RewriteIdentities for Topology {
@@ -944,6 +955,7 @@ macro_rules! declare_model {
         }
 
         declare_home_arenas!(Model, $($field: $ty;)*);
+        declare_home_zero!(Model, {$($field,)*});
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
@@ -980,8 +992,8 @@ macro_rules! declare_design {
         /// publications, and evaluations, and the names of the current
         /// geometry.
         ///
-        /// A record here keeps the id of the `model` record it restates, so
-        /// the design arenas are a namespace of their own.
+        /// A scope shares the id of its product definition; the design arenas
+        /// are a namespace of their own.
         #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(JsonSchema))]
         #[serde(deny_unknown_fields)]
@@ -995,6 +1007,7 @@ macro_rules! declare_design {
         }
 
         declare_home_arenas!(Design, $($field: $ty;)*);
+        declare_home_zero!(Design, {$($field,)* names});
 
         /// Every design arena borrowed in canonical identity order.
         #[derive(Serialize)]
@@ -1062,6 +1075,7 @@ macro_rules! declare_process {
         }
 
         declare_home_arenas!(Process, $($field: $ty;)*);
+        declare_home_zero!(Process, {$($field,)*});
 
         /// Every process arena borrowed in canonical identity order.
         #[derive(Serialize)]
@@ -2450,6 +2464,28 @@ pub struct CadIr {
     pub native: Native,
 }
 
+impl crate::one_zero::OneZero for CadIr {
+    fn one_zero(&mut self) {
+        let Self {
+            fragment: _,
+            scope: _,
+            source: _,
+            tolerances,
+            up_axis: _,
+            geometry,
+            model,
+            design,
+            process,
+            native: _,
+        } = self;
+        crate::one_zero::OneZero::one_zero(tolerances);
+        crate::one_zero::OneZero::one_zero(geometry);
+        crate::one_zero::OneZero::one_zero(model);
+        crate::one_zero::OneZero::one_zero(design);
+        crate::one_zero::OneZero::one_zero(process);
+    }
+}
+
 /// A breach of the scope rules of §2.1, the detail of a part 10 finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScopeViolation {
@@ -3168,13 +3204,8 @@ impl CadIr {
         })
     }
 
-    /// Parse canonical JSON and reject any unsupported `ir_version`, any
-    /// spelling or value [`CadIr::read`] repairs or gives up, or a document
-    /// that nests deeper than a CADIR document's bound. Every float zero,
-    /// `-0` and `-0.0` included, reads as 0 (§2.5).
-    ///
-    /// Version is probed first (`ir_version` only) so the full document is
-    /// materialized once after the version gate.
+    /// Strict parser for tests that refuses any addition to the document.
+    #[doc(hidden)]
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         /// Every member but `ir_version` is skipped.
         #[derive(Deserialize)]

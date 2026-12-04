@@ -1285,7 +1285,7 @@ fn extrusion_caps_build_outer_and_hole_loops_with_opposite_face_senses() {
         }
         cadmpeg_ir::examples::add_document_root(&mut ir);
         assert_eq!(
-            cadmpeg_ir::validate_neutral(&ir, Vec::new())
+            cadmpeg_ir::validate_neutral(&ir)
                 .expect("validate the neutral model")
                 .error_count(),
             0
@@ -1306,15 +1306,13 @@ fn phase5_freeze_shared_admissibility_fixtures() {
         &accepted,
         &annotations,
         cadmpeg_ir::RHINO_DRAFT,
-        Vec::new(),
     )
     .expect("admit the model")
     .is_ok());
     assert!(cadmpeg_ir::admit(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &accepted,
-        cadmpeg_ir::RHINO_INSTANCE,
-        Vec::new()
+        cadmpeg_ir::RHINO_INSTANCE
     )
     .expect("admit the model")
     .is_ok());
@@ -1324,15 +1322,13 @@ fn phase5_freeze_shared_admissibility_fixtures() {
         &rejected,
         &annotations,
         cadmpeg_ir::RHINO_DRAFT,
-        Vec::new(),
     )
     .expect("admit the model")
     .is_ok());
     assert!(!cadmpeg_ir::admit(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &rejected,
-        cadmpeg_ir::RHINO_INSTANCE,
-        Vec::new()
+        cadmpeg_ir::RHINO_INSTANCE
     )
     .expect("admit the model")
     .is_ok());
@@ -1349,15 +1345,13 @@ fn admission_ignores_findings_outside_its_checks() {
         &ir,
         &cadmpeg_ir::Annotations::default(),
         cadmpeg_ir::RHINO_DRAFT,
-        Vec::new(),
     )
     .expect("admit the model")
     .is_ok());
     assert!(cadmpeg_ir::admit(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
-        cadmpeg_ir::RHINO_INSTANCE,
-        Vec::new()
+        cadmpeg_ir::RHINO_INSTANCE
     )
     .expect("admit the model")
     .is_ok());
@@ -1447,8 +1441,8 @@ fn decode_context_transitions_object_status_once_and_links_unknowns() {
                 .len(),
             1
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert_eq!(validation.error_count(), 0);
     });
 }

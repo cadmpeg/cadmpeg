@@ -606,6 +606,7 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
         unit: crate::native::om::ExpressionUnit::Millimeter,
         expression: text.to_string(),
         value: None,
+        cached_value: None,
         source_entry: "entry".to_string(),
         source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
             .unwrap(),
@@ -704,6 +705,7 @@ fn nx_native_feature_parameters_match_the_backward_expression_scan() {
         unit: crate::native::om::ExpressionUnit::Millimeter,
         expression: format!("{text}"),
         value: None,
+        cached_value: None,
         source_entry: "entry".to_string(),
         source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
             .unwrap(),

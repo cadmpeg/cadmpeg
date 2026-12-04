@@ -9,7 +9,7 @@ fn ids_are_globally_unique_across_arenas() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.geometry.points[0].id =
         crate::ids::PointId::mint(ir.geometry.vertices[0].id.as_str()).unwrap();
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -20,7 +20,7 @@ fn ids_are_globally_unique_across_arenas() {
 fn arena_ids_must_be_sorted() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.geometry.points.swap(0, 1);
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()

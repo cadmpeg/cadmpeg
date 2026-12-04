@@ -50,3 +50,41 @@ impl<const N: usize> crate::schema::rewrite::typed::RewriteIdentities for super:
         Ok(self)
     }
 }
+
+macro_rules! one_zero_tuple {
+    ($($name:ty),* $(,)?) => {
+        $(
+            impl crate::one_zero::OneZero for $name {
+                fn one_zero(&mut self) {
+                    crate::one_zero::OneZero::one_zero(&mut self.0);
+                }
+            }
+        )*
+    };
+}
+
+one_zero_tuple!(
+    FinitePoint2,
+    NonzeroPoint2,
+    UnitVector2,
+    UnitVector3,
+    DirectionAboveEpsilon,
+    FeatureImageBounds
+);
+
+impl<const N: usize> crate::one_zero::OneZero for super::FiniteVector<N> {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.0);
+    }
+}
+
+impl<const N: usize> crate::one_zero::OneZero for super::NonzeroVector<N> {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.0);
+    }
+}
+
+one_zero_record!(OrthonormalFrame3; {axis, reference});
+one_zero_record!(FeatureUnitPlaneFrame; {origin, u_axis, v_axis});
+one_zero_record!(FeatureCoordinateFrame; {plane, z_axis});
+one_zero_record!(super::Tolerances; {linear, angular});

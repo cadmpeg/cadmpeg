@@ -43,6 +43,7 @@ struct Row {
     unit: String,
     text: String,
     table: String,
+    cached_value: Option<FiniteReal>,
 }
 
 /// The parameters of a scope.
@@ -88,6 +89,7 @@ pub(super) fn state(
             unit: expression.unit,
             text: expression.text,
             table: expression.table,
+            cached_value: expression.cached_value,
         });
     }
     let mut tables = BTreeMap::<&str, BTreeMap<&str, Vec<usize>>>::new();
@@ -134,7 +136,10 @@ pub(super) fn state(
             unread.push(id.clone());
         }
         let definition_expression = expression(&text, &declared, &resolve);
-        let value = literal_value(&text, &declared);
+        let value = rows[index]
+            .cached_value
+            .and_then(|value| stored_value(value, &declared))
+            .or_else(|| literal_value(&text, &declared));
         let owner = owner_record.as_deref().and_then(|record| {
             let feature = FeatureId::mint(record).ok()?;
             history
@@ -287,6 +292,12 @@ fn literal_value(text: &str, declared: &Declared) -> Option<ParameterValue> {
     FiniteReal::new(if negated { -value } else { value }).map(ParameterValue::Number)
 }
 
+fn stored_value(value: FiniteReal, declared: &Declared) -> Option<ParameterValue> {
+    let value = value.get();
+    let (magnitude, _) = canonical(value.abs(), declared.unit.as_ref()?)?;
+    FiniteReal::new(if value < 0.0 { -magnitude } else { magnitude }).map(ParameterValue::Number)
+}
+
 /// A formula that is one number, in the unit the expression declares (§5.13:
 /// a literal that is the whole expression of a parameter whose unit the
 /// source declares is in that unit by the source's own statement).
@@ -434,8 +445,8 @@ enum Group {
 
 /// The neutral tree of a formula with no number that translates exactly and
 /// has the declared quantity. A formula that holds a number among other
-/// terms is read under Rule H1, and NX stores no value to test it against
-/// (§5.13), so it keeps its source text.
+/// terms is read under Rule H1. NX stores a cached value, but the reading of
+/// such terms remains open (§5.13), so it keeps its source text.
 fn neutral(
     text: &str,
     kind: &ValueKind,
