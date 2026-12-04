@@ -6,7 +6,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize, HoleHead, HolePositions, HoleShape};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::ids::EdgeId;
@@ -108,6 +108,7 @@ fn project(operation: Operation) -> Projected {
 
 fn extrude(direction: [f64; 3], extent: ExtrudeExtent) -> Operation {
     Operation::Extrude(Extrude {
+        measured_from_section: true,
         profile: Profile::Sketch(sketch()),
         travel: Travel::new(direction),
         extent: Some(extent),
@@ -152,12 +153,12 @@ fn length(value: f64) -> Dimension<Length> {
 }
 
 #[test]
-fn an_extrude_travels_along_its_section_normal_with_unread_start() {
+fn an_extrude_measured_from_its_section_states_the_profile_plane() {
     let projected = project(extrude(
         [0.0, 0.0, -1.0],
         ExtrudeExtent::OneSided(depth(12.5)),
     ));
-    assert!(projected.partial);
+    assert!(!projected.partial);
     let FeatureOperation::Extrude(extrude) = projected.operation else {
         panic!("extrude");
     };
@@ -171,7 +172,7 @@ fn an_extrude_travels_along_its_section_normal_with_unread_start() {
             reversed: Some(Dimension::Literal(true))
         })
     );
-    assert_eq!(extrude.origin, None);
+    assert_eq!(extrude.origin, Some(ExtrudeOrigin::ProfilePlane));
     assert_eq!(
         extrude.span,
         Some(Span::Between {
@@ -243,7 +244,7 @@ fn travel_along(vector: [f64; 3]) -> ExtrudeDirection {
 }
 
 #[test]
-fn a_travel_off_the_section_normal_is_its_vector() {
+fn a_travel_off_the_section_normal_is_unstated_and_marked() {
     let projected = project(extrude(
         [0.0, 1.0, 1.0],
         ExtrudeExtent::OneSided(depth(4.0)),
@@ -252,12 +253,13 @@ fn a_travel_off_the_section_normal_is_its_vector() {
     let FeatureOperation::Extrude(extrude) = projected.operation else {
         panic!("extrude");
     };
-    assert_eq!(extrude.direction, Some(travel_along([0.0, 1.0, 1.0])));
+    assert_eq!(extrude.direction, None);
 }
 
 #[test]
 fn a_travel_whose_section_frame_is_not_read_is_its_vector() {
     let projected = project(Operation::Extrude(Extrude {
+        measured_from_section: false,
         profile: Profile::Unread,
         travel: Travel::new([0.0, -2.0, 0.0]),
         extent: Some(ExtrudeExtent::OneSided(depth(8.0))),
@@ -275,6 +277,7 @@ fn a_travel_whose_section_frame_is_not_read_is_its_vector() {
 #[test]
 fn an_extrude_with_no_operand_read_is_an_extrude_with_no_operand_stated() {
     let projected = project(Operation::Extrude(Extrude {
+        measured_from_section: false,
         profile: Profile::Unread,
         travel: Travel::Unread,
         extent: None,

@@ -585,10 +585,13 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
     assert_eq!(
         super::linear_extrusion_extent_and_direction(&scan, &ir, &sources, 7).expect("admitted"),
         Some((
-            Some(ExtrudeExtent::OneSided(
-                NonZeroLength::new(13.0).expect("length")
-            )),
-            [0.0, 0.0, 1.0]
+            (
+                Some(ExtrudeExtent::OneSided(
+                    NonZeroLength::new(13.0).expect("length")
+                )),
+                [0.0, 0.0, 1.0]
+            ),
+            false
         ))
     );
     let (parameter, surface) = cylinder(7.0, -1.0);
@@ -596,7 +599,7 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
     ir.geometry.surfaces[0] = surface;
     assert_eq!(
         super::linear_extrusion_extent_and_direction(&scan, &ir, &sources, 7).expect("admitted"),
-        Some((None, [0.0, 0.0, 1.0]))
+        Some(((None, [0.0, 0.0, 1.0]), false))
     );
     scan.planes.envelopes.clear();
     let (parameter, surface) = cylinder(-6.0, 1.0);

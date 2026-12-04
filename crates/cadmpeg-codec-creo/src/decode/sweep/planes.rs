@@ -826,7 +826,7 @@ pub(in super::super) fn generated_cap_plane_extent(
     if let Some(error) = plane_error {
         return Err(error);
     }
-    if retained_caps.is_some() {
+    if matches!(retained_caps, Some((Some(_), _))) {
         return Ok(retained_caps);
     }
     let Some((start_id, end_id)) = (|| {
@@ -853,7 +853,7 @@ pub(in super::super) fn generated_cap_plane_extent(
         .then_some(())?;
         Some((start_id?, end_id?))
     })() else {
-        return Ok(None);
+        return Ok(retained_caps);
     };
     let local_planes = placed_planes(scan)?;
     let plane = |surface_id: u32| {
@@ -862,10 +862,19 @@ pub(in super::super) fn generated_cap_plane_extent(
             .then_some(())?;
         reconciled_model_plane(&local_planes, ir, source_carriers, surface_id)
     };
-    Ok(plane(start_id)
+    let legacy = plane(start_id)
         .zip(plane(end_id))
         .and_then(|(start, end)| ordered_parallel_cap_extent(start, end))
-        .map(|(extent, direction)| (Some(extent), direction)))
+        .map(|(extent, direction)| (Some(extent), direction));
+    Ok(match (retained_caps, legacy) {
+        (Some((None, retained)), Some((Some(extent), direction)))
+            if dot(retained, direction) >= 1.0 - EPS_AXIS_ALIGNMENT =>
+        {
+            Some((Some(extent), direction))
+        }
+        (Some(retained), _) => Some(retained),
+        (None, legacy) => legacy,
+    })
 }
 
 pub(in super::super) fn unique_available_positional_cylinder_frame_records(

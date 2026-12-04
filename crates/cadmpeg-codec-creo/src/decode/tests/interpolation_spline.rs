@@ -1743,6 +1743,7 @@ fn only_body_evidence_or_a_new_body_sweep_establishes_prior_material() {
 
     let extrude = |effect| {
         feature(Operation::Extrude(Extrude {
+            measured_from_section: false,
             profile: Profile::Native("creo:section#1".to_string()),
             travel: Travel::Unread,
             extent: None,

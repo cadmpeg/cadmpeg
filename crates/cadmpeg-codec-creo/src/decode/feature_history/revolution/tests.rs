@@ -48,7 +48,7 @@ fn unresolved_section_placement_reports_revolution_geometry_loss() {
     assert_eq!(transferred, 0);
     assert!(losses.iter().any(|note| note.message.contains("Feature 40")
         && note.message.contains("section placement")
-        && note.message.contains("revolved surfaces")));
+        && note.message.contains("model-space profile is unresolved")));
 }
 
 #[test]

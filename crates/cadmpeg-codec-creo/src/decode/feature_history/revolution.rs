@@ -125,7 +125,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         push_revolution_surface_loss(
             losses,
             format_args!(
-                "Feature {feature_id} has no resolved section placement; its section remains native and its model-space profile and revolved surfaces are unresolved"
+                "Feature {feature_id} has no resolved section placement; its section remains native and its model-space profile is unresolved"
             ),
         );
     }

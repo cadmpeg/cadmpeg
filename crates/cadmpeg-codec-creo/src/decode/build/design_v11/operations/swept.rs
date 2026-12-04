@@ -2,15 +2,14 @@
 //! Extrudes and revolves.
 //!
 //! A resolved travel is stated against the sketch's frame where possible,
-//! and as a model-space vector otherwise. A known extent does not establish
-//! where the sweep starts relative to its profile.
+//! and as a model-space vector when that frame is unread.
 
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
+use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure, Targets,
 };
@@ -70,26 +69,25 @@ fn span(value: ExtrudeExtent) -> Option<Span<Length>> {
     })
 }
 
-/// The travel's sense against the section's normal, where the travel lies
-/// along it, and otherwise the travel's vector.
+/// The travel's sense against a resolved section normal, or its vector when
+/// the section frame is unread. A conflicting travel remains unstated.
 fn direction(value: Travel, holder: &FeatureId, stated: &Stated<'_>) -> Option<ExtrudeDirection> {
     let Travel::Vector(vector) = value else {
         return None;
     };
     let travel = UnitVector3::normalized_nonzero(vector.into())?;
-    let reversed = stated.profile_frame(holder).and_then(|frame| {
-        let cosine = Vector3::from(travel).dot(Vector3::from(frame.z_axis));
-        ((cosine.abs() - 1.0).abs() <= PARALLEL).then_some(cosine < 0.0)
-    });
-    Some(match reversed {
-        Some(reversed) => ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(reversed)),
-        },
-        None => ExtrudeDirection::Along {
+    match stated.profile_frame(holder) {
+        Some(frame) => {
+            let cosine = Vector3::from(travel).dot(Vector3::from(frame.z_axis));
+            ((cosine.abs() - 1.0).abs() <= PARALLEL).then_some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(cosine < 0.0)),
+            })
+        }
+        None => Some(ExtrudeDirection::Along {
             direction: Box::new(selections::unread_construction(Some(travel))),
             lengths_along_normal: None,
-        },
-    })
+        }),
+    }
 }
 
 pub(super) fn extrude(
@@ -100,14 +98,21 @@ pub(super) fn extrude(
 ) -> Projected {
     let direction = direction(value.travel, holder, stated);
     let span = value.extent.and_then(span);
+    let origin = value
+        .measured_from_section
+        .then_some(ExtrudeOrigin::ProfilePlane);
     let output = output(value.effect, value.solid);
     Projected {
-        partial: true,
+        partial: direction.is_none()
+            || span.is_none()
+            || origin.is_none()
+            || output.body.is_none()
+            || output.boolean.is_none(),
         operation: FeatureOperation::Extrude(Box::new(Extrude {
             profile: selections::profile(&value.profile, holder, stated),
             loops: None,
             direction,
-            origin: None,
+            origin,
             span,
             draft: None,
             fit: None,

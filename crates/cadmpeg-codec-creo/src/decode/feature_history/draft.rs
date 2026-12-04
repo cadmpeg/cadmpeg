@@ -187,7 +187,7 @@ pub(super) fn linear_extrusion_extent_and_direction(
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-) -> Result<Option<SweepTravel>, cadmpeg_core::CodecError> {
+) -> Result<Option<(SweepTravel, bool)>, cadmpeg_core::CodecError> {
     let mut transforms = scan
         .features
         .section_transforms
@@ -217,11 +217,12 @@ pub(super) fn linear_extrusion_extent_and_direction(
                 });
         }
         if let Some(extent) = extent {
-            return Ok(Some((Some(extent.0), extent.1)));
+            return Ok(Some(((Some(extent.0), extent.1), true)));
         }
     }
     let cap = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
     let mut extent = cap.and_then(|(extent, direction)| extent.map(|extent| (extent, direction)));
+    let mut measured_from_section = false;
     if extent.is_none() {
         if let Some(transform) = unique_transform {
             extent = generated_bounded_cylinder_extent(
@@ -231,6 +232,7 @@ pub(super) fn linear_extrusion_extent_and_direction(
                 feature_id,
                 transform,
             )?;
+            measured_from_section = extent.is_some() && transform.is_some();
         }
     }
     if extent.is_none() {
@@ -242,6 +244,7 @@ pub(super) fn linear_extrusion_extent_and_direction(
                 feature_id,
                 transform,
             )?;
+            measured_from_section = extent.is_some() && transform.is_some();
         }
     }
     if extent.is_none() && matches!(unique_transform, Some(None)) {
@@ -252,10 +255,12 @@ pub(super) fn linear_extrusion_extent_and_direction(
         (Some((None, cap_direction)), Some((extent, direction)))
             if dot(cap_direction, direction) >= 1.0 - EPS_SWEEP_DIRECTION_AGREEMENT =>
         {
-            Ok(Some((Some(extent), direction)))
+            Ok(Some(((Some(extent), direction), measured_from_section)))
         }
-        (Some((None, direction)), _) => Ok(Some((None, direction))),
-        (_, Some((extent, direction))) => Ok(Some((Some(extent), direction))),
+        (Some((None, direction)), _) => Ok(Some(((None, direction), false))),
+        (_, Some((extent, direction))) => {
+            Ok(Some(((Some(extent), direction), measured_from_section)))
+        }
         _ => Ok(None),
     }
 }

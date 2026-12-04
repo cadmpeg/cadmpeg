@@ -232,15 +232,16 @@ pub(super) fn extrude_operation(
     effect: Effect,
 ) -> Result<Operation, CodecError> {
     let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
-    let (travel, extent) =
-        linear_extrusion_extent_and_direction(scan, ir, source_carriers, feature_id)?
-            .map_or((Travel::Unread, None), |(extent, direction)| {
-                (Travel::new(direction), extent)
-            });
+    let (travel, extent, measured_from_section) =
+        linear_extrusion_extent_and_direction(scan, ir, source_carriers, feature_id)?.map_or(
+            (Travel::Unread, None, false),
+            |((extent, direction), measured)| (Travel::new(direction), extent, measured),
+        );
     Ok(Operation::Extrude(Extrude {
         profile: unique_feature_profile_ref(scan, source_carriers, feature_id),
         travel,
         extent,
+        measured_from_section,
         effect,
         solid: sweep_solid(output_kind),
     }))

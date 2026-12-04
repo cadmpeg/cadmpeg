@@ -814,6 +814,7 @@ mod tests {
         let turn = cadmpeg_ir::scalar::PositiveAngle::FULL_TURN;
         let extrude = |extent| {
             Operation::Extrude(Extrude {
+                measured_from_section: false,
                 profile: Profile::Unread,
                 travel: Travel::Vector(along_z()),
                 extent: Some(extent),

@@ -140,6 +140,7 @@ pub(super) struct Extrude {
     pub(super) profile: Profile,
     pub(super) travel: Travel,
     pub(super) extent: Option<ExtrudeExtent>,
+    pub(super) measured_from_section: bool,
     pub(super) effect: Effect,
     /// Whether the result is a solid or a sheet.
     pub(super) solid: Option<bool>,

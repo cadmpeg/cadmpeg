@@ -614,6 +614,34 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((None, [0.0, 0.0, 1.0]))
     );
+    // Visible placed caps recover the span even when the retained envelopes
+    // establish only the direction. Opposite placements must not override it.
+    scan.surfaces
+        .rows
+        .extend(std::mem::take(&mut scan.surfaces.nonvisible_rows));
+    scan.features.entity_tables[0] = scan.features.entity_tables[0]
+        .clone()
+        .with_surface_ids([31, 32, 33, 34]);
+    scan.planes
+        .positional_frames
+        .extend([plane_outline(31, -6.0), plane_outline(32, 7.0)]);
+    assert_eq!(
+        generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((
+            Some(ExtrudeExtent::OneSided(NonZeroLength::new(13.0).unwrap())),
+            [0.0, 0.0, 1.0]
+        ))
+    );
+    scan.planes.positional_frames[0].origin[2] = 7.0;
+    scan.planes.positional_frames[1].origin[2] = -6.0;
+    assert_eq!(
+        generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((None, [0.0, 0.0, 1.0]))
+    );
+    scan.planes.positional_frames.clear();
+    scan.surfaces
+        .nonvisible_rows
+        .extend(scan.surfaces.rows.drain(2..));
     let perpendicular = scan.planes.envelopes[1].clone();
     scan.planes.envelopes[1].corner_coordinate_equal = [Some(true), Some(false), Some(false)];
     if let PlaneEnvelope::Standard { corners_3d, .. } = &mut scan.planes.envelopes[1].envelope {
