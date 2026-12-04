@@ -804,7 +804,11 @@ struct ExpressionDeclarationWire {
         deserialize_with = "deserialize_literal"
     )]
     literal: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cached_value"
+    )]
     cached_value: Option<FiniteReal>,
     /// Directory entry containing the declaration record.
     source_entry: String,
@@ -962,7 +966,11 @@ struct ExpressionWire {
         deserialize_with = "deserialize_value"
     )]
     value: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cached_value"
+    )]
     cached_value: Option<FiniteReal>,
     /// Directory entry containing the OM section.
     source_entry: String,
@@ -5409,6 +5417,7 @@ cadmpeg_core::named_optional_field!(deserialize_qualifier, String, "qualifier");
 cadmpeg_core::named_optional_field!(deserialize_literal, String, "literal");
 cadmpeg_core::named_optional_field!(deserialize_declaration, String, "declaration");
 cadmpeg_core::named_optional_field!(deserialize_value, f64, "value");
+cadmpeg_core::named_optional_field!(deserialize_cached_value, FiniteReal, "cached_value");
 cadmpeg_core::named_optional_field!(
     deserialize_registry_storage_code,
     u32,
