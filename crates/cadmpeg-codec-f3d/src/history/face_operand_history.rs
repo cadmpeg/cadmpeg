@@ -28,6 +28,39 @@ use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use std::collections::HashMap;
 
+fn is_profile_operand(
+    operand: &crate::records::topology::face::DesignFaceOperand,
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+) -> bool {
+    let Some(group_index) = operand.group_record_index() else {
+        return true;
+    };
+    let Some(stream) = crate::ids::native_stream(&operand.id) else {
+        return false;
+    };
+    if crate::ids::native_stream(&scope.id) != Some(stream) {
+        return false;
+    }
+    let mut matching = groups.iter().filter(|group| {
+        crate::ids::native_stream(&group.id) == Some(stream)
+            && group.scope_record_index == scope.record_index
+            && group.record_index == group_index
+    });
+    let Some(group) = matching.next() else {
+        return false;
+    };
+    matching.next().is_none()
+        && operand.scope_record_index == scope.record_index
+        && group.scope_reference_ordinal == operand.scope_reference_ordinal
+        && group.role() == DesignOperandRole::PROFILE
+        && operand
+            .group_member_ordinal()
+            .and_then(|ordinal| usize::try_from(ordinal).ok())
+            .and_then(|ordinal| group.members().get(ordinal))
+            .is_some_and(|member| member.value == operand.record_index())
+}
+
 pub(super) fn exact_face_selection_group<'a>(
     operand: &crate::records::topology::face::DesignFaceOperand,
     scope: &crate::records::feature::scope::DesignParameterScope,
@@ -392,7 +425,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     if recipe_face.is_none()
         && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
         && operand.scope_reference_ordinal == 2
-        && operand.group_record_index().is_none()
+        && is_profile_operand(operand, scope, operand_groups)
     {
         recipe_face = recipe_index.resolve_prior_feature(operand);
         if let Some(face) = recipe_face {
@@ -807,3 +840,6 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
