@@ -2990,8 +2990,13 @@ mod tests {
         bytes.extend_from_slice(&[0; 9]);
         bytes.push(u8::from(matches!(form, CollectionForm::Flagged(_))));
         bytes.extend_from_slice(
-            &(u32::try_from(body_record_indices.len()).expect("fixture value fits u32"))
-                .to_le_bytes(),
+            &match form {
+                CollectionForm::Flagged(_) => 0u32,
+                CollectionForm::Plain | CollectionForm::OwnerGap => {
+                    u32::try_from(body_record_indices.len()).expect("fixture value fits u32")
+                }
+            }
+            .to_le_bytes(),
         );
         if let CollectionForm::Flagged(word) = form {
             bytes.extend_from_slice(&word.to_le_bytes());

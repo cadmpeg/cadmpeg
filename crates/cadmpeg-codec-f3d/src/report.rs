@@ -237,12 +237,13 @@ mod tests {
 
     #[test]
     fn body_inventory_keeps_unknown_distinct_from_empty() {
+        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
+
         let mut report = cadmpeg_ir::codec::DecodeBody::new(
             cadmpeg_ir::report::decode::DecodeTransfer::Geometry {
                 geometry_transferred: false,
             },
         );
-        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
         super::record_body_inventory(&mut report, Some(2), None);
         let expected: Coverage = [(CoverageKey::new("f3d/source.mesh-bodies"), 2)]
             .into_iter()

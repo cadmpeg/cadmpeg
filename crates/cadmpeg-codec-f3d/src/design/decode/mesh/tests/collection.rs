@@ -455,7 +455,7 @@ fn mesh_inventory_counts_collection_members_without_container_geometry() {
         assert_eq!(super::super::mesh_body_count(&features), count);
         assert!(features
             .iter()
-            .flat_map(|feature| feature.bodies())
+            .flat_map(crate::records::mesh::DesignMeshFeature::bodies)
             .all(|body| body.tessellation_id.is_none()));
     }
 }
