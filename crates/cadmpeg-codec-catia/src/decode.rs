@@ -54,7 +54,9 @@ fn schema_configuration_row_chain_coverage(native: &CatiaNative) -> (usize, usiz
 /// Otherwise each route in [`crate::families::ROUTES`] whose applicability
 /// predicate accepts the scanned variant is tried in table order; the first to
 /// return a model wins, a `None` falls through to the next applicable route, and
-/// exhausting the table yields the metadata-only fallback.
+/// exhausting the table yields the metadata-only fallback. A standard result
+/// with no faces, edges, or surfaces can be replaced by a wire result. The
+/// report states the standard vertex and point counts that were not transferred.
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     // The sink outlives every route exit: a route that answers `None` after a
     // refusal has already stated the refusal here, and `finish_decode` drains
@@ -64,6 +66,24 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     // the report by name.
     let mut refusal = crate::nurbs::LaneRefusals::new();
     decode_over_routes(ctx, root, families::ROUTES, &mut refusal)
+}
+
+fn replace_standard_with_wire(
+    standard: &CadIr,
+    mut fallback: families::FamilyOutput,
+) -> families::FamilyOutput {
+    let vertices = standard.geometry.vertices.len();
+    let points = standard.geometry.points.len();
+    if vertices > 0 || points > 0 {
+        fallback
+            .report
+            .losses
+            .push(CatiaLossCode::GeometryBrepNotTransferred.note(format!(
+                "Wire fallback replaced the standard result; {vertices} standard vertices and \
+             {points} standard points were not transferred."
+            )));
+    }
+    fallback
 }
 
 /// Decodes `root` over `routes`, the ordered fall-back table.
@@ -116,7 +136,8 @@ fn decode_over_routes(
                 families::try_decode_wire_fallback(ctx, &scan, &mut fallback_refusal)?
             {
                 if !fallback.ir.geometry.edges.is_empty() {
-                    output = Some(fallback);
+                    output =
+                        output.map(|standard| replace_standard_with_wire(&standard.ir, fallback));
                     *refusal = fallback_refusal;
                     standard_face_population = false;
                 }

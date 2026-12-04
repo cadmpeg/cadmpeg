@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Freeform decode route composing a5a8 and consolidated NURBS record carriers.
+//! Source face counts use FBB rows, surface rosters, and census face identities.
+//! Consolidated plane carriers supply support geometry without face ownership.
 
 pub(in crate::families) mod owner_pcurves;
 pub(in crate::families) mod weighted_edges;
@@ -867,8 +869,7 @@ pub(super) fn try_decode_freeform_surfaces(
         };
         let source_face_count = scan.census.fbb_face_rows
             .max(surface_roster_census.as_ref().map_or(0, |census| census.records))
-            .max(census_face_object_ids.len())
-            .max(b2_plane_carrier_count);
+            .max(census_face_object_ids.len());
         let mut losses = Vec::new();
         let mut given_up = Vec::new();
         if !wire_topology_transferred {
@@ -4303,11 +4304,11 @@ mod tests {
     }
 
     #[test]
-    fn standalone_wires_report_missing_plane_faces() {
+    fn standalone_wires_with_unowned_plane_have_no_face_loss() {
         standalone_wire_face_losses(
             &[],
             &crate::test_support::test_b2::b2_plane_carrier_stream(),
-            true,
+            false,
         );
     }
 
