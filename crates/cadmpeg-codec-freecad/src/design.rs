@@ -381,7 +381,7 @@ pub(crate) fn transfer(
             );
         }
     }
-    append_property_expression_parameters(ctx, &mut reads, objects, &properties_by_owner)?;
+    append_property_expression_parameters(&mut reads, objects, &properties_by_owner)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
         parameters: reads,
@@ -2908,7 +2908,6 @@ struct PlacementExpressionParameter<'a> {
 }
 
 fn append_property_expression_parameters(
-    ctx: &DecodeContext<'_>,
     reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -2942,61 +2941,6 @@ fn append_property_expression_parameters(
             ) else {
                 continue;
             };
-            if is_body(&object.type_name) {
-                let name = path.strip_prefix('.').unwrap_or(path);
-                if let Some(property_name) = name.strip_suffix(".Enum") {
-                    if let NamedProperty::Present(stored) =
-                        unique_named_property(owned, property_name)
-                    {
-                        if !matches!(
-                            stored.body,
-                            crate::native::PropertyBody::Persisted {
-                                dynamic: Some(_),
-                                ..
-                            }
-                        ) {
-                            continue;
-                        }
-                        if enumeration_label(ctx, owned, property_name)?.is_some() {
-                            let owner = feature_id(object)?;
-                            if !reads.iter().any(|parameter| {
-                                parameter.owner.as_ref() == Some(&owner) && parameter.name == name
-                            }) {
-                                let key = cadmpeg_ir::ids::IdentityKey::encode_segment(name);
-                                let id = ParameterId::mint(design_identity_text(
-                                    "parameter",
-                                    object,
-                                    format_args!(":{key}"),
-                                ))
-                                .map_err(CodecError::malformed)?;
-                                let mut properties = BTreeMap::new();
-                                properties.insert(
-                                    cadmpeg_core::nonblank_literal!("enum_list"),
-                                    "1".to_owned(),
-                                );
-                                properties.insert(
-                                    cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                                    engine.id.clone(),
-                                );
-                                reads.push(StoredParameter {
-                                    id,
-                                    owner: Some(owner),
-                                    position: u32::try_from(stored.order).map_err(|_| {
-                                        CodecError::malformed(
-                                            "FreeCAD property ordinal exceeds u32",
-                                        )
-                                    })?,
-                                    name: name.to_owned(),
-                                    expression: expression.clone(),
-                                    value: None,
-                                    properties,
-                                    native_ref: Some(stored.id.clone()),
-                                });
-                            }
-                        }
-                    }
-                }
-            }
             if let Some(axis) = path
                 .strip_prefix(".Placement.Base.")
                 .and_then(|axis| match axis {

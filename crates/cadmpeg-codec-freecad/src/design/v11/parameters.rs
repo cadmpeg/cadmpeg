@@ -193,12 +193,7 @@ pub(super) fn project(
                 cell(parameter, formulas.get(&parameter.id), &context, losses);
             (kind, value, ParameterDefinition::Expression(expression))
         } else {
-            let (mut kind, value) = kind_and_value(parameter.value.as_ref());
-            if property(parameter, "enum_list") == Some("1") {
-                kind = Some(ValueKind::Native(cadmpeg_core::nonblank_literal!(
-                    "fcstd:enumeration-list"
-                )));
-            }
+            let (kind, value) = kind_and_value(parameter.value.as_ref());
             let parameter_definition = if property(parameter, "is_driving") == Some("0") {
                 ParameterDefinition::Driven
             } else {
@@ -792,9 +787,6 @@ struct Context<'c, 'a> {
 /// placement's base component is generated, and a spreadsheet cell is placed
 /// by its sheet, so neither has one.
 fn list(parameter: &StoredParameter, carriers: &HashMap<&str, &str>) -> Option<List> {
-    if property(parameter, "enum_list") == Some("1") {
-        return None;
-    }
     match carriers.get(parameter.native_ref.as_deref()?).copied()? {
         CONSTRAINT_LIST => Some(List::Constraints),
         PLACEMENT | SHEET => None,

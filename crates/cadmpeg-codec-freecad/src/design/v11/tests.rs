@@ -55,12 +55,7 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> CadIr {
 }
 
 #[test]
-fn body_custom_enumeration_keeps_its_choices_and_bound_expression() {
-    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
-    use cadmpeg_ir::design::expr::{Expression, ExpressionDialect};
-    use cadmpeg_ir::design::parameter::ParameterDefinition;
-    use cadmpeg_ir::design::units::ValueKind;
-
+fn body_configuration_table_is_retained_native_and_reported() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="3"><Object type="PartDesign::Body" name="Body" id="1"/><Object type="Part::Feature" name="Base" id="2"/><Object type="Spreadsheet::Sheet" name="Sheet" id="3"/></Objects>
 <ObjectData Count="3">
@@ -73,72 +68,78 @@ fn body_custom_enumeration_keeps_its_choices_and_bound_expression() {
  <Object name="Base"><Properties Count="0"/></Object>
  <Object name="Sheet"><Properties Count="1"><Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="2"><Cell address="A1" content="Small"/><Cell address="A2" content="Large"/></Cells></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let ir = decode(&archive(document), DecodeDepth::Design);
-    let attribute = ir
-        .model
-        .attributes
-        .iter()
-        .find(|attribute| attribute.name == "Configuration")
-        .expect("custom enumeration");
-    assert!(
-        matches!(&attribute.target.entity, AttributeTarget::Record { arena, id } if arena.as_str() == "containers" && id.as_str() == "fcstd:design:container#Body")
-    );
-    assert_eq!(
-        attribute.values,
-        vec![
-            Some(AttributeValue::Integer(1)),
-            Some(AttributeValue::String("Small".into())),
-            Some(AttributeValue::String("Large".into()))
-        ]
-    );
-    let parameter = ir
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|name| name.as_str() == "Configuration.Enum")
-        })
-        .expect("bound enumeration list");
-    assert!(
-        matches!(&parameter.owner, Some(ParameterOwner::Container(id)) if id.as_str() == "fcstd:design:container#Body")
-    );
-    assert!(
-        matches!(&parameter.kind, Some(ValueKind::Native(name)) if name.as_str() == "fcstd:enumeration-list")
-    );
-    assert_eq!(parameter.position, None);
-    assert_eq!(parameter.value, None);
-    assert!(matches!(
-        &parameter.definition,
-        ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::FreeCad,
-            ..
-        })
-    ));
-    assert!(json::to_value(&parameter.definition)
-        .unwrap()
-        .to_string()
-        .contains("Sheet.cells"));
+    let loss_code = crate::loss::FreecadLossCode::ParameterConfigurationTableNotTransferred
+        .note("")
+        .code;
     let malformed = document.replace("CustomEnumList count=\"2\"", "CustomEnumList count=\"3\"");
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(&malformed)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(decoded
-        .ir()
-        .model
-        .attributes
-        .iter()
-        .all(|attribute| attribute.name != "Configuration"));
-    assert!(decoded.report().losses.iter().any(|loss| loss.code
-        == crate::loss::FreecadLossCode::FeatureNativeValueOmitted
-            .note("")
-            .code
-        && loss.message.contains("Configuration")));
+    let duplicate_binding = document.replace(
+        "<ExpressionEngine count=\"1\">",
+        "<ExpressionEngine count=\"2\"><Expression path=\".Configuration.Enum\" expression=\"Sheet.cells[&lt;&lt;A1:A2&gt;&gt;]\"/>",
+    );
+    let unbound = document.replace(".Configuration.Enum", ".Configuration");
+    let two_tables = document
+        .replace("<Object name=\"Body\"><Properties Count=\"4\">", "<Object name=\"Body\"><Properties Count=\"5\">")
+        .replace("  <Property name=\"ExpressionEngine\"", "  <Property name=\"Variant\" type=\"App::PropertyEnumeration\" group=\"Custom\" doc=\"\" attr=\"0\" ro=\"0\" hide=\"0\"><Integer value=\"0\" CustomEnum=\"true\"/><CustomEnumList count=\"1\"><Enum value=\"A\"/></CustomEnumList></Property>\n  <Property name=\"ExpressionEngine\"")
+        .replace("<ExpressionEngine count=\"1\">", "<ExpressionEngine count=\"2\"><Expression path=\".Variant.Enum\" expression=\"Sheet.cells[&lt;&lt;A1:A2&gt;&gt;]\"/>");
+    for (xml, expected) in [
+        (document, 1),
+        (malformed.as_str(), 1),
+        (duplicate_binding.as_str(), 1),
+        (unbound.as_str(), 0),
+        (two_tables.as_str(), 2),
+    ] {
+        let decoded = FcstdCodec
+            .decode(&mut Cursor::new(archive(xml)), &DecodeOptions::default())
+            .unwrap();
+        let ir = decoded.ir();
+        assert!(ir
+            .model
+            .attributes
+            .iter()
+            .all(|attribute| attribute.name != "Configuration"));
+        assert!(ir.design.parameters.iter().all(|parameter| parameter
+            .name
+            .as_ref()
+            .is_none_or(|name| name.as_str() != "Configuration.Enum")));
+        let properties = ir
+            .native
+            .namespace("fcstd")
+            .unwrap()
+            .arena_as::<crate::native::PropertyRecord>("properties")
+            .unwrap();
+        let enumeration = properties
+            .iter()
+            .find(|property| property.owner.ends_with("#Body") && property.name == "Configuration")
+            .unwrap();
+        assert!(enumeration.xml.text().contains("<Enum value=\"Large\"/>"));
+        let engine = properties
+            .iter()
+            .find(|property| {
+                property.owner.ends_with("#Body") && property.name == "ExpressionEngine"
+            })
+            .unwrap();
+        assert!(engine.xml.text().contains("Sheet.cells"));
+        let losses = decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == loss_code)
+            .collect::<Vec<_>>();
+        assert_eq!(losses.len(), expected);
+        if expected > 0 {
+            assert!(losses
+                .iter()
+                .any(|loss| loss.message.contains("#Body:Configuration")));
+            assert!(losses.iter().all(|loss| loss
+                .message
+                .contains("configuration table is not stated as configurations")));
+        }
+        if expected == 2 {
+            assert!(losses
+                .iter()
+                .any(|loss| loss.message.contains("#Body:Variant")));
+        }
+    }
 }
 
 #[test]

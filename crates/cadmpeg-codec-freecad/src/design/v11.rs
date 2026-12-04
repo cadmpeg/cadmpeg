@@ -16,7 +16,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue, PostStep};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -33,7 +32,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{AttributeId, Identity, ProductDefinitionId};
+use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -210,86 +209,50 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    let bodies = objects
+        .iter()
+        .filter(|object| super::is_body(&object.type_name))
+        .map(|object| object.id().as_str())
+        .collect::<BTreeSet<_>>();
+    let bindings = properties
+        .iter()
+        .filter(|property| {
+            bodies.contains(property.owner.as_str()) && property.name == "ExpressionEngine"
+        })
+        .flat_map(|engine| {
+            engine.values().iter().filter_map(move |value| {
+                if value.tag != "Expression" || !value.attributes.contains_key("expression") {
+                    return None;
+                }
+                let path = value.attributes.get("path")?;
+                let name = path
+                    .strip_prefix('.')
+                    .unwrap_or(path)
+                    .strip_suffix(".Enum")?;
+                Some((engine.owner.as_str(), name))
+            })
+        })
+        .collect::<BTreeSet<_>>();
+    for property in properties.iter().filter(|property| {
+        property.type_name == "App::PropertyEnumeration"
+            && matches!(
+                property.body,
+                crate::native::PropertyBody::Persisted {
+                    dynamic: Some(_),
+                    ..
+                }
+            )
+            && bindings.contains(&(property.owner.as_str(), property.name.as_str()))
+    }) {
+        losses.push(
+            FreecadLossCode::ParameterConfigurationTableNotTransferred.note(format!(
+                "{}: configuration table is not stated as configurations",
+                property.id
+            )),
+        );
+    }
     if features.is_empty() && parameters.is_empty() {
         return Ok(());
-    }
-    let mut body_properties = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if body_objects.contains_key(property.owner.as_str()) {
-            body_properties
-                .entry(property.owner.as_str())
-                .or_default()
-                .push(property);
-        }
-    }
-    for body in &history.bodies {
-        let Some(container) = body_containers.get(&body.read.id) else {
-            continue;
-        };
-        let owned = body_properties
-            .get(body.read.object.as_str())
-            .map_or(&[][..], Vec::as_slice);
-        for property in owned.iter().copied().filter(|property| {
-            property.type_name == "App::PropertyEnumeration"
-                && matches!(
-                    property.body,
-                    crate::native::PropertyBody::Persisted {
-                        dynamic: Some(_),
-                        ..
-                    }
-                )
-        }) {
-            if owned
-                .iter()
-                .filter(|other| other.name == property.name)
-                .count()
-                != 1
-            {
-                losses.push(FreecadLossCode::FeatureNativeValueOmitted.note(format!(
-                    "{}: repeated custom enumeration is not stated in the design",
-                    property.id
-                )));
-                continue;
-            }
-            if super::enumeration_label(ctx, &[property], &property.name)?.is_none() {
-                losses.push(FreecadLossCode::FeatureNativeValueOmitted.note(format!(
-                    "{}: custom enumeration is not stated in the design",
-                    property.id
-                )));
-                continue;
-            }
-            let Some(Ok(index)) = super::scalar_text(ctx, property, str::parse::<i64>)? else {
-                losses.push(FreecadLossCode::FeatureNativeValueOmitted.note(format!(
-                    "{}: custom enumeration index is not stated in the design",
-                    property.id
-                )));
-                continue;
-            };
-            let mut values = vec![Some(AttributeValue::Integer(index))];
-            values.extend(
-                property
-                    .values()
-                    .iter()
-                    .filter(|value| value.tag == "Enum")
-                    .filter_map(|value| {
-                        value
-                            .attributes
-                            .get("value")
-                            .map(|text| Some(AttributeValue::String(text.clone())))
-                    }),
-            );
-            ir.model.attributes.push(SourceAttribute {
-                id: AttributeId::mint(crate::native::model_id("attribute", &property.id, ""))
-                    .map_err(CodecError::malformed)?,
-                target: AttributeTarget::Record {
-                    arena: cadmpeg_core::nonblank_literal!("containers"),
-                    id: Identity::from(container.clone()),
-                }
-                .into(),
-                name: property.name.clone(),
-                values,
-            });
-        }
     }
     let scope = sketches::Scope {
         ctx,
