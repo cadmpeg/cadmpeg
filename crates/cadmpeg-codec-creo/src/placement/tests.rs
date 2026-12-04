@@ -989,23 +989,51 @@ fn resolves_generated_sketch_datum_from_unique_parent_relation() {
         ids: vec![1, 3],
         offset: 40,
     };
-    let transforms = resolve(
-        &[definition],
-        &PlacementSources {
-            datums: &[
-                datum(2, crate::axis::Axis::X, 0.0),
-                datum(4, crate::axis::Axis::Y, 0.0),
-            ],
-            surface_rows: &[],
-            model_planes: &[],
-            outline_planes: &[],
-            plane_envelopes: &[],
-            surface_parameters: &[],
-            geometry_tables: &[geometry_table],
-            affected_ids: &[parents],
-        },
-        &[],
+    let sources = PlacementSources {
+        datums: &[
+            datum(2, crate::axis::Axis::X, 0.0),
+            datum(4, crate::axis::Axis::Y, 0.0),
+        ],
+        surface_rows: &[],
+        model_planes: &[],
+        outline_planes: &[],
+        plane_envelopes: &[],
+        surface_parameters: &[],
+        geometry_tables: &[geometry_table],
+        affected_ids: &[parents],
+    };
+    assert!(resolve(std::slice::from_ref(&definition), &sources, &[]).is_empty());
+    let datum_entry = FeatureEntityTableEntry {
+        payload: crate::feature::entity::entry_payload(0, None, None, None),
+        entity_id: 42,
+        prefixed: false,
+        offset: 50,
+        end_offset: 51,
+    };
+    let unrelated_table = FeatureEntityTable::new(
+        11,
+        29,
+        vec![FeatureEntityTableEntry {
+            entity_id: 43,
+            ..datum_entry.clone()
+        }],
+        &std::collections::BTreeSet::new(),
+        50,
     );
+    assert!(resolve(
+        std::slice::from_ref(&definition),
+        &sources,
+        &[unrelated_table]
+    )
+    .is_empty());
+    let datum_table = FeatureEntityTable::new(
+        11,
+        29,
+        vec![datum_entry],
+        &std::collections::BTreeSet::new(),
+        50,
+    );
+    let transforms = resolve(&[definition], &sources, &[datum_table]);
     assert_eq!(transforms.len(), 1);
     assert_eq!(transforms[0].normal(), [0.0, -1.0, 0.0]);
     assert_eq!(transforms[0].u_axis(), [1.0, 0.0, 0.0]);

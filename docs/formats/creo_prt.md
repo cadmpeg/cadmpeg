@@ -5588,8 +5588,9 @@ edges; neither establishes feature-tree containment.
 A generated sketch-plane datum is identified by its unique `DatumIds` entry.
 Its section plane is the parent datum other than the `gsec3d` orientation
 reference in the unique `Parents` row containing that orientation-reference
-feature. The `DatumIds` table owner and `Parents` row owner occupy independent
-feature namespaces and need not be equal.
+feature. The row belongs either to the feature that owns the `DatumIds` table
+or to a feature with a unique single-entry entity table naming that datum.
+An unrelated feature's parent row does not select the section plane.
 
 `dtm_id_tab [f1|f2] f8 <count> f7 <class> fb e2` is followed by exactly
 `count` named `dtm_id` compact integers. These identifiers occupy the outer
