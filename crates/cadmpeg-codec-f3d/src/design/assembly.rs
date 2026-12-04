@@ -725,6 +725,7 @@ pub(crate) fn rigid_as_built_scope(scope: &DesignParameterScope) -> bool {
 /// `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ` in local order.
 pub(crate) fn placement_ordered_as_built_scope(scope: &DesignParameterScope) -> bool {
     !rigid_as_built_scope(scope)
+        && !ownerless_as_built_scope(scope)
         && scope.kind() == crate::records::feature::scope::DesignFeatureKind::AsBuilt
         && (compact_placement_as_built_scope(scope)
             || wide_as_built_additional_owner_count(scope.frame_length()).is_some())

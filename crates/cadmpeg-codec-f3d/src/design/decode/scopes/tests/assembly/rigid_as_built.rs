@@ -1388,6 +1388,10 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
                 .unwrap()
         })
     };
+    assert!(crate::design::assembly::ownerless_as_built_scope(&scope));
+    assert!(!crate::design::assembly::placement_ordered_as_built_scope(
+        &scope
+    ));
     let alignment = read(&bytes, &types).unwrap();
     assert!(alignment.angle().abs() < f64::EPSILON);
     assert!(alignment.offset().iter().all(|v| v.abs() < f64::EPSILON));
@@ -1470,7 +1474,18 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
             offset: 0,
         }],
         entry_words: Vec::new(),
-        limits: None,
+        limits: (count == 2).then_some(
+            crate::records::feature::joint_motion::DesignJointLimitLanes {
+                flags_offset: 0,
+                first_flag: 1,
+                second_flag: 1,
+                maximum: 1.1,
+                minimum: -0.4,
+                values_offset: 0,
+                rest: None,
+                rest_malformed: false,
+            },
+        ),
     };
     for motions in [&[][..], std::slice::from_ref(&motion)] {
         let projection = crate::design::assembly::project_assembly_joints(
@@ -1480,6 +1495,13 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
             motions,
         );
         assert_eq!(projection.joints.len(), 1);
+        assert!(
+            !projection
+                .losses
+                .iter()
+                .any(|loss| loss.code
+                    == crate::loss::F3dLossCode::AssemblyJointMotionUndecoded.kind())
+        );
         let joint = &projection.joints[0];
         assert!(joint
             .connectors
