@@ -820,7 +820,7 @@ A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long.
 It holds three groups of two occurrence references and two pick identifiers.
 The groups start at offsets 8, 60 and 124. In each group, the two
 `u32` occurrence references precede the two `u32` pick identifiers.
-The stored order of all six reference slots is retained, including repeats.
+Two reference slots can name the same occurrence.
 
 A `CLSID_SECenterPlaneConstraint` object is 52 bytes long.
 Four `u32` occurrence references start at offset 8. Four `u32` pick
