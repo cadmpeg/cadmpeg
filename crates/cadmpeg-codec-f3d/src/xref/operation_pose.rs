@@ -836,7 +836,7 @@ pub(crate) fn project_in_members(
         .count();
     if path_ordinals != 0 {
         losses.push(F3dLossCode::OperationPosePathOrdinalAssumed.note(format!(
-            "{path_ordinals} occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-520)."
+            "{path_ordinals} occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-1192)."
         )));
     }
     let assumed_versions = applied
@@ -849,7 +849,7 @@ pub(crate) fn project_in_members(
         .count();
     if assumed_versions != 0 {
         losses.push(F3dLossCode::OperationPoseVersionAssumed.note(format!(
-            "{assumed_versions} occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-520)."
+            "{assumed_versions} occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-1192)."
         )));
     }
     if !applied.is_empty() {

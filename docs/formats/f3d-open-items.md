@@ -130,7 +130,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A field or an order rule that selects the live envelope. The state bytes decide whether the feature is suppressed and the rolled-back flag decides where the timeline marker stands, so the selection changes the evaluated design.
 
-### DR-520. Operation tables with an empty path, path ordinals, or version two or three
+### DR-1192. Operation tables with an empty path, path ordinals, or version two or three
 
 **Question.** How does an operation table with an empty occurrence path select an occurrence, its final pose, and the saved operation state? What do the path-ordinal values select? Which pose does the final entry of a version-two or version-three direct table give?
 
