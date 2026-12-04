@@ -25,20 +25,20 @@ use crate::design::construction::{kinds, Construction, ScalarDimension};
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::feature::LinkState;
+use crate::design::ids::FeatureId;
 use crate::design::ids::SpatialSketchConstraintId;
+use crate::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 use crate::design::names::{InstanceIndex, NativeName};
 use crate::design::options::{NativeOptions, ProjectionDirection};
 use crate::design::selection::{OrderedSelection, PrincipalEntity, SetSelection};
-use crate::features::geometry::FinitePoint3;
-use crate::features::FeatureId;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::ids::Identity;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
-use crate::sketches::{
-    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-};
 use crate::topology::IncreasingParameterInterval;
+use crate::units::FinitePoint3;
 use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
 
 /// A planar sketch: entities in sketch coordinates on a placed plane.

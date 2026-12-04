@@ -88,7 +88,7 @@ fn parameter<'a>(
 
 fn source_references(
     parameter: &cadmpeg_ir::design::parameter::DesignParameter,
-) -> Vec<cadmpeg_ir::features::ParameterId> {
+) -> Vec<cadmpeg_ir::design::ids::ParameterId> {
     use cadmpeg_ir::design::{
         dimension::RefTarget,
         expr::{Expression, ExpressionToken},

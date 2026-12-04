@@ -227,12 +227,8 @@ fn a_validation_error_in_the_written_document_is_record_invalid() {
     let point = &mut ir.geometry.points[0];
     let at = point.position().get();
     point.set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            at.x + 1.0,
-            at.y,
-            at.z,
-        ))
-        .unwrap(),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(at.x + 1.0, at.y, at.z))
+            .unwrap(),
     );
     let losses = plan_losses(&ir);
     assert!(loss(&losses, "record.invalid").is_some(), "{losses:#?}");
@@ -245,7 +241,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
     let mut ir = written_cube();
     ir.design.parameters.push(DesignParameter {
-        id: cadmpeg_ir::features::ParameterId::mint("other:design:parameter#unset").unwrap(),
+        id: cadmpeg_ir::design::ids::ParameterId::mint("other:design:parameter#unset").unwrap(),
         scope: cadmpeg_ir::ids::ProductDefinitionId::mint("other:model:definition#part").unwrap(),
         owner: None,
         position: None,

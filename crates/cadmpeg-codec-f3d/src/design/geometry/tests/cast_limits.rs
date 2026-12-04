@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::sketches::{SketchEntity, SketchGeometry};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn rectangle_profiles(offset: f64, transpose: bool) -> usize {
     let sketch = SketchId::mint("f3d:model:sketch#cell-limit").expect("fixture sketch ID");

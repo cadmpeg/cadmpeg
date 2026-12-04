@@ -7,11 +7,11 @@ use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
     SketchPlacement, SketchProfiles,
 };
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::{
     finalize_unread_marker_entities, project_marker_backed_sketches, HeldMarkerGeometry,

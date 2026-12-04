@@ -739,9 +739,7 @@ impl SourceFidelity {
     /// Whether `ir` is edited: whether `content_digest` is absent or differs
     /// from the SHA-256 of its canonical JSON (§3.1, Rule B). A document that
     /// has no canonical JSON, because it holds a non-finite number or nests
-    /// past the depth a default session admits, is edited. So is a document whose
-    /// arenas the CADIR wire omits differ from the baseline the decode wrapper
-    /// recorded in memory ([`crate::hash::omitted_arenas_edited`]).
+    /// past the depth a default session admits, is edited.
     ///
     /// # Errors
     ///
@@ -750,7 +748,7 @@ impl SourceFidelity {
         let same = self.content_digest.as_ref().is_some_and(|stored| {
             crate::hash::content_digest(ctx, ir).is_ok_and(|digest| digest == *stored)
         });
-        Ok(!same || crate::hash::omitted_arenas_edited(ctx, ir).unwrap_or(true))
+        Ok(!same)
     }
 
     /// Append source metadata after checking every table for collisions.

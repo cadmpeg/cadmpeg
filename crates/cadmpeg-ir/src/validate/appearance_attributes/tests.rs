@@ -6,8 +6,8 @@ use cadmpeg_core::decode::ContentScope;
 
 use crate::appearance::{Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget};
 use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use crate::design::ids::ParameterId;
 use crate::examples::unit_cube;
-use crate::features::ParameterId;
 use crate::ids::{AppearanceId, AttributeId};
 use crate::report::check::Check;
 use crate::validate::validate_neutral;
@@ -108,12 +108,12 @@ fn each_target_arm_names_a_record_of_its_kind() {
             id("point"),
         ),
         (
-            AttributeTarget::Feature(crate::features::FeatureId::mint(id("feature")).unwrap()),
+            AttributeTarget::Feature(crate::design::ids::FeatureId::mint(id("feature")).unwrap()),
             "feature",
             id("feature"),
         ),
         (
-            AttributeTarget::Sketch(crate::sketches::SketchId::mint(id("sketch")).unwrap()),
+            AttributeTarget::Sketch(crate::design::ids::SketchId::mint(id("sketch")).unwrap()),
             "sketch",
             id("sketch"),
         ),
@@ -244,7 +244,7 @@ fn an_unresolved_binding_states_what_the_decoder_read_and_no_instance() {
             binding.target.state = Some(crate::design::refs::StateRef {
                 configuration: None,
                 of: crate::design::refs::Evaluated::Tool(
-                    crate::features::FeatureId::mint("test:design:feature#1").unwrap(),
+                    crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
                 ),
             });
         }),
@@ -284,9 +284,11 @@ fn an_attribute_on_a_design_record_or_reading_a_parameter_needs_the_design_class
     ];
     for target in [
         AttributeTarget::Feature(
-            crate::features::FeatureId::mint("test:design:feature#1").unwrap(),
+            crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
         ),
-        AttributeTarget::Sketch(crate::sketches::SketchId::mint("test:design:sketch#1").unwrap()),
+        AttributeTarget::Sketch(
+            crate::design::ids::SketchId::mint("test:design:sketch#1").unwrap(),
+        ),
         AttributeTarget::Parameter(mass.clone()),
     ] {
         assert_eq!(scoped(target, Vec::new()), violation);
