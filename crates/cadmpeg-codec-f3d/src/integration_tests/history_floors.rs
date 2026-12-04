@@ -62,12 +62,9 @@ fn check_floor(name: &str, bytes: &[u8], floor: &Floor) {
             },
         )
         .unwrap_or_else(|error| panic!("{name}: {error}"));
-    let report = cadmpeg_ir::validate_neutral_with_source_fidelity(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        decoded.report().losses.clone(),
-    )
-    .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let report =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(decoded.ir(), decoded.source_fidelity())
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
     let errors = report
         .findings
         .iter()

@@ -1571,7 +1571,7 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
     });
     unordered.design.scopes[0].roots.push(group);
     let findings_of = |ir: &cadmpeg_ir::CadIr| {
-        cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
+        cadmpeg_ir::validate::validate_neutral(ir)
             .unwrap()
             .findings
             .iter()
