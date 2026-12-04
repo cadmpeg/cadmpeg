@@ -102,6 +102,8 @@ const VISIBGEOM: &str = "VisibGeom";
 /// systems, so this selector, rather than another unit-name string, is
 /// authoritative.
 const PRINCIPAL_UNIT_ID: &[u8] = b"_principal_sys_units_id\0";
+/// Relative agreement of transverse bounds in ordered sweep caps.
+const EPS_SWEEP_CAP_BOUNDS: f64 = 1.0e-9;
 
 /// The persistence layout families ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). Dispatched structurally, not per-file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3267,7 +3269,8 @@ pub(crate) fn scan_bytes<'a>(
             let differs = (0..3).filter(|&i| i != axis).any(|i| {
                 (0..2).any(|corner| match (first[corner][i], second[corner][i]) {
                     (Some(left), Some(right)) => {
-                        (left - right).abs() > 1.0e-9 * left.abs().max(right.abs()).max(1.0)
+                        (left - right).abs()
+                            > EPS_SWEEP_CAP_BOUNDS * left.abs().max(right.abs()).max(1.0)
                     }
                     _ => false,
                 })

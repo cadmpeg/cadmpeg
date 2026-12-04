@@ -77,6 +77,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// [`PlaneFrame::new`] and [`CoordinateFrame::new`] restate these conditions at the
 /// tolerances the design layer checks, so this narrower bound is what decides which matrices become a datum plane or a coordinate system.
 const EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL: f64 = 1.0e-12;
+/// Agreement of independently inferred sweep travel directions.
+const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
 
 pub(super) fn thicken_operation(
     scan: &ContainerScan,
@@ -248,7 +250,7 @@ pub(super) fn linear_extrusion_extent_and_direction(
     }
     match (cap, extent) {
         (Some((None, cap_direction)), Some((extent, direction)))
-            if dot(cap_direction, direction) >= 1.0 - 1.0e-9 =>
+            if dot(cap_direction, direction) >= 1.0 - EPS_SWEEP_DIRECTION_AGREEMENT =>
         {
             Ok(Some((Some(extent), direction)))
         }
