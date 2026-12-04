@@ -19,7 +19,6 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonZeroLength;
-use std::collections::BTreeMap;
 
 /// General reconstructed sweep-extent geometry tolerance.
 const EPS_SWEEP_EXTENT_GEOMETRY: f64 = 1.0e-9;
@@ -496,66 +495,6 @@ pub(in super::super) fn nurbs_translation_span(
     }
 }
 
-/// The end-cap plane of a uniquely owned generated extrusion table.
-fn generated_nurbs_end_cap(
-    scan: &ContainerScan,
-    ir: &CadIr,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-    feature_id: u32,
-    local_planes: &BTreeMap<u32, PlaneEquation>,
-    visible: &crate::decode::uniqueness::UniqueById<'_, crate::surface::SurfaceRow>,
-) -> Option<PlaneEquation> {
-    let table = exactly_one(
-        scan.features
-            .entity_tables
-            .iter()
-            .filter(|table| table.feature_id == feature_id && table.table_class_id == 29),
-    )?;
-    let mut start = None;
-    let mut end = None;
-    let mut linked_sides = 0;
-    for entry in &table.entries {
-        match (entry.class_id(), entry.source_entity_id()) {
-            (204, None) if start.replace(entry.entity_id).is_none() => {}
-            (203, None) if end.replace(entry.entity_id).is_none() => {}
-            (200, Some(_)) => {
-                let row = visible.get(entry.entity_id)?;
-                (row.feature_id == feature_id
-                    && matches!(
-                        row.kind,
-                        crate::surface::SurfaceKind::Plane
-                            | crate::surface::SurfaceKind::Extrusion(_)
-                    ))
-                .then_some(())?;
-                linked_sides += 1;
-            }
-            (200, None) => {
-                let row = visible.get(entry.entity_id)?;
-                (row.feature_id == feature_id
-                    && matches!(row.kind, crate::surface::SurfaceKind::Extrusion(_)))
-                .then_some(())?;
-            }
-            _ => return None,
-        }
-    }
-    (linked_sides > 0).then_some(())?;
-    let start = start?;
-    let end = end?;
-    (start != end).then_some(())?;
-    for id in [start, end] {
-        let row = exactly_one(
-            scan.surfaces
-                .rows
-                .iter()
-                .chain(&scan.surfaces.nonvisible_rows)
-                .filter(|row| row.id == id),
-        )?;
-        (row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane)
-            .then_some(())?;
-    }
-    reconciled_model_plane(local_planes, ir, source_carriers, end)
-}
-
 pub(in super::super) fn generated_nurbs_translation_extent(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -632,14 +571,57 @@ pub(in super::super) fn generated_nurbs_translation_extent(
     if !saw_row || carriers.is_empty() {
         return Ok(None);
     }
-    let end_cap = generated_nurbs_end_cap(
-        scan,
-        ir,
-        source_carriers,
-        feature_id,
-        &local_planes,
-        &visible,
-    );
+    let end_cap = (|| {
+        let table = exactly_one(
+            scan.features
+                .entity_tables
+                .iter()
+                .filter(|table| table.feature_id == feature_id && table.table_class_id == 29),
+        )?;
+        let mut start = None;
+        let mut end = None;
+        let mut linked_sides = 0;
+        for entry in &table.entries {
+            match (entry.class_id(), entry.source_entity_id()) {
+                (204, None) if start.replace(entry.entity_id).is_none() => {}
+                (203, None) if end.replace(entry.entity_id).is_none() => {}
+                (200, Some(_)) => {
+                    let row = visible.get(entry.entity_id)?;
+                    (row.feature_id == feature_id
+                        && matches!(
+                            row.kind,
+                            crate::surface::SurfaceKind::Plane
+                                | crate::surface::SurfaceKind::Extrusion(_)
+                        ))
+                    .then_some(())?;
+                    linked_sides += 1;
+                }
+                (200, None) => {
+                    let row = visible.get(entry.entity_id)?;
+                    (row.feature_id == feature_id
+                        && matches!(row.kind, crate::surface::SurfaceKind::Extrusion(_)))
+                    .then_some(())?;
+                }
+                _ => return None,
+            }
+        }
+        (linked_sides > 0).then_some(())?;
+        let start = start?;
+        let end = end?;
+        (start != end).then_some(())?;
+        for id in [start, end] {
+            let row = exactly_one(
+                scan.surfaces
+                    .rows
+                    .iter()
+                    .chain(&scan.surfaces.nonvisible_rows)
+                    .filter(|row| row.id == id),
+            )?;
+            (row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane)
+                .then_some(())?;
+        }
+        reconciled_model_plane(&local_planes, ir, source_carriers, end)
+    })();
     Ok(blind_extrusion_from_carriers(
         &carriers, &planes, transform, end_cap,
     ))

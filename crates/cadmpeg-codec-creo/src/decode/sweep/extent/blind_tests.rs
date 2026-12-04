@@ -3,8 +3,8 @@
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::ExtrudeExtent;
 use crate::decode::sweep::extent::{
-    blind_extrusion_from_carriers, generated_nurbs_end_cap, generated_rectilinear_plane_extent,
-    ExtrusionCarrierSpan,
+    blind_extrusion_from_carriers, generated_nurbs_translation_extent,
+    generated_rectilinear_plane_extent, ExtrusionCarrierSpan,
 };
 use crate::decode::sweep::planes::{generated_cap_plane_extent, ordered_parallel_cap_extent};
 use cadmpeg_ir::document::CadIr;
@@ -86,6 +86,7 @@ fn stored_end_cap_orients_a_unidirectional_carrier() {
 fn end_cap_role_accepts_an_owned_nonvisible_start_and_unlinked_side() {
     use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
     use crate::surface::{BoundaryType, ExtrusionVariant, SurfaceKind, SurfaceRow};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     let entry = |id, class, source| FeatureEntityTableEntry {
         entity_id: id,
         payload: entry_payload(class, source, None, None),
@@ -129,42 +130,56 @@ fn end_cap_role_accepts_an_owned_nonvisible_start_and_unlinked_side() {
             SurfaceKind::Extrusion(ExtrusionVariant::TabulatedCylinder),
         ),
     ]);
+    let carrier = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 2.0)],
+                vec![Point3::new(1.0, 1.0, 0.0), Point3::new(1.0, 1.0, 2.0)],
+                vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 0.0, 2.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("valid translated carrier");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, -1.0, 0.0),
-                Vector3::new(0.0, -1.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid plane"),
-        )),
-        source_object: None,
-    });
+    ir.geometry.surfaces.extend([
+        Surface {
+            id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, -1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("valid plane"),
+            )),
+            source_object: None,
+        },
+        Surface {
+            id: SurfaceId::mint("creo:visibgeom:surface#33".to_string()).expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(carrier)),
+            source_object: None,
+        },
+        Surface {
+            id: SurfaceId::mint("creo:visibgeom:surface#34".to_string()).expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            source_object: None,
+        },
+    ]);
     let sources = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let visible = crate::decode::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
-    let plane = generated_nurbs_end_cap(
-        &scan,
-        &ir,
-        &sources,
-        7,
-        &std::collections::BTreeMap::new(),
-        &visible,
-    )
-    .expect("the unique owned cap pair identifies the end");
-    assert_eq!(plane.origin, [0.0, -1.0, 0.0]);
+    let length = NonZeroLength::new(2.0).expect("nonzero length fixture");
+    assert_eq!(
+        generated_nurbs_translation_extent(&scan, &ir, &sources, 7, None).expect("admitted extent"),
+        Some((ExtrudeExtent::OneSided(length), [0.0, 0.0, -1.0])),
+    );
     scan.surfaces.rows[2].kind = SurfaceKind::Plane;
-    let visible = crate::decode::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
-    assert!(generated_nurbs_end_cap(
-        &scan,
-        &ir,
-        &sources,
-        7,
-        &std::collections::BTreeMap::new(),
-        &visible
-    )
-    .is_none());
+    assert_eq!(
+        generated_nurbs_translation_extent(&scan, &ir, &sources, 7, None).expect("admitted extent"),
+        Some((ExtrudeExtent::OneSided(length), [0.0, 0.0, 1.0])),
+    );
 }
 
 #[test]

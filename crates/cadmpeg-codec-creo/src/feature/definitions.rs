@@ -6986,8 +6986,15 @@ fn definitions_in_ranges(
                 let owner = parameter_frame_owner(payload, field_offset, body_end);
                 let decoded_values = if kind == FeatureParameterFrameKind::LocalSystem
                     && owner == FeatureParameterFrameOwner::SectionLocation
-                {
-                    scalar::decode_section_location_slots(&body, &cache)
+                    && scalar::decode_compact_plane_rotation(&body, &cache)
+                        .and_then(Result::ok)
+                        .is_some_and(|frame| {
+                            frame.get()
+                                == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+                        }) {
+                    cadmpeg_ir::units::FiniteVector::new([
+                        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+                    ])
                 } else {
                     scalar::decode_feature_local_system_slots(&body, &cache)
                 };
