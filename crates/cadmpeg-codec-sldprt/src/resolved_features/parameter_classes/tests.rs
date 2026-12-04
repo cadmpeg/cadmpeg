@@ -323,6 +323,35 @@ fn the_parameter_class_decides_an_ambiguous_zero_cell() {
 }
 
 #[test]
+fn a_proven_real_class_recovers_a_framing_ambiguous_scalar() {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
+    let mut lane = stream.lane();
+    assert_eq!(lane.scalars[0].value, None);
+    super::recover_real_cells(&mut lane, None);
+    assert_eq!(lane.scalars[0].value.unwrap().get(), 0.0);
+
+    let mut length = Stream::compound();
+    length
+        .declare("moLengthParameter_c")
+        .count("D1", COMPACT_SCALAR_HEADER, 0x3fe8_0000, 7);
+    let mut lane = length.lane();
+    assert_eq!(lane.scalars[0].value, None);
+    super::recover_real_cells(&mut lane, None);
+    assert_eq!(lane.scalars[0].value.unwrap().get(), 0.75);
+
+    let mut count = Stream::compound();
+    count
+        .declare("moIntegerParameter_c")
+        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
+    let mut lane = count.lane();
+    super::recover_real_cells(&mut lane, None);
+    assert_eq!(lane.scalars[0].value, None);
+}
+
+#[test]
 fn a_length_class_does_not_turn_a_count_framed_cell_into_an_f64() {
     let mut stream = Stream::compound();
     stream

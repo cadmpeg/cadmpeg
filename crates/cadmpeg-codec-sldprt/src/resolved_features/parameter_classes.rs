@@ -214,6 +214,31 @@ pub(crate) fn stated_parameters<'l>(
         .collect()
 }
 
+/// Recover real cells whose framing was ambiguous until their class was read.
+pub(super) fn recover_real_cells(
+    lane: &mut FeatureInputLane,
+    configuration: Option<&ConfigurationMap>,
+) {
+    let values = stated_parameters(lane, configuration)
+        .into_iter()
+        .filter_map(|(id, statement)| match statement {
+            Statement::Parameter(
+                StatedParameter::Length(value)
+                | StatedParameter::Angle(value)
+                | StatedParameter::Scaler(value),
+            ) => Some((id.to_owned(), value)),
+            _ => None,
+        })
+        .collect::<HashMap<_, _>>();
+    for scalar in &mut lane.scalars {
+        if scalar.value.is_none() && scalar.object_id.is_some() {
+            scalar.value = values
+                .get(&scalar.id)
+                .and_then(|value| cadmpeg_ir::scalar::FiniteReal::new(*value));
+        }
+    }
+}
+
 /// The parameter class of the relation class declared in place before the
 /// parameter-class token of the name record at `name` (§2): its declaration
 /// ends where the token form's relation token ends, at prefix +2, and the
