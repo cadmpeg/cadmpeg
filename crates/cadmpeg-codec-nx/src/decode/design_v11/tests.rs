@@ -1189,7 +1189,7 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
         match addend.value {
             Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => {
                 Some(Value::Number {
-                    value: value.get(),
+                    value,
                     quantity: cadmpeg_ir::design::units::Quantity::LENGTH,
                 })
             }
@@ -1200,7 +1200,7 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     assert_eq!(
         evaluated,
         Value::Number {
-            value: 25.0,
+            value: cadmpeg_ir::scalar::FiniteReal::new(25.0).unwrap(),
             quantity: cadmpeg_ir::design::units::Quantity::LENGTH,
         }
     );
