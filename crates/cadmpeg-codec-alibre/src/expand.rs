@@ -21,7 +21,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::options::NativeOptions;
@@ -32,8 +32,6 @@ use cadmpeg_ir::design::selection::{
     StepRef,
 };
 use cadmpeg_ir::document::{CadIr, SourceMeta};
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -43,7 +41,7 @@ use cadmpeg_ir::products::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::assembly::{
     self, Assembly, Constraint, Datum, DatumKind, Datums, Inclusion, MateKind, Placement, Target,
@@ -240,7 +238,7 @@ pub(crate) fn decode_assembly<'a>(
         expansion.occurrences += 1;
         ctx.charge_entities(1, "place Alibre occurrence")?;
         let prototype = component(ctx, anchor, inclusion, &mut build, expansion)?;
-        owned.push(place(&mut build, &model, inclusion, prototype.clone())?);
+        owned.push(place(ctx, &mut build, &model, inclusion, prototype.clone())?);
         prototypes.push(prototype);
     }
     if !build.unplaced.is_empty() {
@@ -840,6 +838,7 @@ fn decode_file<'a>(
 
 /// The occurrence an inclusion places, stated in the build; its identity.
 fn place(
+    ctx: &DecodeContext<'_>,
     build: &mut Build,
     model: &Assembly,
     inclusion: &Inclusion,
@@ -869,12 +868,23 @@ fn place(
     let ordinal = next(counter)?;
     let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
     occurrence.name = Some(format!("{file}<{ordinal}>"));
-    // The stored GUID tells two occurrences of one component apart in the
-    // source file.
-    occurrence.native_ref = inclusion
-        .guid
-        .as_ref()
-        .map(|guid| format!("alibre:model:inclusion#{guid}"));
+    if let Some(guid) = &inclusion.guid {
+        ctx.charge_entities(1, "store Alibre inclusion native record")?;
+        let id = Identity::new(format!("alibre:model:inclusion#{guid}"))
+            .map_err(CodecError::malformed)?;
+        let mut fields = serde_json::Map::new();
+        fields.insert("guid".to_owned(), serde_json::Value::String(guid.clone()));
+        let record = cadmpeg_ir::NativeRecord::new(id.clone(), fields)?;
+        build
+            .ir
+            .native
+            .namespace_mut(cadmpeg_ir::codec_id!("alibre"))
+            .arenas_mut()
+            .entry(cadmpeg_core::nonblank_literal!("inclusions"))
+            .or_default()
+            .push(record);
+        occurrence.native_ref = Some(id);
+    }
     // An inclusion without a member of its own states no hidden flag.
     occurrence.visible = evidence.then_some(!hidden);
     occurrence.suppressed =
@@ -1355,6 +1365,7 @@ fn constrain(
             cadmpeg_ir::identity_key!("constraints"),
         ));
         build.ir.design.containers.push(Container::Unordered {
+            name: None,
             id: group.clone(),
             kind: UnorderedKind::Group,
             members: joints

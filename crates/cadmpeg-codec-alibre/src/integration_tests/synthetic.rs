@@ -821,7 +821,12 @@ fn the_occurrence_carries_the_guid_of_its_inclusion() {
     );
     let guids: Vec<_> = ["asm_box<1>", "asm_cylinder<1>", "asm_box<2>"]
         .iter()
-        .map(|name| named(result.ir(), name).native_ref.clone())
+        .map(|name| {
+            named(result.ir(), name)
+                .native_ref
+                .as_ref()
+                .map(|id| id.as_str().to_owned())
+        })
         .collect();
     assert_eq!(
         guids,
