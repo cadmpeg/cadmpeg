@@ -403,7 +403,7 @@ pub(crate) fn serialized_hole_profiles<'a>(
             let following = position < source
                 && source - position <= 2
                 && profile_source > source
-                && profile_source - source <= 2;
+                && (profile_source - source <= 2 || position.checked_add(1) == Some(source));
             let following_position = source.checked_add(1) == Some(position)
                 && position.checked_add(2) == Some(profile_source);
             if !between && !preceding && !following && !following_position {
