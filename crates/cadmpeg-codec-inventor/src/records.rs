@@ -857,7 +857,6 @@ mod tests {
         synthetic_meta_table_body, Cursor, TERMINAL_ID_LEN,
     };
     use crate::layout::meta_body_prefix as meta_prefix;
-    use crate::layout::meta_reverse_header as reverse_header;
     use crate::test_support::test_fixtures::push_u32;
     use crate::test_support::truncation::located_truncation;
     use cadmpeg_core::decode::{DecodeContext, View};
