@@ -7,15 +7,15 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3, FiniteVector3};
 
 use super::maps::{BodyOperand, ProfileRead};
 
@@ -49,7 +49,7 @@ pub(crate) enum TrimSide {
 }
 
 /// Where an extrusion plane came from.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum PlaneSource {
     WorkPlane,
     WorkPoint,
@@ -58,7 +58,7 @@ pub(crate) enum PlaneSource {
 
 /// A plane the record names, with the frame it resolved.
 /// A plane with a direction in it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct PlaneFrame {
     pub(crate) origin: FinitePoint3,
     pub(crate) normal: FeatureDirection3,
@@ -77,7 +77,7 @@ impl PlaneFrame {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct PlaneTarget {
     pub(crate) plane: PlaneFrame,
     pub(crate) native: NonBlankString,
@@ -85,7 +85,7 @@ pub(crate) struct PlaneTarget {
 }
 
 /// Where one side of an extrusion stops.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Termination {
     Blind(NonZeroLength),
     ThroughAll,
@@ -95,14 +95,14 @@ pub(crate) enum Termination {
 }
 
 /// One extrusion side: where it stops, and the draft the record stores.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Side {
     pub(crate) termination: Termination,
     pub(crate) draft: Option<SlopeAngle>,
 }
 
 /// How far an extrusion travels.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Extent {
     One(Side),
     Two { first: Side, second: Side },
@@ -110,7 +110,7 @@ pub(crate) enum Extent {
 }
 
 /// Where an extrusion starts.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) enum ExtrudeOrigin {
     ProfilePlane,
     Plane(PlaneTarget),
@@ -153,10 +153,7 @@ pub(crate) enum PatternLaw {
 #[derive(Clone)]
 pub(crate) enum PathRead {
     Native(String),
-    Curves {
-        sketch: SketchId,
-        curves: Vec<SketchEntityId>,
-    },
+    Curves { curves: Vec<SketchEntityId> },
 }
 
 /// What partitions a body.
@@ -487,20 +484,6 @@ impl Operation {
         })
     }
 
-    /// Drop the draft or neutral factor a partial statement retries without.
-    /// Returns whether the record held one.
-    pub(crate) fn clear_partial(&mut self) -> bool {
-        match self {
-            Self::Extrude { extent, .. } => {
-                let had = extent_has_draft(extent);
-                clear_extent_draft(extent);
-                had
-            }
-            Self::Contour { neutral, .. } => neutral.take().is_some(),
-            _ => false,
-        }
-    }
-
     /// An operand the record holds that this decoder does not read.
     pub(crate) fn marks_unstated(&self) -> bool {
         matches!(
@@ -631,20 +614,6 @@ impl Operation {
             _ => None,
         }
     }
-
-    /// Datum planes this operation depends on.
-    pub(crate) fn plane_dependencies(&self) -> Vec<FeatureId> {
-        match self {
-            Self::TrimAtPlane { plane, .. } | Self::SplitFace { plane, .. } => {
-                vec![plane.clone()]
-            }
-            Self::SplitBody {
-                tool: SplitTool::Plane { plane },
-                ..
-            } => vec![plane.clone()],
-            _ => Vec::new(),
-        }
-    }
 }
 
 /// The operation records, keyed by the record id of their feature.
@@ -652,20 +621,3 @@ pub(crate) type Operations = std::collections::BTreeMap<String, Operation>;
 
 /// No operation records. Design tests that build none pass this.
 pub(crate) const NO_OPERATIONS: Operations = Operations::new();
-
-fn extent_has_draft(extent: &Extent) -> bool {
-    match extent {
-        Extent::One(side) | Extent::Symmetric(side) => side.draft.is_some(),
-        Extent::Two { first, second } => first.draft.is_some() || second.draft.is_some(),
-    }
-}
-
-fn clear_extent_draft(extent: &mut Extent) {
-    match extent {
-        Extent::One(side) | Extent::Symmetric(side) => side.draft = None,
-        Extent::Two { first, second } => {
-            first.draft = None;
-            second.draft = None;
-        }
-    }
-}

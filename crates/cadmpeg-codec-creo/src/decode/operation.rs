@@ -9,14 +9,14 @@ use std::collections::BTreeSet;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::units::{Tolerances, UnitVector3};
 
 use super::build::units::{
@@ -317,10 +317,8 @@ pub(super) enum HelixAxis {
     },
     /// A helix in a frame the decoder does not read.
     Native {
-        record: NonBlankString,
         radius: PositiveLength,
         rise: Length,
-        pitch: Length,
     },
 }
 
@@ -337,8 +335,6 @@ pub(super) enum TreeNode {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Operation {
     Sketch(Option<SketchId>),
-    /// A section no feature lists. Its record is for the arena copy alone.
-    Section(SketchId),
     DatumPlane(Option<PlaneFrame>),
     CoordinateSystem(Option<CoordinateFrame>),
     /// A feature that geometry names and no row lists.
@@ -368,8 +364,6 @@ pub(super) enum Operation {
     CurveEquation {
         /// The frame the relation's coordinates are in.
         frame: Option<CoordinateFrame>,
-        entity_id: u32,
-        assignments: usize,
     },
     /// An operation whose meaning is not established.
     Native {
@@ -388,10 +382,9 @@ impl Operation {
         };
         match &mut stored {
             Self::DatumPlane(Some(frame)) => scale_finite_point3(&mut frame.origin, scale)?,
-            Self::CoordinateSystem(Some(frame))
-            | Self::CurveEquation {
-                frame: Some(frame), ..
-            } => scale_finite_point3(&mut frame.origin, scale)?,
+            Self::CoordinateSystem(Some(frame)) | Self::CurveEquation { frame: Some(frame) } => {
+                scale_finite_point3(&mut frame.origin, scale)?;
+            }
             Self::Extrude(extrude) => match &mut extrude.extent {
                 Some(ExtrudeExtent::OneSided(length) | ExtrudeExtent::Symmetric(length)) => {
                     scale_nonzero_length(length, scale)?;
@@ -451,19 +444,12 @@ impl Operation {
                     scale_positive_length(radius, scale)?;
                     scale_nonzero_length(pitch, scale)?;
                 }
-                HelixAxis::Native {
-                    radius,
-                    rise,
-                    pitch,
-                    ..
-                } => {
+                HelixAxis::Native { radius, rise } => {
                     scale_positive_length(radius, scale)?;
                     scale_length(rise, scale)?;
-                    scale_length(pitch, scale)?;
                 }
             },
             Self::Sketch(_)
-            | Self::Section(_)
             | Self::DatumPlane(None)
             | Self::CoordinateSystem(None)
             | Self::StoredGeometry

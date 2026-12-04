@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::FeatureResultTopologyId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::decode::Coverage;
 use cadmpeg_ir::scalar::{NonZeroLength, PositiveAngle, PositiveLength};
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 
 use super::*;
 use crate::decode::operation::{
@@ -24,7 +23,7 @@ fn record(operation: Operation) -> FeatureRecord {
 
 fn coverage(scan: &ContainerScan, operation: Operation) -> Coverage {
     let mut coverage = Coverage::default();
-    collect_feature_coverage(scan, &[record(operation)], &[], 0, &mut coverage);
+    collect_feature_coverage(scan, &[record(operation)], 0, &mut coverage);
     coverage
 }
 
@@ -94,7 +93,6 @@ fn a_file_without_features_states_every_measure_as_zero() {
     let mut coverage = Coverage::default();
     collect_feature_coverage(
         &crate::test_support::empty_container_scan(),
-        &[],
         &[],
         0,
         &mut coverage,
@@ -385,36 +383,7 @@ fn an_operation_whose_operands_have_no_reading_counts_as_incomplete() {
     };
     assert_eq!(counted(native), set(&["native"]));
     assert_eq!(
-        counted(Operation::CurveEquation {
-            frame: None,
-            entity_id: 7,
-            assignments: 3,
-        }),
+        counted(Operation::CurveEquation { frame: None }),
         set(&["native"])
     );
-}
-
-#[test]
-fn coverage_counts_the_results_and_their_edges() {
-    let mut coverage = Coverage::default();
-    collect_feature_coverage(
-        &crate::test_support::empty_container_scan(),
-        &[record(Operation::StoredGeometry)],
-        &[FeatureResult {
-            feature: FeatureId::mint("creo:model:feature#40").expect("feature id"),
-            surfaces: vec![7],
-            curves: vec![8, 9],
-            copy: FeatureResultTopologyId::mint("creo:model:feature-result-topology#40")
-                .expect("result id"),
-        }],
-        0,
-        &mut coverage,
-    );
-    for (key, count) in [
-        ("transferred_feature_count", 1),
-        ("transferred_feature_result_topology_count", 1),
-        ("transferred_feature_result_edge_count", 2),
-    ] {
-        assert_eq!(coverage.get(key), Some(&count), "{key}");
-    }
 }

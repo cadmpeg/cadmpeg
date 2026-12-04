@@ -125,7 +125,7 @@ pub(crate) fn losses(projected: usize) -> Vec<cadmpeg_ir::report::loss::LossNote
         return Vec::new();
     }
     vec![crate::loss::InventorLossCode::FeatureStitchControlsNative.note(format!(
-        "Typed {projected} Stitch Surface feature(s) as knits of their operand collection; the two Boolean controls stay source properties, and the length role, the centimetre unit, and the tolerance meaning of slot 4 are assumed from its position."
+        "Typed {projected} Stitch Surface feature(s) as knits of their operand collection; the two Boolean controls remain in native feature-property records, and the length role, the centimetre unit, and the tolerance meaning of slot 4 are assumed from its position."
     ))]
 }
 

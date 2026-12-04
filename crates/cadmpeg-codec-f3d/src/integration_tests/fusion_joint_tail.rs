@@ -14,8 +14,7 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
     let result = F3dCodec
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let joints = result
         .ir()

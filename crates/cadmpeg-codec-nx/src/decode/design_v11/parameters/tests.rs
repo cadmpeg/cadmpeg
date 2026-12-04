@@ -46,6 +46,19 @@ fn projected(records: &[serde_json::Value]) -> Vec<DesignParameter> {
     read(records).stated
 }
 
+#[test]
+fn expression_keeps_its_table_marker() {
+    let parameters = projected(&[parameter("1", "p1", "millimeter", "2")]);
+    assert_eq!(
+        parameters[0]
+            .native_options
+            .get("nx:expression-table-marker"),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("hostglobalvariables")
+        )))
+    );
+}
+
 fn read(records: &[serde_json::Value]) -> Parameters {
     let mut ir = CadIr::empty();
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -381,5 +394,61 @@ fn an_unread_unit_or_name_is_unread() {
             "nx:om-entry-0:parameter#h",
             "nx:om-entry-0:parameter#j",
         ]
+    );
+}
+
+#[test]
+fn a_declaration_cache_is_used_in_the_declared_unit() {
+    let mut ir = CadIr::empty();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
+    let mut expression = parameter("1", "p1", "inch", "1 / 2");
+    expression["declaration"] = json!("nx:om:declaration#1");
+    namespace
+        .set_arena(&ctx, "expressions", &[expression])
+        .unwrap();
+    namespace
+        .set_arena(
+            &ctx,
+            "expression_declarations",
+            &[json!({
+                "id": "nx:om:declaration#1", "object_id": 1, "record": "record",
+                "name": "p1", "parameter_index": 1, "cached_value": 0.5,
+                "source_entry": "om", "source_offset": 0
+            })],
+        )
+        .unwrap();
+    let scope = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
+    let parameters = state(&ir, &[], &scope, &mut Vec::new()).unwrap();
+    assert_eq!(
+        parameters.stated[0].value,
+        Some(ParameterValue::Number(FiniteReal::new(12.7).unwrap()))
+    );
+    let mut first = parameter("1", "p1", "inch", "1 / 2");
+    let mut second = parameter("2", "p2", "inch", "1 / 2");
+    first["declaration"] = json!("nx:om:declaration#1");
+    second["declaration"] = json!("nx:om:declaration#1");
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+        .set_arena(&ctx, "expressions", &[first, second])
+        .unwrap();
+    let parameters = state(&ir, &[], &scope, &mut Vec::new()).unwrap();
+    assert!(parameters
+        .stated
+        .iter()
+        .all(|parameter| parameter.value.is_none()));
+}
+
+#[test]
+fn an_unindexed_cache_is_used_without_a_declaration() {
+    let mut expression = parameter("1", "p1", "millimeter", "11 / 2");
+    expression["cached_value"] = json!(5.5);
+    let parameters = projected(&[expression]);
+    assert_eq!(
+        parameters[0].value,
+        Some(ParameterValue::Number(FiniteReal::new(5.5).unwrap()))
     );
 }

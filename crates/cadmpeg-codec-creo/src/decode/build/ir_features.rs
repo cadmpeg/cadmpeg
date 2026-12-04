@@ -4,8 +4,8 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
@@ -14,7 +14,6 @@ use crate::feature::operations::{FeatureOperation, OperationKind};
 use crate::feature::rows::FeatureRow;
 use crate::feature::schema::SchemaClass;
 
-use super::super::arenas::ArenaCopy;
 use super::super::curve_expressions::transfer_curve_expression_features;
 use super::super::feature_history::axes::geometry_generator_features;
 use super::super::feature_history::dependencies::{
@@ -24,15 +23,13 @@ use super::super::feature_history::dimensions::transfer_feature_dimensions;
 use super::super::feature_history::draft::{
     datum_plane_operation, schema_operation, unbounded_feature_plane_operation,
 };
-use super::super::feature_history::knit::transfer_feature_results;
 use super::super::feature_history::link::link_feature_sketch_history;
 use super::super::feature_history::named::{named_operation_with, named_or_referenced_operation};
 use super::super::feature_history::outputs::{
-    feature_parameters, feature_reference_name, feature_source_properties_with, has_rejected_state,
-    insert_feature_source_property, schema_operation_kind, section_summary, FeatureOutputIndex,
-    SchemaClassList,
+    feature_parameters, feature_reference_name, has_rejected_state, schema_operation_kind,
+    FeatureOutputIndex,
 };
-use super::super::feature_record::{FeatureRecord, RowClass};
+use super::super::feature_record::FeatureRecord;
 use super::super::native::annotate;
 use super::super::operation::Operation;
 use super::super::sketch_ids::owning_feature_definition_ref;
@@ -40,7 +37,7 @@ use super::super::source_carriers::SourceUnitCarriers;
 use super::super::uniqueness::unique_feature_datum_plane;
 use crate::decode::sketch_transfer::recipe::{
     admitted_feature_recipe, current_feature_operation, feature_row_schema_classes,
-    row_feature_schema_classes, FeatureSchemaClasses,
+    FeatureSchemaClasses,
 };
 
 fn compose_feature_id(feature_id: u32) -> Result<IrFeatureId, cadmpeg_core::CodecError> {
@@ -52,37 +49,6 @@ fn compose_feature_id(feature_id: u32) -> Result<IrFeatureId, cadmpeg_core::Code
         namespace.kind()
     );
     IrFeatureId::mint(text).map_err(cadmpeg_core::CodecError::malformed)
-}
-
-/// States the parents of `edges`, pairs of a feature and its recipe parent,
-/// on the records of the features. A parent that does not precede its child is
-/// refused, and comes back with the reason.
-pub(in crate::decode) fn commit_regeneration_edges(
-    features: &mut [FeatureRecord],
-    edges: Vec<(IrFeatureId, IrFeatureId)>,
-) -> Vec<(IrFeatureId, IrFeatureId, String)> {
-    let ordinals = features
-        .iter()
-        .rev()
-        .map(|feature| (feature.id.clone(), feature.copy.ordinal))
-        .collect::<BTreeMap<_, _>>();
-    let mut refused = Vec::new();
-    for (child, parent) in edges {
-        let precedes = ordinals
-            .get(&parent)
-            .zip(ordinals.get(&child))
-            .is_some_and(|(parent, child)| parent < child);
-        if precedes {
-            for feature in features.iter_mut().filter(|feature| feature.id == child) {
-                feature.copy.regeneration_parent = Some(parent.clone());
-            }
-        } else {
-            let reason = format!("parent feature `{parent}` does not precede child `{child}`");
-            let reason = cadmpeg_core::CodecError::malformed(reason).to_string();
-            refused.push((child, parent, reason));
-        }
-    }
-    refused
 }
 
 pub(in crate::decode) fn refresh_feature_outputs(
@@ -261,18 +227,6 @@ fn datum_operation(scan: &ContainerScan, datum: &crate::datum::DatumPlaneRecord)
     }
 }
 
-fn row_class(scan: &ContainerScan, schema_class: Option<SchemaClass>, feature_id: u32) -> RowClass {
-    if let Some(class) = schema_class {
-        return RowClass::One(class);
-    }
-    let classes = feature_row_schema_classes(scan, feature_id);
-    if classes.is_empty() {
-        RowClass::Unstated
-    } else {
-        RowClass::Several(classes)
-    }
-}
-
 fn has_choices(scan: &ContainerScan, feature_id: u32) -> bool {
     scan.features
         .choice_fields
@@ -334,18 +288,12 @@ fn emit_operation_feature(
     };
     source_carriers.admit_feature(FeatureRecord {
         name,
-        class: row_class(scan, schema_class, feature_id),
+        class: schema_class,
+        row_classes: feature_row_schema_classes(scan, feature_id),
         family,
         choices: has_choices(scan, feature_id),
         parameters: feature_parameters(scan, feature_id),
         native_ref: owning_feature_definition_ref(scan, feature_id),
-        copy: ArenaCopy {
-            computed: section_summary(scan, feature_id),
-            source_properties: feature_source_properties_with(scan, schema_classes, feature_id),
-            source_tag: admitted_feature_recipe(scan, feature_id)
-                .map(|recipe| recipe.name().to_owned()),
-            ..ArenaCopy::default()
-        },
         ..FeatureRecord::new(id, read)
     })
 }
@@ -395,39 +343,13 @@ fn emit_row_feature(
             schema_classes,
         )?,
     };
-    let mut source_properties = feature_source_properties_with(scan, schema_classes, feature_id);
-    let row_schema_classes = row_feature_schema_classes(&scan.features.rows, feature_id);
-    if schema_class.is_none() {
-        insert_feature_source_property(
-            &mut source_properties,
-            "featdefs_schema_state",
-            if row_schema_classes.is_empty() {
-                "absent"
-            } else {
-                "ambiguous"
-            },
-        );
-    }
-    if !row_schema_classes.is_empty() {
-        insert_feature_source_property(
-            &mut source_properties,
-            "featdefs_row_schema_classes",
-            SchemaClassList(&row_schema_classes),
-        );
-    }
-    let label = format!("{kind} id {feature_id}");
     source_carriers.admit_feature(FeatureRecord {
         name,
-        class: row_class(scan, schema_class, feature_id),
+        class: schema_class,
+        row_classes: feature_row_schema_classes(scan, feature_id),
         choices: has_choices(scan, feature_id),
         parameters: feature_parameters(scan, feature_id),
         native_ref: owning_feature_definition_ref(scan, feature_id),
-        copy: ArenaCopy {
-            label: Some(label),
-            computed: section_summary(scan, feature_id),
-            source_properties,
-            ..ArenaCopy::default()
-        },
         ..FeatureRecord::new(id, read)
     })
 }
@@ -525,19 +447,17 @@ pub(super) fn finish_feature_transfers(
     annotations: &mut AnnotationBuilder,
     coverage: &mut cadmpeg_ir::report::decode::Coverage,
     source_carriers: &mut SourceUnitCarriers,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let prototype_feature_dependencies = surface_prototype_feature_dependencies(scan)?;
-    link_feature_sketch_history(scan, source_carriers.features_mut())?;
+    let feature_ids = source_carriers.feature_ids();
+    link_feature_sketch_history(scan, &feature_ids, source_carriers.features_mut())?;
     reconcile_feature_links(
         ctx,
         scan,
         ir,
         source_carriers,
         &prototype_feature_dependencies,
-        losses,
     )?;
-    transfer_feature_results(ctx, scan, source_carriers)?;
     let (transferred_feature_dimension_count, dimension_parameters) =
         transfer_feature_dimensions(ctx, scan, annotations, source_carriers)?;
     let transferred_curve_expression_parameter_count = transfer_curve_expression_features(
