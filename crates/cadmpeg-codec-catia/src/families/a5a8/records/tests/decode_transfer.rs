@@ -93,8 +93,8 @@ fn decode_float_packed_stream_transfers_an_inline_a8_surface_with_native_topolog
                 | cadmpeg_ir::report::loss::LossCategory::Topology
         ) || loss.severity != cadmpeg_ir::report::Severity::Blocking
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 

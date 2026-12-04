@@ -104,7 +104,7 @@ fn feature_named<'a>(ir: &'a CadIr, name: &str) -> &'a cadmpeg_ir::design::featu
 }
 
 pub(crate) fn assert_no_design_findings(ir: &CadIr) {
-    let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
     let design = report
         .findings
         .iter()

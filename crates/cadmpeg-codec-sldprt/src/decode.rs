@@ -3600,15 +3600,15 @@ fn build_geometry_report(
     append_parasolid_container_losses(scan, &mut losses);
     append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
-    Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    Ok({
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
-        ),
-        coverage: crate::archive::coverage(scan, ctx)?,
-        losses,
-        notes,
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.coverage = crate::archive::coverage(scan, ctx)?;
+        body.losses = losses;
+        body.notes = notes;
+        body
     })
 }
 
@@ -4651,15 +4651,15 @@ fn build_container_report(
     append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
 
-    Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    Ok({
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             false,
-        ),
-        coverage: crate::archive::coverage(scan, ctx)?,
-        losses,
-        notes,
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.coverage = crate::archive::coverage(scan, ctx)?;
+        body.losses = losses;
+        body.notes = notes;
+        body
     })
 }
 

@@ -239,10 +239,9 @@ struct Lost {
 
 fn session_failure(error: &CodecError) -> ReadFailure {
     match error {
-        CodecError::ResourceLimit(limit) => ReadFailure::ResourceLimit(ResourceLimit {
-            scope: LimitScope::Session,
-            ..*limit
-        }),
+        CodecError::ResourceLimit(limit) => {
+            ReadFailure::ResourceLimit((*limit).with_scope(LimitScope::Session))
+        }
         other => ReadFailure::Malformed(other.to_string()),
     }
 }
@@ -319,10 +318,8 @@ impl Reader<'_, '_> {
     }
 
     fn refuse(&mut self, limit: ResourceLimit) {
-        self.refusal.get_or_insert(ResourceLimit {
-            scope: LimitScope::Session,
-            ..limit
-        });
+        self.refusal
+            .get_or_insert(limit.with_scope(LimitScope::Session));
     }
 
     fn stopped(&mut self, stop: Option<text::Stop>) {
@@ -1100,10 +1097,9 @@ impl<'r, 'a> Reader<'r, 'a> {
             super::admit_state_chains(&document.design, &document.process, Cycles::End)
         });
         if let Some(limit) = ceiling {
-            return Err(ReadFailure::ResourceLimit(ResourceLimit {
-                scope: LimitScope::Session,
-                ..limit
-            }));
+            return Err(ReadFailure::ResourceLimit(
+                limit.with_scope(LimitScope::Session),
+            ));
         }
         let mut fidelity =
             SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(self.bytes));
@@ -1112,10 +1108,9 @@ impl<'r, 'a> Reader<'r, 'a> {
             if let Err(error) = part.commit(self.ctx, &mut document, &mut fidelity) {
                 match error {
                     CodecError::ResourceLimit(limit) => {
-                        return Err(ReadFailure::ResourceLimit(ResourceLimit {
-                            scope: LimitScope::Session,
-                            ..limit
-                        }));
+                        return Err(ReadFailure::ResourceLimit(
+                            limit.with_scope(LimitScope::Session),
+                        ));
                     }
                     other => self.report.push(
                         Cause::Unreadable.note(format!("a given-up part keeps no stub: {other}")),

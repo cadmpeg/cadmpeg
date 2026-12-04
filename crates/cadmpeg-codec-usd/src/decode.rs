@@ -31,9 +31,10 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     }
     let mut ir = CadIr::decoded(SourceMeta::classified(source.layers, attributes));
     ir.up_axis = Some(metrics.up_axis);
-    let mut body = DecodeBody {
-        losses: source.losses,
-        ..DecodeBody::new(DecodeTransfer::at(ctx.depth(), false))
+    let mut body = {
+        let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+        body.losses = source.losses;
+        body
     };
     if !ctx.container_only() {
         let layers = crate::layers::load(ctx, layer, source.package.take())?;

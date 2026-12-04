@@ -7,7 +7,7 @@ use std::time::Duration;
 fn bundle() -> Bundle {
     let mut document = cadmpeg_ir::examples::unit_cube().unwrap();
     document.geometry.points[0].set_position(Point3::new(50.0, 0.0, 0.0).try_into().unwrap());
-    let finding = cadmpeg_ir::validate_neutral(&document, Vec::new())
+    let finding = cadmpeg_ir::validate_neutral(&document)
         .unwrap()
         .findings
         .into_iter()
@@ -135,7 +135,6 @@ fn repro_body_orientation_uses_the_composed_document_check() {
         &crate::InputCatalog::with_builtins(),
         &document,
         None,
-        Vec::new(),
         cadmpeg_measure::WorkProfile::Desktop,
     )
     .unwrap();

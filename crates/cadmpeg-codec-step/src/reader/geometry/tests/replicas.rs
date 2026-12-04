@@ -205,8 +205,7 @@ fn near_parallel_omitted_reference_uses_a_stable_projected_axis() {
     let dot = axis.x * ref_direction.x + axis.y * ref_direction.y + axis.z * ref_direction.z;
     assert!(ref_direction.y > 0.999_999_999);
     assert!(dot.abs() < 1.0e-12);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -1247,7 +1246,7 @@ fn two_dimensional_replicas_do_not_create_three_dimensional_fallbacks() {
             .message
             .contains("CURVE_REPLICA #71 has invalid")
             || loss.message.contains("CURVE_REPLICA #74 has invalid")));
-        let check = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).unwrap();
+        let check = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
         assert!(
             check
                 .findings

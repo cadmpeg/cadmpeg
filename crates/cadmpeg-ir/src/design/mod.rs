@@ -29,6 +29,7 @@ pub mod ops;
 pub mod options;
 pub mod parameter;
 pub mod program;
+#[doc(hidden)]
 pub mod projection;
 pub mod read;
 pub mod refs;

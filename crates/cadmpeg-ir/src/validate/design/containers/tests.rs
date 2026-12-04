@@ -172,7 +172,7 @@ fn an_unstated_container_and_a_marked_scope_state_no_order_and_no_current_state(
 #[test]
 fn a_marked_definition_may_own_a_body_and_place_a_definition_that_it_does_not_state() {
     let errors = |ir: &crate::document::CadIr| {
-        crate::validate::validate_neutral(ir, Vec::new())
+        crate::validate::validate_neutral(ir)
             .expect("validation runs")
             .findings
             .into_iter()

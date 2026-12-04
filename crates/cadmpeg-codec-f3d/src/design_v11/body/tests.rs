@@ -320,6 +320,13 @@ impl Document {
     /// The operation of the first scope, with every scope a feature of the
     /// design.
     pub(in crate::design_v11) fn stated(&self) -> Stated {
+        self.stated_with_transfers(&HashMap::new())
+    }
+
+    pub(in crate::design_v11) fn stated_with_transfers(
+        &self,
+        transfers: &HashMap<FeatureId, OccurrenceId>,
+    ) -> Stated {
         let ids = self
             .records
             .design_parameter_scopes
@@ -372,9 +379,12 @@ impl Document {
                 ctx,
                 &mut features,
                 &read,
-                &self.parameters.iter().collect::<Vec<_>>(),
-                &self.records.design_parameter_scopes,
-                &self.places,
+                Inputs {
+                    parameters: &self.parameters.iter().collect::<Vec<_>>(),
+                    scopes: &self.records.design_parameter_scopes,
+                    places: &self.places,
+                    transfers,
+                },
                 &mut losses,
             )
         })

@@ -5,7 +5,7 @@ It provides the `CadIr` data model, codec interfaces, validation, structural
 diffing, JSON serialization, and explicit representations of source fidelity
 and decode loss.
 
-Schema detail lives in [CAD IR version 11][ir-spec].
+Schema detail lives in [CAD IR version 12][ir-spec].
 
 ## Install
 
@@ -44,7 +44,7 @@ assert_eq!(ir.ir_version(), cadmpeg_ir::IR_VERSION);
 
 `CadIr::to_canonical_json` emits canonical JSON. Read every CADIR document with
 `CadIr::read`: it accepts exactly `ir_version: "12"`, repairs what it can, and
-reports each repair and loss. `diff` compares tolerances, up axis, scope, source
+reports each repair and loss. `diff` compares fragment, tolerances, up axis, scope, source
 metadata, and arenas, and matches records by ID.
 
 Format crates implement `CodecBackend`. Callers use the sealed, object-safe
@@ -80,13 +80,13 @@ The wire version (`ir_version`) and the crate version move independently. A
 crate release that adds to the wire inside one `ir_version` raises the crate's
 minor version. The wire types are exhaustive: match them with a wildcard arm and
 build them with a constructor where one exists, or expect to update on such a
-release. Items hidden from the API documentation are not covered by a version.
+release. Report types and arena-listing types, including `EntityKind`, `ArenaName::ALL`, `ArenaDispositions`, `DesignArenaDispositions`, and `ProcessArenaDispositions`, follow the same rule as the wire types. Items hidden from the API documentation are not covered by a version.
 Use all `cadmpeg-*` crates of one release together.
 
 ## Documentation
 
 - [API documentation][docs]
-- [CAD IR version 11][ir-spec]
+- [CAD IR version 12][ir-spec]
 - [Architecture and crate map][architecture]
 - [Clean-room and legal policy][legal]
 - [Repository][repo]

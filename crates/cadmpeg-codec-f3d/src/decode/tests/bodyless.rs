@@ -17,19 +17,18 @@ use crate::loss::F3dLossCode;
 /// A report carrying the BREP-less geometry losses that `build_container_report`
 /// states before the design segment is classified.
 fn brep_less_geometry_report() -> cadmpeg_ir::codec::DecodeBody {
-    cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
-            cadmpeg_core::decode::DecodeDepth::Design,
-            false,
-        ),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: vec![
+    {
+        let mut body =
+            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                false,
+            ));
+        body.losses = vec![
             F3dLossCode::GeometryNotTransferred.note("stated before classification"),
             F3dLossCode::TopologyNotTransferred.note("stated before classification"),
             F3dLossCode::MissingGeometryStream.note("stated before classification"),
-        ],
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ];
+        body
     }
 }
 

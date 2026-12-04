@@ -408,7 +408,7 @@ pub(crate) fn write_semantic_with_records(
     if let Some(native) = native.as_mut() {
         losses.extend(keywords_text::readable_keywords(&read, native));
     }
-    let validation = cadmpeg_ir::validate::validate_neutral(&normalized, Vec::new())?;
+    let validation = cadmpeg_ir::validate::validate_neutral(&normalized)?;
     let ir = &normalized;
     losses.extend(reduce::invalid_records(ir, &validation));
     if !retain_native_brep {

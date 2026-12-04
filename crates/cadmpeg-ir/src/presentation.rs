@@ -237,7 +237,7 @@ mod tests {
         });
 
         crate::examples::add_document_root(&mut ir);
-        assert!(validate_neutral(&ir, Vec::new())
+        assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -259,7 +259,7 @@ mod tests {
         });
 
         crate::examples::add_document_root(&mut ir);
-        assert!(validate_neutral(&ir, Vec::new())
+        assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -280,7 +280,7 @@ mod tests {
             native_ref: None,
         });
 
-        assert!(validate_neutral(&ir, Vec::new())
+        assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .findings
             .iter()
@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn a_layer_parent_resolves() {
         let unresolved = |ir: &CadIr| {
-            validate_neutral(ir, Vec::new())
+            validate_neutral(ir)
                 .expect("validate the neutral model")
                 .findings
                 .iter()
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn layer_parents_form_no_cycle() {
         let on_cycle = |ir: &CadIr| {
-            let mut layers: Vec<String> = validate_neutral(ir, Vec::new())
+            let mut layers: Vec<String> = validate_neutral(ir)
                 .expect("validate the neutral model")
                 .findings
                 .into_iter()

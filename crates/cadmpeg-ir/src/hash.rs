@@ -17,6 +17,7 @@ use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
 
 pub mod digest;
+#[doc(hidden)]
 pub mod finite_json;
 
 use finite_json::CanonicalJsonError;

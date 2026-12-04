@@ -296,15 +296,14 @@ pub(super) fn build_geometry_report(
     for loss in dialect_losses {
         losses.push(loss.clone());
     }
-    DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
-        ),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses,
-        notes: notes.to_vec(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.losses = losses;
+        body.notes = notes.to_vec();
+        body
     }
 }
 
