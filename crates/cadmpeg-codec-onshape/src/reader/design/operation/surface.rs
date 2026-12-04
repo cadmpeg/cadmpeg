@@ -1,32 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet operations and retained surface controls.
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
 use cadmpeg_ir::design::ops::surface::{Extend, ExtendLimit, ExtendMethod};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, SheetOutput, Solidify};
 use cadmpeg_ir::scalar::Length;
 
-use super::{picks, Fallback, Source};
+use super::{bound, picks, signed, targets, Context, Fallback, Source};
 use crate::loss::OnshapeLossCode;
+use crate::reader::features;
 use crate::reader::refusal::Reading;
 
 pub(super) fn boolean(source: &Source<'_>) -> Reading<Boolean> {
     match source.tag("surfaceOperationType") {
-        None | Some("NEW") => {
+        Some("NEW") => {
             source
                 .usage
                 .account(&["defaultSurfaceScope", "booleanSurfaceScope"]);
             Ok(Boolean::NewBody)
         }
-        Some("ADD") => Ok(Boolean::Apply {
-            op: BooleanOp::Sew,
-            targets: Some(super::targets(
-                source,
-                "defaultSurfaceScope",
-                "booleanSurfaceScope",
-            )?),
-        }),
+        Some("ADD") => {
+            flag(source, "defaultSurfaceScope")?;
+            Ok(Boolean::Apply {
+                op: BooleanOp::Sew,
+                targets: Some(targets(
+                    source,
+                    "defaultSurfaceScope",
+                    "booleanSurfaceScope",
+                )?),
+            })
+        }
         _ => Err("surfaceOperationType is outside NEW and ADD".into()),
     }
 }
@@ -38,15 +41,23 @@ fn output(boolean: Boolean) -> SheetOutput {
     }
 }
 
-pub(super) fn offset(source: &Source<'_>) -> Reading<FeatureOperation> {
-    let reversed = source.flag("oppositeDirection")?;
-    let distance = source.quantity("offset", |value| {
-        Length::new(if reversed { -value } else { value })
-    })?;
+pub(super) fn offset(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+    let reversed = flag(source, "oppositeDirection")?;
+    let distance = signed(
+        source,
+        "offset",
+        context.owned(source, "OffsetDistance"),
+        || {
+            source.quantity_value("offset", |value| {
+                Length::new(if reversed { -value } else { value })
+            })
+        },
+        reversed,
+    )?;
     Ok(FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
             faces: picks::selected(source, "surfacesAndFaces")?,
-            distance: Some(Dimension::Literal(distance)),
+            distance: Some(distance),
         }],
         result: OffsetResult::Copy(output(Boolean::NewBody)),
         join: None,
@@ -56,8 +67,8 @@ pub(super) fn offset(source: &Source<'_>) -> Reading<FeatureOperation> {
     })))
 }
 
-pub(super) fn extend(source: &Source<'_>) -> Reading<FeatureOperation> {
-    if source.flag("oppositeDirection")? || source.flag("maintainCurvature")? {
+pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+    if flag(source, "oppositeDirection")? || flag(source, "maintainCurvature")? {
         return Err(
             "extension reversal or curvature continuation has no admitted sheet extension form"
                 .into(),
@@ -78,12 +89,15 @@ pub(super) fn extend(source: &Source<'_>) -> Reading<FeatureOperation> {
     if distance.get() <= 0.0 {
         return Err("extendDistance must be positive".into());
     }
-    let tangent = source.flag("tangentPropagation")?;
+    let tangent = flag(source, "tangentPropagation")?;
     let ids = picks::ids(source, "entities")?;
     let seeds = picks::edge_picks(source, "entities", &ids, None)?;
     Ok(FeatureOperation::Extend(Box::new(Extend {
         edges: picks::blend(seeds, tangent, Vec::new())?,
-        limit: Some(ExtendLimit::Distance(Dimension::Literal(distance))),
+        limit: Some(ExtendLimit::Distance(bound(
+            context.owned(source, "ExtendDistance"),
+            distance,
+        ))),
         method: Some(ExtendMethod::Tangent),
         output: Some(output(Boolean::Apply {
             op: BooleanOp::Sew,
@@ -92,6 +106,12 @@ pub(super) fn extend(source: &Source<'_>) -> Reading<FeatureOperation> {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
+}
+
+fn flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
+    let value = features::required_boolean(source.record, key)?;
+    source.usage.account(&[key]);
+    Ok(value)
 }
 
 pub(super) fn native(source: &Source<'_>) -> Fallback {

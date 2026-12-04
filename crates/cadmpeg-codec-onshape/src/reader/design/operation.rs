@@ -208,8 +208,8 @@ pub(super) fn project(
             Some("hole") => Some(dressup::hole(source, context)),
             Some("sweep") => Some(sweep(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
-            Some("offsetSurface") => Some(surface::offset(source)),
-            Some("extendSurface") => Some(surface::extend(source)),
+            Some("offsetSurface") => Some(surface::offset(source, context)),
+            Some("extendSurface") => Some(surface::extend(source, context)),
             Some("fill" | "boundarySurface" | "ruledSurface") => {
                 return Err(surface::native(source));
             }
