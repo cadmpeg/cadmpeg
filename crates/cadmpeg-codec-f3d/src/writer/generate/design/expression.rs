@@ -8,8 +8,8 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     format_number, AddOp, Constant, ExpressionToken, MulOp, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol};
-use cadmpeg_ir::features::ParameterId;
 
 /// The unit symbols Fusion spells as `UnitSymbol::name` does.
 const FUSION_UNITS: [UnitSymbol; 7] = [

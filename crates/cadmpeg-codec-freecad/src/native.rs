@@ -2927,6 +2927,19 @@ impl PropertyRecord {
         matches!(self.body, PropertyBody::Transient)
     }
 
+    /// The text of a `Label` property, the user-visible name of its owner.
+    pub(crate) fn label(&self) -> Option<&str> {
+        if self.name != "Label" || self.type_name != "App::PropertyString" {
+            return None;
+        }
+        self.values()
+            .iter()
+            .find(|value| value.tag == "String")?
+            .attributes
+            .get("value")
+            .map(String::as_str)
+    }
+
     /// Ordered value elements; empty for a transient declaration.
     pub(crate) fn values(&self) -> &[ValueRecord] {
         match &self.body {

@@ -362,7 +362,7 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.paste-copy-placement-assumed`.
+**Note.** `design` states the copies without a placement.
 ### DR-26. Sketch-text fields
 
 **Question.** What do the residual `txt_tag` style bits and four-byte style payload, its second post-height Boolean, the eight-byte lane after its anchor, the f64 and the two Boolean bytes after the control points of a class-version-2 outline curve, and the `textex_tag` orientation and auxiliary flags select?
@@ -383,13 +383,13 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Question.** Where does the section frame of a `Pipe` with a point-selection pair sit? What sets the origin and orientation of a partially consumed `Pipe` path, and does a `Pipe` with a point-selection pair whose forward and reverse fractions both equal one sweep its whole path group? How do Pipe path selections determine the neutral path-tangent and linearize controls?
 
-**Known.** `f3d.md` defines the compact and legacy operation prefixes, the independent `isHollow` Boolean, the four canonical scalar owners, the settings record, the complete construction groups, the optional point-selection pair, the section frame and its section shape, and the outside-size and inward-thickness conventions. The two bytes after the operation are opaque. Forward and reverse path fractions remain exact native values. The point-selection pair does not establish a path origin. The decoder reads a `Pipe` with a new-body, join, or cut result operation as a circular section swept along its whole path group when its forward and reverse fractions both equal one, or one equals one and the other zero. A `Pipe` whose section frame stores the circular shape needs no further section test. Without a read shape, the decoder tests the result bodies of a new-body `Pipe` that has result bodies when no later feature names one of those bodies and every later body-changing feature names its own result bodies. The test passes when the result bodies are solids whose every face lies on a plane, on a cylinder whose radius is the outside radius or, for a hollow section, the inner radius, or on a torus whose minor radius is one of those radii, and the faces include at least one curved face of each radius. A `Pipe` that passes the test reports `feature.pipe-circular-section-inferred`. Every other `Pipe` with those fractions and an untested shape reports `feature.pipe-circular-section-assumed`; this includes a new-body `Pipe` followed by a body-changing feature that names no result bodies. `f3d.md` settles the whole-path extent of fractions that both equal one in a `Pipe` without a point-selection pair. In a `Pipe` with the pair, such fractions report `feature.pipe-whole-path-extent-assumed`. One unit and one zero fraction in a `Pipe` without a point-selection pair name a closed path. For one unit and one zero fraction, the decoder assumes that the section lies where the unit fraction starts on the path, and reports `feature.pipe-path-end-section-assumed`.
+**Known.** `f3d.md` defines the compact and legacy operation prefixes, the independent `isHollow` Boolean, the four canonical scalar owners, the settings record, the complete construction groups, the optional point-selection pair, the section frame and its section shape, and the outside-size and inward-thickness conventions. The two bytes after the operation are opaque. Forward and reverse path fractions remain exact native values. The point-selection pair does not establish a path origin. The features arena reads a `Pipe` with a new-body, join, or cut result operation as a circular section swept along its whole path group when its forward and reverse fractions both equal one, or one equals one and the other zero. A `Pipe` whose section frame stores the circular shape needs no further section test. Without a read shape, the decoder tests the result bodies of a new-body `Pipe` that has result bodies when no later feature names one of those bodies and every later body-changing feature names its own result bodies. The test passes when the result bodies are solids whose every face lies on a plane, on a cylinder whose radius is the outside radius or, for a hollow section, the inner radius, or on a torus whose minor radius is one of those radii, and the faces include at least one curved face of each radius. `f3d.md` settles the whole-path extent of fractions that both equal one in a `Pipe` without a point-selection pair. In a `Pipe` with the pair, such fractions report `feature.pipe-path-parameterization-assumed`. One unit and one zero fraction in a `Pipe` without a point-selection pair name a closed path. For one unit and one zero fraction, the decoder assumes that the section lies where the unit fraction starts on the path, and reports `feature.pipe-path-parameterization-assumed`.
 
 **Need.** A `Pipe` with a point-selection pair, saved with each section shape, shows where its section frame sits. Partial-path reconstruction needs the native path parameter origin and orientation. A `Pipe` with a point-selection pair and fractions of one, saved with its result body, shows which part of the path it sweeps. A `Pipe` with one unit and one zero fraction, saved with its result body, shows where the section lies on the path. Controlled tangent-chain selections and curved paths must bind the neutral path-tangent and linearize controls.
 
 **Conflict.** None.
 
-**Note.** Remaining Pipes project as Sweeps. An explicit circular shape and valid dimensions supply a generated circular section independently of path and extent readiness. Other section constructions report `feature.pipe-section-unresolved`. Source properties retain decoded shape labels, raw shape values, dimensions, hollow state, point selections, and parameter expressions. Available operation and path references remain independent of section readiness. Bounded forward and reverse fractions become neutral along and against fractions with `feature.pipe-path-parameterization-assumed`, except unit fractions in a `Pipe` without a point-selection pair. A generic role-`0x5` path interpretation for an Intersect or unknown operation reports `feature.pipe-path-role-assumed`. Required path-tangent and linearize controls assume false with `feature.pipe-path-tangent-assumed-false` and `feature.pipe-linearize-assumed-false`. Missing source, scalar, operation, path, target, and extent joins have separate unresolved loss codes.
+**Note.** Remaining Pipes project as Sweeps. An explicit circular shape and valid dimensions supply a generated circular section independently of path and extent readiness. Other section constructions report `feature.design-operand-omitted`. Source properties retain decoded shape labels, raw shape values, dimensions, hollow state, point selections, and parameter expressions. Available operation and path references remain independent of section readiness. Bounded forward and reverse fractions become neutral along and against fractions with `feature.pipe-path-parameterization-assumed`, except unit fractions in a `Pipe` without a point-selection pair. A point that places the section, the target bodies, and each other operand that the decoder does not read report `feature.design-operand-omitted`.
 
 ### DR-61. Cross-document selection stamp and evaluation scalar
 
@@ -1766,7 +1766,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Question.** What do the first `N` body groups of a `Modify` scope's ordered reference table select, and how do they differ from the `N` groups that the prologue names?
 
-**Known.** `f3d.md` §3.1 "A `Modify` scope moves whole bodies by one rigid transform" gives the prologue, the `2N` single-member body groups, and the last `N` groups that the prologue names. The decoder projects a `MoveBody` of the bodies of the named groups with the motion of the transform record, and records `feature.modify-unlisted-groups-assumed` with the unnamed groups. It records `feature.modify-table-assumed` with each table position of the `2N`-group run that is not a single-member body group followed by its member, and `feature.modify-state-assumed` when the scope commits a current history state. A `Modify` scope that has no complete named body group stays native with `feature.modify-unprojected`.
+**Known.** `f3d.md` §3.1 "A `Modify` scope moves whole bodies by one rigid transform" gives the prologue, the `2N` single-member body groups, and the last `N` groups that the prologue names. The decoder projects a `MoveBody` of the bodies of the named groups with the motion of the transform record, and records `feature.modify-unlisted-groups-assumed` with the unnamed groups. It records `feature.modify-table-assumed` with each table position of the `2N`-group run that is not a single-member body group followed by its member, and `feature.modify-state-assumed` when the scope commits a current history state. A `Modify` scope that has no complete named body group stays native.
 
 **Need.** Controlled saves of one `Modify` that move one body and then two bodies, and a save that selects a different body after the first selection, each recording the member records of all `2N` groups.
 
@@ -1904,7 +1904,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The decoder projects the derived base scopes that name one owner as one feature at the owner's timeline position when the owner is a timeline item that no scope occupies and no other feature claims, no scope of the group holds its own timeline position, the scopes' history states chain, and no derived base scope without an owner reference continues or precedes the chain. The feature lists the group's record indices in its `derived_base_scopes` source property. A one-body source-pair scope that takes its owner's timeline position and has a captured result body projects as a Base Feature over that body and reports `feature.stored-bodies-recipe-absent`. Its local frame and mirror plane remain unresolved. Unresolved derived base operations remain native or retain a stored result snapshot with `feature.derived-base-unresolved`. Component context bindings identify the result owners of such scopes. The source-body and source-frame joins require the derivation references independently of those owner bindings.
+**Note.** The decoder projects the derived base scopes that name one owner as one feature at the owner's timeline position when the owner is a timeline item that no scope occupies and no other feature claims, no scope of the group holds its own timeline position, the scopes' history states chain, and no derived base scope without an owner reference continues or precedes the chain. The feature lists the group's record indices in its `derived_base_scopes` source property. A one-body source-pair scope that takes its owner's timeline position and has a captured result body projects as a Base Feature over that body and reports `feature.design-operand-omitted` for the source and the frame. Its local frame and mirror plane remain unresolved. Unresolved derived base operations remain native or retain a stored result snapshot with `feature.design-operand-omitted`. Component context bindings identify the result owners of such scopes. The source-body and source-frame joins require the derivation references independently of those owner bindings.
 
 ### DR-552. Sphere frame assumptions and unresolved placement references
 
@@ -2006,7 +2006,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Question.** Which native relation binds a parameter scope to its ASM history when several histories contain the same endpoint pair and the scope has no unique body-map or whole-body recipe binding?
 
-**Known.** Current and preceding state identities are local to one ASM history. Independent history graphs can contain the same endpoint pair and complete predecessor chain. A result body-map carrier, whole-body recipe candidate faces, or agreement of all qualified face candidates from the scope's own edge recipes can bind a scope to one BREP basename. Copied feature groups can retain the same endpoint pairs in separate histories. Each component's bodies live in their own BREP blob, and a history's id names its blob. The decoder first uses the scope-history binding map. For a scope without a map entry, it uses the unique history with the state pair, with direct transitions before intervals. When the preceding state is unavailable, it uses the unique history with the result state. If the output interval remains unbound, the decoder reads the feature's history properties and output transition interval from the one history of the BREP blob that holds every body the feature outputs, or that a Base Feature resolves, when exactly one history of that blob holds the pair, and reports `history.output-blob-history-inferred`.
+**Known.** Current and preceding state identities are local to one ASM history. Independent history graphs can contain the same endpoint pair and complete predecessor chain. A result body-map carrier, whole-body recipe candidate faces, or agreement of all qualified face candidates from the scope's own edge recipes can bind a scope to one BREP basename. Copied feature groups can retain the same endpoint pairs in separate histories. Each component's bodies live in their own BREP blob, and a history's id names its blob. The decoder first uses the scope-history binding map. For a scope without a map entry, it uses the unique history with the state pair, with direct transitions before intervals. When the preceding state is unavailable, it uses the unique history with the result state. If the output interval remains unbound, the decoder reads the feature's history properties and output transition interval from the one history of the BREP blob that holds every body the feature outputs, or that a Base Feature resolves, when exactly one history of that blob holds the pair,.
 
 **Need.** The native reference chain from each copied scope to its history or BREP basename. Files that change the copied scope's source component while they retain its endpoint pair.
 
@@ -2018,7 +2018,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Question.** Which native relation selects the history of a body-pattern seed or `RemoveBody` operand when scope-history bindings and state identities leave several candidate histories?
 
-**Known.** Generated-body selections use the scope-history map and state tests in DR-150. When every selected slot is absent from the live bodies and the selecting history stays unresolved, the decoder takes, for each slot, the one state of any history that inserts it and the one same-stream scope with that state as the producer, and reports `feature.generated-body-history-unresolved` with the selecting feature, the body slots and that assumption. Without such a state and scope, it retains the Historical pattern seed or native `RemoveBody` group with the same loss.
+**Known.** Generated-body selections use the scope-history map and state tests in DR-150. When every selected slot is absent from the live bodies and the selecting history stays unresolved, the decoder takes, for each slot, the one state of any history that inserts it and the one same-stream scope with that state as the producer in the features arena. `design` keeps the body selection in the terms of the records and reports `feature.design-operand-native`.
 
 **Need.** Controlled designs with repeated endpoint pairs and one omitted seed body, with the native reference chain from the selecting scope to its history.
 
@@ -2036,7 +2036,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** Result body links outside the scope's product definition remain native with `scope.output-owner-mismatch`. A body with changes after its last linked feature receives a native operation and `feature.body-history-incomplete`. A last feature without a readable history state, a history without a state order, and a body whose slot is unread receive them too, and the note names an unread state. A body that no single decoded history holds receives no interval; it receives `feature.body-history-unread`, and the note states that changes after its last feature are not checked. When exactly one product definition lists the body, that definition owns the operation; the note names it. Zero or several such definitions retain the unowned operation and imported final shape with `feature.body-history-owner-unresolved`; its note states no owner or several owners. A tail made of geometry-unchanged transitions preserves the linked history. An interval to the bound head with unresolved body incidence or transition links retains the native operation.
+**Note.** Result body links outside the scope's product definition remain native with `scope.output-owner-mismatch`. A body with changes after its last feature receives `feature.body-history-incomplete`; no feature states those changes. A last feature without a readable history state, a history without a state order, and a body whose slot is unread receive it too, and the note names an unread state. A body that no single decoded history holds receives no interval; it receives `feature.body-history-unread`, and the note states that changes after its last feature are not checked. When exactly one product definition lists the body, the note names it. Zero or several such definitions give `feature.body-history-owner-unresolved`, which states no owner or several owners. A tail made of geometry-unchanged transitions preserves the linked history. An interval to the bound head with unresolved body incidence or transition links receives the note.
 
 ### DR-162. Component paths with two nested occurrence placements
 
@@ -2064,7 +2064,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** An unresolved member retains the native group. A singleton without the deletion proof and a disjoint-name reading report `history.edge-selection-inferred`. A non-unique or incomplete reference proof reports `history.edge-midpoints-unresolved` when the feature requires edge samples. A Chamfer operand can have two common preceding edges of which the transition deletes one, or deletes both. A Fillet operand can name three faces whose edge-set intersection in the preceding state is empty. These cases require the recipe selector proof. A deletion filter changes the cardinality of an ambiguous intersection.
+**Note.** An unresolved member retains the native group. A singleton without the deletion proof and a disjoint-name reading report `history.edge-selection-inferred`. A non-unique or incomplete reference proof reports `feature.design-operand-native`. A Chamfer operand can have two common preceding edges of which the transition deletes one, or deletes both. A Fillet operand can name three faces whose edge-set intersection in the preceding state is empty. These cases require the recipe selector proof. A deletion filter changes the cardinality of an ambiguous intersection.
 
 ### DR-1060. Chamfer members whose first side names three face references
 
@@ -2076,7 +2076,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** A group with more than one assignment retains its resolved edges and the unresolved member identities as a partial selection, and a feature that needs edge samples reports `history.edge-midpoints-unresolved`.
+**Note.** A group with more than one assignment retains its resolved edges and the unresolved member identities as a partial selection, and the feature reports `feature.design-operand-native`.
 
 ### DR-170. Unresolved DeleteFace operand bindings
 
@@ -2086,7 +2086,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Need.** The role of a segment that opens with `[-1, -1, 1]`; the binding of an empty prefix lane to a preceding face; the directional or topology-entry rule that distinguishes repeated edge matches; and the ordinal and fragment rule for the mismatched prefix fan. Independent selections that vary these controls must distinguish the possible bindings.
 
-**Note.** A member stays native when no complete face boundary in the preceding topology binds its recipe uniquely: a node has no parsed clause structure, a node's root or other-face lane holds no face with a complete boundary, a node matches several edges of one boundary, an endpoint clause matches no fan or corner walk at its vertex, or two faces bind every node. The group then retains its native identity and reports `feature.face-selection-native`.
+**Note.** A member stays native when no complete face boundary in the preceding topology binds its recipe uniquely: a node has no parsed clause structure, a node's root or other-face lane holds no face with a complete boundary, a node matches several edges of one boundary, an endpoint clause matches no fan or corner walk at its vertex, or two faces bind every node. The group then retains its native identity and reports `feature.design-operand-native`.
 
 ### DR-262. Faces of transition-inferred Extrude face profiles
 
@@ -2170,13 +2170,13 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** For a non-operand-list Combine stored as Join with kept tools and no deleted bodies, the history binding assumes Cut and reports `feature.combine-kept-tools-cut-assumed`. The native operation remains stored in the scope.
+**Note.** For a non-operand-list Combine stored as Join with kept tools, a history transition that deletes no solid body states Cut and reports `feature.combine-kept-tools-cut-assumed`. A transition that deletes a solid body states Join. When the transition cannot be read, the stored Join is retained with `feature.combine-kept-tools-join-assumed`.
 
 ### DR-921. Tools of an operand-list Combine whose body recipes name model bodies
 
 **Question.** When the browser-node slots of an operand-list `Combine` bind its tools and the body recipes of the scope name model bodies for the tools, which bodies does the `Combine` use as its tools?
 
-**Known.** `f3d.md` §3.1 gives the slot rule and the body-recipe rules. The slots name bodies of the preceding history state, and the recipes name model bodies. The decoder takes the model bodies and reports `feature.combine-tool-recipe-replacement-assumed` with the slot tools and the replacing bodies. The model bodies are distinct from the target.
+**Known.** `f3d.md` §3.1 gives the slot rule and the body-recipe rules. The slots name bodies of the preceding history state, and the recipes name model bodies. The decoder takes the model bodies. The model bodies are distinct from the target.
 
 **Need.** A Fusion readback of the tool bodies of such a `Combine`, compared with both bindings.
 
@@ -2200,7 +2200,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Need.** Body patterns whose copies a later feature changes before a keep-tools `Combine`, with the readback of each copy body, to show whether the body record index of the pair selector names the inserted slot in every history.
 
-**Note.** The tools of such a `Combine` stay native and the decoder reports `feature.combine-operand-body-unbound`.
+**Note.** The design states the tools of such a `Combine` in the terms of the source alone, and the decoder reports `feature.design-operand-native`.
 
 ### DR-560. Prologue of a Combine with an expanded named tail
 
@@ -2306,7 +2306,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** DR-483 tracks a marked null reference whose byte after the flag byte is `1`. Unbound result references remain a native body selection of a neutral Base Feature and report `feature.stored-bodies-unbound`.
+**Note.** DR-483 tracks a marked null reference whose byte after the flag byte is `1`. Unbound result references leave a Base Feature without its bodies, and the feature reports `feature.design-operand-omitted`.
 
 ### DR-1018. Flag byte before the Base Feature metadata record
 
@@ -2414,7 +2414,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** A following transition that drops the slot, rebinds its surface, or changes the bound surface record or its rows leaves the face unresolved with `feature.thread-live-face-unproven`.
+**Note.** A following transition that drops the slot, rebinds its surface, or changes the bound surface record or its rows leaves the face unresolved with `feature.design-operand-native`.
 
 ### DR-244. Treatment edge proof without a transition
 
@@ -2566,7 +2566,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which Loft settings do the head words, the three references, the selector, and the six bytes between the rail list and the third reference of the `Loft` scope body select, what does the section record `N` of a section-list entry store, and which stored field makes a `Loft` a surface Loft?
 
-**Known.** `f3d.md` §3.1 "The `Loft` scope body starts after the result-operation u32" gives the field order. The first head word is `-1` or `1`. A nonzero selector precedes a non-null second reference, which names a parameter owned by the scope. The decoder reads the rail list and the section list, takes construction-operand group `N+1` as the section group of section-list entry `N`, keeps the other fields in the scope bytes, and projects the Loft with closed false, ruled false, and linearize false. The four standard-prefix flag bytes at offsets 25 through 28 can all be `01` in a new-body Loft whose output body is a sheet body. The decoder decodes the output bodies of each projected Loft at the Loft scope's history state. When a body does not decode there, the decoder reads the output bodies of the final model. It projects a new-body Loft whose output bodies are all sheet bodies with solid false and every other Loft with solid true, and records `feature.loft-solid-inferred` with the body source for each projected Loft.
+**Known.** `f3d.md` §3.1 "The `Loft` scope body starts after the result-operation u32" gives the field order. The first head word is `-1` or `1`. A nonzero selector precedes a non-null second reference, which names a parameter owned by the scope. The decoder reads the rail list and the section list, takes construction-operand group `N+1` as the section group of section-list entry `N`, keeps the other fields in the scope bytes, and projects the Loft with closed false, ruled false, and linearize false. The four standard-prefix flag bytes at offsets 25 through 28 can all be `01` in a new-body Loft whose output body is a sheet body. The design states the body form when all result bodies have the same solid or sheet kind, or when a non-new-body operation requires solid bodies. It reports `feature.sweep-result-mode-inferred` for that reading.
 
 **Need.** Saves of one `Loft` that change one end condition, one guide setting, and closed, solid, ruled, and linearize one at a time, each recording the scope body.
 
@@ -2676,7 +2676,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder keeps a native mesh source selection and reports `feature.mesh-import-empty-source-assumed`. Unjoined nonempty body runs report `feature.mesh-import-tessellations-unresolved`. Unreadable source frames report `feature.mesh-import-source-unparsed`. DR-292 tracks the operation GUID bindings.
+**Note.** An import without a joined tessellation keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-473. Geometry states of mesh operation scopes
 
@@ -2688,7 +2688,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-operation-source-unresolved` and `feature.mesh-plane-cut-source-unresolved` for historical geometry. Plane-cut admission, framing, plane components and selection membership report `feature.mesh-plane-cut-scope-unparsed`, `feature.mesh-plane-cut-tail-partial`, `feature.mesh-plane-cut-plane-partial` and `feature.mesh-plane-cut-selection-unresolved`. Unruled controls and retained construction fields report `feature.mesh-plane-cut-selector-unruled` and `feature.mesh-plane-cut-fields-uninterpreted`. An unreadable scope or source group reports `feature.mesh-operation-scope-unparsed`. A partially decoded geometry tail reports `feature.mesh-operation-tail-partial` and retains the preceding controls and references.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-474. Mesh operation selector values and fixed fields
 
@@ -2700,7 +2700,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-operation-selector-unruled` and `feature.mesh-operation-fields-uninterpreted`. An owner reference without a usable value reports `feature.mesh-operation-parameter-unbound`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-475. Section curves of a mesh section
 
@@ -2712,7 +2712,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-section-curves-unresolved`. An unavailable section plane reports `feature.mesh-section-plane-unresolved`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-504. Mesh operation member selection tails
 
@@ -2724,7 +2724,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-body-selection-assumed` for the body-selection reading and `feature.mesh-plane-cut-membership-assumed` for plane-cut source membership.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-505. Mesh shell construction controls
 
@@ -2736,7 +2736,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder leaves unresolved construction settings unset and reports `feature.mesh-shell-controls-unresolved`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-01. Mesh conversion controls
 
@@ -2748,7 +2748,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-conversion-method-assumed` for the control-to-method reading and `feature.mesh-conversion-method-unresolved` for an unruled control. A truncated scope reports `feature.mesh-conversion-scope-unparsed` or `feature.mesh-conversion-tail-partial` and retains readable controls and inputs.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-02. Mesh conversion output envelope
 
@@ -2760,7 +2760,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-conversion-envelope-assumed` for this envelope reading.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-03. Mesh conversion geometry identities
 
@@ -2772,7 +2772,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-conversion-source-unresolved` and `feature.mesh-conversion-output-unresolved`. DR-504 tracks input member-tail selections.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-504 tracks input member-tail selections.
 
 ### MC-04. Mesh combination selector three
 
@@ -2784,7 +2784,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-combine-merge-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-05. Mesh combination retention and destination
 
@@ -2796,7 +2796,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** Boolean projection reports `feature.mesh-combine-keep-tools-assumed-false` and `feature.mesh-combine-destination-assumed-target-component`. Compound projection reports `feature.mesh-combine-keep-tools-unresolved` and `feature.mesh-combine-destination-unresolved`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MS-01. Mesh separation method selector
 
@@ -2808,7 +2808,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** Labels and body counts also vary between these scopes. The 131072 reading extrapolates the dialog choices. Separate control bytes before a narrower method field also fit the raw words.
 
-**Note.** The readings report `feature.mesh-separate-shells-method-assumed` and `feature.mesh-separate-face-groups-method-assumed`. Other values report `feature.mesh-separate-selector-unruled`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MS-02. Mesh separation face-group scope
 
@@ -2820,7 +2820,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** An independent scope field or member-tail selection could carry the selection category. The unseen 131072 reading follows UI choice order while retaining the observed high-word spacing.
 
-**Note.** The readings report `feature.mesh-separate-all-groups-assumed` and `feature.mesh-separate-selected-groups-assumed`. DR-504 tracks general member-tail selection semantics.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-504 tracks general member-tail selection semantics.
 
 ### MS-03. Mesh separation Multiple Bodies carrier and polarity
 
@@ -2832,7 +2832,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** Reserved or count words, narrower flags, reversed word order or polarity, and different controls fit the same lane.
 
-**Note.** The readings report `feature.mesh-separate-multiple-bodies-carrier-assumed` and `feature.mesh-separate-multiple-bodies-polarity-assumed` independently. Unsupported values report `feature.mesh-separate-selector-unruled`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MS-04. Mesh separation Keep Body carrier and polarity
 
@@ -2844,7 +2844,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** Reserved or count words, narrower flags, reversed word order or polarity, and different controls fit the zero-filled lane.
 
-**Note.** The readings report `feature.mesh-separate-keep-body-carrier-assumed` and `feature.mesh-separate-keep-body-polarity-assumed` independently. Unsupported values report `feature.mesh-separate-selector-unruled`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MS-05. Flagged Separate prefix applicability
 
@@ -2856,7 +2856,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** A Separate-specific flag meaning could move the later fields differently.
 
-**Note.** This extrapolation reports `feature.mesh-separate-prefix-assumed`. DR-372 tracks the inserted word's meaning.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-372 tracks the inserted word's meaning.
 
 ### MS-06. Separate reference roles and neutral identities
 
@@ -2868,7 +2868,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** Stored reference runs can describe cached or intermediate states. Native record identities and counts alone do not establish neutral result ownership.
 
-**Note.** The readings report `feature.mesh-separate-output-role-assumed`, `feature.mesh-separate-source-membership-assumed` and `feature.mesh-separate-reference-roles-assumed`. Unresolved output ownership reports `feature.mesh-separate-output-unresolved`. Reference failures and repetition disagreements report `feature.mesh-separate-reference-unresolved` and `feature.mesh-separate-reference-mismatch`. Incomplete or invalid native source membership reports `feature.mesh-separate-membership-unresolved` independently of historical geometry binding.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MS-07. Separate group and member auxiliary fields
 
@@ -2880,7 +2880,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** State, selection detail and serialization generation can each explain the varying word. Body references and these identifiers do not yet establish selected face-group names.
 
-**Note.** The decoder reports `feature.mesh-separate-source-fields-uninterpreted`. DR-504 tracks selection-tail semantics across mesh operations.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-504 tracks selection-tail semantics across mesh operations.
 
 ### MS-08. Separate historical source geometry
 
@@ -2892,7 +2892,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** Current displayed geometry can differ from the operation's input state.
 
-**Note.** The decoder reports `feature.mesh-separate-source-unresolved`. Unavailable scope admission reports `feature.mesh-separate-scope-unparsed`; truncated dependent framing reports `feature.mesh-separate-tail-partial` while readable fields survive.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-06. Legacy mesh combination Boolean selectors
 
@@ -2904,7 +2904,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-combine-legacy-boolean-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-07. Plane-cut matrix orientation
 
@@ -2916,7 +2916,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-matrix-orientation-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-08. Plane-cut translation units
 
@@ -2928,7 +2928,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-units-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-09. Plane-cut coordinate space
 
@@ -2940,7 +2940,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-model-space-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-10. Plane-cut retained side
 
@@ -2952,7 +2952,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-retained-side-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-11. Plane-cut face splitting selector
 
@@ -2964,7 +2964,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-split-faces-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MC-12. Plane-cut uniform fill selector
 
@@ -2976,7 +2976,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reports `feature.mesh-plane-cut-uniform-fill-assumed`.
+**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-373. Mesh body and collection-owner payload fields
 
@@ -3186,7 +3186,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder reads the extension method from the fixed scope prologue. With a positive distance, a scope with another prologue or a method code above `2` projects with `SurfaceExtension::Unresolved` and reports `feature.surface-extend-method-unresolved`. The decoder selects input-state faces for the boundary when each boundary edge has one edge-recipe operand, all operands name one input state, and each operand has one candidate face in that state with a boundary edge that the feature changes. A feature that keeps this selection reports `feature.surface-extend-edges-as-faces` and stays in `feature.definition-incomplete`, because the neutral operation selects faces and the edge choice stays native. Another boundary keeps its native reference. The decoder retains each boundary operation and reports `feature.surface-boundary-flag-record-assumed` when its trailing reference does not name a compact flag record.
+**Note.** The decoder reads the extension method from the fixed scope prologue. With a positive distance, a scope with another prologue or a method code above `2` projects with `SurfaceExtension::Unresolved` and reports `feature.surface-extend-method-unresolved`. The decoder selects input-state faces for the boundary when each boundary edge has one edge-recipe operand, all operands name one input state, and each operand has one candidate face in that state with a boundary edge that the feature changes. The edge choice stays native. Another boundary keeps its native reference. The decoder retains each boundary operation and reports `feature.surface-boundary-flag-record-assumed` when its trailing reference does not name a compact flag record.
 
 ### DR-312. Negative SurfaceExtend distance
 
@@ -3204,7 +3204,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which feature does a suppression column of a configuration table name when its target resolves to no neutral feature?
 
-**Known.** `f3d.md` §3.1 gives the table's rows and columns. A feature suppressed in the current model with no resolved column gets a suppressed state in the active configuration. When the active row also has a suppression column with no resolved feature, that column could name the same feature with another state. The decoder keeps the inferred state and reports `configuration.suppression-inferred`.
+**Known.** `f3d.md` §3.1 gives the table's rows and columns. The design states each feature's current suppression from its own record. A configuration row omits a suppression column whose target does not resolve to a feature and reports `configuration.override-unstated`.
 
 **Need.** Saves of one design with a suppression column on a feature kind that has no neutral feature, in each active row, with the column target and the feature state recorded.
 
@@ -3248,7 +3248,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** A one-sided distance New Body scope with a `ProfileOffset` and no face or shape target group projects with an unresolved start face. The neutral feature retains the stored start offset along the travel direction and the blind distance. The decoder reports `feature.extrude-start-face-unresolved` and, for a nonzero start offset, `feature.extrude-start-offset-direction-assumed`.
+**Note.** A one-sided distance New Body scope with a `ProfileOffset` and no face or shape target group projects with an unresolved start face. The neutral feature retains the stored start offset along the travel direction and the blind distance. The decoder reports `feature.design-operand-omitted` and, for a nonzero start offset, `feature.extrude-start-offset-direction-assumed`.
 
 ### DR-1085. Start offset from an inclined or curved start face
 
@@ -3732,7 +3732,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** The termination group role also carries face targets. A point at the floor height and several coplanar final faces permit different face assignments.
 
-**Note.** The decoder keeps the termination group native and reports `feature.face-selection-native` and `feature.definition-incomplete`. DR-125 and DR-335 track counted face recipes.
+**Note.** The decoder keeps the termination group native and reports `feature.design-operand-native`. DR-125 and DR-335 track counted face recipes.
 
 ### DR-481. Chamfer edge selection carried by bounded-face recipes
 
@@ -3756,7 +3756,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** DR-260 tracks placement of a pasted copy. The result binding establishes the captured bodies. The decoder reports `feature.stored-bodies-recipe-absent` for these scopes.
+**Note.** DR-260 tracks placement of a pasted copy. The result binding establishes the captured bodies. `design` states each of these features as the contribution of its stored bodies.
 
 ### DR-483. Terminal marker in an ordinary Base Feature count field
 
@@ -3768,7 +3768,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The specialized scope payload stays uninterpreted. The result bodies remain available with `feature.stored-bodies-recipe-absent`.
+**Note.** The specialized scope payload stays uninterpreted. The result bodies remain available as a contribution of stored bodies.
 
 ### DR-492. Mesh face-group method, tolerance and selection semantics
 
@@ -3866,7 +3866,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The unresolved members retain their native identities and report `history.edge-midpoints-unresolved`. DR-164 tracks selectors over populated lanes; DR-224 tracks incomplete transition proofs.
+**Note.** The unresolved members retain their native identities and report `feature.design-operand-native`. DR-164 tracks selectors over populated lanes; DR-224 tracks incomplete transition proofs.
 
 ### DR-570. Additional SplitFace method controls
 
@@ -3914,7 +3914,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The decoder projects the SplitFace operation with its readable method and records `feature.split-face-selection-unresolved` for unresolved tools or targets.
+**Note.** The decoder projects the SplitFace operation with its readable method and records `feature.design-operand-native` or `feature.design-operand-omitted` for unresolved tools or targets.
 
 
 ### DR-574. SplitFace face projection failures

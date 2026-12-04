@@ -9,14 +9,14 @@ use std::collections::BTreeSet;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::units::{Tolerances, UnitVector3};
 
 use super::build::units::{

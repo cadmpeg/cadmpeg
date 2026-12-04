@@ -155,6 +155,9 @@ impl NativeAssembly {
                         let mut definition =
                             ProductDefinition::new(id.clone(), Storage::External(external));
                         definition.source_name = document_stem(&document);
+                        if document.trim().is_empty() {
+                            definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                        }
                         definitions.push(definition);
                         id
                     })
@@ -164,10 +167,9 @@ impl NativeAssembly {
                         &unresolved_namespace(),
                         placement.key.clone(),
                     );
-                    definitions.push(ProductDefinition::new(
-                        id.clone(),
-                        Storage::External(ExternalDocument::default()),
-                    ));
+                    let mut definition = ProductDefinition::new(id.clone(), Storage::Embedded);
+                    definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    definitions.push(definition);
                     id
                 }
             };

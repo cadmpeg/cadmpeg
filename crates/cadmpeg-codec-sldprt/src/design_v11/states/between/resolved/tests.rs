@@ -11,9 +11,9 @@ use cadmpeg_ir::design::evaluation::{
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::Exactness;
 use serde_json::Value;
@@ -109,6 +109,38 @@ fn a_face_is_the_record_that_carries_its_list() {
         Some(("face back".to_owned(), Vec::new()))
     );
     assert_eq!(one(&dome(&[7]), &cube(&FACES)), None);
+}
+
+#[test]
+fn a_mirror_face_resolves_in_the_stored_input_state() {
+    let plane = json!({"inputs": [{"reference": {"kind": "picks", "value": picks(&[2])}}], "after": [], "resolved_in": {}});
+    let mirror = operation(
+        "pattern",
+        json!({
+            "seeds": {"kind": "features", "features": {"at": {"kind": "input"}, "picks": {"kind": "unread"}}},
+            "layout": {"kind": "mirror", "value": {"plane": plane}},
+            "instances": {"kind": "implicit", "value": []}
+        }),
+    );
+    let (resolved_mirror, _) = resolved(&mirror, &cube(&FACES)).unwrap();
+    let value = json::to_value(resolved_mirror).unwrap();
+    let picks = &value["value"]["layout"]["value"]["plane"]["inputs"][0]["reference"]["value"]
+        ["picks"]["value"];
+    let face = &picks[0]["resolved"][0];
+    assert_eq!(face["kind"], "face");
+    assert!(face["value"].as_str().unwrap().ends_with("#top"));
+    assert!(resolved(&mirror, &cube(&[])).is_none());
+}
+
+#[test]
+fn a_thread_face_resolves_only_in_a_matching_input_state() {
+    let thread = operation("thread", json!({"face": picks(&[2]), "spec": {}}));
+    let (resolved_thread, _) = resolved(&thread, &cube(&FACES)).unwrap();
+    let value = json::to_value(resolved_thread).unwrap();
+    let face = &value["value"]["face"]["picks"]["value"][0]["resolved"][0];
+    assert_eq!(face["kind"], "face");
+    assert!(face["value"].as_str().unwrap().ends_with("#top"));
+    assert!(resolved(&thread, &cube(&[])).is_none());
 }
 
 #[test]

@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{OccurrenceId, SolverSettingsId};
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 use cadmpeg_ir::products::JointId;

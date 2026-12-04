@@ -13,7 +13,7 @@ use crate::feature::{
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransform;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::scalar::FiniteReal;
 
 pub(crate) fn pattern(
@@ -716,9 +716,9 @@ impl Fixture {
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         source: PmDcPatternFeature,
-    ) -> Result<crate::feature::tests::copies::Projected, cadmpeg_core::CodecError> {
+    ) -> Result<crate::feature::FeatureProjection, cadmpeg_core::CodecError> {
         let (inventory, design, sketch) = self.history_inputs(source);
-        crate::feature::tests::copies::project(
+        crate::feature::project(
             ctx,
             &inventory,
             &design,

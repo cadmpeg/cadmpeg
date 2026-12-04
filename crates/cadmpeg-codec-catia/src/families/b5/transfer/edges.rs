@@ -18,7 +18,7 @@ use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{bounded_occurrence_range, B5Graph};
-use super::{annotate, B5Support, CurvePlan, SurfacePlan, TransferPlan};
+use super::{B5Support, CurvePlan, SurfacePlan, TransferPlan};
 use crate::assemble::cgm_source;
 use crate::math::distance;
 
@@ -94,7 +94,6 @@ pub(super) fn b5_edge_support_definition(
     solved_parameter_range: Option<[f64; 2]>,
 ) -> Option<(
     cadmpeg_ir::ids::IdentityNamespace,
-    &'static str,
     ProceduralCurveDefinition,
 )> {
     let ([first] | [first, _]) = supports else {
@@ -133,7 +132,6 @@ pub(super) fn b5_edge_support_definition(
     if supports.len() == 2 && supports[0].0 != supports[1].0 {
         Some((
             cadmpeg_ir::identity_namespace!("catia", "b5", "intersection"),
-            "two_surface_pcurve_intersection",
             ProceduralCurveDefinition::Intersection {
                 context,
                 asm: None,
@@ -143,7 +141,6 @@ pub(super) fn b5_edge_support_definition(
     } else {
         Some((
             cadmpeg_ir::identity_namespace!("catia", "b5", "surface-curve"),
-            "parametric_surface_curve",
             ProceduralCurveDefinition::SurfaceCurve {
                 family: SurfaceCurveFamily::Parametric {
                     context,
@@ -366,11 +363,8 @@ pub(super) fn emit_edges(
         let support_curve_range = curve_plan_parameter_range(&curve_plan);
         let cache_fit_tolerance = curve_plan.cache_fit_tolerance;
         let geometry = curve_plan.geometry;
-        annotate(
-            annotations,
+        annotations.exactness(
             &curve_id,
-            "object_stream_b5_03",
-            "pcurve_lifted_3d_curve",
             if matches!(
                 geometry,
                 CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
@@ -379,7 +373,7 @@ pub(super) fn emit_edges(
             } else {
                 Exactness::Derived
             },
-        )?;
+        );
         if !matches!(
             geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
@@ -397,7 +391,6 @@ pub(super) fn emit_edges(
         let procedural = if let Some(helix) = helix {
             Some((
                 cadmpeg_ir::identity_namespace!("catia", "b5", "helix"),
-                "cylinder_parametric_helix",
                 helix.definition,
             ))
         } else if plan.exact_support_edges.contains(&edge_id)
@@ -416,16 +409,10 @@ pub(super) fn emit_edges(
         } else {
             None
         };
-        if let Some((namespace, tag, definition)) = procedural {
+        if let Some((namespace, definition)) = procedural {
             let procedural_id =
                 crate::resource::compose_index_id(&namespace, index, ProceduralCurveId::mint)?;
-            annotate(
-                annotations,
-                &procedural_id,
-                "object_stream_b5_03",
-                tag,
-                Exactness::Derived,
-            )?;
+            annotations.exactness(&procedural_id, Exactness::Derived);
             annotations.derived(&procedural_id, "definition")?;
             let mut definition = definition;
             if let Some(tolerance) = cache_fit_tolerance {
@@ -441,13 +428,7 @@ pub(super) fn emit_edges(
             admission.charge()?;
             let _attached = ir.geometry.add_procedural_curve(&owner, procedural);
         }
-        annotate(
-            annotations,
-            &id,
-            "object_stream_b5_03",
-            "5e_edge",
-            Exactness::ByteExact,
-        )?;
+        annotations.exactness(&id, Exactness::ByteExact);
         for field in ["ends.start", "ends.end"] {
             annotations.derived(&id, field)?;
         }

@@ -20,7 +20,7 @@ fn cube_with_cage() -> (CadIr, SubdId) {
 
 fn findings(ir: &mut CadIr) -> Vec<Finding> {
     ir.finalize();
-    validate_neutral(ir, Vec::new()).unwrap().findings
+    validate_neutral(ir).unwrap().findings
 }
 
 fn cage_findings(findings: &[Finding]) -> Vec<&str> {

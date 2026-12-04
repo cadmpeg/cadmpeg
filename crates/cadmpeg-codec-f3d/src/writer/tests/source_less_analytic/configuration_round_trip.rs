@@ -11,8 +11,8 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::configuration_table::{
-    bool_cell, object_target, project, property_target, root_record, string_cell, table_document,
-    unsourced, with_root_segment, written_on, ROOT_RECORD,
+    bool_cell, object_target, property_target, root_record, string_cell, table_document, unsourced,
+    with_root_segment, written_on, ROOT_RECORD,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_configurations;
@@ -180,10 +180,8 @@ fn every_table_shape_is_written_as_stated_with_no_charge() {
                     )
                     .unwrap();
             });
-            ir.model.configurations = project(&ir);
         }
-        let mut read = ir.clone();
-        read.model.drop_omitted_arenas();
+        let read = ir.clone();
         let fidelity = Some(decoded.source_fidelity());
         let preserved = if shape.moved {
             "synthesized"

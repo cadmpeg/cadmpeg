@@ -112,8 +112,7 @@ fn selected_edges_with_geometry(bytes: &[u8]) -> usize {
             topology.edges.contains(&edge)
                 && topology.edge_samples.iter().any(|sample| {
                     sample.edge == edge
-                        && cadmpeg_ir::features::geometry::FinitePoint3::new(sample.interior)
-                            .is_some()
+                        && cadmpeg_ir::units::FinitePoint3::new(sample.interior).is_some()
                 })
         };
         match selection.entity {
