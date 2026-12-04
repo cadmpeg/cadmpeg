@@ -404,7 +404,9 @@ pub(crate) fn serialized_hole_profiles<'a>(
                 && source - position <= 2
                 && profile_source > source
                 && profile_source - source <= 2;
-            if !between && !preceding && !following {
+            let following_position = source.checked_add(1) == Some(position)
+                && position.checked_add(2) == Some(profile_source);
+            if !between && !preceding && !following && !following_position {
                 return None;
             }
             (!claimed.contains(&hole_profile_source(profile)) && !claimed.contains(&profile.id))

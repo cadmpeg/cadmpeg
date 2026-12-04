@@ -491,6 +491,31 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
         .is_empty()
     );
 
+    preceding.features[0].source_id = FeatureSource::from_value(11);
+    preceding.features[2].source_id = FeatureSource::from_value(14);
+    let mut following_position_lane = lane.clone();
+    following_position_lane.names[0].object_id = ObjectId::from_value(11);
+    following_position_lane.names[2].object_id = ObjectId::from_value(14);
+    following_position_lane.native_payload[hole_trailer + 8..hole_trailer + 12]
+        .copy_from_slice(&11u32.to_le_bytes());
+    assert_eq!(
+        serialized_hole_profiles(
+            &preceding,
+            &[following_position_lane.clone()],
+            &|candidate| { candidate.id == "native-profile-sketch" }
+        )
+        .len(),
+        1
+    );
+    preceding.features[2].source_id = FeatureSource::from_value(15);
+    following_position_lane.names[2].object_id = ObjectId::from_value(15);
+    assert!(
+        serialized_hole_profiles(&preceding, &[following_position_lane], &|candidate| {
+            candidate.id == "native-profile-sketch"
+        })
+        .is_empty()
+    );
+
     let mut competing = bounded.clone();
     let mut second_hole = competing.features[0].clone();
     second_hole.id = "other-hole".into();
