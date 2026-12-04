@@ -67,7 +67,7 @@ fn binary_product_encoding_recovery_keeps_geometry_and_exact_header() {
                     .data(),
                 Some(&bytes[..header_end])
             );
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
         }
@@ -104,7 +104,7 @@ fn text_record_count_metadata_recovery_keeps_geometry_and_exact_header() {
                     .data(),
                 Some(&source.as_bytes()[..header_end])
             );
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
         }
@@ -140,7 +140,7 @@ fn text_header_metadata_recovery_preserves_geometry_and_exact_header() {
                     .data(),
                 Some(&source.as_bytes()[..header_end])
             );
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .findings
                 .iter()
@@ -1003,9 +1003,7 @@ plane-surface $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\nEnd-of-ACIS-data\n";
             .data(),
         Some(source.as_slice())
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-        .unwrap()
-        .is_ok());
+    assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
 }
 
 #[test]

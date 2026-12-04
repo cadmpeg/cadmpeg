@@ -9,11 +9,11 @@ use crate::design::ops::sketch::{
     SpatialCurve,
 };
 use crate::design::selection::{MemberOrder, PickTarget, Selection};
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::InlineCurve;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::units::FinitePoint2;
+use crate::units::FinitePoint3;
 
 use super::super::super::index::DesignIndex;
 use super::super::picks;

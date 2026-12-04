@@ -143,7 +143,7 @@ fn distinct_location_references_with_equal_transforms_report_ambiguity() {
             loss.code.local_code() == "pcurve.location-ambiguous"
                 && loss.severity == Severity::Blocking
         }));
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+        let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
         assert!(
             validation.findings.iter().all(|finding| {
                 finding.severity != Severity::Error

@@ -2,7 +2,7 @@
 
 use super::super::{bind_parameter_scalars, synthesize_display_relation_parameters};
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use std::collections::BTreeMap;
 
 fn parameter_scalar_binding_fixture() -> (
@@ -13,7 +13,7 @@ fn parameter_scalar_binding_fixture() -> (
 ) {
     use crate::design_read::parameters::{Parameter, ParameterValue};
     use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole};
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
 
     let feature = crate::design_read::nodes::Node {
         id: FeatureId::mint("synthetic:test:id#native-feature").expect("identity grammar"),
@@ -181,7 +181,7 @@ fn tied_object_names_bind_unowned_scalars_to_the_later_history_feature() {
     let parameters = features
         .each_ref()
         .map(|feature| crate::design_read::parameters::Parameter {
-            id: cadmpeg_ir::features::ParameterId::mint(format!("{}-parameter", feature.id))
+            id: cadmpeg_ir::design::ids::ParameterId::mint(format!("{}-parameter", feature.id))
                 .expect("identity grammar"),
             owner: Some(feature.id.clone()),
             ..parameters[0].clone()
@@ -507,7 +507,7 @@ fn a_blend_whose_path_faces_all_have_generators_charges_no_loss() {
         losses.len()
     };
     let entity = |name: &str| {
-        cadmpeg_ir::sketches::SketchEntityId::mint(format!("synthetic:test:id#{name}"))
+        cadmpeg_ir::design::ids::SketchEntityId::mint(format!("synthetic:test:id#{name}"))
             .expect("identity grammar")
     };
     let both = SideGenerators::default()

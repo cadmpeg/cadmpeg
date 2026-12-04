@@ -8,11 +8,11 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::text::{stored_scale, Text};
@@ -305,7 +305,7 @@ impl Patcher<'_> {
         let stored = self.stored;
         let owner = ParameterOwner::Feature(feature.clone());
         let owned =
-            |id: &cadmpeg_ir::features::ParameterId| {
+            |id: &cadmpeg_ir::design::ids::ParameterId| {
                 stored.design.parameters.iter().any(|parameter| {
                     parameter.id == *id && parameter.owner.as_ref() == Some(&owner)
                 })

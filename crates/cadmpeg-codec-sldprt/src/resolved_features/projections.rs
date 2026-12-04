@@ -21,9 +21,9 @@ use crate::records::{
 };
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::Picks;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -40,17 +40,17 @@ fn reference_name(source_name: &str, offset: Option<u64>, suffix: Option<u32>) -
 /// Design parameter names taken per owner.
 #[derive(Default)]
 struct ReferenceNames {
-    taken: HashMap<cadmpeg_ir::features::FeatureId, HashSet<String>>,
+    taken: HashMap<cadmpeg_ir::design::ids::FeatureId, HashSet<String>>,
     /// Where the offset search for an owner, source name and offset resumes.
-    next_suffixes: HashMap<(cadmpeg_ir::features::FeatureId, String, u64), u32>,
+    next_suffixes: HashMap<(cadmpeg_ir::design::ids::FeatureId, String, u64), u32>,
 }
 
 impl ReferenceNames {
-    fn insert(&mut self, owner: &cadmpeg_ir::features::FeatureId, name: String) {
+    fn insert(&mut self, owner: &cadmpeg_ir::design::ids::FeatureId, name: String) {
         self.taken.entry(owner.clone()).or_default().insert(name);
     }
 
-    fn is_taken(&self, owner: &cadmpeg_ir::features::FeatureId, name: &str) -> bool {
+    fn is_taken(&self, owner: &cadmpeg_ir::design::ids::FeatureId, name: &str) -> bool {
         self.taken
             .get(owner)
             .is_some_and(|names| names.contains(name))
@@ -65,7 +65,7 @@ impl ReferenceNames {
     /// stopped.
     fn free(
         &mut self,
-        owner: &cadmpeg_ir::features::FeatureId,
+        owner: &cadmpeg_ir::design::ids::FeatureId,
         source_name: &str,
         offset: u64,
     ) -> Result<String, cadmpeg_core::CodecError> {
@@ -417,7 +417,7 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
     let mut relation_ids = HashSet::new();
     let mut parameter_ids = HashSet::new();
     let mut names = ReferenceNames::default();
-    let mut next_ordinals = HashMap::<cadmpeg_ir::features::FeatureId, u32>::new();
+    let mut next_ordinals = HashMap::<cadmpeg_ir::design::ids::FeatureId, u32>::new();
     for parameter in parameters.iter() {
         if let Some(relation_id) = parameter.properties.get(RELATION_PARAMETER_ID_PROPERTY) {
             if !relation_ids.contains(relation_id.as_str()) {
@@ -633,7 +633,7 @@ pub(crate) fn type_display_relation_parameters(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let ownership = owned_relation_parameters(nodes, parameters, lanes);
     let drivers = owned_driving_scalars(&ownership, lanes);
-    let mut families = HashMap::<&cadmpeg_ir::features::ParameterId, HashSet<_>>::new();
+    let mut families = HashMap::<&cadmpeg_ir::design::ids::ParameterId, HashSet<_>>::new();
     for relation in lanes.iter().flat_map(|lane| &lane.relation_instances) {
         if let Some(Some(parameter)) = ownership.get(&relation.id) {
             let family_set = families.entry(parameter).or_default();

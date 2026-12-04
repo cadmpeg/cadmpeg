@@ -10,7 +10,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputName, FeatureInputRelationFamily, FeatureInputRelationInstance,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use std::collections::{BTreeMap, HashMap};
 
 pub(super) fn relation_lane() -> FeatureInputLane {

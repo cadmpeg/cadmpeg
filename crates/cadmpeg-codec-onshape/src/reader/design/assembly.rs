@@ -184,8 +184,8 @@ pub(in crate::reader) fn project(
 /// The design feature id of the mate `joint`: the joint's own key.
 fn joint_feature(
     joint: &cadmpeg_ir::products::JointId,
-) -> Result<cadmpeg_ir::features::FeatureId, CodecError> {
-    cadmpeg_ir::features::FeatureId::mint(joint.as_str())
+) -> Result<cadmpeg_ir::design::ids::FeatureId, CodecError> {
+    cadmpeg_ir::design::ids::FeatureId::mint(joint.as_str())
         .map_err(|_| CodecError::malformed("the mate id is not a feature id"))
 }
 

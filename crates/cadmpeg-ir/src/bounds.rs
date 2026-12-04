@@ -667,8 +667,7 @@ pub(crate) fn unstate_outside(
 
 /// Replaces each of `fields` of `ir`, a root member or `home.field`, by its
 /// value in the empty document, or removes it where the empty document omits
-/// it, in one pass through the document's JSON. The arenas the wire omits
-/// keep their records.
+/// it, in one pass through the document's JSON.
 fn unstate(
     ir: &mut crate::document::CadIr,
     fields: &[&str],
@@ -704,8 +703,7 @@ fn unstate(
     }
     let decoded = cadmpeg_core::serde_erase::from_json_value(&document)
         .map_err(|error| malformed(error.to_string()))?;
-    let original = std::mem::replace(ir, decoded);
-    ir.model.adopt_omitted_arenas(&original.model);
+    *ir = decoded;
     Ok(())
 }
 

@@ -123,7 +123,7 @@ impl Sampler<'_, '_> {
         finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
             model_curve_point_by_id(admission, self.index, curve, t)
         }))
-        .map(|point| point.map(cadmpeg_ir::features::geometry::FinitePoint3::get))
+        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
         .map_err(resource)
     }
 

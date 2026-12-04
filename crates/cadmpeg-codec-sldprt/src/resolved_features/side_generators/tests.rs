@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 use super::{
     join, polygon_faces, profile_sketches, PathFace, Record, SideGenerators, SurfaceClasses,
