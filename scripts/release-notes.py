@@ -429,7 +429,7 @@ def render(
                 )
             )
         elif groups:
-            parts.append("## Changes")
+            parts.append(f"## Changes\n\nThe list is too long for this page: [all changes since {previous}]({compare}).")
         if contributors:
             parts.append("## Contributors\n\n" + " ".join(f"@{login}" for login in contributors))
         parts.append(footer)
