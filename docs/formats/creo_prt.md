@@ -5185,6 +5185,10 @@ as twelve slots.
 When four slots precede `18 e5`, the token expands to `[0, 0, 1, 0, 0]`. This
 rank-two form completes the zero local-y triple and supplies the local-z unit
 direction.
+The section-location frame also admits a compact identity rotation with a
+zero origin. Its axes are the model X, Y, and Z axes. This interpretation
+belongs to the section-location field; it does not select an interpretation
+of a placement record or another frame owner.
 The four consecutive triples are the local x axis, local y axis, local z axis,
 and origin. A frame belongs to the record that encloses it. The
 `place_rec_ptr` placement record opens with its own `local_sys` field. The

@@ -813,6 +813,22 @@ pub(crate) fn decode_feature_local_system_slots(
     decode_local_system_slots(body, cache, LocalSystemVariant::Feature)
 }
 
+/// Decode a section-location frame, including the compact identity form.
+pub(crate) fn decode_section_location_slots(
+    body: &[u8],
+    cache: &ScalarCache,
+) -> Option<FiniteVector<12>> {
+    if decode_compact_plane_rotation(body, cache)
+        .and_then(Result::ok)
+        .is_some_and(|frame| {
+            frame.get() == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+        })
+    {
+        return FiniteVector::new([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+    }
+    decode_feature_local_system_slots(body, cache)
+}
+
 /// Decode the leading `f9 4 3` planar frame of a saved section conic.
 ///
 /// Saved conic records may store additional fields after the frame, so the

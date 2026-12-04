@@ -6983,10 +6983,18 @@ fn definitions_in_ranges(
                 )
                 .unwrap_or(end);
                 let body = payload[body_start..body_end].to_vec();
+                let owner = parameter_frame_owner(payload, field_offset, body_end);
+                let decoded_values = if kind == FeatureParameterFrameKind::LocalSystem
+                    && owner == FeatureParameterFrameOwner::SectionLocation
+                {
+                    scalar::decode_section_location_slots(&body, &cache)
+                } else {
+                    scalar::decode_feature_local_system_slots(&body, &cache)
+                };
                 parameter_frames.push(FeatureParameterFrame {
                     kind,
-                    owner: parameter_frame_owner(payload, field_offset, body_end),
-                    decoded_values: scalar::decode_feature_local_system_slots(&body, &cache),
+                    owner,
+                    decoded_values,
                     body,
                     offset: field_offset,
                 });
