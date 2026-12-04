@@ -151,8 +151,7 @@ pub fn assert_dialect_rows_closed(ids: &[DialectId], format: &str) -> Result<(),
 
 /// Reportable dialect ids under one format prefix in the identity registry.
 ///
-/// The registry is embedded so every codec drift test parses the same TOML
-/// bytes without locating the workspace from its own manifest directory.
+/// Codec drift tests read the registry from the workspace.
 /// Rows marked `detect-unreachable` describe identification failures that
 /// cannot produce a [`cadmpeg_core::dialect::DialectMatch`], so codec enums do
 /// not own variants for them.
@@ -168,8 +167,10 @@ pub fn registry_ids(prefix: &str) -> Result<BTreeSet<String>, toml::de::Error> {
         unknown_kind: Option<String>,
     }
 
-    let registry: Registry =
-        toml::from_str(include_str!("../../cadmpeg-registry/docs/dialects.toml"))?;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../cadmpeg-registry/docs/dialects.toml");
+    let text = std::fs::read_to_string(path).expect("read dialect registry");
+    let registry: Registry = toml::from_str(&text)?;
     let prefix = format!("{prefix}:");
     let ids = registry
         .dialect
