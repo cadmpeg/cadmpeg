@@ -454,6 +454,35 @@ fn a_zero_prefix_with_a_shifted_real_does_not_establish_a_count() {
 }
 
 #[test]
+fn a_framed_compact_scalar_disambiguates_a_later_count() {
+    let mut stream = Stream::compound();
+    stream.declare("moLengthParameter_c").name_record("D1");
+    stream.0.extend_from_slice(COMPACT_SCALAR_HEADER);
+    stream.0.extend_from_slice(&metres(0.1));
+    let trailer = stream.0.len();
+    stream.0.resize(trailer + 55, 0);
+    stream.0[trailer + 3..trailer + 7].copy_from_slice(&7_u32.to_le_bytes());
+    stream.0[trailer + 21..trailer + 27].copy_from_slice(&[1, 0, 0, 0, 2, 0]);
+    stream.0[trailer + 39..trailer + 43].fill(0xff);
+    stream.0[trailer + 47..trailer + 51].fill(0xff);
+    stream.token(0x42).count("D4", COMPACT_SCALAR_HEADER, 2, 53);
+    let lane = stream.lane();
+    assert_eq!(
+        lane.scalars[0].role,
+        crate::records::FeatureInputScalarRole::Driving
+    );
+    assert_eq!(
+        stated_by_name(&lane)[1],
+        ("D4".into(), Some(StatedParameter::Count(2)))
+    );
+
+    stream
+        .declare("moLengthParameter_c")
+        .scalar("D5", &metres(0.2), 0, 55);
+    assert_eq!(stated_by_name(&stream.lane())[1], ("D4".into(), None));
+}
+
+#[test]
 fn a_length_class_does_not_turn_a_count_framed_cell_into_an_f64() {
     let mut stream = Stream::compound();
     stream
