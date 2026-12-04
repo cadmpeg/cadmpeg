@@ -2727,9 +2727,9 @@ pub(crate) fn decode_mesh_bodies(
     let features = flatten_mesh_features(design_records);
     let body_count = inventory_complete.then(|| mesh_body_count(&features));
     Ok(MeshDecode {
+        body_count,
         outcomes,
         features,
-        body_count,
     })
 }
 

@@ -242,14 +242,20 @@ mod tests {
                 geometry_transferred: false,
             },
         );
+        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
         super::record_body_inventory(&mut report, Some(2), None);
-        let coverage = cadmpeg_core::serde_erase::json::to_value(&report.coverage).unwrap();
-        assert_eq!(coverage["f3d/source.mesh-bodies"], 2);
-        assert!(coverage.get("f3d/source.brep-bodies").is_none());
+        let expected: Coverage = [(CoverageKey::new("f3d/source.mesh-bodies"), 2)]
+            .into_iter()
+            .collect();
+        assert_eq!(report.coverage, expected);
         super::record_body_inventory(&mut report, None, Some(0));
-        let coverage = cadmpeg_core::serde_erase::json::to_value(&report.coverage).unwrap();
-        assert_eq!(coverage["f3d/source.mesh-bodies"], 2);
-        assert_eq!(coverage["f3d/source.brep-bodies"], 0);
+        let expected: Coverage = [
+            (CoverageKey::new("f3d/source.mesh-bodies"), 2),
+            (CoverageKey::new("f3d/source.brep-bodies"), 0),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(report.coverage, expected);
     }
 
     #[test]
