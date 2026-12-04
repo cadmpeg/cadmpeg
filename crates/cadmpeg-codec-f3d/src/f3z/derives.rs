@@ -14,7 +14,7 @@ use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, SetSelection,
 };
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use serde::Deserialize;
@@ -275,7 +275,8 @@ fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<
             sketch.id.as_str().ends_with(&suffix)
                 && sketch
                     .native_ref
-                    .as_deref()
+                    .as_ref()
+                    .map(Identity::as_str)
                     .and_then(crate::ids::member_key)
                     == Some(scope)
         });
@@ -343,7 +344,10 @@ fn link_features(
         let Some(native_ref) = feature.native_ref.clone() else {
             continue;
         };
-        if !wanted.iter().any(|scope| **scope == native_ref) {
+        if !wanted
+            .iter()
+            .any(|scope| scope.as_str() == native_ref.as_str())
+        {
             continue;
         }
         let FeatureOperation::Stored { origin, .. } = &mut feature.definition.operation else {
@@ -364,7 +368,7 @@ fn link_features(
             state: None,
             native_ref: Some(native_ref.clone()),
         }));
-        linked.push(native_ref);
+        linked.push(native_ref.as_str().to_owned());
     }
     linked
 }
@@ -450,11 +454,9 @@ pub(super) fn apply(
                 }
             }
             for native_ref in &linked {
-                let feature = ir
-                    .design
-                    .features
-                    .iter()
-                    .find(|feature| feature.native_ref.as_deref() == Some(native_ref.as_str()));
+                let feature = ir.design.features.iter().find(|feature| {
+                    feature.native_ref.as_ref().map(Identity::as_str) == Some(native_ref.as_str())
+                });
                 let prefix = feature.map(|feature| format!("feature {}:", feature.id));
                 *losses = losses
                     .drain(..)

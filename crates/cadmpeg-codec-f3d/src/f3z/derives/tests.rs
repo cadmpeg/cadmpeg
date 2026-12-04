@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picks};
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::products::ExternalDocument;
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
@@ -33,7 +33,7 @@ fn feature(index: usize, operation: FeatureOperation, native_ref: Option<&str>) 
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: native_ref.map(str::to_owned),
+        native_ref: native_ref.map(|value| Identity::try_from(value).unwrap()),
     }
 }
 
@@ -76,7 +76,7 @@ fn derive_scope_links_only_its_base_stored_feature() {
     };
     assert_eq!(link.document.as_ref().unwrap().definition, definition());
     assert_eq!(link.associative, Some(true));
-    assert_eq!(link.native_ref.as_deref(), Some(SCOPE));
+    assert_eq!(link.native_ref.as_ref().map(Identity::as_str), Some(SCOPE));
     assert!(link.source.is_none() && link.transform.is_none() && link.state.is_none());
     for index in [1, 4] {
         assert!(matches!(
