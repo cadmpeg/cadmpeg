@@ -21,7 +21,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::FeatureDirection3;
+use cadmpeg_ir::units::NonzeroVector3;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -593,7 +593,7 @@ fn direction(
     slot_number: usize,
     index: &ProjectionIndex<'_>,
     operands: &Operands,
-) -> Option<FeatureDirection3> {
+) -> Option<NonzeroVector3> {
     let token = source.identity.segment_token.as_str();
     let reference = slot(source, slot_number)?;
     if !operands.resolves(token, reference) {
@@ -615,7 +615,7 @@ fn direction(
             record.direction[1].get(),
             record.direction[2].get(),
         ))
-        .map(FeatureDirection3::from);
+        .map(NonzeroVector3::from);
     }
     let Operand::Line {
         state,

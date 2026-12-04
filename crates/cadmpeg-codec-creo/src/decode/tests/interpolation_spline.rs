@@ -1698,7 +1698,7 @@ fn coordinate_system_feature_rejects_a_local_system_outside_the_record_tolerance
 
     // The normalized columns reach the IR frame constructor as unit vectors whose largest
     // pairwise dot is 1.0e-10, and that constructor admits them.
-    assert!(cadmpeg_ir::units::FeatureCoordinateFrame::new(
+    assert!(cadmpeg_ir::units::RightHandedUnitCoordinateFrame::new(
         Point3::new(5.0, 6.0, 7.0),
         Vector3::new(1.0, 0.0, 0.0),
         Vector3::new(1.0e-10, 1.0, 0.0),

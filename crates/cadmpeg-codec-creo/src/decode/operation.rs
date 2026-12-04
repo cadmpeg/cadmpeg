@@ -16,7 +16,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 use cadmpeg_ir::units::{Tolerances, UnitVector3};
 
 use super::build::units::{
@@ -119,7 +119,7 @@ pub(super) enum ExtrudeExtent {
 /// The travel of an extrusion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Travel {
-    Vector(FeatureDirection3),
+    Vector(NonzeroVector3),
     /// A travel whose vector has no finite direction.
     Indefinite,
     /// The decoder reads no travel.
@@ -128,7 +128,7 @@ pub(super) enum Travel {
 
 impl Travel {
     pub(super) fn new(direction: [f64; 3]) -> Self {
-        FeatureDirection3::new(Vector3::from(direction)).map_or(Self::Indefinite, Self::Vector)
+        NonzeroVector3::new(Vector3::from(direction)).map_or(Self::Indefinite, Self::Vector)
     }
 }
 
@@ -146,7 +146,7 @@ pub(super) struct Extrude {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct RevolutionAxis {
     pub(super) origin: FinitePoint3,
-    pub(super) direction: FeatureDirection3,
+    pub(super) direction: NonzeroVector3,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -179,12 +179,12 @@ pub(super) enum HolePlacement {
     /// A position and the sense of drilling.
     Directed {
         position: FinitePoint3,
-        direction: FeatureDirection3,
+        direction: NonzeroVector3,
     },
     /// The axis of the bore, whose sense is not established.
     Axis {
         origin: FinitePoint3,
-        axis: FeatureDirection3,
+        axis: NonzeroVector3,
     },
 }
 
@@ -227,8 +227,8 @@ pub(super) struct Thicken {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct PlaneFrame {
     pub(super) origin: FinitePoint3,
-    pub(super) normal: FeatureDirection3,
-    pub(super) u_axis: FeatureDirection3,
+    pub(super) normal: NonzeroVector3,
+    pub(super) u_axis: NonzeroVector3,
 }
 
 impl PlaneFrame {
@@ -237,8 +237,8 @@ impl PlaneFrame {
     pub(super) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
         let frame = Self {
             origin: FinitePoint3::new(origin)?,
-            normal: FeatureDirection3::new(normal)?,
-            u_axis: FeatureDirection3::new(u_axis)?,
+            normal: NonzeroVector3::new(normal)?,
+            u_axis: NonzeroVector3::new(u_axis)?,
         };
         frame
             .value()?
@@ -309,9 +309,9 @@ pub(super) struct Helix {
 pub(super) enum HelixAxis {
     Placed {
         origin: FinitePoint3,
-        direction: FeatureDirection3,
+        direction: NonzeroVector3,
         /// The direction from which the start angle is measured.
-        reference: FeatureDirection3,
+        reference: NonzeroVector3,
         radius: PositiveLength,
         pitch: NonZeroLength,
     },
