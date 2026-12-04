@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 

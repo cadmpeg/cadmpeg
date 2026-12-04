@@ -3,10 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::{arrange, check as compare, needed, whole_chains, Difference, Unchecked};
@@ -200,6 +200,37 @@ fn a_sketch_of_points_only_or_a_zero_sweep_arc_is_not_compared() {
     let mut curves = rectangle();
     curves.push(("flat", arc(5.0, 1.0, 1.0)));
     assert_eq!(check(&curves, &[RECTANGLE]), Err(Unchecked::Unplaced));
+}
+
+#[test]
+fn a_block_instance_is_reported_as_a_block_rather_than_a_curve() {
+    use cadmpeg_ir::design::ops::sketch::{
+        BlockInstance, EntityDefinition, EntityForm, SketchEntity,
+    };
+    use cadmpeg_ir::design::options::NativeOptions;
+    let entity = SketchEntity {
+        id: id("instance"),
+        sketch: sketch(),
+        definition: EntityDefinition::Defined {
+            form: Box::new(EntityForm::BlockInstance(BlockInstance {
+                block: sketch(),
+                angle: None,
+                scale: None,
+            })),
+            solved: None,
+        },
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
+    };
+    assert_eq!(
+        super::curves(&sketch(), &[entity]),
+        Err(Unchecked::BlockInstance)
+    );
 }
 
 #[test]

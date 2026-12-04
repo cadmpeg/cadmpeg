@@ -12,6 +12,8 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Operand, Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint,
@@ -28,11 +30,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeReal, PositiveLength};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::CadIr;
 
@@ -119,6 +119,7 @@ pub fn cube() -> CadIr {
         unstated: None,
     });
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: root,
         kind: OrderedKind::Timeline,
         members: Vec::new(),

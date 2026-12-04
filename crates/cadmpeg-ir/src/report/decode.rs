@@ -285,6 +285,7 @@ impl TransferLedger {
     }
 
     /// Verifies every produced target against a finalized model index.
+    #[doc(hidden)]
     pub fn verify(&self, index: &crate::index::ModelIndex<'_>) -> Result<(), String> {
         for entry in &self.entries {
             if let Some(target) = entry

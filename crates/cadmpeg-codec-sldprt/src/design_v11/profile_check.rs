@@ -12,10 +12,12 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
+};
 use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, Face, FaceUse};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::sketch::{pick, selection};
 
@@ -73,6 +75,8 @@ pub(crate) enum Unchecked {
     CurveKind,
     /// A curve states no solved form, or an arc has no sweep.
     Unplaced,
+    /// A block instance's curves cannot be placed by this check.
+    BlockInstance,
     /// The sketch holds more curves than the check tests.
     Budget,
 }
@@ -84,6 +88,7 @@ impl Unchecked {
             Self::NoStoredLoop => "no stored profile loop",
             Self::CurveKind => "a curve other than a line, an arc or a circle",
             Self::Unplaced => "a curve the check cannot place",
+            Self::BlockInstance => "a block instance the check cannot place",
             Self::Budget => "more curves than the check compares",
         }
     }
@@ -102,6 +107,11 @@ pub(crate) fn curves<'a>(
     {
         let curve = match &entity.definition {
             EntityDefinition::Free(curve) => curve,
+            EntityDefinition::Defined { form, .. }
+                if matches!(form.as_ref(), EntityForm::BlockInstance(_)) =>
+            {
+                return Err(Unchecked::BlockInstance);
+            }
             EntityDefinition::Defined { solved, .. } => {
                 solved.as_ref().ok_or(Unchecked::Unplaced)?
             }

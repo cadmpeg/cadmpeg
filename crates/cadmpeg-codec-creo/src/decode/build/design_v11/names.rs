@@ -11,13 +11,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{
     NameEntry, NameKind, NameTable, NativeName, NativeNameValue, TopoName,
 };
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 
 use crate::container::ContainerScan;
 

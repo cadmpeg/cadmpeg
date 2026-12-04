@@ -14,8 +14,10 @@ fn read_configuration(
     ordinal: u32,
 ) -> crate::design_read::configurations::Configuration {
     crate::design_read::configurations::Configuration {
-        id: cadmpeg_ir::features::ConfigurationId::mint(format!("test:model:configuration#{name}"))
-            .unwrap(),
+        id: cadmpeg_ir::design::ids::ConfigurationId::mint(format!(
+            "test:model:configuration#{name}"
+        ))
+        .unwrap(),
         ordinal,
         active: false,
         source_index: Some(ordinal),
@@ -134,7 +136,7 @@ fn configuration_sketch_projection_carrier_runs_under_service_policy() {
 
 fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
     use crate::design_read::parameters::ParameterValue;
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy)?;
     let mut feature = crate::history::tests::feature("feature", None, 0);
@@ -176,7 +178,7 @@ fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
 
 fn run_parameter_overlay(policy: &DecodePolicy) -> Result<(), CodecError> {
     use crate::design_read::parameters::{Parameter, ParameterValue, Pmi, PmiDimensionSubtype};
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy)?;
     let mut ir = cadmpeg_ir::CadIr::empty();
