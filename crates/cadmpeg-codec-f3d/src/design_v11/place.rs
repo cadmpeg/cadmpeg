@@ -9,12 +9,71 @@ use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::assembly::{ComponentInstance, ComponentPattern, Place, PlaceSet};
 use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::scalar::FiniteReal;
 
 use super::body::Source;
 
 /// The occurrences that the scope places. A source whose record joins no
 /// occurrence is an insert member of its own.
 pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    if source.scope.kind_name() == "CutPaste" {
+        let intent = source.scope.occurrence_transfer_intent.as_ref()?;
+        let mut options = NativeOptions::new();
+        let mode = match intent.mode {
+            crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Copy => "copy",
+            crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Reparent => "reparent",
+        };
+        options.insert(
+            cadmpeg_ir::codec_name!("f3d:mode"),
+            NativeOption::Text(Dimension::Literal(NonBlankString::new(mode)?)),
+        );
+        for (name, value) in [
+            ("relation", intent.relation_record_index.map(u64::from)),
+            ("occurrence", intent.occurrence_record_index.map(u64::from)),
+            ("component", intent.component_record_index),
+            (
+                "source_owner",
+                intent.source_owner_component_record_index.map(u64::from),
+            ),
+            (
+                "target_owner",
+                intent.target_owner_component_record_index.map(u64::from),
+            ),
+        ] {
+            if let Some(value) = value.and_then(|value| i64::try_from(value).ok()) {
+                let key =
+                    cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name)?;
+                options.insert(key, NativeOption::Integer(Dimension::Literal(value)));
+            }
+        }
+        if let Some(transform) = intent.target_transform {
+            let rows = transform
+                .rows()
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|value| {
+                            FiniteReal::new(value)
+                                .map(|value| NativeOption::Real(Dimension::Literal(value)))
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .map(NativeOption::List)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            options.insert(
+                cadmpeg_ir::codec_name!("f3d:target_transform_cm"),
+                NativeOption::List(rows),
+            );
+        }
+        source
+            .unread
+            .push("the transferred occurrence and earlier placement");
+        return Some(FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("f3d:CutPaste"),
+            native_options: options,
+            source_settings: NativeOptions::new(),
+        });
+    }
     let placed = source.scope.placed_occurrences.as_ref()?;
     let occurrences = placed
         .occurrences

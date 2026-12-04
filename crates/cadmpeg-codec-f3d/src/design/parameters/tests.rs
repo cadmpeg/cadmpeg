@@ -50,3 +50,80 @@ fn a_parameter_whose_owner_is_not_read_gives_the_document_no_name() {
     assert_eq!(dependencies("Half"), [width]);
     assert_eq!(dependencies("Depth"), []);
 }
+
+#[test]
+fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
+    use crate::records::feature::assembly::{DesignAssemblyAlignment, DesignAssemblyAlignmentForm};
+    use crate::records::feature::scope::{
+        DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+    };
+    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+    use crate::records::sketch_placement::SketchPlacementMatrix;
+
+    let mut envelope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:assembly#10",
+        DesignFeatureKind::Assemble,
+        10,
+    );
+    let DesignScopePayloadMut::Assemble(slot) = envelope.payload_mut() else {
+        panic!("assembly payload")
+    };
+    *slot = Some(
+        DesignAssemblyAlignment::try_new(
+            0.0,
+            [0.0; 3],
+            vec![],
+            Some(DesignAssemblyAlignmentForm::DatumEnvelope {
+                joint_origin_scope_record_index: 20,
+            }),
+        )
+        .unwrap(),
+    );
+    let mut origin = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:joint-origin#20",
+        DesignFeatureKind::JointOrigin,
+        20,
+    );
+    origin.with_joint_origin_transform(SketchPlacementMatrix::IDENTITY);
+    let timelines =
+        crate::design::test_support::synthetic_feature_timelines(std::slice::from_ref(&envelope));
+    let scopes = [envelope, origin];
+    let parameters = [parameter(29, "Offset", "2", Some(30))];
+    let owners = [DesignParameterOwner::try_from(DesignParameterOwnerWire {
+        id: "f3d:Design/BulkStream.dat:design-parameter-owner#30".into(),
+        byte_offset: 0,
+        frame_length: 99,
+        class_tag: "302".to_owned().try_into().unwrap(),
+        record_index: 30,
+        scope_record_index: 10,
+        local_ordinal: 0,
+        evaluated_value: 2.0,
+        evaluated_value_offset: 40,
+        parameter_record_index: 29,
+        owned_ordinal: 0,
+        variant: None,
+        companion_record_index: 31,
+    })
+    .unwrap()];
+    let inputs = Inputs {
+        parameters: &parameters,
+        owners: &owners,
+        scopes: &scopes,
+        timelines: &timelines,
+        ordinals: crate::design::features::ordinals(&scopes, &timelines),
+        ..Inputs::default()
+    };
+    assert_eq!(
+        read(&inputs, &mut vec![]).unwrap()[0].owner,
+        super::Owner::Feature(crate::ids::neutral_feature_id(&scopes[1]))
+    );
+
+    let unlisted = Inputs {
+        timelines: &[],
+        ..inputs
+    };
+    assert_eq!(
+        read(&unlisted, &mut vec![]).unwrap()[0].owner,
+        super::Owner::Unresolved(30)
+    );
+}

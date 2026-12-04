@@ -541,6 +541,9 @@ fn operation(
         DesignScopePayload::ComponentInsert(_)
         | DesignScopePayload::CopyPaste(_)
         | DesignScopePayload::DerivedInstance(_) => super::place::place(source),
+        DesignScopePayload::Native(_) if scope.kind_name() == "CutPaste" => {
+            super::place::place(source)
+        }
         DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
         DesignScopePayload::BaseMeshFeature => stored::meshes(source),
         DesignScopePayload::Form => stored::form(source),

@@ -730,6 +730,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             parameters: &prereqs.design_parameters,
             owners: &prereqs.design_parameter_owners,
             scopes: &design.design_parameter_scopes,
+            timelines,
             ordinals,
             annotation_frames: &design.design_dimension_annotation_frames,
             presentation_frames: &design.design_dimension_presentation_frames,

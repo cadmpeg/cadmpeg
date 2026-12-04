@@ -53,6 +53,45 @@ fn a_joined_item_places_its_occurrence() {
 }
 
 #[test]
+fn a_cut_paste_retains_its_target_when_earlier_placement_is_unread() {
+    use crate::records::feature::occurrence_transfer::{
+        DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
+    };
+    use crate::records::sketch_placement::SketchPlacementMatrix;
+    let mut scope = placing(
+        DesignFeatureKind::try_from("CutPaste".to_owned()).unwrap(),
+        &["a"],
+        &[],
+    );
+    scope.occurrence_transfer_intent = Some(DesignOccurrenceTransferIntent {
+        mode: DesignOccurrenceTransferMode::Reparent,
+        relation_record_index: Some(10),
+        occurrence_record_index: Some(11),
+        component_record_index: Some(12),
+        source_owner_component_record_index: None,
+        target_owner_component_record_index: Some(13),
+        source_transform: None,
+        target_transform: Some(SketchPlacementMatrix::IDENTITY),
+    });
+    let stated = Document::new([scope]).occurrences(&["a"]).stated();
+    assert!(stated.lost("the transferred occurrence and earlier placement"));
+    let FeatureOperation::Native { native_options, .. } = stated.operation else {
+        panic!("expected native transfer")
+    };
+    assert_eq!(
+        native_options.get(&cadmpeg_ir::codec_name!("f3d:mode")),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::text::NonBlankString::new("reparent").unwrap()
+        )))
+    );
+    assert_eq!(
+        native_options.get(&cadmpeg_ir::codec_name!("f3d:target_owner")),
+        Some(&NativeOption::Integer(Dimension::Literal(13)))
+    );
+    assert!(native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:target_transform_cm")));
+}
+
+#[test]
 fn several_joined_occurrences_are_one_set_in_stored_order() {
     let scope = placing(DesignFeatureKind::DerivedInstance, &["b", "a"], &[]);
     let stated = Document::new([scope]).occurrences(&["a", "b"]).stated();
