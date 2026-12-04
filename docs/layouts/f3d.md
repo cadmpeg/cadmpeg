@@ -16485,6 +16485,25 @@ Unstated regions:
 - `99..189` (90 B): Fields outside the property and owner runs.
 - `314..426` (112 B): State, family name and scope tail.
 
+## `assembly_version_four_guid_scope`
+
+Spec §Assembly operands · layout: byte offsets · size: 810 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 54 | 128 | `first_transform` | `f64[16]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 182 | 76 | `first_connector_guid` | `bytes[76]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 276 | 128 | `second_transform` | `f64[16]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 404 | 76 | `second_connector_guid` | `bytes[76]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 484 | 11 | `angle_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 495 | 11 | `z_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 506 | 11 | `x_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 517 | 11 | `y_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 538 | 11 | `first_locator` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 549 | 11 | `second_locator` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 560 | 11 | `joint_reference` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 650 | 4 | `reference_count` | `u32` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

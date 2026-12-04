@@ -2552,6 +2552,8 @@ The version-five
 expanded two-matrix layout with `R = 16` spans 945 bytes; its complete field
 table is in [the layout table](../layouts/f3d.md#assembly_version_five_scope).
 
+The expanded version-four scope with connector GUIDs spans 810 bytes. It has four reference-table entries. It uses the version-four prologue, eight prologue zero bytes, six connector zero bytes and version-four tail. Each explicit connector matrix is followed by an LP-UTF16 GUID, as in version five. The matrices start at 54 and 276, the GUIDs at 182 and 404, the owner references at 484, 495, 506 and 517, the locator references at 538 and 549, the joint reference at 560 and the reference count at 650. The joint type version is 5. The added two GUIDs account for 152 bytes relative to the expanded version-four two-matrix form without GUIDs. Relative to the compact 809-byte version-five form, expansion adds four bytes, the prologue has one fewer zero byte and the angle lane has two fewer zero bytes. The net span difference is one byte; it is not an extra tail field.
+
 Version 4 uses the version-5 extensions with these differences. Its joint
 reference selects type version 5. [Eight zero bytes](../layouts/f3d.md#assembly_version_four_prologue)
 follow the facing byte's two zero bytes. Each connector stores a plain local

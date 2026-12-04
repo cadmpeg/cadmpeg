@@ -57665,3 +57665,94 @@ anchor = "A placement-ordered wide As-built scope with a present empty property 
 offset = 314
 size = 112
 note = "State, family name and scope tail."
+
+[[record]]
+name = "assembly_version_four_guid_scope"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+size = 810
+
+[[record.field]]
+name = "reference_count"
+offset = 650
+type = "u32"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "first_connector_guid"
+offset = 182
+type = "bytes[76]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "second_connector_guid"
+offset = 404
+type = "bytes[76]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "first_transform"
+offset = 54
+type = "f64[16]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "second_transform"
+offset = 276
+type = "f64[16]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "angle_owner"
+offset = 484
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "z_owner"
+offset = 495
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "x_owner"
+offset = 506
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "y_owner"
+offset = 517
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "first_locator"
+offset = 538
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "second_locator"
+offset = 549
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "joint_reference"
+offset = 560
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."

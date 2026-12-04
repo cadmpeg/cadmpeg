@@ -13888,3 +13888,19 @@ pub(crate) mod joint_origin_direct_carrier_399 {
     /// Offset of `scope_backlink` (`bytes[11]`). Spec §3.1.
     pub(crate) const SCOPE_BACKLINK: usize = 388;
 }
+
+/// Byte offsets for the `assembly_version_four_guid_scope` record.
+///
+/// Spec §Assembly operands. Record length 810 B.
+pub(crate) mod assembly_version_four_guid_scope {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 810;
+    /// Offset of `reference_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const REFERENCE_COUNT: usize = 650;
+    /// Offset of `first_connector_guid` (`bytes[76]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const FIRST_CONNECTOR_GUID: usize = 182;
+    /// Offset of `second_connector_guid` (`bytes[76]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const SECOND_CONNECTOR_GUID: usize = 404;
+}
