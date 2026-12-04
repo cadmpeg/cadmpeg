@@ -197,3 +197,121 @@ fn rotate_about_a_straight_input_edge() {
     assert!((angle + std::f64::consts::FRAC_PI_2).abs() < 1e-12);
     review::validate(result);
 }
+
+#[test]
+fn expression_dimensions_keep_owned_bindings() {
+    for (kind, parameters, path) in [
+        (
+            "transform",
+            json!([
+                selected("entities"), {"parameterId":"transformType","value":"TRANSLATION_3D"},
+                {"parameterId":"dx","expression":"#gap * 2"},
+                {"parameterId":"dy","expression":"0 mm"},
+                {"parameterId":"dz","expression":"0 mm"},
+                {"parameterId":"makeCopy","value":false}
+            ]),
+            "/value/transformation/steps/0/value/delta/0",
+        ),
+        (
+            "thicken",
+            json!([
+                selected("entities"), {"parameterId":"midplane","value":true},
+                {"parameterId":"keepTools","value":false},
+                {"parameterId":"thickness","expression":"#gap * 2"},
+                {"parameterId":"operationType","value":"NEW"}
+            ]),
+            "/value/thickness/value",
+        ),
+    ] {
+        let bytes = crate::test_support::projection::with_variables(
+            &bundle(kind, &parameters),
+            &[crate::test_support::projection::variable(
+                "gap-variable",
+                "gap",
+                "LENGTH",
+                "lengthValue",
+                "3 mm",
+            )],
+            |_| {},
+        );
+        let result = review::decode(&bytes);
+        let op = review::design_operation(result.ir(), "Corner round");
+        let dimension = op.pointer(path).unwrap();
+        assert_eq!(dimension["kind"], "parameter");
+        assert!(dimension["value"].as_str().is_some());
+        review::validate(result);
+    }
+}
+
+#[test]
+fn missing_and_malformed_solid_controls_remain_unresolved() {
+    for control in [None, Some(json!("false"))] {
+        let mut parameters = json!([
+            selected("entities"), {"parameterId":"transformType","value":"TRANSLATION_3D"},
+            {"parameterId":"dx","expression":"2 mm"},
+            {"parameterId":"dy","expression":"3 mm"},
+            {"parameterId":"dz","expression":"4 mm"}
+        ]);
+        if let Some(value) = control {
+            parameters
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"parameterId":"makeCopy","value":value}));
+        }
+        let result = review::decode(&bundle("transform", &parameters));
+        assert_eq!(
+            review::design_operation(result.ir(), "Corner round")["kind"],
+            "unresolved"
+        );
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "onshape/history.design-operation-unresolved"));
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "onshape/transform.form-unsupported"));
+        review::validate(result);
+    }
+}
+
+#[test]
+fn expression_rotation_encodes_reverse_once() {
+    for reverse in [false, true] {
+        let bytes = crate::test_support::projection::with_variables(
+            &bundle(
+                "transform",
+                &json!([
+                    selected("entities"), {"parameterId":"transformType","value":"ROTATION"},
+                    {"parameterId":"transformAxis","queries":[{"deterministicIds":["upright"]}]},
+                    {"parameterId":"angle","expression":"#turn * 2"},
+                    {"parameterId":"oppositeDirection","value":reverse},
+                    {"parameterId":"makeCopy","value":false}
+                ]),
+            ),
+            &[crate::test_support::projection::variable(
+                "turn-variable",
+                "turn",
+                "ANGLE",
+                "angleValue",
+                "45 deg",
+            )],
+            |_| {},
+        );
+        let result = review::decode(&bytes);
+        let op = review::design_operation(result.ir(), "Corner round");
+        let step = &op["value"]["transformation"]["steps"][0]["value"];
+        assert_eq!(
+            step["angle"]["kind"],
+            if reverse { "negated" } else { "parameter" }
+        );
+        assert!(step["axis"]["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|input| input["reversed"].is_null()));
+        review::validate(result);
+    }
+}

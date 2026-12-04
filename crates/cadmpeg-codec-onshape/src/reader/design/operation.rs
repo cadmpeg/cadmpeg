@@ -211,7 +211,7 @@ pub(super) fn project(
             Some("deleteBodies") => Some(solid::delete(source)),
             Some("transform") => Some(solid::transform(source, context)),
             Some("mirror") => Some(solid::mirror(source)),
-            Some("thicken") => Some(solid::thicken(source)),
+            Some("thicken") => Some(solid::thicken(source, context)),
             Some("draft" | "rib" | "enclose") => Some(solid::unmapped(source)),
             Some("importDerived") => Some(linked(source)),
             _ => None,
@@ -299,13 +299,14 @@ fn unresolved(source: &Source<'_>, refusal: Refusal) -> Fallback {
 
 fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusal) -> Fallback {
     let operation = family_operation(source, family);
-    let code = if let Some(code) = solid::loss(source.kind()) {
-        code
-    } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
-        OnshapeLossCode::DesignOperationUnresolved
-    } else {
-        OnshapeLossCode::DesignOperationNative
-    };
+    let code =
+        if let Some(code) = solid::loss(source.kind()).filter(|_| refusal.cause == Cause::Form) {
+            code
+        } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
+            OnshapeLossCode::DesignOperationUnresolved
+        } else {
+            OnshapeLossCode::DesignOperationNative
+        };
     Fallback {
         operation,
         refusal: Some(Box::new((refusal, code))),

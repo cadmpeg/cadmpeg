@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid feature parameter forms.
 use super::{
-    axis_construction, boolean, features, picks, Angle, BTreeMap, Construction, ConstructionInput,
-    Context, Dimension, FeatureOperation, InputReference, InputRole, Length, NativeOptions,
-    OnshapeLossCode, Reading, Relation, Source, Subject,
+    axis_construction, boolean, bound, features, picks, signed, Angle, BTreeMap, Cause,
+    Construction, ConstructionInput, Context, Dimension, FeatureOperation, InputReference,
+    InputRole, Length, NativeOptions, OnshapeLossCode, Reading, Refusal, Relation, Source, Subject,
 };
 use cadmpeg_ir::design::ops::body::{
     DeleteBodies, Pattern, PatternInstances, PatternSeeds, Retention, TransformBodies,
@@ -28,17 +28,18 @@ pub(super) fn loss(kind: Option<&str>) -> Option<OnshapeLossCode> {
 }
 
 pub(super) fn unmapped(source: &Source<'_>) -> Reading<FeatureOperation> {
-    Err(match source.kind() {
+    Err(Refusal::form(match source.kind() {
         Some("draft") => "the draft angle sign and pull-side convention are unresolved",
         Some("rib") => "the rib merge scope and wall-side convention are unresolved",
         _ => "the enclosed cells have no containing-point selections",
-    }
-    .into())
+    }))
 }
 
 pub(super) fn delete(source: &Source<'_>) -> Reading<FeatureOperation> {
-    if !matches!(source.tag("compositePartOption"), None | Some("DELETE")) {
-        return Err("composite part dissolution is outside body deletion".into());
+    if !matches!(required_tag(source, "compositePartOption")?, Some("DELETE")) {
+        return Err(Refusal::form(
+            "composite part dissolution is outside body deletion",
+        ));
     }
     source.usage.ignore_empty_queries(&["nonCompositeEntities"]);
     Ok(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
@@ -53,31 +54,52 @@ pub(super) fn transform(
     source: &Source<'_>,
     context: &Context<'_, '_>,
 ) -> Reading<FeatureOperation> {
-    let step = match source.tag("transformType") {
+    let step = match required_tag(source, "transformType")? {
         Some("TRANSLATION_3D") => TransformStep::Components {
             frame: None,
             delta: [
-                Some(Dimension::Literal(source.quantity("dx", Length::new)?)),
-                Some(Dimension::Literal(source.quantity("dy", Length::new)?)),
-                Some(Dimension::Literal(source.quantity("dz", Length::new)?)),
+                Some(bound(
+                    context.owned(source, "TranslationX"),
+                    source.quantity("dx", Length::new)?,
+                )),
+                Some(bound(
+                    context.owned(source, "TranslationY"),
+                    source.quantity("dy", Length::new)?,
+                )),
+                Some(bound(
+                    context.owned(source, "TranslationZ"),
+                    source.quantity("dz", Length::new)?,
+                )),
             ],
         },
         Some("ROTATION") => {
             let axis = features::load(context.topology, source.ordinal, source.record)?
                 .axis(source.record, "transformAxis")?;
             source.usage.account(&["transformAxis"]);
-            let reverse = source.flag("oppositeDirection")?;
-            let angle = source.quantity("angle", |value| {
-                Angle::new(if reverse { -value } else { value })
-            })?;
+            let reverse = required_flag(source, "oppositeDirection")?;
+            let angle = signed(
+                source,
+                "angle",
+                context.owned(source, "AlongAngle"),
+                || {
+                    source.quantity_value("angle", |value| {
+                        Angle::new(if reverse { -value } else { value })
+                    })
+                },
+                reverse,
+            )?;
             TransformStep::Rotate {
                 axis: axis_construction(&axis)?,
-                angle: Some(Dimension::Literal(angle)),
+                angle: Some(angle),
             }
         }
-        _ => return Err("transformType is outside component translation and axis rotation".into()),
+        _ => {
+            return Err(Refusal::form(
+                "transformType is outside component translation and axis rotation",
+            ))
+        }
     };
-    let mode = if source.flag("makeCopy")? {
+    let mode = if required_flag(source, "makeCopy")? {
         TransformMode::Copy {
             count: Some(Dimension::Literal(1)),
             divisions: Some(Dimension::Literal(1)),
@@ -100,10 +122,12 @@ pub(super) fn transform(
 }
 
 pub(super) fn mirror(source: &Source<'_>) -> Reading<FeatureOperation> {
-    let seeds = match source.tag("patternType") {
+    let seeds = match required_tag(source, "patternType")? {
         Some("PART") => {
-            if source.tag("operationType") != Some("NEW") {
-                return Err("part mirror Boolean scope is outside the new-body form".into());
+            if required_tag(source, "operationType")? != Some("NEW") {
+                return Err(Refusal::form(
+                    "part mirror Boolean scope is outside the new-body form",
+                ));
             }
             source.usage.account(&["defaultScope", "booleanScope"]);
             PatternSeeds::Bodies {
@@ -112,7 +136,7 @@ pub(super) fn mirror(source: &Source<'_>) -> Reading<FeatureOperation> {
             }
         }
         Some("FACE") => PatternSeeds::Faces(picks::selected(source, "faces")?),
-        _ => return Err("patternType is outside part and face mirror".into()),
+        _ => return Err(Refusal::form("patternType is outside part and face mirror")),
     };
     let plane = Construction {
         inputs: vec![ConstructionInput {
@@ -145,23 +169,32 @@ pub(super) fn mirror(source: &Source<'_>) -> Reading<FeatureOperation> {
     })))
 }
 
-pub(super) fn thicken(source: &Source<'_>) -> Reading<FeatureOperation> {
+pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     // CADIR Thicken has no disposition for the source sheets.
-    if source.flag("keepTools")? {
-        return Err("keeping the source sheets has no typed thicken disposition".into());
+    if required_flag(source, "keepTools")? {
+        return Err(Refusal::form(
+            "keeping the source sheets has no typed thicken disposition",
+        ));
     }
-    let thickness = if source.flag("midplane")? {
+    let thickness = if required_flag(source, "midplane")? {
         source
             .usage
             .account(&["thickness1", "thickness2", "oppositeDirection"]);
-        Thickness::Symmetric(Dimension::Literal(
+        Thickness::Symmetric(bound(
+            context.owned(source, "MidplaneThickness"),
             source.quantity("thickness", PositiveLength::new)?,
         ))
     } else {
         source.usage.account(&["thickness"]);
-        let first = Dimension::Literal(source.quantity("thickness1", Length::new)?);
-        let second = Dimension::Literal(source.quantity("thickness2", Length::new)?);
-        let (outside, inside) = if source.flag("oppositeDirection")? {
+        let first = bound(
+            context.owned(source, "FirstWallThickness"),
+            source.quantity("thickness1", Length::new)?,
+        );
+        let second = bound(
+            context.owned(source, "SecondWallThickness"),
+            source.quantity("thickness2", Length::new)?,
+        );
+        let (outside, inside) = if required_flag(source, "oppositeDirection")? {
             (second, first)
         } else {
             (first, second)
@@ -171,6 +204,9 @@ pub(super) fn thicken(source: &Source<'_>) -> Reading<FeatureOperation> {
             inside: Some(inside),
         }
     };
+    if required_tag(source, "operationType")? != Some("NEW") {
+        required_flag(source, "defaultScope")?;
+    }
     Ok(FeatureOperation::Thicken(Box::new(Thicken {
         faces: picks::selected(source, "entities")?,
         thickness: Some(thickness),
@@ -178,4 +214,20 @@ pub(super) fn thicken(source: &Source<'_>) -> Reading<FeatureOperation> {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
+}
+
+fn required_flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
+    let value = features::required_boolean(source.record, key)?;
+    source.usage.account(&[key]);
+    Ok(value)
+}
+
+fn required_tag<'a>(source: &'a Source<'_>, key: &'static str) -> Reading<Option<&'a str>> {
+    features::parameter(source.record, key)?;
+    source.tag(key).map(Some).ok_or_else(|| {
+        Refusal::new(
+            Cause::Parameter(key.to_owned()),
+            format!("parameter {key} must name a form"),
+        )
+    })
 }
