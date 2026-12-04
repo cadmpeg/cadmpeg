@@ -134,7 +134,32 @@ impl Reader<'_> {
 /// reads, and mark the feature where an operand stays unread.
 pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut out = Out::default();
-    let geometry_hole_profiles = hole::geometry_profiles(context);
+    let claimed = context
+        .read
+        .objects
+        .hole_profiles
+        .values()
+        .map(|profile| profile.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let geometry_hole_profiles = context
+        .read
+        .histories
+        .iter()
+        .flat_map(|history| {
+            crate::resolved_features::holes::serialized_hole_profiles(
+                history,
+                context.read.lanes,
+                &|profile| {
+                    matches!(
+                        hole::hole_profile(context, profile),
+                        Some(hole::ProfileEvidence::Geometry(_))
+                    )
+                },
+            )
+        })
+        .filter(|(_, profile)| !claimed.contains(profile.id.as_str()))
+        .map(|(hole, profile)| (hole.id.clone(), profile))
+        .collect();
     let mut body = false;
     for feature in features {
         let before = body;

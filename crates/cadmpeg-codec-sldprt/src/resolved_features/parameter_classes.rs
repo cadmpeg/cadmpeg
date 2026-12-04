@@ -142,12 +142,66 @@ pub(crate) fn stated_parameters<'l>(
     configuration: Option<&ConfigurationMap>,
 ) -> HashMap<&'l str, Statement> {
     let payload = lane.native_payload.as_slice();
-    let compact_header = compact_header_witness(lane);
-    let name_offsets = lane
+    let names = lane
         .names
         .iter()
-        .map(|name| (name.id.as_str(), name.offset))
+        .map(|name| (name.id.as_str(), name))
         .collect::<HashMap<_, _>>();
+    // A fully framed real witnesses the compact header unless another
+    // scalar establishes a different width.
+    let compact_header = 'header: {
+        let mut compact = false;
+        for scalar in &lane.scalars {
+            let Some(name) = names.get(scalar.name.as_str()) else {
+                continue;
+            };
+            let Some(header) = usize::try_from(name.offset)
+                .ok()
+                .and_then(|offset| offset.checked_add(NAME_MARKER.len() + 1))
+                .and_then(|offset| {
+                    offset.checked_add(name.value.encode_utf16().count().checked_mul(2)?)
+                })
+            else {
+                continue;
+            };
+            let Some(primary_end) = header.checked_add(SCALAR_HEADER.len()) else {
+                continue;
+            };
+            if payload.get(header..primary_end) == Some(SCALAR_HEADER) {
+                break 'header false;
+            }
+            let Some(short) = header.checked_add(VALUE_ONLY_SCALAR_HEADER.len()) else {
+                continue;
+            };
+            let Some(padded) = short.checked_add(8) else {
+                continue;
+            };
+            let scalar_offset = usize::try_from(scalar.offset).ok();
+            if scalar.value.is_some()
+                && (scalar_offset == Some(short)
+                    || (scalar_offset == Some(padded)
+                        && payload.get(short..padded) == Some(&[0; 8])))
+            {
+                break 'header false;
+            }
+            let Some(value) = header.checked_add(COMPACT_SCALAR_HEADER.len()) else {
+                continue;
+            };
+            let Some(trailer) = value.checked_add(size_of::<f64>()) else {
+                continue;
+            };
+            if payload.get(header..value) == Some(COMPACT_SCALAR_HEADER)
+                && scalar_offset == Some(value)
+                && scalar.value.is_some()
+                && scalar.role != FeatureInputScalarRole::Native
+                && (super::relation_records::compact_scalar_layout(payload, trailer)
+                    || super::relation_records::shifted_value_only_scalar_trailer(payload, trailer))
+            {
+                compact = true;
+            }
+        }
+        compact
+    };
     let declarations = lane
         .classes
         .iter()
@@ -166,7 +220,7 @@ pub(crate) fn stated_parameters<'l>(
         .scalars
         .iter()
         .filter_map(|scalar| {
-            let name = *name_offsets.get(scalar.name.as_str())?;
+            let name = names.get(scalar.name.as_str())?.offset;
             Some((scalar, name, slot(payload, &declarations, name)?))
         })
         .collect::<Vec<_>>();
@@ -225,67 +279,6 @@ pub(crate) fn stated_parameters<'l>(
             ))
         })
         .collect()
-}
-
-/// A lane establishes the compact header through another fully framed real
-/// scalar, unless another scalar establishes a different header width.
-fn compact_header_witness(lane: &FeatureInputLane) -> bool {
-    let payload = lane.native_payload.as_slice();
-    let names = lane
-        .names
-        .iter()
-        .map(|name| (name.id.as_str(), name))
-        .collect::<HashMap<_, _>>();
-    let mut compact = false;
-    for scalar in &lane.scalars {
-        let Some(name) = names.get(scalar.name.as_str()) else {
-            continue;
-        };
-        let Some(header) = usize::try_from(name.offset)
-            .ok()
-            .and_then(|offset| offset.checked_add(NAME_MARKER.len() + 1))
-            .and_then(|offset| {
-                offset.checked_add(name.value.encode_utf16().count().checked_mul(2)?)
-            })
-        else {
-            continue;
-        };
-        let Some(primary_end) = header.checked_add(SCALAR_HEADER.len()) else {
-            continue;
-        };
-        if payload.get(header..primary_end) == Some(SCALAR_HEADER) {
-            return false;
-        }
-        let Some(short) = header.checked_add(VALUE_ONLY_SCALAR_HEADER.len()) else {
-            continue;
-        };
-        let Some(padded) = short.checked_add(8) else {
-            continue;
-        };
-        let scalar_offset = usize::try_from(scalar.offset).ok();
-        if scalar.value.is_some()
-            && (scalar_offset == Some(short)
-                || (scalar_offset == Some(padded) && payload.get(short..padded) == Some(&[0; 8])))
-        {
-            return false;
-        }
-        let Some(value) = header.checked_add(COMPACT_SCALAR_HEADER.len()) else {
-            continue;
-        };
-        let Some(trailer) = value.checked_add(size_of::<f64>()) else {
-            continue;
-        };
-        if payload.get(header..value) == Some(COMPACT_SCALAR_HEADER)
-            && scalar_offset == Some(value)
-            && scalar.value.is_some()
-            && scalar.role != FeatureInputScalarRole::Native
-            && (super::relation_records::compact_scalar_layout(payload, trailer)
-                || super::relation_records::shifted_value_only_scalar_trailer(payload, trailer))
-        {
-            compact = true;
-        }
-    }
-    compact
 }
 
 /// A nonzero count with a directly framed cell, or a compact-header cell

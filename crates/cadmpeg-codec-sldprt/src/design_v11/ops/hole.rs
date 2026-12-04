@@ -29,9 +29,7 @@ use crate::records;
 use crate::resolved_features::hole_profile::{
     drawn_hole, DrawnHole, HoleHead as Head, HoleTip, Shown,
 };
-use crate::resolved_features::holes::{
-    axial_hole_profile, serialized_hole_profiles, ProfileGeometry,
-};
+use crate::resolved_features::holes::{axial_hole_profile, ProfileGeometry};
 
 /// The sizes of a hole that the dimensions of the sketch of `owner` hold.
 struct Sizes<'r, 'a> {
@@ -304,13 +302,25 @@ impl<'a> Reader<'a> {
     }
 }
 
+pub(super) enum ProfileEvidence<'a> {
+    Dimensions(DrawnHole<'a>),
+    Geometry(DrawnHole<'a>),
+}
+
+impl<'a> ProfileEvidence<'a> {
+    fn into_hole(self) -> DrawnHole<'a> {
+        match self {
+            Self::Dimensions(hole) | Self::Geometry(hole) => hole,
+        }
+    }
+}
+
 /// The hole that the dimensions of the sketch `profile` and what it draws
-/// state.
-fn hole_profile<'a>(
+/// state, together with the evidence used to recognize it.
+pub(super) fn hole_profile<'a>(
     context: &Context<'a>,
     profile: &'a records::Feature,
-    geometry_only: bool,
-) -> Option<DrawnHole<'a>> {
+) -> Option<ProfileEvidence<'a>> {
     let owner = context.features.get(&profile.id);
     let length = |name: &str, text: &str| {
         let held = owner
@@ -333,7 +343,7 @@ fn hole_profile<'a>(
         }
     };
     if let Some(hole) = drawn_hole(profile, &length) {
-        return (!geometry_only).then_some(hole);
+        return Some(ProfileEvidence::Dimensions(hole));
     }
     let sketch = context
         .features
@@ -358,33 +368,7 @@ fn hole_profile<'a>(
             EntityDefinition::Defined { solved: None, .. } => {}
         }
     }
-    axial_hole_profile(profile, &geometry, &length)
-}
-
-/// Geometry-backed profiles whose serialized position reference identifies
-/// a unique profile without taking one another hole already owns.
-pub(super) fn geometry_profiles<'a>(
-    context: &Context<'a>,
-) -> HashMap<String, &'a records::Feature> {
-    let claimed = context
-        .read
-        .objects
-        .hole_profiles
-        .values()
-        .map(|profile| profile.id.as_str())
-        .collect::<std::collections::HashSet<_>>();
-    context
-        .read
-        .histories
-        .iter()
-        .flat_map(|history| {
-            serialized_hole_profiles(history, context.read.lanes, &|profile| {
-                hole_profile(context, profile, true).is_some()
-            })
-        })
-        .filter(|(_, profile)| !claimed.contains(profile.id.as_str()))
-        .map(|(hole, profile)| (hole.id.clone(), profile))
-        .collect()
+    axial_hole_profile(profile, &geometry, &length).map(ProfileEvidence::Geometry)
 }
 
 pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
@@ -424,7 +408,8 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if direction.is_none() {
         reader.unread("the direction of a hole");
     }
-    let drawn = profile.and_then(|profile| hole_profile(reader.context, profile, false));
+    let drawn = profile
+        .and_then(|profile| hole_profile(reader.context, profile).map(ProfileEvidence::into_hole));
     let owner = profile.and_then(|profile| reader.context.features.get(&profile.id));
     let explicit_diameter = reader.named_size("Diameter", &LENGTH, PositiveLength::new);
     let mut extent = None;
@@ -589,7 +574,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
         let mut threads = holes
             .filter_map(|hole| {
                 let [_, sketch] = reader.hole_sketches(hole);
-                let (major, _) = hole_profile(reader.context, sketch?, false)?.thread?;
+                let (major, _) = hole_profile(reader.context, sketch?)?.into_hole().thread?;
                 Some((sketch?, major))
             })
             .collect::<Vec<_>>();
