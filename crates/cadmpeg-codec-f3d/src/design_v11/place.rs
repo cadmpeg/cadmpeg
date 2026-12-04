@@ -17,15 +17,13 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::body::{construction, Source, MM_PER_CM};
+use super::body::{construction, Source};
 use super::joint::Places;
 use super::records::Records;
 use crate::ids::native_stream;
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
-use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::construction::{kinds, PostStep};
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 /// Project creation groups and bind occurrence-transfer carriers.
 pub(super) fn creations(
@@ -317,30 +315,15 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
         if let Some(occurrence) = source.cut_occurrence {
             source.unread.push("the earlier placement (DR-1193)");
             let placement = intent.target_transform.and_then(|matrix| {
-                let rows = matrix.rows();
-                let axis = |column| {
-                    UnitVector3::normalized(Vector3::new(
-                        rows[0][column],
-                        rows[1][column],
-                        rows[2][column],
-                    ))
-                };
-                Some(construction(
-                    Vec::new(),
-                    Some(FrameValue {
-                        origin: FinitePoint3::new(Point3::new(
-                            rows[0][3] * MM_PER_CM,
-                            rows[1][3] * MM_PER_CM,
-                            rows[2][3] * MM_PER_CM,
-                        ))?,
-                        x_axis: axis(0)?,
-                        y_axis: axis(1)?,
-                        z_axis: axis(2)?,
-                    }),
-                ))
+                let transform = crate::design::components::neutral_affine(matrix)?;
+                let mut placement = construction::<kinds::Frame>(Vec::new(), None);
+                placement.after.push(PostStep::Fixed(transform));
+                Some(placement)
             });
             if placement.is_none() {
                 source.unread.push("the target placement");
+            } else {
+                options.remove(&cadmpeg_ir::codec_name!("f3d:target_transform_cm"));
             }
             return Some(FeatureOperation::Place(Box::new(Place {
                 occurrence: occurrence.clone(),

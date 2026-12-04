@@ -16431,6 +16431,97 @@ Parsed by:
 | 302 | 20 | `kind` | `bytes[20]` | little | spec | The compact CutPaste prefix |
 | 322 | 76 | `scope_tail` | `bytes[76]` | little | spec | The compact CutPaste prefix |
 
+## `cut_paste_typed_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 232 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The typed CutPaste prefix |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | The typed CutPaste prefix |
+| 21 | 51 | `removal_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 72 | 51 | `first_locator_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 123 | 1 | `companion_flag` | `u8` | little | spec | The typed CutPaste prefix |
+| 124 | 51 | `second_locator_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 175 | 4 | `zero_run_4` | `bytes[4]` | little | spec | The typed CutPaste prefix |
+| 179 | 51 | `relation_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 230 | 1 | `placement_flag` | `u8` | little | spec | The typed CutPaste prefix |
+| 231 | 1 | `identity_flag` | `u8` | little | spec | The typed CutPaste prefix |
+
+## `cut_paste_typed_identity_frame`
+
+Spec §3.1 · layout: byte offsets · size: 586 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 232 | `prefix` | `bytes[232]` | little | spec | The typed CutPaste prefix |
+| 232 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The typed CutPaste prefix |
+| 308 | 3 | `zero_run` | `bytes[3]` | little | spec | The typed CutPaste prefix |
+| 311 | 4 | `reference_count` | `u32` | little | spec | The typed CutPaste prefix |
+| 315 | 51 | `relation_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 366 | 4 | `history_state` | `u32` | little | spec | The typed CutPaste prefix |
+| 370 | 20 | `kind` | `bytes[20]` | little | spec | The typed CutPaste prefix |
+| 390 | 196 | `scope_tail` | `bytes[196]` | little | spec | The typed CutPaste prefix |
+
+## `cut_paste_typed_matrix_frame`
+
+Spec §3.1 · layout: byte offsets · size: 714 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 232 | `prefix` | `bytes[232]` | little | spec | The typed CutPaste prefix |
+| 232 | 128 | `target_matrix` | `f64[16]` | little | spec | The typed CutPaste prefix |
+| 360 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The typed CutPaste prefix |
+| 436 | 3 | `zero_run` | `bytes[3]` | little | spec | The typed CutPaste prefix |
+| 439 | 4 | `reference_count` | `u32` | little | spec | The typed CutPaste prefix |
+| 443 | 51 | `relation_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 494 | 4 | `history_state` | `u32` | little | spec | The typed CutPaste prefix |
+| 498 | 20 | `kind` | `bytes[20]` | little | spec | The typed CutPaste prefix |
+| 518 | 196 | `scope_tail` | `bytes[196]` | little | spec | The typed CutPaste prefix |
+
+## `cut_paste_typed_shifted_matrix_frame`
+
+Spec §3.1 · layout: byte offsets · size: 718 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 236 | `prefix` | `bytes[236]` | little | spec | The typed CutPaste prefix |
+| 236 | 128 | `target_matrix` | `f64[16]` | little | spec | The typed CutPaste prefix |
+| 364 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The typed CutPaste prefix |
+| 440 | 3 | `zero_run` | `bytes[3]` | little | spec | The typed CutPaste prefix |
+| 443 | 4 | `reference_count` | `u32` | little | spec | The typed CutPaste prefix |
+| 447 | 51 | `relation_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 498 | 4 | `history_state` | `u32` | little | spec | The typed CutPaste prefix |
+| 502 | 20 | `kind` | `bytes[20]` | little | spec | The typed CutPaste prefix |
+| 522 | 196 | `scope_tail` | `bytes[196]` | little | spec | The typed CutPaste prefix |
+
+## `paste_typed_context_owner_tail`
+
+Spec §3.1 · layout: byte offsets · size: 172 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 51 | `collection_reference` | `bytes[51]` | little | spec | The typed context owner tail |
+| 51 | 51 | `companion_reference` | `bytes[51]` | little | spec | The typed context owner tail |
+| 102 | 11 | `paired_header` | `bytes[11]` | little | spec | The typed context owner tail |
+| 113 | 8 | `zero_run` | `bytes[8]` | little | spec | The typed context owner tail |
+| 121 | 51 | `component_reference` | `bytes[51]` | little | spec | The typed context owner tail |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

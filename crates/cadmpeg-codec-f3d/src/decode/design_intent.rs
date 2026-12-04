@@ -1314,6 +1314,7 @@ pub(super) fn scope_related_indices(
                     intent.component_record_index.and_then(|index| u32::try_from(index).ok()),
                     intent.source_owner_component_record_index,
                     intent.target_owner_component_record_index,
+                    intent.target_owner_collection_record_index,
                 ]
                 .into_iter()
                 .flatten()

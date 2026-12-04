@@ -25,20 +25,20 @@ fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
 }
 
 fn reference(view: &mut View<'_>) -> Option<u32> {
-    if view.u8()? != 1 {
-        return None;
-    }
-    let index = view.u32_le()?;
-    zeros(view, 6)?;
-    (index != 0).then_some(index)
+    let (index, valid) = reference_field(view)?;
+    valid.then_some(index).flatten()
 }
 
 fn reference_field(view: &mut View<'_>) -> Option<(Option<u32>, bool)> {
-    let marker = view.u8()?;
-    let index = view.u32_le()?;
-    let trailing = view.take(6)?;
-    let valid = marker == 1 && index != 0 && trailing.iter().all(|byte| *byte == 0);
-    Some((valid.then_some(index), valid))
+    let typed = View::u32_le_at(view.unread(), 9) == Some(36);
+    let width = if typed {
+        crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+    } else {
+        11
+    };
+    let field = view.take(width)?;
+    let index = crate::bytes::local_reference_target(field, 0, typed).filter(|index| *index != 0);
+    Some((index, index.is_some()))
 }
 
 fn zero_field(view: &mut View<'_>, count: usize) -> Option<bool> {
@@ -50,11 +50,10 @@ fn owner(bytes: &[u8], paired: usize, index: u32) -> Option<u64> {
     let mut view = View::over_retained(bytes);
     view.seek(paired + 11)?;
     zeros(&mut view, 8)?;
-    if view.u8()? != 1 {
-        return None;
-    }
-    let value = view.u64_le()?;
-    zeros(&mut view, 2)?;
+    let mut cursor = 0;
+    let value = crate::bytes::take_reference(view.unread(), &mut cursor)?
+        .into_local()?
+        .0;
     Some(value)
 }
 
@@ -582,7 +581,7 @@ pub(crate) fn occurrence_transfer_intent(
     let start = usize::try_from(scope.byte_offset()).ok();
     let scope_table_at = usize::try_from(scope.reference_count_offset()).ok();
     let prefix_end = scope_table_at
-        .and_then(|table_at| table_at.checked_add(4 + 11))
+        .and_then(|table_at| table_at.checked_add(4 + crate::bytes::TYPED_LOCAL_REFERENCE_LEN))
         .map(|end| end.min(bytes.len()));
     let prefix_bytes = prefix_end.and_then(|end| bytes.get(..end));
     let copy_prefix = (mode == DesignOccurrenceTransferMode::Copy)
@@ -801,6 +800,11 @@ fn cut_paste_prefix_with_shift(
     if view.position() != removal_at {
         return prefix;
     }
+    let reference_extra = if crate::bytes::typed_local_reference(bytes, removal_at).is_some() {
+        crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11
+    } else {
+        0
+    };
     let Some((removal, removal_valid)) = reference_field(&mut view) else {
         return prefix;
     };
@@ -826,7 +830,9 @@ fn cut_paste_prefix_with_shift(
         return prefix;
     };
     all_valid &= zero_run_valid;
-    let Some(relation_at) = start.checked_add(cut_prefix::RELATION_REFERENCE + shift) else {
+    let Some(relation_at) =
+        start.checked_add(cut_prefix::RELATION_REFERENCE + shift + 3 * reference_extra)
+    else {
         return prefix;
     };
     if view.position() != relation_at {
@@ -843,7 +849,9 @@ fn cut_paste_prefix_with_shift(
         return prefix;
     };
     all_valid &= placement_marker == 1;
-    let Some(identity_flag_at) = start.checked_add(cut_prefix::IDENTITY_FLAG + shift) else {
+    let Some(identity_flag_at) =
+        start.checked_add(cut_prefix::IDENTITY_FLAG + shift + 4 * reference_extra)
+    else {
         return prefix;
     };
     if view.position() != identity_flag_at {
@@ -1052,9 +1060,15 @@ fn component_owner_partial(
             let Some(next_at) = context_at.checked_add(1) else {
                 continue;
             };
-            if paired.checked_add(context_tail::LEN - context_tail::PAIRED_HEADER)
-                != Some(collection_at)
-                || next_indexed_record_offset(bytes, next_at) != Some(paired)
+            let Some(paired_length) = collection_at.checked_sub(paired) else {
+                continue;
+            };
+            let reference_width = match paired_length {
+                30 => 11,
+                70 => crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                _ => continue,
+            };
+            if next_indexed_record_offset(bytes, next_at) != Some(paired)
                 || records.first_at_or_after(next_at, context_record_index) != Some(paired)
             {
                 continue;
@@ -1062,7 +1076,7 @@ fn component_owner_partial(
             if context_at >= collection_at || context_at >= scope_at {
                 continue;
             }
-            let Some(paired_payload) = paired.checked_sub(context_tail::PAIRED_HEADER) else {
+            let Some(paired_payload) = paired.checked_sub(2 * reference_width) else {
                 continue;
             };
             if view.seek(paired_payload).is_none() {

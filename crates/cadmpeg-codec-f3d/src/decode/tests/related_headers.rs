@@ -222,3 +222,13 @@ fn owner_related_records_skip_the_zero_scope_sentinel() {
         ]
     );
 }
+
+#[test]
+fn cut_paste_destination_collection_retains_its_native_header() {
+    let scope = crate::test_support::cut_paste::scope(false, 0);
+    let intent = scope.occurrence_transfer_intent.as_ref().unwrap();
+    assert_eq!(intent.target_owner_collection_record_index, Some(8));
+    let stream = crate::ids::native_stream(&scope.id).unwrap().to_owned();
+    let indices = super::super::design_intent::scope_related_indices(&[scope]);
+    assert!(indices.contains(&(stream, 8)));
+}

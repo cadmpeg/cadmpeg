@@ -116,7 +116,7 @@ fn a_cut_paste_retains_its_target_when_earlier_placement_is_unread() {
             .get(&cadmpeg_ir::codec_name!("f3d:target_owner")),
         Some(&NativeOption::Integer(Dimension::Literal(13)))
     );
-    assert!(place
+    assert!(!place
         .native_options
         .contains_key(&cadmpeg_ir::codec_name!("f3d:target_transform_cm")));
 }
@@ -441,8 +441,15 @@ fn an_occurrence_that_no_spanned_definition_lists_is_no_member() {
 
 #[test]
 fn cut_paste_frames_project_the_joined_target_and_only_lose_the_earlier_placement() {
-    for (identity, shift) in [(true, 0), (false, 0), (false, 4)] {
-        let scope = crate::test_support::cut_paste::scope(identity, shift);
+    for (identity, shift, typed) in [
+        (true, 0, false),
+        (false, 0, false),
+        (false, 4, false),
+        (true, 0, true),
+        (false, 0, true),
+        (false, 4, true),
+    ] {
+        let scope = crate::test_support::cut_paste::scope_with_references(identity, shift, typed);
         let stream = crate::ids::native_stream(&scope.id).unwrap().to_owned();
         let mut document = Document::new([scope]).occurrences(&["a"]);
         let reference = "f3d:xref:reference#0";
@@ -455,6 +462,11 @@ fn cut_paste_frames_project_the_joined_target_and_only_lose_the_earlier_placemen
             .unwrap(),
         );
         document.occurrences[0].native_ref = cadmpeg_ir::native::native_record_id(reference);
+        document.occurrences[0].transform = cadmpeg_ir::transform::Transform::affine([
+            [1.0, 0.0, 0.0, 100.0],
+            [0.0, 1.0, 0.0, 200.0],
+            [0.0, 0.0, 1.0, 300.0],
+        ]);
         let stated = document.stated();
         assert!(stated.lost("the earlier placement (DR-1193)"));
         assert!(!stated.lost("the transferred occurrence and earlier placement"));
@@ -471,28 +483,22 @@ fn cut_paste_frames_project_the_joined_target_and_only_lose_the_earlier_placemen
             place.native_options[&cadmpeg_ir::codec_name!("f3d:target_owner")],
             NativeOption::Integer(Dimension::Literal(3))
         );
-        let frame = place.placement.unwrap().resolved.unwrap();
+        let placement = place.placement.unwrap();
+        assert!(placement.resolved.is_none());
+        let [PostStep::Fixed(target)] = placement.after.as_slice() else {
+            panic!("expected stored target step")
+        };
         assert_eq!(
-            frame.origin,
-            FinitePoint3::new(Point3::new(
-                if identity { 0.0 } else { 30.0 },
-                if identity { 0.0 } else { -20.0 },
-                if identity { 0.0 } else { 50.0 },
-            ))
-            .unwrap()
+            target.affine_rows(),
+            [
+                [1.0, 0.0, 0.0, if identity { 0.0 } else { 30.0 }],
+                [0.0, 1.0, 0.0, if identity { 0.0 } else { -20.0 }],
+                [0.0, 0.0, 1.0, if identity { 0.0 } else { 50.0 }],
+            ]
         );
-        assert_eq!(
-            frame.x_axis,
-            UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap()
-        );
-        assert_eq!(
-            frame.y_axis,
-            UnitVector3::normalized(Vector3::new(0.0, 1.0, 0.0)).unwrap()
-        );
-        assert_eq!(
-            frame.z_axis,
-            UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap()
-        );
+        assert!(!place
+            .native_options
+            .contains_key(&cadmpeg_ir::codec_name!("f3d:target_transform_cm")));
     }
 }
 
