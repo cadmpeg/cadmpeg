@@ -44,7 +44,7 @@ fn a_profile_normal_part_extrusion_on_an_unresolved_sketch_frame_keeps_its_direc
             .design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Extrusion"))
+            .find(|feature| crate::test_support::of_object(feature, "Extrusion"))
             .unwrap();
         let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
             panic!("extrude")

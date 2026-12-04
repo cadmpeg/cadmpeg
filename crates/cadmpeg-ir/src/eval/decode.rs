@@ -7,13 +7,13 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 use super::admission::{EvaluationAdmission, EvaluationDepthGuard, EvaluationRefusal};
 use super::{CurveDerivative, EvaluationFailure};
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::{Point2, Point3};
 use crate::scalar::FiniteReal;
 use crate::units::FinitePoint2;
+use crate::units::{FinitePoint3, FiniteVector3};
 
 /// Inline spline support through degree 15; larger windows use heap storage.
 pub(super) const INLINE_SUPPORT: usize = 16;

@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, SketchEntity,
 };
@@ -12,7 +13,6 @@ use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::Incidence;

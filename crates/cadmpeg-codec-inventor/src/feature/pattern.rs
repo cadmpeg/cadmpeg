@@ -19,9 +19,9 @@ use crate::pmdc::{content_header, state_content_header, Cursor};
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::FeatureDirection3;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 

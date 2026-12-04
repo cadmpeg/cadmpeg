@@ -245,7 +245,7 @@ fn finish(
              carried native records and holds no other edit"
         ))),
         Baseline::Edited(None) => losses.extend(edit_dropped(
-            EntityKind::Feature,
+            EntityKind::DesignFeature,
             "FCStd",
             "patches the retained Document.xml with the carried native records and holds \
              the other records as the source stores them; the uncarried digest names no \
@@ -253,7 +253,7 @@ fn finish(
             [resolution.document().id.clone()],
         )),
         Baseline::Edited(Some(reason)) => losses.extend(edit_dropped(
-            EntityKind::Feature,
+            EntityKind::DesignFeature,
             "FCStd",
             &format!(
                 "patches the retained Document.xml with the carried native records and holds \

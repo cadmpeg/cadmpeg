@@ -1268,7 +1268,7 @@ pub(super) fn principal_profile_frame(
     end: usize,
 ) -> Option<(
     (Point3, Vector3, Vector3),
-    cadmpeg_ir::features::PrincipalPlane,
+    crate::classification::PrincipalPlane,
 )> {
     let plane = plane_index.principal_profile_plane(start, end)?;
     if plane_index.has_component_frame(context_start.min(start), end) {
@@ -1283,7 +1283,7 @@ pub(super) fn principal_profile_frame(
                 reference.u_axis_source == SketchPlaneUAxisSource::Native
                     && reference.as_tuple()
                         == super::compact_reference_planes::principal_sketch_frame(
-                            cadmpeg_ir::features::PrincipalPlane::Front,
+                            crate::classification::PrincipalPlane::Front,
                         )
             })
     };
@@ -1438,7 +1438,7 @@ pub(super) fn reference_support_frame_with_cache(
                     && reference.u_axis_source == SketchPlaneUAxisSource::Native
                     && reference.as_tuple()
                         == super::compact_reference_planes::principal_sketch_frame(
-                            cadmpeg_ir::features::PrincipalPlane::Front,
+                            crate::classification::PrincipalPlane::Front,
                         )
                 {
                     if let Some(frame) = plane_index.preserved_principal_fallback(start, end) {
@@ -1449,7 +1449,7 @@ pub(super) fn reference_support_frame_with_cache(
                     }
                 }
                 let binding =
-                    if reference.principal == Some(cadmpeg_ir::features::PrincipalPlane::Top) {
+                    if reference.principal == Some(crate::classification::PrincipalPlane::Top) {
                         PlaneBinding::TopReference
                     } else if route == SourceRoute::Profile {
                         PlaneBinding::Stored

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::{Point2, Point3, Vector3};
 use crate::transform::{Transform, Transform2, TransformError};
+use crate::units::{FinitePoint3, FiniteVector3};
 
 const EPS_INVERSE_CHECK: f64 = 1.0e-12;
 const EPS_NORMAL_DIRECTION: f64 = 1.0e-15;

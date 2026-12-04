@@ -92,7 +92,7 @@ fn authored_binary_exact_shape_declared_reading_matches_source_dimensions() {
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("BinaryCarrier"))
+        .find(|feature| crate::test_support::of_object(feature, "BinaryCarrier"))
         .unwrap();
     assert!(matches!(
         feature.definition.operation,

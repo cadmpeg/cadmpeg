@@ -135,7 +135,7 @@ fn a_part_whose_attributes_cross_the_short_pointer_range_reads_back_as_written_b
                 "{name} written from attr {first:#x} reads back as written from attr 2"
             );
             assert!(
-                cadmpeg_ir::validate_neutral(&wide, Vec::new())
+                cadmpeg_ir::validate_neutral(&wide)
                     .expect("validation runs")
                     .is_ok(),
                 "{name} from attr {first:#x}"

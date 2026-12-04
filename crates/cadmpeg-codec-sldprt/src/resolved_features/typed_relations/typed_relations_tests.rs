@@ -488,9 +488,9 @@ fn native_owner_operand_keeps_a_missing_source_index() {
 fn ellipse_membership_rejects_nonfinite_intermediates() {
     use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
     use cadmpeg_ir::{
+        design::ids::{SketchEntityId, SketchId},
         math::Point2,
         scalar::{Angle, Length},
-        sketches::{SketchEntityId, SketchId},
     };
     let ellipse = |center| {
         SketchEntity::new(
@@ -526,8 +526,8 @@ fn ellipse_membership_rejects_nonfinite_intermediates() {
 #[test]
 fn numerical_followup_membership_preserves_large_finite_geometry() {
     use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     let entity = |geometry: SketchGeometryDefinition| {
         SketchEntity::new(
             SketchEntityId::mint("sldprt:test:entity#numeric").unwrap(),
@@ -555,7 +555,7 @@ mod endpoint_probes;
 fn binary_curve_relation_does_not_replace_point_handles_by_incident_curves() {
     use crate::design_read::relations::SketchLocus;
     use crate::records::{SketchInputLinks, SketchRelationKind};
-    use cadmpeg_ir::sketches::SketchEntityId;
+    use cadmpeg_ir::design::ids::SketchEntityId;
     let context = cadmpeg_core::decode::test_support::service_decode_context();
     let mut relation = SketchInputEntity::new(
         "relation",

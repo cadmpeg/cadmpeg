@@ -4,7 +4,6 @@
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::surface_point_solved;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{DegenerateCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
@@ -17,6 +16,7 @@ use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Sense, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::{charges, write};
 use crate::loss::F3dLossCode;
@@ -51,7 +51,7 @@ fn edge_errors(ir: &CadIr, index: usize) -> Vec<String> {
         .map(|coedge| coedge.id.to_string())
         .collect::<Vec<_>>();
     named.push(edge.to_string());
-    cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
+    cadmpeg_ir::validate::validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .into_iter()

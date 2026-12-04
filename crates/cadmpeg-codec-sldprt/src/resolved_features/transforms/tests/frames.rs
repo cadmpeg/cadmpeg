@@ -36,10 +36,10 @@ use crate::resolved_features::transforms::Axes;
 use crate::resolved_features::transforms::MarkerTransform;
 use crate::resolved_features::transforms::ProfileAxis;
 use crate::resolved_features::transforms::Sign;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, HashMap};
 
@@ -1584,9 +1584,9 @@ fn direct_marker_votes_do_not_build_unused_fallback_matches() {
 
 #[test]
 fn front_rectangle_coordinates_and_blind_travel_match_model_axes() {
+    use crate::classification::PrincipalPlane;
     use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
     use cadmpeg_core::convert::f64_from_i64;
-    use cadmpeg_ir::features::PrincipalPlane;
 
     const QUANTUM: f64 = 1.0;
     const TOLERANCE: f64 = 1.0e-12;

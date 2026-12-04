@@ -26,6 +26,8 @@ use serde::{Deserialize, Serialize};
 #[serde(try_from = "i64", into = "i64")]
 pub struct SubtypeTableIndex(i64);
 
+one_zero_wrapper!(SubtypeTableIndex);
+
 impl SubtypeTableIndex {
     /// Admit a non-negative native subtype-table index.
     pub fn try_new(index: i64) -> Result<Self, &'static str> {
