@@ -120,7 +120,16 @@ pub(crate) fn enrich_parameters<'a>(
     let mut candidates = BTreeMap::<(usize, usize, String), Vec<(f64, ScalarUnit)>>::new();
     let mut unread = HashSet::<(usize, usize, String)>::new();
     for lane in lanes {
-        let stated = if lane.scalars.iter().any(|scalar| scalar.value.is_none()) {
+        let short_classes =
+            super::scalars::short_header_witnesses(&lane.native_payload, &lane.names);
+        let self_contained = crate::archive::resolved_count(&lane.native_payload).is_none();
+        let has_unread = lane.scalars.iter().any(|scalar| scalar.value.is_none());
+        let stated = if has_unread {
+            super::parameter_classes::stated_parameters(lane, None)
+        } else {
+            HashMap::new()
+        };
+        let prior_stated = if !has_unread && self_contained && !short_classes.is_empty() {
             super::parameter_classes::stated_parameters(lane, None)
         } else {
             HashMap::new()
@@ -243,6 +252,27 @@ pub(crate) fn enrich_parameters<'a>(
                             .unwrap_or(ScalarUnit::Native)
                     };
                     if value_only && count.is_none() {
+                        let previously_recovered = self_contained
+                            && matches!(
+                                stated
+                                    .get(scalar.id.as_str())
+                                    .or_else(|| prior_stated.get(scalar.id.as_str())),
+                                Some(super::parameter_classes::Statement::Parameter(
+                                    super::parameter_classes::StatedParameter::Length(_)
+                                        | super::parameter_classes::StatedParameter::Angle(_)
+                                        | super::parameter_classes::StatedParameter::Scaler(_)
+                                ))
+                            );
+                        if names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
+                            super::scalars::dimension_class_token(&lane.native_payload, name)
+                                .is_some_and(|token| short_classes.contains(&token))
+                        }) && usize::try_from(scalar.offset).ok().is_some_and(|offset| {
+                            super::parameter_classes::count_cell(&lane.native_payload, offset)
+                                .is_some_and(|cell| offset.checked_add(4) == Some(cell))
+                        }) && !previously_recovered
+                        {
+                            unread.insert((history_index, feature_index, name.to_owned()));
+                        }
                         continue;
                     }
                     candidates

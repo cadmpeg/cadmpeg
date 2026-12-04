@@ -178,6 +178,62 @@ fn a_count_framed_cell_does_not_state_an_f64() {
     assert_eq!(scalar.object_id, Some(106));
 }
 
+#[test]
+fn a_short_header_witness_recovers_ambiguous_reals() {
+    fn real(payload: &mut Vec<u8>, name: &str, token: u16, padding: usize, value: f64, id: u32) {
+        payload.extend_from_slice(&token.to_le_bytes());
+        payload.extend_from_slice(NAME_MARKER);
+        payload.push(u8::try_from(name.encode_utf16().count()).unwrap());
+        for unit in name.encode_utf16() {
+            payload.extend_from_slice(&unit.to_le_bytes());
+        }
+        payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+        payload.resize(payload.len() + padding, 0);
+        payload.extend_from_slice(&value.to_le_bytes());
+        payload.extend_from_slice(&[0, 0, 0]);
+        payload.extend_from_slice(&id.to_le_bytes());
+        payload.resize(payload.len() + 40, 0);
+    }
+
+    let mut payload = Vec::new();
+    real(&mut payload, "D1", 0x8042, 0, 0.4, 71);
+    real(&mut payload, "D2", 0x8042, 0, 0.5, 72);
+    real(&mut payload, "D3", 0x8042, 0, 0.0, 73);
+    real(&mut payload, "D4", 0x8043, 0, 0.5, 74);
+    real(&mut payload, "Metadata", 0x8042, 0, 0.5, 75);
+    let names = decoded_names(&payload);
+    let scalars = named_scalars(&payload, "lane", &names).unwrap();
+    assert_eq!(scalars.len(), 5);
+    assert_eq!(
+        scalars[1].value.map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(0.5)
+    );
+    assert_eq!(
+        scalars[2].value.map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(0.0)
+    );
+    assert_eq!(scalars[3].value, None);
+    assert_eq!(scalars[4].value, None);
+
+    let mut conflicting = Vec::new();
+    real(&mut conflicting, "D1", 0x8042, 0, 0.4, 71);
+    let relation = b"sgLinearPattCntDim";
+    conflicting.extend_from_slice(&[0xff, 0xff, 1, 0]);
+    conflicting.extend_from_slice(&u16::try_from(relation.len()).unwrap().to_le_bytes());
+    conflicting.extend_from_slice(relation);
+    conflicting.extend_from_slice(&[0; 4]);
+    real(&mut conflicting, "D2", 0x8042, 0, 0.5, 72);
+    let names = decoded_names(&conflicting);
+    let scalars = named_scalars(&conflicting, "lane", &names).unwrap();
+    assert_eq!(scalars[1].value, None);
+
+    real(&mut payload, "D5", 0x8042, 4, 0.3, 76);
+    let names = decoded_names(&payload);
+    let scalars = named_scalars(&payload, "lane", &names).unwrap();
+    assert_eq!(scalars[1].value, None);
+    assert_eq!(scalars[2].value, None);
+}
+
 /// A value-only scalar named `D1` whose f64 `value` follows four zero bytes
 /// after its header, with the scalar trailer `object_id` after the value, and
 /// the offset of that value.

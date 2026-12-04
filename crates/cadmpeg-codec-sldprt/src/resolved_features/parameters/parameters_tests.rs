@@ -43,6 +43,138 @@ fn native_scalar_must_match_an_existing_discrete_parameter() {
 }
 
 #[test]
+fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
+    let feature = crate::records::Feature {
+        id: "feature".into(),
+        parent: "history".into(),
+        xml_tag: "Extrusion".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(7),
+        ordinal: 0,
+        name: "Boss".into(),
+        kind: "Extrusion".into(),
+        input_class: Some("moICE_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::from([(cadmpeg_core::nonblank_literal!("D1"), "2".into())]),
+        dimension_properties: BTreeMap::default(),
+        properties: BTreeMap::default(),
+        text: None,
+        content: Vec::new(),
+    };
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::default(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![feature],
+    }];
+    let mut payload = vec![0; 180];
+    payload[28..30].copy_from_slice(&0x8042_u16.to_le_bytes());
+    payload[30..35].copy_from_slice(super::super::NAME_MARKER);
+    payload[35] = 2;
+    payload[36..40].copy_from_slice(&[b'D', 0, b'7', 0]);
+    payload[40..54].copy_from_slice(super::super::VALUE_ONLY_SCALAR_HEADER);
+    payload[54..62].copy_from_slice(&0.4_f64.to_le_bytes());
+    payload[65..69].copy_from_slice(&9_u32.to_le_bytes());
+    payload[98..100].copy_from_slice(&0x8042_u16.to_le_bytes());
+    payload[100..105].copy_from_slice(super::super::NAME_MARKER);
+    payload[105] = 2;
+    payload[106..110].copy_from_slice(&[b'D', 0, b'2', 0]);
+    payload[110..124].copy_from_slice(super::super::VALUE_ONLY_SCALAR_HEADER);
+    payload[124..132].copy_from_slice(&0.5_f64.to_le_bytes());
+    payload[135..139].copy_from_slice(&8_u32.to_le_bytes());
+    let mut lane = FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names: Vec::new(),
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    lane.names = vec![
+        FeatureInputName {
+            id: "feature-name".into(),
+            parent: "lane".into(),
+            ordinal: 0,
+            offset: 0,
+            object_id: ObjectId::from_value(7),
+            value: "Boss".into(),
+        },
+        FeatureInputName {
+            id: "witness-name".into(),
+            parent: "lane".into(),
+            ordinal: 1,
+            offset: 30,
+            object_id: None,
+            value: "D7".into(),
+        },
+        FeatureInputName {
+            id: "scalar-name".into(),
+            parent: "lane".into(),
+            ordinal: 2,
+            offset: 100,
+            object_id: None,
+            value: "D2".into(),
+        },
+    ];
+    lane.scalars.push(FeatureInputScalar {
+        id: "scalar".into(),
+        parent: "lane".into(),
+        feature_ref: Some("feature".into()),
+        ordinal: 0,
+        offset: 124,
+        object_id: Some(8),
+        name: "scalar-name".into(),
+        value: cadmpeg_ir::scalar::FiniteReal::new(0.5),
+        role: FeatureInputScalarRole::Native,
+        operands: Vec::new(),
+        archive_class: None,
+        archive_object_id: None,
+    });
+    enrich_history_parameters(&mut histories, [&lane], true);
+    assert_eq!(histories[0].features[0].parameters["D1"], "2");
+    assert_eq!(histories[0].features[0].parameters["D2"], "");
+
+    histories[0].features[0].parameters.remove("D2");
+    lane.native_payload[0..4].copy_from_slice(&[0xff, 0xff, 1, 0]);
+    let relation = "sgPntPntDist";
+    let declaration = 94 - 6 - relation.len();
+    lane.native_payload[declaration..declaration + 4].copy_from_slice(&[0xff, 0xff, 1, 0]);
+    lane.native_payload[declaration + 4..declaration + 6]
+        .copy_from_slice(&u16::try_from(relation.len()).unwrap().to_le_bytes());
+    lane.native_payload[declaration + 6..94].copy_from_slice(relation.as_bytes());
+    lane.classes.push(FeatureInputClass {
+        id: "relation".into(),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset: u64::try_from(declaration).unwrap(),
+        name: relation.into(),
+    });
+    enrich_history_parameters(&mut histories, [&lane], true);
+    assert!(!histories[0].features[0].parameters.contains_key("D2"));
+
+    let count_relation = "sgLinearPattCntDim";
+    let declaration = 94 - 6 - count_relation.len();
+    lane.native_payload[declaration..declaration + 4].copy_from_slice(&[0xff, 0xff, 1, 0]);
+    lane.native_payload[declaration + 4..declaration + 6]
+        .copy_from_slice(&u16::try_from(count_relation.len()).unwrap().to_le_bytes());
+    lane.native_payload[declaration + 6..94].copy_from_slice(count_relation.as_bytes());
+    lane.classes[0].offset = u64::try_from(declaration).unwrap();
+    lane.classes[0].name = count_relation.into();
+    enrich_history_parameters(&mut histories, [&lane], true);
+    assert!(!histories[0].features[0].parameters.contains_key("D2"));
+}
+
+#[test]
 fn fillet_dimensions_are_lengths() {
     let feature = crate::records::Feature {
         id: "feature".into(),

@@ -15,7 +15,7 @@ use crate::records::{
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::layout::feature_input_class_reference_trailer as class_reference;
 use crate::layout::feature_input_operand_cell12 as operand_cell;
@@ -29,6 +29,7 @@ pub(crate) fn named_scalars(
 ) -> Result<Vec<FeatureInputScalar>, CodecError> {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
     let mut scalars = Vec::new();
+    let short_classes = short_header_witnesses(payload, names);
     for name in names {
         let Some(name_offset) = usize::try_from(name.offset).ok() else {
             continue;
@@ -36,7 +37,12 @@ pub(crate) fn named_scalars(
         let Some(value_offset) = scalar_value_offset(payload, name_offset) else {
             continue;
         };
-        let count = count_cell(payload, value_offset);
+        let count = count_cell(payload, value_offset).filter(|&cell| {
+            !(dimension_class_token(payload, name)
+                .is_some_and(|token| short_classes.contains(&token))
+                && value_offset.checked_add(4) == Some(cell)
+                && !ambiguous_count_cell(payload, value_offset))
+        });
         let ambiguous = count.is_some() && ambiguous_count_cell(payload, value_offset);
         let value = if count.is_some() {
             None
@@ -85,6 +91,92 @@ pub(crate) fn named_scalars(
         });
     }
     Ok(scalars)
+}
+
+/// The repeated class token of a numbered dimension name.
+pub(super) fn dimension_class_token(payload: &[u8], name: &FeatureInputName) -> Option<u16> {
+    let digits = name.value.strip_prefix('D')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let offset = usize::try_from(name.offset).ok()?.checked_sub(2)?;
+    let token = View::u16_le_at(payload, offset)?;
+    is_class_token(token).then_some(token)
+}
+
+/// Framed reals establish a 14-byte header for their repeated dimension
+/// class tokens, unless another scalar establishes a longer header. A
+/// witness's nonzero low half cannot be 18-byte-header padding.
+pub(super) fn short_header_witnesses(payload: &[u8], names: &[FeatureInputName]) -> HashSet<u16> {
+    let mut short = HashSet::new();
+    for name in names {
+        let Some(name_offset) = usize::try_from(name.offset).ok() else {
+            continue;
+        };
+        let Some(units) = name_offset
+            .checked_add(NAME_MARKER.len())
+            .and_then(|at| payload.get(at))
+            .copied()
+        else {
+            continue;
+        };
+        let Some(header) = name_offset
+            .checked_add(NAME_MARKER.len() + 1)
+            .and_then(|at| at.checked_add(usize::from(units).checked_mul(2)?))
+        else {
+            continue;
+        };
+        let Some(value) = scalar_value_offset(payload, name_offset) else {
+            continue;
+        };
+        let Some(width) = value.checked_sub(header) else {
+            continue;
+        };
+        if width == COMPACT_SCALAR_HEADER.len() || width == SCALAR_HEADER.len() {
+            return HashSet::new();
+        }
+        let Some(trailer) = value.checked_add(size_of::<f64>()) else {
+            continue;
+        };
+        let Some(short_trailer) = value.checked_add(size_of::<i32>()) else {
+            continue;
+        };
+        if width == VALUE_ONLY_SCALAR_HEADER.len()
+            && payload
+                .get(value..trailer)
+                .is_some_and(|bytes| bytes[..4] != [0; 4])
+            && count_cell(payload, value).is_none()
+            && !count_trailer(payload, short_trailer)
+            && count_trailer(payload, trailer)
+            && View::f64_le_at(payload, value).is_some_and(f64::is_finite)
+        {
+            if let Some(token) = dimension_class_token(payload, name) {
+                short.insert(token);
+            }
+        }
+    }
+    for (offset, class) in super::names::payload_classes(payload) {
+        if super::parameter_classes::relation_kind(class)
+            != Some(crate::records::ArchiveParameterClass::Integer)
+        {
+            continue;
+        }
+        let Some(end) = offset
+            .checked_add(6)
+            .and_then(|at| at.checked_add(class.len()))
+        else {
+            continue;
+        };
+        let Some(token_at) = end.checked_add(4) else {
+            continue;
+        };
+        if payload.get(end..token_at) == Some(&[0; 4]) {
+            if let Some(token) = View::u16_le_at(payload, token_at) {
+                short.remove(&token);
+            }
+        }
+    }
+    short
 }
 
 /// The scalar payload offset that follows the serialized object name at
