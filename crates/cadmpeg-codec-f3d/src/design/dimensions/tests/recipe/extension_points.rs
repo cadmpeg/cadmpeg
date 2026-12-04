@@ -4,7 +4,7 @@ use super::{Point2, SketchEntity, SketchEntityId, SketchGeometry, SketchId};
 #[test]
 fn recipe_linear_dimension_candidates_include_extension_points() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let parameter = cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter")
+    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
         .expect("identity grammar");
     let point = |name: &str, u, v| {
         SketchEntity::new(

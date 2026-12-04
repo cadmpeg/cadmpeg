@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Non-null trim basis and finite endpoint payloads.
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_parasolid::xmt::NonNullXmt;
 use serde::{Deserialize, Serialize};
 

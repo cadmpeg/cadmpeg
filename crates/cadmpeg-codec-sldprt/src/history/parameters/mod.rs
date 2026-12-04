@@ -6,7 +6,7 @@ use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue
 use crate::records::{Feature, FeatureHistory};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};

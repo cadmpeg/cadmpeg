@@ -383,8 +383,6 @@ struct CheckReportProbe {
     entity_counts: BTreeMap<String, u64>,
     #[serde(default)]
     findings: Vec<FindingProbe>,
-    #[serde(default)]
-    losses: Vec<LossProbe>,
 }
 
 #[derive(Deserialize)]
@@ -907,10 +905,6 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                         .into(),
                     ));
                     rows.push((
-                        "check_losses".to_owned(),
-                        validation.losses.len().to_string().into(),
-                    ));
-                    rows.push((
                         "entity_count_rows".to_owned(),
                         validation.entity_counts.len().to_string().into(),
                     ));
@@ -1295,41 +1289,36 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
     let note = match artifact {
         Artifact::Report(report) => {
             let mut has_stage = false;
-            if let Some(check) = &report.check_report {
-                rows.extend(&check.losses);
-                has_stage = true;
-            } else {
-                for (decode, read, stale) in std::iter::once((
-                    &report.decode_report,
-                    &report.read_report,
-                    &report.sidecar_stale,
-                ))
-                .chain(report.inputs.iter().map(|input| {
-                    (
-                        &input.decode_report,
-                        &input.read_report,
-                        &input.sidecar_stale,
-                    )
-                })) {
-                    for section in [decode, read].into_iter().flatten() {
-                        rows.extend(&section.losses);
-                        has_stage = true;
-                    }
-                    if let Some(loss) = stale {
-                        if ![decode, read]
-                            .into_iter()
-                            .flatten()
-                            .any(|section| section.losses.contains(loss))
-                        {
-                            rows.push(loss);
-                        }
-                        has_stage = true;
-                    }
-                }
-                if let Some(summary) = &report.summary {
-                    rows.extend(&summary.losses);
+            for (decode, read, stale) in std::iter::once((
+                &report.decode_report,
+                &report.read_report,
+                &report.sidecar_stale,
+            ))
+            .chain(report.inputs.iter().map(|input| {
+                (
+                    &input.decode_report,
+                    &input.read_report,
+                    &input.sidecar_stale,
+                )
+            })) {
+                for section in [decode, read].into_iter().flatten() {
+                    rows.extend(&section.losses);
                     has_stage = true;
                 }
+                if let Some(loss) = stale {
+                    if ![decode, read]
+                        .into_iter()
+                        .flatten()
+                        .any(|section| section.losses.contains(loss))
+                    {
+                        rows.push(loss);
+                    }
+                    has_stage = true;
+                }
+            }
+            if let Some(summary) = &report.summary {
+                rows.extend(&summary.losses);
+                has_stage = true;
             }
             if let Some(export) = &report.export {
                 rows.extend(&export.losses);

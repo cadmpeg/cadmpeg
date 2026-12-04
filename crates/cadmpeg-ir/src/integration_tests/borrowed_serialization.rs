@@ -55,26 +55,6 @@ wire_case!(
     json!({"curve":"test:model:curve#c","param_range":[0.0,1.0]})
 );
 wire_case!(
-    borrowed_feature_members_wire,
-    crate::features::evaluation::FeatureResultTopology,
-    json!({"id":"test:model:feature-result-topology#r","output_of":"test:model:feature#f","members":[{"kind":"body","id":"local-body"},{"kind":"face","id":"local-face"},{"kind":"edge","id":"local-edge"},{"kind":"vertex","id":"local-vertex"}]})
-);
-wire_case!(
-    borrowed_equation_curve_wire,
-    crate::features::geometry::FeatureEquationCurve,
-    json!({"parameter":" t ","x_expression":"t*t","y_expression":"0","z_expression":"-t","start":-2.0,"end":3.0})
-);
-wire_case!(
-    borrowed_sketch_binding_wire,
-    crate::features::SketchFeatureBinding,
-    json!({"kind":"planar","sketch":"test:model:sketch#s"})
-);
-wire_case!(
-    borrowed_coil_placement_wire,
-    crate::features::sweeps::CoilPlacement,
-    json!({"kind":"native","native_ref":"native-scope"})
-);
-wire_case!(
     borrowed_tspline_construction_wire,
     crate::geometry::tsplines::TSplineSurfaceConstruction,
     json!({"parameter_ranges":[[0.0,1.0],[0.0,1.0]],"type_code":7,"subtransform":{"kind":"inline","program":"v 1 2","values":"e 3"},"trailing_value":4,"discontinuities":[[0.2],[0.3],[],[],[],[]],"discontinuity_flag":false})
@@ -83,11 +63,6 @@ wire_case!(
     borrowed_compound_curve_wire,
     crate::geometry::procedural_curves::CompoundCurveConstruction,
     json!({"parameters":[0.5],"components":[{"parameter":1.0,"component":"test:model:curve#c"}]})
-);
-wire_case!(
-    borrowed_composite_pattern_wire,
-    crate::features::patterns::CompositePattern,
-    json!([{"pattern":{"kind":"unresolved"}}])
 );
 wire_case!(
     borrowed_dimension_wire,
@@ -101,12 +76,12 @@ wire_case!(
 );
 wire_case!(
     borrowed_spreadsheet_cell_wire,
-    crate::spreadsheets::SpreadsheetCell,
+    crate::design::spreadsheet::SpreadsheetCell,
     json!({"address":"B12","parameter":"test:model:parameter#p"})
 );
 wire_case!(
     borrowed_spreadsheet_range_wire,
-    crate::spreadsheets::SpreadsheetRange,
+    crate::design::spreadsheet::SpreadsheetRange,
     json!({"start":"B12","end":"C14"})
 );
 wire_case!(
