@@ -6,7 +6,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::decode::Coverage;
 use cadmpeg_ir::scalar::{NonZeroLength, PositiveAngle, PositiveLength};
-use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use super::*;
 use crate::decode::operation::{
@@ -57,8 +57,8 @@ fn length() -> PositiveLength {
     PositiveLength::new(2.0).expect("positive length")
 }
 
-fn along_z() -> FeatureDirection3 {
-    FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
+fn along_z() -> NonzeroVector3 {
+    NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
 }
 
 fn origin() -> FinitePoint3 {
