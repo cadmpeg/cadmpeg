@@ -1077,12 +1077,12 @@ fn a_body_operand_is_of_the_state_that_enters_its_operation() {
 fn a_hole_axis_is_a_coincidence_and_no_direction() {
     use cadmpeg_ir::design::ops::dressup::HolePositions;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
+    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
     use crate::native::operation::{Hole, HoleHead, HolePosition};
 
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
-    let axis = FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+    let axis = NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
     let hole = |position| {
         let hole = Hole {
             head: HoleHead::Plain,

@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::{
     Angle, Length, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use super::*;
 use crate::decode::operation::{
@@ -124,8 +124,8 @@ fn positive(value: f64) -> PositiveLength {
     PositiveLength::new(value).expect("length")
 }
 
-fn along(value: [f64; 3]) -> FeatureDirection3 {
-    FeatureDirection3::new(Vector3::from(value)).expect("direction")
+fn along(value: [f64; 3]) -> NonzeroVector3 {
+    NonzeroVector3::new(Vector3::from(value)).expect("direction")
 }
 
 /// The edge 9, or the face 7, in the result of feature 10.
