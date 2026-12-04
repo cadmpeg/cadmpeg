@@ -109,7 +109,6 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
         parameters: &parameters,
         owners: &owners,
         scopes: &scopes,
-        timelines: &timelines,
         ordinals: crate::design::features::ordinals(&scopes, &timelines),
         ..Inputs::default()
     };
@@ -119,7 +118,7 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
     );
 
     let unlisted = Inputs {
-        timelines: &[],
+        ordinals: crate::design::features::ordinals(&scopes, &[]),
         ..inputs
     };
     assert_eq!(

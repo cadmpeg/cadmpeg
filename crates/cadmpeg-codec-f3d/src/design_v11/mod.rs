@@ -194,7 +194,6 @@ pub(crate) fn project(
                     parameters: &records.design_parameters,
                     owners: &records.design_parameter_owners,
                     scopes: scope_records,
-                    timelines,
                     ordinals,
                     annotation_frames: &records.design_dimension_annotation_frames,
                     presentation_frames: &records.design_dimension_presentation_frames,

@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::dimensions::frame_readings;
 use crate::design::feature_project::axis_bindings::{AxisBinding, AxisBindings};
-use crate::design::features::Ordinals;
+use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::ids::{self, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::dimensions::{
@@ -85,8 +85,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) parameters: &'a [DesignParameter],
     pub(crate) owners: &'a [DesignParameterOwner],
     pub(crate) scopes: &'a [DesignParameterScope],
-    pub(crate) timelines: &'a [crate::records::entity_header::DesignFeatureTimeline],
-    pub(crate) ordinals: Ordinals<'a>,
+    pub(crate) ordinals: ScopeOrder<'a>,
     pub(crate) annotation_frames: &'a [DesignDimensionAnnotationFrame],
     pub(crate) presentation_frames: &'a [DesignDimensionPresentationFrame],
 }
@@ -179,61 +178,19 @@ pub(crate) fn read(
 ) -> Result<Vec<Parameter>, CodecError> {
     let mut features = HashMap::new();
     let mut feature_order = HashMap::new();
-    let mut scopes = HashMap::new();
     for scope in inputs.scopes {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        scopes
-            .entry((stream, scope.record_index))
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(scope));
-        if let Some(ordinal) = inputs.ordinals.get(&(stream, scope.record_index)) {
+        if let Some(ordinal) = inputs.ordinals.positions.get(&(stream, scope.record_index)) {
             let feature = ids::neutral_feature_id(scope);
             features.insert((stream, scope.record_index), feature.clone());
             feature_order.insert(feature, *ordinal);
         }
     }
-    let listed = inputs
-        .timelines
-        .iter()
-        .flat_map(|timeline| {
-            let stream = native_stream(timeline.id());
-            timeline
-                .frame()
-                .items()
-                .iter()
-                .filter_map(move |item| Some((stream?, u32::try_from(item.value).ok()?)))
-        })
-        .collect::<std::collections::HashSet<_>>();
-    for scope in inputs.scopes {
-        let Some(stream) = native_stream(&scope.id) else {
-            continue;
-        };
-        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Assemble
-            || !listed.contains(&(stream, scope.record_index))
-            || !matches!(scopes.get(&(stream, scope.record_index)), Some(Some(_)))
-        {
-            continue;
-        }
-        let Some(target) = scope
-            .assembly_alignment()
-            .and_then(crate::records::feature::assembly::DesignAssemblyAlignment::joint_origin_scope_record_index)
-        else {
-            continue;
-        };
-        let Some(Some(origin)) = scopes.get(&(stream, target)) else {
-            continue;
-        };
-        if origin.kind() != crate::records::feature::scope::DesignFeatureKind::JointOrigin
-            || origin.joint_origin_transform().is_none()
-        {
-            continue;
-        }
-        if let Some(feature) = features.get(&(stream, origin.record_index)).cloned() {
-            features
-                .entry((stream, scope.record_index))
-                .or_insert(feature);
+    for (&(stream, envelope), &origin) in &inputs.ordinals.datum_envelopes {
+        if let Some(feature) = features.get(&(stream, origin)).cloned() {
+            features.entry((stream, envelope)).or_insert(feature);
         }
     }
     let owners = inputs

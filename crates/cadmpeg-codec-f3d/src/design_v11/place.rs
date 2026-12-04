@@ -218,18 +218,7 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
     if source.scope.kind_name() == "CutPaste" {
         let intent = source.scope.occurrence_transfer_intent.as_ref()?;
         let mut options = NativeOptions::new();
-        let mode = match intent.mode {
-            crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Copy => "copy",
-            crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Reparent => "reparent",
-        };
-        options.insert(
-            cadmpeg_ir::codec_name!("f3d:mode"),
-            NativeOption::Text(Dimension::Literal(NonBlankString::new(mode)?)),
-        );
         for (name, value) in [
-            ("relation", intent.relation_record_index.map(u64::from)),
-            ("occurrence", intent.occurrence_record_index.map(u64::from)),
-            ("component", intent.component_record_index),
             (
                 "source_owner",
                 intent.source_owner_component_record_index.map(u64::from),
@@ -278,6 +267,25 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                     NativeOption::Text(Dimension::Literal(NonBlankString::new("CutPaste")?)),
                 )]),
             })));
+        }
+        let mode = match intent.mode {
+            crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Copy => "copy",
+            crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Reparent => "reparent",
+        };
+        options.insert(
+            cadmpeg_ir::codec_name!("f3d:mode"),
+            NativeOption::Text(Dimension::Literal(NonBlankString::new(mode)?)),
+        );
+        for (name, value) in [
+            ("relation", intent.relation_record_index.map(u64::from)),
+            ("occurrence", intent.occurrence_record_index.map(u64::from)),
+            ("component", intent.component_record_index),
+        ] {
+            if let Some(value) = value.and_then(|value| i64::try_from(value).ok()) {
+                let key =
+                    cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name)?;
+                options.insert(key, NativeOption::Integer(Dimension::Literal(value)));
+            }
         }
         source
             .unread

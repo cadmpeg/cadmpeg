@@ -464,7 +464,6 @@ impl Natives {
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
                 scopes: &native.design_parameter_scopes,
-                timelines: &native.design_feature_timelines,
                 ordinals: crate::design::features::ordinals(
                     &native.design_parameter_scopes,
                     &native.design_feature_timelines,

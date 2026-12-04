@@ -90,6 +90,9 @@ fn a_cut_paste_retains_its_target_when_earlier_placement_is_unread() {
         Some(&NativeOption::Integer(Dimension::Literal(13)))
     );
     assert!(native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:target_transform_cm")));
+    for key in ["f3d:relation", "f3d:occurrence", "f3d:component"] {
+        assert!(native_options.keys().any(|name| name.as_str() == key));
+    }
 
     let transfers = HashMap::from([(document.id(), occurrence("a"))]);
     let stated = document.stated_with_transfers(&transfers);
@@ -98,13 +101,19 @@ fn a_cut_paste_retains_its_target_when_earlier_placement_is_unread() {
     };
     assert_eq!(place.occurrence, occurrence("a"));
     assert_eq!(kind(&place.source_settings), "CutPaste");
+    for key in [
+        "f3d:mode",
+        "f3d:relation",
+        "f3d:occurrence",
+        "f3d:component",
+    ] {
+        assert!(!place.native_options.keys().any(|name| name.as_str() == key));
+    }
     assert_eq!(
         place
             .native_options
-            .get(&cadmpeg_ir::codec_name!("f3d:mode")),
-        Some(&NativeOption::Text(Dimension::Literal(
-            cadmpeg_core::text::NonBlankString::new("reparent").unwrap()
-        )))
+            .get(&cadmpeg_ir::codec_name!("f3d:target_owner")),
+        Some(&NativeOption::Integer(Dimension::Literal(13)))
     );
     assert!(place
         .native_options
