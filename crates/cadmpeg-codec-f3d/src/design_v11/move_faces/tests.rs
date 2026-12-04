@@ -7,6 +7,7 @@ use crate::records::feature::scope::{
 };
 use crate::records::identity::{Located, ReferenceRun};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -249,16 +250,9 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
     .unwrap();
     selection.at = Anchor::Native(cadmpeg_ir::design::names::NativeName::text(
         cadmpeg_ir::codec_id!("f3d"),
-        crate::ids::history_input_state_id(&prefix)
-            .as_str()
-            .to_owned()
-            .try_into()
-            .unwrap(),
+        NonBlankString::new(crate::ids::history_input_state_id(&prefix).as_str()).unwrap(),
     ));
-    selection.native = Some(cadmpeg_ir::design::names::NativeName::text(
-        cadmpeg_ir::codec_id!("f3d"),
-        "native".try_into().unwrap(),
-    ));
+    selection.native = Some(vec!["native".to_owned()].try_into().unwrap());
     let stated = document
         .held_operation(FeatureOperation::Offset(Box::new(
             cadmpeg_ir::design::ops::dressup::Offset {
