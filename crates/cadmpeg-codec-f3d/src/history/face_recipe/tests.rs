@@ -860,3 +860,46 @@ fn complete_assignment_reports_work_exhaustion() {
             .is_err()
     );
 }
+
+#[test]
+fn a_complete_profile_boundary_can_name_one_prior_feature() {
+    let topology = topology();
+    let mut operand = operand();
+    for reference in &mut operand.recipe_references {
+        reference.design_reference = -5;
+    }
+    operand.unreferenced_candidate_faces = vec![crate::ids::brep_face_id(101)];
+    let index = FaceRecipeIndex::new(&topology);
+    assert_eq!(index.resolve(&operand), None);
+    assert_eq!(index.resolve_prior_feature(&operand), Some(100));
+    operand.recipe_references[0].design_reference = -6;
+    assert_eq!(index.resolve_prior_feature(&operand), None);
+}
+
+#[test]
+fn prior_feature_references_require_every_boundary_node() {
+    let topology = topology();
+    let mut operand = operand();
+    for reference in &mut operand.recipe_references {
+        reference.design_reference = -5;
+    }
+    operand.recipe_nodes.pop();
+    assert_eq!(
+        FaceRecipeIndex::new(&topology).resolve_prior_feature(&operand),
+        None
+    );
+}
+
+#[test]
+fn prior_feature_references_require_bound_face_lanes() {
+    let topology = topology();
+    let mut operand = operand();
+    for reference in &mut operand.recipe_references {
+        reference.design_reference = -5;
+    }
+    operand.recipe_references[0].candidate_faces.clear();
+    assert_eq!(
+        FaceRecipeIndex::new(&topology).resolve_prior_feature(&operand),
+        None
+    );
+}

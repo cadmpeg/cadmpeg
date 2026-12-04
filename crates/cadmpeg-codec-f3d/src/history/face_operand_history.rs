@@ -387,9 +387,23 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     for reference in &mut operand.recipe_references {
         bind_historical_recipe_reference_candidates(reference, topology, recipe_topologies)?;
     }
-    let recipe_face = face_recipes
-        .get(topology, super::face_recipe::FaceRecipeIndex::new)
-        .resolve(operand);
+    let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+    let mut recipe_face = recipe_index.resolve(operand);
+    if recipe_face.is_none()
+        && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
+        && operand.scope_reference_ordinal == 2
+        && operand.group_record_index().is_none()
+    {
+        recipe_face = recipe_index.resolve_prior_feature(operand);
+        if let Some(face) = recipe_face {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
+                    "Face operand {} selects preceding face {face} by a complete counted boundary whose references name one earlier feature.",
+                    operand.id
+                )),
+            );
+        }
+    }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
         operand.resolved_face_slots = recipe_face.into_iter().collect();
         return Ok(());
