@@ -133,8 +133,8 @@ enum Slot<'a> {
 /// `Config-N` map the lane continues; the lane's declarations; and the
 /// relation class declared beside the token. It is contested where they
 /// name different classes, and assumed where only the declarations of a
-/// compound-file lane name it. A scalar whose class is not a parameter
-/// class, or whose token no source names, states nothing.
+/// compound-file lane name it. An unresolved token can also state a nonzero
+/// count when its own cell framing establishes the four-byte value.
 pub(crate) fn stated_parameters<'l>(
     lane: &'l FeatureInputLane,
     configuration: Option<&ConfigurationMap>,
@@ -190,11 +190,21 @@ pub(crate) fn stated_parameters<'l>(
         .filter_map(|(scalar, _, slot)| {
             let (class, assumed) = match slot {
                 Slot::Declared(name) => (ArchiveParameterClass::from_class_name(name)?, false),
-                Slot::Token(index) => match *tokens.get(&index)? {
-                    TokenClass::Parameter(class) => (class, false),
-                    TokenClass::Assumed(class) => (class, true),
-                    TokenClass::Contested => {
+                Slot::Token(index) => match tokens.get(&index).copied() {
+                    Some(TokenClass::Parameter(class)) => (class, false),
+                    Some(TokenClass::Assumed(ArchiveParameterClass::Integer))
+                        if scalar.value.is_none() =>
+                    {
+                        return direct_nonzero_count(payload, scalar)
+                            .map(|count| (scalar.id.as_str(), Statement::Parameter(count)));
+                    }
+                    Some(TokenClass::Assumed(class)) => (class, true),
+                    Some(TokenClass::Contested) => {
                         return Some((scalar.id.as_str(), Statement::Contested))
+                    }
+                    None => {
+                        return direct_nonzero_count(payload, scalar)
+                            .map(|count| (scalar.id.as_str(), Statement::Parameter(count)))
                     }
                 },
             };
@@ -212,6 +222,24 @@ pub(crate) fn stated_parameters<'l>(
             ))
         })
         .collect()
+}
+
+/// A nonzero count whose trailer follows the cell directly. A zero prefix
+/// can also be padding before a real cell, so it does not establish a count.
+fn direct_nonzero_count(payload: &[u8], scalar: &FeatureInputScalar) -> Option<StatedParameter> {
+    let offset = usize::try_from(scalar.offset).ok()?;
+    if scalar.value.is_some()
+        || scalar.object_id.is_none()
+        || scalar
+            .archive_class
+            .is_some_and(|class| class != ArchiveParameterClass::Integer)
+        || count_cell(payload, offset)? != offset
+        || ambiguous_count_cell(payload, offset)
+    {
+        return None;
+    }
+    let count = View::i32_le_at(payload, offset)?;
+    (count != 0).then_some(StatedParameter::Count(count))
 }
 
 /// Recover real cells only when their class is proved by this lane alone.

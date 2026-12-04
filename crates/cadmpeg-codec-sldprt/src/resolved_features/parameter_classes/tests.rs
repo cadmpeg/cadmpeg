@@ -6,7 +6,7 @@ use super::super::{COMPACT_SCALAR_HEADER, SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADE
 use super::{
     only_assignments, stated_parameters, ClassSlot, ConfigurationMap, StatedParameter, Statement,
 };
-use crate::records::FeatureInputLane;
+use crate::records::{ArchiveParameterClass, FeatureInputLane};
 use crate::test_support::carchive::{config_object_stream, config_object_stream_declaring};
 use crate::test_support::container::{make_block, outer_header, scan};
 
@@ -412,6 +412,45 @@ fn a_counted_lane_keeps_a_config_only_real_out_of_its_native_index() {
             ("D1".into(), Some(StatedParameter::Length(0.0)))
         ]
     );
+}
+
+#[test]
+fn a_direct_nonzero_count_cell_states_its_count_without_a_class_map() {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .scalar("D1", &metres(0.1), 0, 7)
+        .token(0x42)
+        .count("D4", VALUE_ONLY_SCALAR_HEADER, 2, 53);
+    let mut lane = stream.lane();
+    assert_eq!(lane.scalars[1].value, None);
+    assert_eq!(
+        stated_by_name(&lane),
+        vec![
+            ("D1".into(), Some(StatedParameter::Length(0.1))),
+            ("D4".into(), Some(StatedParameter::Count(2)))
+        ]
+    );
+    lane.scalars[1].archive_class = Some(ArchiveParameterClass::Length);
+    assert_eq!(stated_by_name(&lane)[1], ("D4".into(), None));
+}
+
+#[test]
+fn a_zero_prefix_with_a_shifted_real_does_not_establish_a_count() {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .scalar("D1", &metres(0.1), 0, 7)
+        .token(0x42)
+        .name_record("D4");
+    stream.0.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+    stream.0.extend_from_slice(&0.75_f64.to_le_bytes());
+    stream.0.extend_from_slice(&[0, 0, 0]);
+    stream.0.extend_from_slice(&53_u32.to_le_bytes());
+    stream.0.resize(stream.0.len() + 40, 0);
+    let lane = stream.lane();
+    assert_eq!(lane.scalars[1].value, None);
+    assert_eq!(stated_by_name(&lane)[1], ("D4".into(), None));
 }
 
 #[test]
