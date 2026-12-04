@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic surface operation inputs.
 use crate::test_support::{fixture, review};
+use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 
