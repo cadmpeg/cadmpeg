@@ -125,8 +125,6 @@ pub(crate) fn lanes(
                 walked_patterns.insert(lane.id.clone(), patterns);
             }
         }
-        let configuration = configuration_maps.get(&lane.id);
-        super::parameter_classes::recover_real_cells(&mut lane, configuration);
         result.push(lane);
     }
     Ok((
