@@ -305,6 +305,91 @@ fn generated_table_cap_classes_bind_the_ordered_cap_planes() {
 }
 
 #[test]
+fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::surface::{
+        BoundaryType, PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind, SurfaceRow,
+    };
+
+    let entry = |id, class, source| FeatureEntityTableEntry {
+        entity_id: id,
+        payload: entry_payload(class, source, None, None),
+        prefixed: false,
+        offset: 0,
+        end_offset: 0,
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.entity_tables.push(
+        FeatureEntityTable::new(
+            7,
+            79,
+            vec![
+                entry(31, 204, None),
+                entry(32, 203, None),
+                entry(33, 200, Some(4)),
+                entry(34, 200, None),
+            ],
+            &std::collections::BTreeSet::new(),
+            0,
+        )
+        .with_surface_ids([34]),
+    );
+    let row = |id, kind| SurfaceRow {
+        id,
+        kind,
+        feature_id: 7,
+        reversed: false,
+        boundary_type: BoundaryType::Code00,
+        next_surface: 0,
+        offset: 0,
+    };
+    scan.surfaces
+        .nonvisible_rows
+        .extend([row(31, SurfaceKind::Plane), row(32, SurfaceKind::Plane)]);
+    scan.surfaces.rows.push(row(34, SurfaceKind::Cylinder));
+    let envelope = |id, z| PlaneEnvelopeRecord {
+        surface_id: id,
+        body: Vec::new(),
+        envelope: PlaneEnvelope::Standard {
+            bounds_2d: [[Some(0.0), Some(0.0)], [Some(2.0), Some(2.0)]],
+            corners_3d: [
+                [Some(0.0), Some(0.0), Some(z)],
+                [Some(2.0), Some(2.0), Some(z)],
+            ],
+        },
+        corner_coordinate_equal: [Some(false), Some(false), Some(true)],
+        scalar_tokens: Vec::new(),
+        row_offset: 0,
+        offset: 0,
+    };
+    scan.planes
+        .nonvisible_envelopes
+        .extend([envelope(31, -6.0), envelope(32, 7.0)]);
+    let sources = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let ir = CadIr::empty();
+    assert_eq!(
+        generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((
+            ExtrudeExtent::OneSided(NonZeroLength::new(13.0).expect("nonzero")),
+            [0.0, 0.0, 1.0]
+        ))
+    );
+    if let PlaneEnvelope::Standard { corners_3d, .. } =
+        &mut scan.planes.nonvisible_envelopes[1].envelope
+    {
+        corners_3d[0][0] = Some(1.0);
+    }
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
+    scan.planes.nonvisible_envelopes[1] = envelope(32, 7.0);
+    scan.planes.nonvisible_envelopes.push(envelope(32, 7.0));
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
+}
+
+#[test]
 fn rectilinear_generated_planes_define_one_axial_extrusion_family() {
     {
         let row = |id, reversed| crate::surface::SurfaceRow {

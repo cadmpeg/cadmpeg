@@ -514,6 +514,8 @@ pub(crate) struct PlaneScan {
     pub(crate) cross_section_local_systems: Vec<PlaneLocalSystem>,
     /// Plane-specific standard and compact positional envelopes.
     pub(crate) envelopes: Vec<PlaneEnvelopeRecord>,
+    /// Plane envelopes retained in the nonvisible surface namespace.
+    pub(crate) nonvisible_envelopes: Vec<PlaneEnvelopeRecord>,
     /// Plane envelopes from the DEPDB cross-section namespace.
     pub(crate) cross_section_envelopes: Vec<PlaneEnvelopeRecord>,
     /// Axis-aligned placed planes derived from unambiguous outline corners.
@@ -1851,11 +1853,13 @@ fn plane_envelopes_for_section_rows<'a, 'data: 'a>(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     frames: &[PlaneLocalSystem],
     offset_row: bool,
+    include: impl Fn(&SurfaceRow) -> bool,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
     let mut envelopes = Vec::new();
     for (section, rows) in sections.zip(section_rows) {
         let base = section.section.offset();
-        let mut records = surface::plane_envelopes_for_rows(ctx, section.region, rows, losses)?;
+        let mut records =
+            surface::plane_envelopes_for_rows(ctx, section.region, rows, losses, &include)?;
         surface::reconcile_plane_envelope_literals(
             &mut records,
             frames,
@@ -3016,6 +3020,7 @@ pub(crate) fn scan_bytes<'a>(
         &mut local_work_cap_losses,
         &plane_local_systems,
         true,
+        |_| true,
     )?;
     let cross_section_plane_envelopes = plane_envelopes_for_section_rows(
         ctx,
@@ -3024,6 +3029,7 @@ pub(crate) fn scan_bytes<'a>(
         &mut local_work_cap_losses,
         &cross_section_plane_local_systems,
         false,
+        |_| true,
     )?;
     let outline_planes = surface::placed_outline_planes(&plane_envelopes, &plane_local_systems);
     let positional_frame_planes =
@@ -3176,6 +3182,33 @@ pub(crate) fn scan_bytes<'a>(
         feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids)?;
     let feature_loop_restore_directions = feature::rows::loop_restore_directions(&feature_rows);
     let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows)?;
+    let cap_ids = feature_entity_tables
+        .iter()
+        .filter(|table| {
+            table.table_class_id == 79
+                && matches!(table.entries.as_slice(), [start, end, linked, side]
+            if start.class_id() == 204 && end.class_id() == 203
+                && start.source_entity_id().is_none() && end.source_entity_id().is_none()
+                && linked.class_id() == 200 && linked.source_entity_id().is_some()
+                && side.class_id() == 200 && side.source_entity_id().is_none()
+                && surface::unique_surface_row(&surface_rows, side.entity_id).is_some_and(|row|
+                    row.feature_id == table.feature_id && row.kind == surface::SurfaceKind::Cylinder))
+        })
+        .flat_map(|table| {
+            table.entries[..2]
+                .iter()
+                .map(move |entry| (table.feature_id, entry.entity_id))
+        })
+        .collect::<BTreeSet<_>>();
+    let nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
+        ctx,
+        nonvisible_geometry_sections.iter(),
+        &nonvisible_rows_per_section,
+        &mut local_work_cap_losses,
+        &[],
+        true,
+        |row| cap_ids.contains(&(row.feature_id, row.id)),
+    )?;
     let (feature_definitions, raw_replay_definitions) = feature_definitions_and_replays(sections)?;
     let feature_definitions =
         feature::definitions::bind_definition_owners(feature_definitions, &feature_geometry_tables);
@@ -3318,6 +3351,7 @@ pub(crate) fn scan_bytes<'a>(
             local_systems: plane_local_systems,
             cross_section_local_systems: cross_section_plane_local_systems,
             envelopes: plane_envelopes,
+            nonvisible_envelopes: nonvisible_plane_envelopes,
             cross_section_envelopes: cross_section_plane_envelopes,
             outlines: outline_planes,
             positional_frames: positional_frame_planes,

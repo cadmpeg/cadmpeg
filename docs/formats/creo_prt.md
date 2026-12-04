@@ -5246,6 +5246,14 @@ table must name a source-linked side; an unlinked class-`200` side must name
 one same-feature extrusion row. The end cap selects which end of the carrier
 span is the end of travel. Conflicting cap and carrier evidence leaves this
 carrier inference unresolved.
+An ordered four-entry class-`79` circular cut table can retain either cap in
+the nonvisible surface namespace. Its first two entries are source-less
+class-`204` and class-`203` plane uses, followed by a source-linked class-`200`
+use and a source-less class-`200` cylinder. Unique same-feature cap rows with
+complete standard envelopes, one common held axis, and matching transverse
+corners define the ordered direction and distance. When these retained cap
+uses are present, an unlinked visible cylinder alone does not establish the
+original sweep extent.
 Once an admitted recipe establishes linear extrusion, missing placement,
 ordered cap equations, or the rectilinear section-flag witness leave its
 direction and extent unresolved. A history feature identified only by

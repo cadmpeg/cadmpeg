@@ -459,11 +459,24 @@ fn plane_records_end_at_the_next_surface_family() {
             ctx,
             &payload,
             &rows,
-            &mut Vec::new()
+            &mut Vec::new(),
+            |_| true
         ))
         .len(),
         1
     );
+    let mut losses = Vec::new();
+    assert!(
+        super::with_decode_ctx(&payload, |ctx| plane_envelopes_for_rows(
+            ctx,
+            &payload,
+            &rows,
+            &mut losses,
+            |_| false
+        ))
+        .is_empty()
+    );
+    assert!(losses.is_empty());
     assert!(plane_local_systems_for_rows(&payload, &rows).is_empty());
 }
 

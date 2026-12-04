@@ -317,6 +317,93 @@ pub(in super::super) fn generated_cap_plane_extent(
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
 ) -> Result<Option<(ExtrudeExtent, [f64; 3])>, CodecError> {
+    let retained_caps = (|| {
+        let table = exactly_one(scan.features.entity_tables.iter().filter(|table| {
+            table.feature_id == feature_id
+                && table.table_class_id == 79
+                && table.entries.len() == 4
+                && table
+                    .entries
+                    .iter()
+                    .map(crate::feature::entity::FeatureEntityTableEntry::class_id)
+                    .eq([204, 203, 200, 200])
+        }))?;
+        let [start, end, linked, unlinked] = table.entries.as_slice() else {
+            return None;
+        };
+        (start.source_entity_id().is_none()
+            && end.source_entity_id().is_none()
+            && linked.source_entity_id().is_some()
+            && unlinked.source_entity_id().is_none())
+        .then_some(())?;
+        let side = crate::surface::unique_surface_row(&scan.surfaces.rows, unlinked.entity_id)?;
+        (side.feature_id == feature_id && side.kind == crate::surface::SurfaceKind::Cylinder)
+            .then_some(())?;
+        let cap = |id| {
+            let row = exactly_one(
+                scan.surfaces
+                    .rows
+                    .iter()
+                    .chain(&scan.surfaces.nonvisible_rows)
+                    .filter(|row| row.id == id),
+            )?;
+            (row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane)
+                .then_some(())?;
+            let envelope = exactly_one(
+                scan.planes
+                    .envelopes
+                    .iter()
+                    .chain(&scan.planes.nonvisible_envelopes)
+                    .filter(|envelope| envelope.surface_id == id),
+            )?;
+            let crate::surface::PlaneEnvelope::Standard { corners_3d, .. } = &envelope.envelope
+            else {
+                return None;
+            };
+            let mut axes =
+                (0..3).filter(|&axis| envelope.corner_coordinate_equal[axis] == Some(true));
+            let axis = axes.next()?;
+            (axes.next().is_none()
+                && (0..3)
+                    .filter(|&other| other != axis)
+                    .all(|other| envelope.corner_coordinate_equal[other] == Some(false)))
+            .then_some(())?;
+            let corners = [
+                [corners_3d[0][0]?, corners_3d[0][1]?, corners_3d[0][2]?],
+                [corners_3d[1][0]?, corners_3d[1][1]?, corners_3d[1][2]?],
+            ];
+            Some((axis, corners))
+        };
+        let (axis, first) = cap(start.entity_id)?;
+        let (other_axis, second) = cap(end.entity_id)?;
+        (axis == other_axis).then_some(())?;
+        for coordinate in 0..3 {
+            if coordinate != axis {
+                for corner in 0..2 {
+                    let left = first[corner][coordinate];
+                    let right = second[corner][coordinate];
+                    ((left - right).abs()
+                        <= EPS_GEOMETRY_AGREEMENT * left.abs().max(right.abs()).max(1.0))
+                    .then_some(())?;
+                }
+            }
+        }
+        let mut normal = [0.0; 3];
+        normal[axis] = 1.0;
+        ordered_parallel_cap_extent(
+            PlaneEquation {
+                origin: first[0],
+                normal,
+            },
+            PlaneEquation {
+                origin: second[0],
+                normal,
+            },
+        )
+    })();
+    if retained_caps.is_some() {
+        return Ok(retained_caps);
+    }
     let Some((start_id, end_id)) = (|| {
         let table = exactly_one(
             scan.features
