@@ -50,6 +50,7 @@ FRAGMENT_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$")
 FRAGMENT_BREAKING = re.compile(r"^breaking(?: changes?)?$", re.IGNORECASE)
 GRAPHQL_BATCH = 40
 SHORT_SHA = 10
+RELEASE_BODY_LIMIT = 125_000
 
 CORE = "Core and CLI"
 GENERAL = "General"
@@ -396,34 +397,65 @@ def render(
         for note in breaking_notes(change.body)
     ]
 
-    parts = []
-    if curated and by_pull_request:
-        parts.append(
-            f"## Compatibility\n\n{bullets(compatibility)}\n\n"
-            f"<details><summary><b>Breaking changes by pull request</b> ({len(by_pull_request)})</summary>"
-            f"\n\n{bullets(by_pull_request)}\n\n</details>"
-        )
-    elif compatibility or by_pull_request:
-        parts.append(f"## Compatibility\n\n{bullets(compatibility + by_pull_request)}")
-    if support:
-        parts.append(f"## Support levels\n\n{bullets(support)}")
     groups = group_changes(changes, dependency_updates)
-    if groups:
-        parts.append(
-            "## Changes\n\n"
-            + "\n\n".join(
-                f"<details><summary><b>{label}</b> ({len(lines)})</summary>\n\n{bullets(lines)}\n\n</details>"
-                for label, lines in groups
-            )
-        )
     contributors = sorted({change.login for change in changes if change.login}, key=str.lower)
-    if contributors:
-        parts.append("## Contributors\n\n" + " ".join(f"@{login}" for login in contributors))
-    parts.append(
+    compare = f"https://github.com/{repo}/compare/{previous}...{tag}"
+    footer = (
         f"[Install instructions](https://github.com/{repo}#install) · "
-        f"[All changes since {previous}](https://github.com/{repo}/compare/{previous}...{tag})"
+        f"[All changes since {previous}]({compare})"
     )
-    return "\n\n".join(parts) + "\n"
+
+    def assemble(include_groups: bool, pr_count: int) -> str:
+        parts = []
+        pr_notes = by_pull_request[:pr_count]
+        if pr_count < len(by_pull_request):
+            pr_notes.append(f"[More breaking changes]({compare})")
+        if curated and pr_notes:
+            parts.append(
+                f"## Compatibility\n\n{bullets(compatibility)}\n\n"
+                f"<details><summary><b>Breaking changes by pull request</b> ({len(by_pull_request)})</summary>"
+                f"\n\n{bullets(pr_notes)}\n\n</details>"
+            )
+        elif compatibility or pr_notes:
+            parts.append(f"## Compatibility\n\n{bullets(compatibility + pr_notes)}")
+        if support:
+            parts.append(f"## Support levels\n\n{bullets(support)}")
+        if groups and include_groups:
+            parts.append(
+                "## Changes\n\n"
+                + "\n\n".join(
+                    f"<details><summary><b>{label}</b> ({len(lines)})</summary>\n\n{bullets(lines)}\n\n</details>"
+                    for label, lines in groups
+                )
+            )
+        elif groups:
+            parts.append("## Changes")
+        if contributors:
+            parts.append("## Contributors\n\n" + " ".join(f"@{login}" for login in contributors))
+        parts.append(footer)
+        return "\n\n".join(parts) + "\n"
+
+    body = assemble(True, len(by_pull_request))
+    if len(body) <= RELEASE_BODY_LIMIT:
+        return body
+    body = assemble(False, len(by_pull_request))
+    if len(body) <= RELEASE_BODY_LIMIT:
+        return body
+
+    low, high = 0, len(by_pull_request)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(assemble(False, middle)) <= RELEASE_BODY_LIMIT:
+            low = middle
+        else:
+            high = middle - 1
+    body = assemble(False, low)
+    if len(body) <= RELEASE_BODY_LIMIT:
+        return body
+    # The fixed sections alone exceed the limit; retain the compare link.
+    suffix = f"\n\n[All changes since {previous}]({compare})\n"
+    return body[: RELEASE_BODY_LIMIT - len(suffix)] + suffix
+
 
 
 def main(argv: list[str] | None = None) -> int:
