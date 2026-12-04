@@ -11,9 +11,7 @@ use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{
-    ProductScaledOrthogonalPlaneFrame, SequentiallyScaledOrthogonalPlaneFrame,
-};
+use cadmpeg_ir::units::OrthogonalPlaneFrame;
 
 use crate::classification::{classify, FeatureClass};
 use crate::history::classify::{
@@ -81,7 +79,7 @@ pub(crate) enum Role {
 pub(crate) enum Plane {
     Principal(PrincipalPlane),
     Placed {
-        frame: ProductScaledOrthogonalPlaneFrame,
+        frame: OrthogonalPlaneFrame,
         /// Whether the decoder constructs the u axis of `frame`.
         constructed: bool,
     },
@@ -97,7 +95,7 @@ pub(crate) enum Plane {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PlaneReference {
     Feature(FeatureId),
-    Support(SequentiallyScaledOrthogonalPlaneFrame),
+    Support(OrthogonalPlaneFrame),
     Face,
 }
 
@@ -301,7 +299,7 @@ impl Lookup<'_> {
                     Some(PlaneReference::Feature(neutral_feature_id(plane)?))
                 }
                 Some(OffsetReference::Support((origin, normal, u_axis))) => {
-                    SequentiallyScaledOrthogonalPlaneFrame::new(*origin, *normal, *u_axis)
+                    OrthogonalPlaneFrame::new(*origin, *normal, *u_axis)
                         .map(PlaneReference::Support)
                 }
                 Some(OffsetReference::Face(_)) => Some(PlaneReference::Face),
@@ -333,7 +331,7 @@ impl Lookup<'_> {
         Ok(object.and_then(|object| {
             let (origin, normal, u_axis) = object.frame?;
             Some(Plane::Placed {
-                frame: ProductScaledOrthogonalPlaneFrame::new(origin, normal, u_axis)?,
+                frame: OrthogonalPlaneFrame::new(origin, normal, u_axis)?,
                 constructed: object.constructed,
             })
         }))

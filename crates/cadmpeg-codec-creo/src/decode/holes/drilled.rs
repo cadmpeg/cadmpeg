@@ -671,7 +671,7 @@ pub(in crate::decode) fn simple_drilled_axis_placement_from_frames(
         })
         .then_some(crate::decode::operation::HolePlacement::Axis {
             origin: first.frame().finite_origin(),
-            axis: cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::from(axis))?,
+            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::from(axis))?,
         })
 }
 
@@ -1282,10 +1282,8 @@ mod tests {
         let axis = crate::decode::operation::HolePlacement::Axis {
             origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, -1.0, 9.5))
                 .expect("finite"),
-            axis: cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(
-                1.0, 0.0, 0.0,
-            ))
-            .expect("unit"),
+            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                .expect("unit"),
         };
         assert!(directed_placement_matches_axis(
             (Point3::new(-3.5, -1.0, 9.5), Vector3::new(1.0, 0.0, 0.0)),

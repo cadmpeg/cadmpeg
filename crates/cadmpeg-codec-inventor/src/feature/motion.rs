@@ -9,7 +9,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FiniteNonzeroSquaredNormVector3, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, NonzeroVector3};
 
 use super::maps::BodyOperand;
 use super::operation::{operands::FaceRead, Operation, Turn};
@@ -318,7 +318,7 @@ fn rigid_motion(matrix: [[f64; 4]; 4]) -> Option<(FiniteVector3, Option<Turn>)> 
         translation,
         Some(Turn {
             origin: FinitePoint3::ZERO,
-            direction: FiniteNonzeroSquaredNormVector3::from(direction),
+            direction: NonzeroVector3::from(direction),
             angle,
         }),
     ))

@@ -18,7 +18,7 @@ use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3;
+use cadmpeg_ir::units::NonzeroVector3;
 
 const CONTOUR_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const CARRIER_GUID: &str = "CAA55628-037B-4D01-9C74-26118F70B63E";
@@ -127,7 +127,7 @@ fn travel(
         if vector.u8()? != 0 || (value.dot(value) - 1.0).abs() > EPS_DIRECTION_SQUARED_NORM {
             continue;
         }
-        let Some(value) = FiniteNonzeroSquaredNormVector3::new(value) else {
+        let Some(value) = NonzeroVector3::new(value) else {
             continue;
         };
         if result

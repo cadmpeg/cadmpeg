@@ -27,8 +27,8 @@ fn positive(value: f64) -> PositiveLength {
 const SELECTION: &str = "inventor:pmdc:selection#synthetic";
 const PROFILE_NAME: &str = "inventor:pmdc:profile#synthetic";
 
-fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3 {
-    cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::NonzeroVector3 {
+    cadmpeg_ir::units::NonzeroVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
         .expect("direction")
 }
 

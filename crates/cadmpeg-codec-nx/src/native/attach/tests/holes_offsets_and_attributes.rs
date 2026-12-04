@@ -258,19 +258,14 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                 HolePosition::Directed {
                     position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                         .unwrap(),
-                    direction: cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(
-                        Vector3::new(0.0, 0.0, 1.0)
-                    )
-                    .unwrap(),
+                    direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                        .unwrap(),
                 },
             )])
         );
         let positions = vec![HolePosition::Directed {
             position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            direction: cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(
-                0.0, 0.0, 1.0,
-            ))
-            .unwrap(),
+            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         }];
         let definition = label_definition(
             "SIMPLE HOLE",
@@ -620,19 +615,14 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 HolePosition::Axis {
                     origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                         .unwrap(),
-                    axis: cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(
-                        0.0, 0.0, 1.0
-                    ))
-                    .unwrap(),
+                    axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                        .unwrap(),
                 },
             )])
         );
         let positions = vec![HolePosition::Axis {
             origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            axis: cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(
-                0.0, 0.0, 1.0,
-            ))
-            .unwrap(),
+            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         }];
         let definition = label_definition(
             "CBORE_HOLE",

@@ -7,21 +7,29 @@ that need rewriting and exits nonzero when any remain.
 """
 
 import argparse
+import importlib.util
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RENAMES = {
-    "FeatureDirection3": "FiniteNonzeroSquaredNormVector3",
+    "FeatureDirection3": "NonzeroVector3",
+    "FiniteNonzeroSquaredNormVector3": "NonzeroVector3",
     "FeatureRigidPlacement": "ProperRigidTransform",
     "FeatureUnitPlaneFrame": "PerpendicularUnitPlaneFrame",
     "FeatureCoordinateFrame": "RightHandedUnitCoordinateFrame",
     "FeatureImageBounds": "NondegenerateImageBounds",
-    "FeatureDatumPlaneFrame": "ProductScaledOrthogonalPlaneFrame",
-    "FeatureSupportPlaneFrame": "SequentiallyScaledOrthogonalPlaneFrame",
+    "FeatureDatumPlaneFrame": "OrthogonalPlaneFrame",
+    "ProductScaledOrthogonalPlaneFrame": "OrthogonalPlaneFrame",
+    "FeatureSupportPlaneFrame": "OrthogonalPlaneFrame",
+    "SequentiallyScaledOrthogonalPlaneFrame": "OrthogonalPlaneFrame",
     "FeatureCollectionError": "DistinctMembersError",
 }
 PATTERN = re.compile(r"\b(?:" + "|".join(RENAMES) + r")(?:Wire)?\b")
+spec = importlib.util.spec_from_file_location("move_design_value_types", ROOT / "scripts/move-design-value-types.py")
+assert spec and spec.loader
+use_tools = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(use_tools)
 TOKEN = re.compile(r'''//[^\n]*|/\*|(?:br|r)(\#*)"|b?"|b?'(?:\\.|[^'\\])'|[A-Za-z_][A-Za-z_0-9]*''')
 
 
@@ -71,7 +79,38 @@ def rewrite(text: str) -> str:
         pieces.append(text[match.start():end])
         position = end
     pieces.append(text[position:])
-    return "".join(pieces)
+    rewritten = "".join(pieces)
+    if "OrthogonalPlaneFrame" not in rewritten or not any(name in text for name in (
+        "FeatureDatumPlaneFrame", "FeatureSupportPlaneFrame",
+        "ProductScaledOrthogonalPlaneFrame", "SequentiallyScaledOrthogonalPlaneFrame",
+    )):
+        return rewritten
+    spans = use_tools.blocks(rewritten)
+    seen = set()
+    parts = []
+    last = 0
+    for match in use_tools.USE_START.finditer(rewritten):
+        end = use_tools._statement_end(rewritten, match.end())
+        try:
+            entries = use_tools.leaves(use_tools.parse_use(rewritten[match.end():end]))
+        except (ValueError, IndexError):
+            continue
+        scope = max((start for start, stop, _ in spans if start < match.start() < stop), default=-1)
+        kept = []
+        for path, alias in entries:
+            key = (scope, match.group(2).strip(), path, alias)
+            if path[-1:] == ("OrthogonalPlaneFrame",) and key in seen:
+                continue
+            seen.add(key)
+            kept.append((path, alias))
+        if kept == entries:
+            continue
+        parts.append(rewritten[last:match.start()])
+        if kept:
+            parts.append(match.group(1) + match.group(2) + use_tools.emit(kept) + ";")
+        last = end + 1
+    parts.append(rewritten[last:])
+    return "".join(parts)
 
 
 def main() -> int:

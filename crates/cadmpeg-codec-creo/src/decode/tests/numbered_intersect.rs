@@ -1363,10 +1363,8 @@ fn full_turn_section_carriers_classify_analytic_revolution_surfaces() {
     let axis = RevolutionAxis {
         origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
             .expect("finite point fixture"),
-        direction: cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(
-            0.0, 1.0, 0.0,
-        ))
-        .expect("valid direction fixture"),
+        direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
+            .expect("valid direction fixture"),
     };
     let line = |start: [f64; 2], end: [f64; 2]| {
         SectionGeometry::line(

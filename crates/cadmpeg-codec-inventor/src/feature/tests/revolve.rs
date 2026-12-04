@@ -13,7 +13,7 @@ fn revolve_signature(
 ) -> (
     &ProfileRead,
     cadmpeg_ir::units::FinitePoint3,
-    cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3,
+    cadmpeg_ir::units::NonzeroVector3,
     cadmpeg_ir::scalar::PositiveAngle,
     BodyBoolean,
 ) {

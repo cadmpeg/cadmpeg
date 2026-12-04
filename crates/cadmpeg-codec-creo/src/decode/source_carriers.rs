@@ -791,9 +791,8 @@ mod tests {
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
     }
 
-    fn along_z() -> cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3 {
-        cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(0.0, 0.0, 1.0))
-            .expect("direction")
+    fn along_z() -> cadmpeg_ir::units::NonzeroVector3 {
+        cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
     }
 
     fn depth(value: f64) -> NonZeroLength {
@@ -894,10 +893,8 @@ mod tests {
             helix(HelixAxis::Placed {
                 origin: at(unit, 0.0, 0.0),
                 direction: along_z(),
-                reference: cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(
-                    1.0, 0.0, 0.0,
-                ))
-                .expect("direction"),
+                reference: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                    .expect("direction"),
                 radius: length(unit),
                 pitch: depth(unit),
             }),

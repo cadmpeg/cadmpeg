@@ -63,7 +63,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveLength};
-use cadmpeg_ir::units::{FiniteNonzeroSquaredNormVector3, FinitePoint3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The tolerance a feature definition's `local_sys` parameter frame is written to.
@@ -446,7 +446,7 @@ pub(in super::super) fn schema_operation(
                                         (
                                             None,
                                             FinitePoint3::new(position),
-                                            FiniteNonzeroSquaredNormVector3::new(direction),
+                                            NonzeroVector3::new(direction),
                                             None,
                                             None,
                                             false,
@@ -458,7 +458,7 @@ pub(in super::super) fn schema_operation(
                                 (
                                     Some(face_selection(entry_surface_id)),
                                     None,
-                                    FiniteNonzeroSquaredNormVector3::new(Vector3::from(direction)),
+                                    NonzeroVector3::new(Vector3::from(direction)),
                                     None,
                                     Some(extent),
                                     false,
@@ -475,7 +475,7 @@ pub(in super::super) fn schema_operation(
                         (
                             entry_surface_id.map(face_selection),
                             FinitePoint3::new(position),
-                            FiniteNonzeroSquaredNormVector3::new(direction),
+                            NonzeroVector3::new(direction),
                             None,
                             Some(extent),
                             false,
@@ -487,9 +487,7 @@ pub(in super::super) fn schema_operation(
                 (
                     hole.entry_surface_id.map(face_selection),
                     Some(hole.geometry.origin()),
-                    Some(FiniteNonzeroSquaredNormVector3::from(
-                        *hole.geometry.frame().axis(),
-                    )),
+                    Some(NonzeroVector3::from(*hole.geometry.frame().axis())),
                     Length::new(2.0 * hole.geometry.radius().get()),
                     Some(hole.extent),
                     true,

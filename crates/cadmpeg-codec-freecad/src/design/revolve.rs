@@ -5,7 +5,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveAngle;
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FiniteNonzeroSquaredNormVector3, FinitePoint3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use super::operand::{
     allow_multi, face_maker_class, Links, ReadBoolean, ReadMultiFace, ReadProfile,
@@ -106,9 +106,9 @@ pub(super) fn read(
         FinitePoint3::ZERO
     };
     let axis = required!(super::vector_property(ctx, properties, "Axis")?);
-    let mut direction = required!(UnitVector3::normalized(*required!(
-        FiniteNonzeroSquaredNormVector3::new(axis.get())
-    )));
+    let mut direction = required!(UnitVector3::normalized(*required!(NonzeroVector3::new(
+        axis.get()
+    ))));
     let read_angle = |name: &str| -> Result<Option<PositiveAngle>, CodecError> {
         Ok(super::scalar_named(ctx, properties, name)?
             .filter(|angle| angle.get() > 0.0)
