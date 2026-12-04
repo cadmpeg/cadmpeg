@@ -476,6 +476,20 @@ fn a_framed_compact_scalar_disambiguates_a_later_count() {
         ("D4".into(), Some(StatedParameter::Count(2)))
     );
 
+    for padding in [0, 8] {
+        let mut mixed = Stream(stream.0.clone());
+        mixed.declare("moLengthParameter_c").name_record("D5");
+        mixed.0.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+        mixed.0.resize(mixed.0.len() + padding, 0);
+        mixed.0.extend_from_slice(&metres(0.1));
+        mixed.0.extend_from_slice(&[0, 0, 0]);
+        mixed.0.extend_from_slice(&55_u32.to_le_bytes());
+        mixed.0.resize(mixed.0.len() + 40, 0);
+        let mixed = mixed.lane();
+        assert!(mixed.scalars[2].value.is_some());
+        assert_eq!(stated_by_name(&mixed)[1], ("D4".into(), None));
+    }
+
     stream
         .declare("moLengthParameter_c")
         .scalar("D5", &metres(0.2), 0, 55);

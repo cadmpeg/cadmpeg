@@ -228,7 +228,7 @@ pub(crate) fn stated_parameters<'l>(
 }
 
 /// A lane establishes the compact header through another fully framed real
-/// scalar, unless it also contains the incompatible primary header.
+/// scalar, unless another scalar establishes a different header width.
 fn compact_header_witness(lane: &FeatureInputLane) -> bool {
     let payload = lane.native_payload.as_slice();
     let names = lane
@@ -253,6 +253,19 @@ fn compact_header_witness(lane: &FeatureInputLane) -> bool {
         if payload.get(header..header.saturating_add(SCALAR_HEADER.len())) == Some(SCALAR_HEADER) {
             return false;
         }
+        let Some(short) = header.checked_add(VALUE_ONLY_SCALAR_HEADER.len()) else {
+            continue;
+        };
+        let Some(padded) = short.checked_add(8) else {
+            continue;
+        };
+        let scalar_offset = usize::try_from(scalar.offset).ok();
+        if scalar.value.is_some()
+            && (scalar_offset == Some(short)
+                || (scalar_offset == Some(padded) && payload.get(short..padded) == Some(&[0; 8])))
+        {
+            return false;
+        }
         let Some(value) = header.checked_add(COMPACT_SCALAR_HEADER.len()) else {
             continue;
         };
@@ -260,7 +273,7 @@ fn compact_header_witness(lane: &FeatureInputLane) -> bool {
             continue;
         };
         if payload.get(header..value) == Some(COMPACT_SCALAR_HEADER)
-            && usize::try_from(scalar.offset).ok() == Some(value)
+            && scalar_offset == Some(value)
             && scalar.value.is_some()
             && scalar.role != FeatureInputScalarRole::Native
             && (super::relation_records::compact_scalar_layout(payload, trailer)
