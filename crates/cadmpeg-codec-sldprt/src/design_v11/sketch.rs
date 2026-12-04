@@ -96,6 +96,11 @@ use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
 /// in millimetres per millimetre of the larger coordinate.
 const EPS_SKETCH_INCIDENCE: f64 = 1.0e-9;
 
+/// Relative tolerance for a stored block insertion point on its host plane.
+const EPS_BLOCK_INSERTION_PLANE: f64 = 1.0e-8;
+/// Tolerance for a proven block basis aligned with its host plane.
+const EPS_BLOCK_ROTATION_FRAME: f64 = 1.0e-9;
+
 /// How far from one the cosine between a cylinder's axis and a sketch normal
 /// may be for the axis to lie along the normal.
 const EPS_AXIS_ALONG_NORMAL: f64 = 1.0e-8;
@@ -369,7 +374,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
             let normal = normal.get().unit()?;
             let u_axis = u_axis.get().unit()?;
             let delta = origin.get().vector_from(base.get());
-            if delta.dot(normal).abs() > 1.0e-8 * (1.0 + delta.norm()) {
+            if delta.dot(normal).abs() > EPS_BLOCK_INSERTION_PLANE * (1.0 + delta.norm()) {
                 return None;
             }
             FinitePoint2::new(cadmpeg_ir::math::Point2::new(
@@ -391,9 +396,9 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
             let y = transform
                 .apply_vector(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))?
                 .unit()?;
-            if x.dot(normal).abs() > 1.0e-9
-                || y.dot(normal).abs() > 1.0e-9
-                || x.cross(y).dot(normal) < 1.0 - 1.0e-9
+            if x.dot(normal).abs() > EPS_BLOCK_ROTATION_FRAME
+                || y.dot(normal).abs() > EPS_BLOCK_ROTATION_FRAME
+                || x.cross(y).dot(normal) < 1.0 - EPS_BLOCK_ROTATION_FRAME
             {
                 return None;
             }

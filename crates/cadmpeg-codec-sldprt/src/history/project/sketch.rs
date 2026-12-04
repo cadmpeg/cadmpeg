@@ -9,6 +9,9 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::history::literals::parse_point3_mm;
 
+/// Maximum coordinate difference between the two stored readings of an origin, in millimetres.
+const EPS_BLOCK_ORIGIN_AGREEMENT: f64 = 1.0e-8;
+
 pub(crate) fn sketch_block_placement(
     feature: &Feature,
     history: &FeatureHistory,
@@ -46,9 +49,9 @@ pub(crate) fn sketch_block_placement(
             .unwrap_or(lane.native_payload.len());
         let stored =
             sketch_block_identity_normalization_origin(&lane.native_payload, start, end, source)?;
-        if (stored.x - origin.x).abs() > 1e-8
-            || (stored.y - origin.y).abs() > 1e-8
-            || (stored.z - origin.z).abs() > 1e-8
+        if (stored.x - origin.x).abs() > EPS_BLOCK_ORIGIN_AGREEMENT
+            || (stored.y - origin.y).abs() > EPS_BLOCK_ORIGIN_AGREEMENT
+            || (stored.z - origin.z).abs() > EPS_BLOCK_ORIGIN_AGREEMENT
         {
             return None;
         }
