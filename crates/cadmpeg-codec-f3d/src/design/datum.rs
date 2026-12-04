@@ -2,9 +2,9 @@
 //! The construction planes, axes, points and coordinate systems of a Design.
 
 use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::ids::native_stream;

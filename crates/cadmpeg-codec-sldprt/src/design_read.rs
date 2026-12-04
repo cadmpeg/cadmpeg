@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_ir::features::{ConfigurationId, ParameterId};
-use cadmpeg_ir::sketches::{SketchEntityId, SpatialSketchEntityId};
+use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 
 pub(crate) mod configurations;
 pub(crate) mod nodes;

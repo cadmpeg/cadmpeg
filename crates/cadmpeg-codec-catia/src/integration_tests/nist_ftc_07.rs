@@ -38,7 +38,6 @@ fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult
     let validation = cadmpeg_ir::validate::validate_neutral_with_annotations(
         decoded.ir(),
         &decoded.source_fidelity().annotations,
-        decoded.report().losses.clone(),
     )
     .expect("validate FTC-07 exactness paths");
     let invalid_annotations: Vec<_> = validation

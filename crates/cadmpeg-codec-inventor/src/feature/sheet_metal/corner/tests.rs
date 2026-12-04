@@ -277,7 +277,7 @@ fn independent_result_collections_retain_operands_but_do_not_supply_the_shared_r
 fn an_unchanged_corner_bend_selects_one_generated_or_stored_edge() {
     use crate::feature::operation::operands::{GeneratedEdge, InputEdge};
     use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::features::FeatureId;
+    use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::ids::{HistoricalEdgeId, IdentityKey};
     let native = "inventor:pmdc:feature-property#fixture-10".to_owned();
     let named = |name: &str| GeneratedEdge {
@@ -312,8 +312,8 @@ fn an_unchanged_corner_bend_selects_one_generated_or_stored_edge() {
 /// adds and charges. Each corner has its own flange over one plate and bend.
 fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossNote>) {
     use super::projection::tests::{flange_of, label};
+    use crate::design::ParameterValue;
     use crate::feature::{node::Node, PLATE_CLASS_ID};
-    use cadmpeg_ir::features::parameters::ParameterValue;
 
     let (corner, plate, properties) = fixture();
     let slots = |source: &PmDcFeature| {
@@ -365,12 +365,7 @@ fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossN
             .collect(),
         parameter_values: parameters
             .iter()
-            .map(|(_, value)| {
-                (
-                    value.native_ref.as_deref().expect("ref"),
-                    crate::test_support::records::value(value).expect("value"),
-                )
-            })
+            .map(|(_, value)| (value.native_ref.as_str(), value.value().expect("value")))
             .collect(),
         ..ProjectionIndex::default()
     };

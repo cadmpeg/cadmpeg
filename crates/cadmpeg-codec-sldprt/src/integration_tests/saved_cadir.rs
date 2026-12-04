@@ -11,8 +11,8 @@ use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::Literal;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
@@ -163,9 +163,9 @@ fn source_entities(source: &[u8]) -> u64 {
 #[test]
 fn the_native_patch_and_history_comparison_share_the_partition() {
     use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::report::export::WritePath;
+    use cadmpeg_ir::units::FinitePoint3;
 
     let mut body = triangle_body();
     body.extend(crate::test_support::parasolid::edge_use(40, 999));

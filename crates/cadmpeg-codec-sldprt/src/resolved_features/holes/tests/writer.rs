@@ -36,7 +36,7 @@ fn parameter(
     owner: &str,
     name: &str,
     value: f64,
-) -> cadmpeg_ir::features::ParameterId {
+) -> cadmpeg_ir::design::ids::ParameterId {
     let owner = &feature(ir, owner).id;
     let parameter = ir
         .design

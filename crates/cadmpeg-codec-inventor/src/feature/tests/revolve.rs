@@ -12,8 +12,8 @@ fn revolve_signature(
     operation: &Operation,
 ) -> (
     &ProfileRead,
-    cadmpeg_ir::features::geometry::FinitePoint3,
-    cadmpeg_ir::features::geometry::FeatureDirection3,
+    cadmpeg_ir::units::FinitePoint3,
+    cadmpeg_ir::units::FeatureDirection3,
     cadmpeg_ir::scalar::PositiveAngle,
     BodyBoolean,
 ) {
@@ -42,7 +42,7 @@ fn generated_revolve_with(
     configure: impl FnOnce(
         &mut PmDcFeature,
         &mut Vec<PmDcFeatureProperty>,
-        &mut Vec<DesignParameter>,
+        &mut Vec<ReadParameter>,
         &mut Vec<crate::feature::revolve::Dimension>,
     ),
 ) -> Option<Result<(Operation, FeatureResult), CodecError>> {
@@ -54,7 +54,7 @@ fn generated_revolve_with_losses(
     configure: impl FnOnce(
         &mut PmDcFeature,
         &mut Vec<PmDcFeatureProperty>,
-        &mut Vec<DesignParameter>,
+        &mut Vec<ReadParameter>,
         &mut Vec<crate::feature::revolve::Dimension>,
     ),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -553,9 +553,10 @@ fn revolve_requires_an_angle_parameter_and_matching_feature_dimension() {
         Some(ParameterValue::Length(Length::new(1.0).expect("length"))),
     ] {
         assert!(
-            generated_revolve_with(REVOLVE_EXTENT_FULL, |_, _, parameters, _| parameters[0]
-                .value =
-                value)
+            generated_revolve_with(REVOLVE_EXTENT_FULL, |_, _, parameters, _| cache(
+                &mut parameters[0],
+                value
+            ))
             .is_none()
         );
     }
@@ -632,7 +633,10 @@ fn revolve_extents_without_closed_operands_stay_native() {
 fn projects_the_positive_one_sided_angular_travel() {
     for value in [1.25, std::f64::consts::TAU + 1.0] {
         let (feature, _) = generated_revolve_with(1, |_, _, parameters, _| {
-            parameters[0].value = Some(ParameterValue::Angle(Angle::new(value).expect("angle")));
+            cache(
+                &mut parameters[0],
+                Some(ParameterValue::Angle(Angle::new(value).expect("angle"))),
+            );
         })
         .expect("candidate")
         .expect("partial revolve");
@@ -657,9 +661,12 @@ fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
 
     for (span, low_z, high_z) in [(2.0, -20.0, 0.0), (-2.0, 0.0, 20.0)] {
         let (feature, _) = generated_revolve_with(1, |_, properties, parameters, _| {
-            parameters[0].value = Some(ParameterValue::Angle(
-                Angle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
-            ));
+            cache(
+                &mut parameters[0],
+                Some(ParameterValue::Angle(
+                    Angle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
+                )),
+            );
             let mut json = json::to_value(&properties[3]).expect("axis JSON");
             json["kind"]["span"] = cadmpeg_core::json!([0.0, span, 0.0]);
             properties[3] = json::from_value(json).expect("axis");
@@ -675,17 +682,14 @@ fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
         else {
             panic!("partial revolve")
         };
-        let axis = cadmpeg_ir::features::revolve::RevolutionAxis {
+        let axis = cadmpeg_ir::design::construction::AxisValue {
             origin,
-            direction,
-            reference: None,
-        };
-        let extent = cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-            termination: cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
+            direction: cadmpeg_ir::units::UnitVector3::normalized(direction.get())
+                .expect("a nonzero axis direction"),
         };
         // A profile on the +X side of the axis, which passes through x = 5 mm.
         let profile = [Point3::new(15.0, 0.0, 0.0), Point3::new(25.0, 3.0, 0.0)];
-        let (low, high) = swept_box(&profile, &axis, &extent);
+        let (low, high) = swept_box(&profile, &axis, 0.0..=angle.get());
         assert!((low[2] - low_z).abs() <= EPS_SWEEP_MM, "{low:?}");
         assert!((high[2] - high_z).abs() <= EPS_SWEEP_MM, "{high:?}");
         assert!((low[0] - 5.0).abs() <= EPS_SWEEP_MM, "{low:?}");
@@ -697,7 +701,10 @@ fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
 fn a_fixed_angle_requires_positive_travel_and_a_proven_direction() {
     for value in [0.0, -1.0] {
         assert!(generated_revolve_with(1, |_, _, parameters, _| {
-            parameters[0].value = Some(ParameterValue::Angle(Angle::new(value).expect("angle")));
+            cache(
+                &mut parameters[0],
+                Some(ParameterValue::Angle(Angle::new(value).expect("angle"))),
+            );
         })
         .is_none());
     }
@@ -722,7 +729,10 @@ fn a_fixed_angle_requires_positive_travel_and_a_proven_direction() {
 fn a_fixed_angle_of_one_full_turn_needs_no_direction() {
     let with_control = |control: u16, angle: f64| {
         generated_revolve_with(1, |_, properties, parameters, _| {
-            parameters[0].value = Some(ParameterValue::Angle(Angle::new(angle).expect("angle")));
+            cache(
+                &mut parameters[0],
+                Some(ParameterValue::Angle(Angle::new(angle).expect("angle"))),
+            );
             let record = properties
                 .iter_mut()
                 .find(|p| p.identity.record_ordinal == 9)
@@ -759,7 +769,10 @@ fn a_fixed_angle_of_one_full_turn_needs_no_direction() {
 fn a_full_turn_does_not_consume_the_stored_angle_value() {
     for value in [0.0, -1.0, 1.25, std::f64::consts::TAU + 1.0] {
         let (feature, _) = generated_revolve_with(REVOLVE_EXTENT_FULL, |_, _, parameters, _| {
-            parameters[0].value = Some(ParameterValue::Angle(Angle::new(value).expect("angle")));
+            cache(
+                &mut parameters[0],
+                Some(ParameterValue::Angle(Angle::new(value).expect("angle"))),
+            );
         })
         .expect("candidate")
         .expect("full turn");

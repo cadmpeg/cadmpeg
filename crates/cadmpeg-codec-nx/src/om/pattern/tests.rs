@@ -9,7 +9,7 @@ fn wide_atom(stated: f64) -> [u8; 8] {
 }
 
 #[test]
-fn a_four_byte_atom_is_a_binary64_prefix_stating_four_times_the_value() {
+fn a_four_byte_atom_expands_repeated_middle_bytes_and_scales() {
     let atom = PatternNarrow::read(&[0x50, 0x54, 0x00, 0x00]).unwrap();
     assert_eq!(atom.value().get(), 20.0);
     let negative = PatternNarrow::read(&[0xd0, 0x54, 0x00, 0x00]).unwrap();
@@ -17,6 +17,17 @@ fn a_four_byte_atom_is_a_binary64_prefix_stating_four_times_the_value() {
     let read = PatternAtom::read(&[0x50, 0x54, 0x00, 0x00]).unwrap();
     assert_eq!(read.encoding(), PatternScalarEncoding::Binary32);
     assert_eq!(read.raw(), [0x50, 0x54, 0x00, 0x00]);
+    for (bytes, bits) in [
+        ([0x50, 0x2a, 0xaa, 0xa3], 0x402a_aaaa_aaaa_aaa3_u64),
+        ([0x50, 0x4c, 0xcc, 0xcd], 0x404c_cccc_cccc_cccd),
+        ([0xcd, 0x1f, 0xff, 0xfe], 0xbd1f_ffff_ffff_fffe),
+        ([0x50, 0x47, 0xff, 0xff], 0x4047_ffff_ffff_ffff),
+    ] {
+        assert_eq!(
+            PatternNarrow::read(&bytes).unwrap().value().get(),
+            f64::from_bits(bits) / 4.0
+        );
+    }
 }
 
 #[test]

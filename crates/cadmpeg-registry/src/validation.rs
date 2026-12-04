@@ -9,10 +9,7 @@ use cadmpeg_ir::validate::{
     validate_neutral_for_decode, validate_neutral_with_source_fidelity_for_decode,
 };
 use cadmpeg_ir::{
-    report::{
-        check::{Finding, ValidationReport},
-        loss::LossNote,
-    },
+    report::check::{Finding, ValidationReport},
     CadIr, SourceFidelity,
 };
 use cadmpeg_measure::{MeasureOptions, WorkProfile};
@@ -23,7 +20,6 @@ pub fn check_with_context(
     inputs: &InputCatalog,
     document: &CadIr,
     source: Option<&SourceFidelity>,
-    losses: Vec<LossNote>,
     work: WorkProfile,
 ) -> Result<ValidationReport, CodecError> {
     let options = MeasureOptions {
@@ -38,10 +34,8 @@ pub fn check_with_context(
     let run_parallel = has_native || has_measure;
     if !run_parallel {
         let mut report = match source {
-            Some(source) => {
-                validate_neutral_with_source_fidelity_for_decode(ctx, document, source, losses)
-            }
-            None => validate_neutral_for_decode(ctx, document, losses),
+            Some(source) => validate_neutral_with_source_fidelity_for_decode(ctx, document, source),
+            None => validate_neutral_for_decode(ctx, document),
         }?;
         report
             .findings
@@ -53,7 +47,6 @@ pub fn check_with_context(
     }
 
     let checkpoint = ctx.checkpoint();
-    let losses_for_neutral = losses.clone();
     let (neutral_outcome, native_outcome, measure_outcome) = std::thread::scope(|scope| {
         let neutral_handle = {
             let cp = checkpoint.clone();
@@ -62,12 +55,9 @@ pub fn check_with_context(
                 let local_ctx = cp.resume(&arena);
                 let res = match source {
                     Some(source) => validate_neutral_with_source_fidelity_for_decode(
-                        &local_ctx,
-                        document,
-                        source,
-                        losses_for_neutral,
+                        &local_ctx, document, source,
                     ),
-                    None => validate_neutral_for_decode(&local_ctx, document, losses_for_neutral),
+                    None => validate_neutral_for_decode(&local_ctx, document),
                 };
                 (res, local_ctx.take_trace())
             })
@@ -97,9 +87,9 @@ pub fn check_with_context(
         Some((Ok(report), trace)) if ctx.accept_trace(&trace) => report,
         _ => match source {
             Some(source) => {
-                validate_neutral_with_source_fidelity_for_decode(ctx, document, source, losses)?
+                validate_neutral_with_source_fidelity_for_decode(ctx, document, source)?
             }
-            None => validate_neutral_for_decode(ctx, document, losses)?,
+            None => validate_neutral_for_decode(ctx, document)?,
         },
     };
     match native_outcome {

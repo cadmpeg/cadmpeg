@@ -22,13 +22,13 @@ use super::skin_surfaces::{NetSurfaceConstruction, SkinSurfaceConstruction};
 use super::sweep_surfaces::SweepSurfaceConstruction;
 use super::variable_blends::VariableBlendConstruction;
 use super::OffsetAsm;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
 use crate::topology::IncreasingParameterInterval;
 use crate::units::{DirectionAboveEpsilon, FiniteVector, UnitVector3};
+use crate::units::{FinitePoint3, FiniteVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
