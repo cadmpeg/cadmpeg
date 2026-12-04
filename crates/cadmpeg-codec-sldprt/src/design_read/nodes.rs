@@ -172,6 +172,7 @@ pub(crate) fn read(
         let lookup = Lookup {
             history,
             datums,
+            lanes,
             natives,
             ids,
             by_source,
@@ -215,6 +216,7 @@ pub(crate) fn read(
 struct Lookup<'a> {
     history: &'a FeatureHistory,
     datums: &'a Datums,
+    lanes: &'a [FeatureInputLane],
     natives: HashMap<String, &'a str>,
     ids: HashMap<String, FeatureId>,
     by_source: HashMap<FeatureSource, &'a Feature>,
@@ -252,7 +254,7 @@ impl Lookup<'_> {
                         .and_then(|source| {
                             Some((source.parse().ok()?, self.ids.get(source)?.clone()))
                         }),
-                    placement: sketch_block_placement(feature),
+                    placement: sketch_block_placement(feature, self.history, self.lanes),
                 });
             }
             _ => {}
