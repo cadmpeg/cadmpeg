@@ -3,7 +3,10 @@
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
 use cadmpeg_ir::design::ops::surface::{Extend, ExtendLimit, ExtendMethod};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, SheetOutput, Solidify};
+use cadmpeg_ir::design::options::{
+    Boolean, BooleanOp, NativeOptions, SheetOutput, Solidify, Targets,
+};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::scalar::Length;
 
 use super::{bound, picks, signed, targets, Context, Fallback, Source};
@@ -101,7 +104,7 @@ pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         method: Some(ExtendMethod::Tangent),
         output: Some(output(Boolean::Apply {
             op: BooleanOp::Sew,
-            targets: None,
+            targets: Some(Targets::unread(Anchor::Input)),
         })),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
