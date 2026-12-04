@@ -381,7 +381,7 @@ pub(crate) fn transfer(
             );
         }
     }
-    append_placement_expression_parameters(&mut reads, objects, &properties_by_owner)?;
+    append_property_expression_parameters(&mut reads, objects, &properties_by_owner)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
         parameters: reads,
@@ -2907,7 +2907,7 @@ struct PlacementExpressionParameter<'a> {
     expression: Option<(String, String)>,
 }
 
-fn append_placement_expression_parameters(
+fn append_property_expression_parameters(
     reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
