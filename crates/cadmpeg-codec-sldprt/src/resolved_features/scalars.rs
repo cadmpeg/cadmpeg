@@ -127,8 +127,26 @@ pub(super) fn scalar_value_offset(payload: &[u8], name_offset: usize) -> Option<
 /// count trailer, a finite f64 follows them, and the trailer after the f64
 /// opens with three zero bytes and the scalar object identifier or with a
 /// zero byte and a class reference; else the header's end. The shifted
-/// record's role trailer has its own reader.
+/// record's role trailer has its own reader. The alternative 22-byte header
+/// has eight zero bytes before the value and needs an unambiguous trailer.
 pub(super) fn value_only_value_offset(payload: &[u8], header_end: usize) -> usize {
+    // A second 22-byte header ends in eight zero bytes (DI-89). Select it
+    // only when the later f64 has a framed trailer and neither short cell
+    // has one: zero-valued short cells otherwise have the same prefix.
+    let padded_value = header_end.checked_add(size_of::<f64>());
+    let padded_trailer = padded_value.and_then(|value| value.checked_add(size_of::<f64>()));
+    if let (Some(value), Some(trailer)) = (padded_value, padded_trailer) {
+        let short_count = header_end.checked_add(size_of::<i32>());
+        if payload.get(header_end..value) == Some(&[0; 8])
+            && View::f64_le_at(payload, value).is_some_and(f64::is_finite)
+            && count_trailer(payload, trailer)
+            && !count_trailer(payload, value)
+            && !class_reference_trailer(payload, value)
+            && !short_count.is_some_and(|at| count_trailer(payload, at))
+        {
+            return value;
+        }
+    }
     let at = |field: usize| header_end.checked_add(field);
     let (Some(padding), Some(value), Some(trailer)) = (
         at(padded::PADDING),
