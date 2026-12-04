@@ -78,7 +78,7 @@ fn document(dimensions: impl IntoIterator<Item = PmiDimension>) -> CadIr {
 
 fn pmi_errors(ir: &mut CadIr) -> Vec<Finding> {
     ir.finalize();
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .into_iter()
@@ -490,7 +490,7 @@ fn decimals_are_a_length_or_angle_key() {
 
 fn warnings(ir: &mut CadIr) -> Vec<Finding> {
     ir.finalize();
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .into_iter()

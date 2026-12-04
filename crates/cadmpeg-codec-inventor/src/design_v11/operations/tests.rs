@@ -415,8 +415,7 @@ fn an_unread_chamfer_support_keeps_the_size_and_marks_the_feature() {
             .message
             .contains("the support side of the chamfer is unresolved"));
         assert!(validate(&ir).is_empty());
-        let neutral =
-            cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).expect("neutral validation");
+        let neutral = cadmpeg_ir::validate::validate_neutral(&ir).expect("neutral validation");
         assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
     }
 }
@@ -663,8 +662,7 @@ fn mirrored_bodies_keep_their_seeds_and_plane_and_mark_the_join() {
             .message
             .contains("the mirror source has no v11 copy or replacement disposition"));
         assert!(validate(&ir).is_empty());
-        let neutral =
-            cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).expect("neutral validation");
+        let neutral = cadmpeg_ir::validate::validate_neutral(&ir).expect("neutral validation");
         assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
     }
 }
@@ -1762,8 +1760,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     let mut ir = part(&extrude_record());
     project_noted(&mut ir, recorded);
     assert!(validate(&ir).is_empty());
-    let neutral =
-        cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).expect("neutral validation");
+    let neutral = cadmpeg_ir::validate::validate_neutral(&ir).expect("neutral validation");
     assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
 }
 

@@ -4299,8 +4299,7 @@ mod tests {
         );
         ir.finalize();
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let validation =
-            cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     }
 
@@ -4380,8 +4379,7 @@ mod tests {
         }
         ir.finalize();
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let validation =
-            cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     }
 

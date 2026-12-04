@@ -532,3 +532,9 @@ mod tests {
         rejects(value, "merged ranges overlap");
     }
 }
+
+one_zero_record!(Spreadsheet; {id, cells, column_widths, row_heights, merged_ranges, native_ref});
+one_zero_record!(SpreadsheetCell; {address, parameter});
+one_zero_record!(CellAddress; {row, col});
+one_zero_record!(SpreadsheetDimension; {index, pixels});
+one_zero_record!(SpreadsheetRange; {start, end});

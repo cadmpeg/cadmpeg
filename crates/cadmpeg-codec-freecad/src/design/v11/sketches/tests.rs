@@ -1468,7 +1468,7 @@ fn an_out_of_range_pitch_expression_disagrees_with_the_stored_rotation() {
   </ExpressionEngine></Property>"#,
         );
     let ir = decode(&document);
-    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
     let parameter = ir
         .design
         .parameters

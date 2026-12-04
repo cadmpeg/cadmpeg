@@ -67,7 +67,7 @@ fn source_association_is_a_free_carrier_root() {
         }),
     });
     crate::examples::add_document_root(&mut ir);
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.is_ok(), "{:?}", report.findings);
     let parsed = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
     assert_eq!(parsed, ir);
@@ -163,7 +163,7 @@ proptest! {
 
     #[test]
     fn generated_documents_validate_clean(ir in ir_strategy()) {
-        let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let report = validate_neutral(&ir).expect("validate the neutral model");
         prop_assert_eq!(
             report.error_count(),
             0,
@@ -176,7 +176,7 @@ proptest! {
     fn census_matches_arena_lengths(ir in ir_strategy()) {
         let census = ir.census();
         prop_assert_eq!(census["points"], ir.geometry.points.len());
-        let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let report = validate_neutral(&ir).expect("validate the neutral model");
         prop_assert_eq!(&census, &report.entity_counts);
     }
 
@@ -192,7 +192,7 @@ proptest! {
         {
             let mut broken = ir.clone();
             broken.geometry.points.push(broken.geometry.points[0].clone());
-            let report = validate_neutral(&broken, Vec::new()).expect("validate the neutral model");
+            let report = validate_neutral(&broken).expect("validate the neutral model");
             prop_assert!(
                 has_error(&report, Check::Identity),
                 "findings: {:?}",
@@ -203,7 +203,7 @@ proptest! {
         if ir.geometry.points.len() >= 2 {
             let mut broken = ir.clone();
             broken.geometry.points.swap(0, 1);
-            let report = validate_neutral(&broken, Vec::new()).expect("validate the neutral model");
+            let report = validate_neutral(&broken).expect("validate the neutral model");
             prop_assert!(
                 has_error(&report, Check::ArenaOrder),
                 "findings: {:?}",
@@ -219,7 +219,7 @@ proptest! {
                 tolerance: None,
             });
             broken.finalize();
-            let report = validate_neutral(&broken, Vec::new()).expect("validate the neutral model");
+            let report = validate_neutral(&broken).expect("validate the neutral model");
             prop_assert!(
                 has_error(&report, Check::ReferentialIntegrity),
                 "findings: {:?}",
@@ -230,8 +230,8 @@ proptest! {
 
     #[test]
     fn validation_is_deterministic(ir in ir_strategy()) {
-        let a = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
-        let b = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let a = validate_neutral(&ir).expect("validate the neutral model");
+        let b = validate_neutral(&ir).expect("validate the neutral model");
         prop_assert_eq!(a.findings, b.findings);
     }
 
@@ -283,7 +283,7 @@ proptest! {
         draft.commit_model(&mut base, &cadmpeg_core::decode::test_support::service_decode_context()).unwrap().unwrap();
         base.finalize();
         crate::examples::add_document_root(&mut base);
-        let report = validate_neutral(&base, Vec::new()).expect("validate the neutral model");
+        let report = validate_neutral(&base).expect("validate the neutral model");
         prop_assert_eq!(
             report.error_count(),
             0,

@@ -1,5 +1,7 @@
 ### Breaking
 
+- `ValidationReport.losses` is removed. Read losses from the decode, read, and stale sections of the command report.
+
 - No tool converts a CADIR 10 document to CADIR 11: keep the source CAD files. [Upgrading from CADIR 10](https://github.com/cadmpeg/cadmpeg/blob/main/docs/upgrading-to-cadir-11.md) lists the layout changes and the new arena paths.
 - A CADIR 11 document holds its topology under `geometry` and its feature history under `design`: `.model.faces` is `.geometry.faces`, and `.model.features` is `.design.features`. `cadmpeg query` names the arenas the same way. `scope` replaces `decode_depth`.
 - Keep the `.fidelity.json` decode sidecar beside its `.cadir.json`. A FreeCAD, SolidWorks, or Fusion write reads it to preserve the source or track edits (FreeCAD reports `export:edit.unverified` where it records no baseline). Given the sidecar of an edited `.cadir.json`, SolidWorks and Fusion write the edits into the retained source where they can. Fusion regenerates the file for a `design` edit it has no patch for. SolidWorks keeps the stored state of a `design` edit that the source's history cannot state, and reports `export:edit.dropped`; where the retained source does not decode, it synthesizes the part without SolidWorks history first; if synthesis also fails, it writes the stored part and reports the same code. Without the sidecar (including a CLI conversion of a hand-edited `.cadir.json`, whose sidecar is ignored with `decode/sidecar.stale`), both writers synthesize the file from the document.

@@ -73,6 +73,7 @@ impl AsRef<str> for EntityRef {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RecordRef {
     /// A record of the `bodies` arena.
     Body(BodyId),

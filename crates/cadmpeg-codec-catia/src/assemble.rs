@@ -95,7 +95,6 @@ pub(crate) fn neutral_model_is_admissible(
         ir,
         pending_unknowns.iter().map(|record| record.id().as_str()),
         cadmpeg_ir::CATIA_ADMISSION,
-        Vec::new(),
     )?
     .is_ok())
 }
@@ -1333,7 +1332,6 @@ mod route_tests {
         let unsorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
-            Vec::new(),
         )
         .expect("validate the neutral model");
         assert!(unsorted
@@ -1359,7 +1357,6 @@ mod route_tests {
         let sorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
-            Vec::new(),
         )
         .expect("validate the neutral model");
         assert!(!sorted

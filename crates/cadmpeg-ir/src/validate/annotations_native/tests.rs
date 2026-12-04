@@ -55,7 +55,7 @@ fn annotation_keys_and_field_paths_are_checked() {
         .derived(ir.geometry.edges[0].id.as_str(), "not_a_serialized_field")
         .expect("nonempty exactness field");
     source_fidelity.annotations = annotations.build();
-    let findings = crate::validate_neutral_with_source_fidelity(&ir, &source_fidelity, Vec::new())
+    let findings = crate::validate_neutral_with_source_fidelity(&ir, &source_fidelity)
         .expect("validate the neutral model")
         .findings;
     assert!(findings.iter().any(|finding| {
@@ -81,7 +81,7 @@ fn native_topology_link_must_resolve() {
             .expect("valid native identity")],
         );
     ir.native.finalize();
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -101,7 +101,7 @@ fn unresolved_unknown_record_link_is_reported_once() {
     )
     .expect("store unknown record");
 
-    let findings = validate_neutral(&ir, Vec::new())
+    let findings = validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings;
     let reported = findings
@@ -133,7 +133,7 @@ fn complete_document_native_link_validation_reports_malformed_shapes() {
             "id": "test:source:unknown#malformed", "links": links
         }]}});
         let ir = crate::CadIr::from_json(&wire.to_string()).unwrap();
-        let findings = validate_neutral(&ir, Vec::new())
+        let findings = validate_neutral(&ir)
             .expect("validate the neutral model")
             .findings;
         let found = findings
@@ -164,7 +164,7 @@ fn codec_owned_link_payloads_do_not_inherit_unknown_record_shape() {
             "id": "test:native:property#links", "links": links
         }]}});
         let ir = crate::CadIr::from_json(&wire.to_string()).unwrap();
-        let findings = validate_neutral(&ir, Vec::new())
+        let findings = validate_neutral(&ir)
             .expect("validate the neutral model")
             .findings;
         assert!(
@@ -332,7 +332,7 @@ fn a_native_record_links_no_neutral_record_while_a_stub_may() {
             "unknowns": [{"id": "test:source:unknown#stub", "links": [face]}]
         }});
         let ir = crate::CadIr::from_json(&wire.to_string()).unwrap();
-        validate_neutral(&ir, Vec::new())
+        validate_neutral(&ir)
             .expect("validate the neutral model")
             .findings
             .into_iter()
@@ -392,7 +392,7 @@ fn annotation_findings(
     let mut source_fidelity =
         crate::SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(b"test source"));
     source_fidelity.annotations = annotations;
-    crate::validate_neutral_with_source_fidelity(ir, &source_fidelity, Vec::new())
+    crate::validate_neutral_with_source_fidelity(ir, &source_fidelity)
         .expect("validate the neutral model")
         .findings
         .into_iter()

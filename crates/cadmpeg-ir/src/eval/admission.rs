@@ -801,7 +801,7 @@ mod tests {
     #[test]
     fn validation_reports_a_capped_endpoint_evaluation_as_skipped() {
         let (ir, _) = doubling_model(16);
-        let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
+        let report = crate::validate::validate_neutral(&ir).unwrap();
         assert!(report.findings.iter().any(|finding| {
             finding.severity == crate::report::Severity::Warning
                 && finding.message.contains("MAX_MODEL_EVALUATION_WORK")

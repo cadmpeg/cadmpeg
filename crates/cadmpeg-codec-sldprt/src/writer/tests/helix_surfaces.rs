@@ -222,9 +222,7 @@ fn decode_reads_native_axis_helix() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::SldprtLossCode::DesignOperandUnread.kind()));
-    let findings = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
-        .unwrap()
-        .findings;
+    let findings = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().findings;
     assert!(findings.is_empty(), "{findings:#?}");
 }
 

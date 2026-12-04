@@ -559,7 +559,7 @@ fn messages(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
 }
 
 fn design_findings(ir: &CadIr) -> Vec<Finding> {
-    cadmpeg_ir::validate_neutral(ir, Vec::new())
+    cadmpeg_ir::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
