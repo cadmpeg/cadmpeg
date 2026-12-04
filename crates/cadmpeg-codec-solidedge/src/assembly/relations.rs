@@ -43,6 +43,10 @@ use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The class of the object that lists the relations.
+/// Operand slots of one relation group: the offset of its first occurrence
+/// reference, the offset of its first pick identifier, and the slot count.
+type OperandGroup = (usize, Option<usize>, usize);
+
 const COLLECTION_CLASS: &str = "Constraints Collection Object";
 /// The class of a pick object.
 const PICK_CLASS: &str = "CLSID_JMembassy";
@@ -433,7 +437,7 @@ fn placement(
     };
     match class {
         RIGID_CLASS | COORDINATE_CLASS | CENTER_CLASS => {
-            let (len, kind, groups): (usize, &str, &[(usize, Option<usize>, usize)]) = match class {
+            let (len, kind, groups): (usize, &str, &[OperandGroup]) = match class {
                 RIGID_CLASS => (
                     assembly_rigid_set::LEN,
                     "rigid-set",
