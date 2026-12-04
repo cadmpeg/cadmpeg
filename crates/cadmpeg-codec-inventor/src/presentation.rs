@@ -1792,7 +1792,7 @@ mod tests {
                     PmDcReference::new(9, false).expect("additional reference"),
                 ],
             )
-            .expect("paired references")
+            .expect("paired references");
         });
         let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
         let face_keys = std::collections::HashMap::from([(face_id, 42)]);
