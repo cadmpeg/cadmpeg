@@ -25,6 +25,8 @@ use crate::xref::{self, XrefTable};
 #[derive(Default)]
 pub(super) struct Stated {
     pub(super) instance_scopes: InstanceScopes,
+    pub(super) histories:
+        std::collections::BTreeMap<String, (String, super::session::HistorySources)>,
     pub(super) joints: Vec<ScopeJoint>,
     /// The linear tolerance of each member by its identity prefix, in
     /// millimetres.
@@ -67,17 +69,20 @@ pub(super) fn merge_archive(
         instance_scopes: &mut instance_scopes,
         joints,
         linear_tolerances: std::collections::HashMap::new(),
+        histories: std::collections::BTreeMap::new(),
     };
     let merged = merger.merge(ir, report, fidelity, &table)?;
     let MergeSession {
         joints,
         linear_tolerances,
+        histories,
         ..
     } = merger;
     Ok((
         merged,
         Stated {
             instance_scopes,
+            histories,
             joints,
             linear_tolerances,
         },
@@ -198,6 +203,7 @@ struct MergeSession<'r, 'a> {
     component_path_tables: Vec<(cadmpeg_ir::ids::OccurrenceId, XrefTable)>,
     instance_scopes: &'r mut InstanceScopes,
     joints: Vec<ScopeJoint>,
+    histories: std::collections::BTreeMap<String, (String, super::session::HistorySources)>,
     linear_tolerances: std::collections::HashMap<String, f64>,
 }
 
@@ -420,7 +426,17 @@ impl MergeSession<'_, '_> {
                     reference.relative_path.as_str(),
                     self.decoded,
                 ) {
-                    Ok((component, component_poses, component_sources, component_joints)) => {
+                    Ok((
+                        component,
+                        component_poses,
+                        component_sources,
+                        component_joints,
+                        history,
+                    )) => {
+                        self.histories.insert(
+                            format!("{occurrence}@"),
+                            (reference.relative_path.as_str().to_owned(), history),
+                        );
                         for (key, pair) in component_sources {
                             let key = rescope(&key, &occurrence).ok_or_else(|| {
                                 CodecError::malformed("invalid F3Z scene source identity")
@@ -2200,7 +2216,7 @@ impl std::fmt::Display for EscapedOccurrenceComponent<'_> {
 /// placement scope until `member_keys` gives the member its definition key.
 /// The member's own root definition becomes its `File` definition, a record
 /// of the file that places it.
-fn rescope(text: &str, occurrence: &str) -> Option<String> {
+pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
     if text == crate::ids::ARCHIVE_PRODUCT_DEFINITION_ID {
         let placing = occurrence.rsplit_once("/xref/").map(|(placing, _)| placing);
         return crate::ids::member_definition_id(placing, occurrence)

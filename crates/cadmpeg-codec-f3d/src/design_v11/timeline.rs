@@ -50,6 +50,30 @@ pub(super) struct Projected {
     pub(super) items: BTreeMap<FeatureId, (String, u64)>,
 }
 
+impl Projected {
+    pub(super) fn roots(&self) -> Vec<ContainerId> {
+        let nested = self
+            .containers
+            .iter()
+            .flat_map(|container| match container {
+                Container::Ordered { members, .. } => members.iter().collect::<Vec<_>>(),
+                Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+                    members.iter().collect()
+                }
+            })
+            .filter_map(|member| match member {
+                Member::Container(id) => Some(id),
+                Member::Feature(_) => None,
+            })
+            .collect::<HashSet<_>>();
+        self.containers
+            .iter()
+            .filter(|container| !nested.contains(container.id()))
+            .map(|container| container.id().clone())
+            .collect()
+    }
+}
+
 /// The timeline containers and item features of every document of the
 /// decode, keyed by the document's identity prefix (empty for the root
 /// document, the definition key and `@` for a referenced design). A timeline

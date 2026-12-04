@@ -13,7 +13,7 @@
 //! decoded as tasks of the decode: one whose charges the decode's resource
 //! limits left refuse is not read, and the decode goes on.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, WorkBudget};
@@ -100,6 +100,7 @@ pub(crate) struct Want {
 /// The records of one stored state.
 pub(crate) struct StateRecords {
     pub(crate) records: Topology,
+    pub(crate) projected_ends: usize,
     /// The native records of the state that its records leave undecoded.
     pub(crate) unknowns: Vec<UnknownRecord>,
     /// What the admission of its records leaves unstated.
@@ -112,6 +113,7 @@ pub(crate) struct Read {
     pub(crate) head: i64,
     /// The records of the head that the current bodies reach.
     pub(crate) head_records: Topology,
+    pub(crate) revisions: BTreeMap<i64, HashMap<i64, i64>>,
     /// The body of the head that each key of the read's consumed keys
     /// selects.
     pub(crate) head_consumed: BTreeMap<u64, BodyId>,
@@ -173,6 +175,7 @@ pub(crate) fn read(
         budget,
     };
     let mut head = None::<Result<(i64, Head), String>>;
+    let mut revisions = BTreeMap::new();
     let mut read = Vec::new();
     let mut stopped = None::<String>;
     let mut failure = None::<CodecError>;
@@ -190,6 +193,29 @@ pub(crate) fn read(
                 ambiguous.undo(&states[later]);
             }
             let state_id = states[index].state_id;
+            if (head.is_none() || wanted.iter().any(|want| want.state == state_id))
+                && !revisions.contains_key(&state_id)
+            {
+                if !budget.0.charge_by(versions.len()) {
+                    let reason = "the state revision work bound is reached".to_owned();
+                    if head.is_none() {
+                        head = Some(Err(reason));
+                    } else {
+                        stopped = Some(reason.clone());
+                        for want in wanted.iter().filter(|want| want.state == state_id) {
+                            read.push((want.clone(), Err(reason.clone())));
+                        }
+                    }
+                    return;
+                }
+                revisions.insert(
+                    state_id,
+                    versions
+                        .iter()
+                        .map(|(&slot, &revision)| (slot, revision))
+                        .collect(),
+                );
+            }
             if head.is_none() {
                 match task(ctx, "its head", |ctx| {
                     decoder.head(ctx, versions, current, keys)
@@ -242,6 +268,7 @@ pub(crate) fn read(
         Some(Ok((head, found))) => Ok(Ok(Read {
             head,
             head_records: found.records,
+            revisions,
             head_consumed: found.consumed,
             head_unnamed: found.unnamed,
             states: read,
@@ -415,10 +442,11 @@ impl StateDecoder<'_> {
         let mut notes = Vec::new();
         let admitted = remainder.and_then(|remainder| {
             geometry_admission::admit_noted(ctx, &mut scratch, &mut notes)
-                .map(|()| remainder.unknowns)
+                .map(|projected| (remainder.unknowns, projected))
         });
         match admitted {
-            Ok(unknowns) => Ok(Ok(StateRecords {
+            Ok((unknowns, projected_ends)) => Ok(Ok(StateRecords {
+                projected_ends,
                 records: scratch.geometry,
                 unknowns,
                 notes,

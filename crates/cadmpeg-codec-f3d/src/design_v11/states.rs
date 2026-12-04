@@ -96,8 +96,8 @@ macro_rules! topology_arenas {
 }
 
 /// The root scope whose stored states are read.
-pub(super) struct Scope {
-    pub(super) definition: ProductDefinitionId,
+pub(crate) struct Scope {
+    pub(crate) definition: ProductDefinitionId,
     /// The position of its current state.
     pub(super) at: Position,
     /// The bodies of its current state.
@@ -110,39 +110,41 @@ pub(super) struct Scope {
 
 /// The state fields of the scope tail of one timeline item.
 #[derive(Clone, Copy)]
-pub(super) struct Tail<'a> {
+pub(crate) struct Tail<'a> {
     /// The id of the history state after the item.
-    pub(super) state: Option<i64>,
+    pub(crate) state: Option<i64>,
     /// The id of the history state before the item.
-    pub(super) previous: Option<i64>,
-    pub(super) flags: Option<DesignScopeTailFlags>,
+    pub(crate) previous: Option<i64>,
+    pub(crate) flags: Option<DesignScopeTailFlags>,
     /// The ASM history that the item's parameter scope binds.
-    pub(super) history: Option<&'a str>,
+    pub(crate) history: Option<&'a str>,
 }
 
 /// The scope tails of the timeline items, keyed by stream and record index.
-pub(super) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
+pub(crate) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
 
 /// Pushes to `ir` the evaluations of the stored states of `scope`, and to
 /// `losses` a note for each state it does not state. Returns the native
-/// records that the evaluations reference and the document does not hold.
+/// records that the evaluations reference and the document does not hold,
+/// and the number of line endpoints projected in their stored snapshots.
 /// The walk runs as a task of `ctx`: where it fails, or its charges reach a
 /// limit of the decode, `ir` and `ctx` are unchanged and one loss names the
 /// scope.
-pub(super) fn project(
+pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     sources: &Sources<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<UnknownRecord>, CodecError> {
+) -> Result<(Vec<UnknownRecord>, usize), CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
     let mut evaluations = Vec::new();
     let mut carried = Vec::new();
     let mut found = Vec::new();
-    let read = Reader {
+    let mut reader = Reader {
+        projected_ends: 0,
         ctx: &local,
         ir,
         fidelity: sources.fidelity,
@@ -152,8 +154,9 @@ pub(super) fn project(
         bindings: &sources.records.design_body_bindings,
         body_states: &sources.records.body_states,
         losses: &mut found,
-    }
-    .read(sources.scan, &mut evaluations, &mut carried);
+    };
+    let read = reader.read(sources.scan, &mut evaluations, &mut carried);
+    let projected_ends = reader.projected_ends;
     let unfit = || "the walk does not fit the decode's resource limits left".to_owned();
     let outcome = match read {
         _ if local.resource_refusal().is_some() => Err(unfit()),
@@ -167,15 +170,27 @@ pub(super) fn project(
         Ok(()) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
-            Ok(carried)
+            Ok((carried, projected_ends))
         }
         Err(reason) => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
                 "scope {}: the states after its timeline items are not stated: {reason}.",
                 scope.definition
             )));
-            Ok(Vec::new())
+            Ok((Vec::new(), 0))
         }
+    }
+}
+
+/// The identity prefix of the records of the document whose stored
+/// histories the scope of `definition` reads: the archive member's own
+/// prefix where `definition` is that member's `File` definition, which is a
+/// record of the document that places the member, and else the document of
+/// `definition`.
+fn history_prefix(definition: &str) -> String {
+    match crate::ids::member_definition_key(definition) {
+        Some(key) => format!("{key}@"),
+        None => document_prefix(definition).to_owned(),
     }
 }
 
@@ -1160,6 +1175,7 @@ impl Chain<'_, '_> {
 
 /// What reads the stored states of one scope.
 struct Reader<'r, 'c> {
+    projected_ends: usize,
     ctx: &'r DecodeContext<'c>,
     ir: &'r CadIr,
     fidelity: &'r SourceFidelity,
@@ -1203,10 +1219,22 @@ impl<'r> Reader<'r, '_> {
                 }
             }
         };
-        let histories = match histories(scan)? {
+        let mut histories = match histories(scan)? {
             Ok(histories) => histories,
             Err(reason) => return Ok(Err(reason)),
         };
+        let prefix = history_prefix(scope.definition.as_str());
+        for history in &mut histories {
+            for id in history.states.values_mut() {
+                if let Some(local) = id.strip_prefix("f3d:") {
+                    *id = format!("f3d:{prefix}{local}");
+                }
+            }
+            history.space = format!(
+                "f3d:{prefix}{}",
+                history.space.strip_prefix("f3d:").unwrap_or(&history.space)
+            );
+        }
         let current = ir
             .resolved_current_state(&scope.definition, &scope.at)
             .map_err(|error| {
@@ -1337,7 +1365,7 @@ impl<'r> Reader<'r, '_> {
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
         let kind = match tail.map(|tail| (tail, tail.state)) {
-            _ if !document_prefix(stream).is_empty() => {
+            _ if document_prefix(stream) != history_prefix(self.scope.definition.as_str()) => {
                 Kind::Unresolved("its timeline item lies in another document".to_owned())
             }
             None if role == Role::Assembly => Kind::NoState,
@@ -1397,7 +1425,7 @@ impl<'r> Reader<'r, '_> {
             let Some(stream) = crate::ids::native_stream(binding.id()) else {
                 continue;
             };
-            if !document_prefix(stream).is_empty() {
+            if document_prefix(stream) != history_prefix(self.scope.definition.as_str()) {
                 continue;
             }
             let Some(at) = histories
@@ -1498,10 +1526,18 @@ impl<'r> Reader<'r, '_> {
                 .filter(|want| Some(want) != head.as_ref())
                 .collect();
             let keys = consumed[index].keys();
-            let read = match stored_states::read(
+            let prefix = history_prefix(self.scope.definition.as_str());
+            let local_held = held[index]
+                .iter()
+                .map(|id| {
+                    BodyId::mint(id.as_str().replacen(&format!("f3d:{prefix}"), "f3d:", 1))
+                        .map_err(CodecError::malformed)
+                })
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let mut read = match stored_states::read(
                 self.ctx,
                 &history.blob,
-                &held[index],
+                &local_held,
                 &keys,
                 &wanted,
                 &self.ir.tolerances,
@@ -1513,6 +1549,33 @@ impl<'r> Reader<'r, '_> {
                     continue;
                 }
             };
+
+            if !prefix.is_empty() {
+                use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+                let mut map = IdentityMap::new(|id: &str| {
+                    Ok(id
+                        .strip_prefix("f3d:")
+                        .map_or_else(|| id.to_owned(), |local| format!("f3d:{prefix}{local}")))
+                });
+                read.head_records = read.head_records.rewrite_identities(self.ctx, &mut map)?;
+                for body in read.head_consumed.values_mut() {
+                    *body = body.clone().rewrite_identities(self.ctx, &mut map)?;
+                }
+                read.head_unnamed = read
+                    .head_unnamed
+                    .into_iter()
+                    .map(|body| body.rewrite_identities(self.ctx, &mut map))
+                    .collect::<Result<_, _>>()?;
+                for (_, state) in &mut read.states {
+                    if let Ok(state) = state {
+                        state.records = std::mem::take(&mut state.records)
+                            .rewrite_identities(self.ctx, &mut map)?;
+                        state.unknowns = std::mem::take(&mut state.unknowns)
+                            .rewrite_identities(self.ctx, &mut map)?;
+                    }
+                }
+                map.finish()?;
+            }
             if Some(read.head) != heads[index] {
                 out.push(Err(format!(
                     "its walk starts at state {}, which is not its latest state",
@@ -1574,6 +1637,16 @@ impl<'r> Reader<'r, '_> {
                     .any(|history| id.starts_with(&history.space))
             })
             .collect::<BTreeSet<_>>();
+        let revision_limit = chain
+            .histories
+            .iter()
+            .try_fold(0_usize, |total, history| {
+                total.checked_add(history.blob.bytes.len())
+            })
+            .and_then(|bytes| bytes.checked_mul(stored_states::STATE_WORK_PER_BYTE))
+            .ok_or_else(|| CodecError::malformed("F3D state revision work exceeds the work range"))?
+            .max(stored_states::MAX_STATE_WORK);
+        let revision_work = cadmpeg_core::decode::WorkBudget::new(revision_limit);
         let mut previous = chain
             .heads
             .iter()
@@ -1655,11 +1728,26 @@ impl<'r> Reader<'r, '_> {
                         }
                     },
                 };
-                if let Err(reason) = step(
+                let revision_diff = match RevisionDiff::between(
+                    previous[at]
+                        .0
+                        .as_ref()
+                        .and_then(|want| read.revisions.get(&want.state)),
+                    target
+                        .as_ref()
+                        .and_then(|want| read.revisions.get(&want.state)),
+                    read.revisions.get(&read.head),
+                    &revision_work,
+                ) {
+                    Ok(diff) => diff,
+                    Err(reason) => return Ok(Some(chain.stop(index, reason))),
+                };
+                if let Err(reason) = step_with_revisions(
                     records,
                     next,
                     &read.head_records,
                     current.records(),
+                    &revision_diff,
                     &mut delta,
                 ) {
                     return Ok(Some(chain.stop(
@@ -1762,6 +1850,10 @@ impl<'r> Reader<'r, '_> {
             }
             self.notes(&delta.records, current.records(), &sources, &id);
             sort(&mut delta.records);
+            self.projected_ends += sources
+                .iter()
+                .map(|source| source.projected_ends)
+                .sum::<usize>();
             out.push(Evaluation {
                 id: id.clone(),
                 scope: scope.definition.clone(),
@@ -1812,7 +1904,8 @@ impl<'r> Reader<'r, '_> {
         }
         let stated = stated(records, current, &noted);
         for note in sources.iter().flat_map(|source| &source.notes) {
-            if stated.contains(note.record()) {
+            if stated.contains(note.record()) || matches!(note, Note::LineEndpointOffCarrier { .. })
+            {
                 self.losses
                     .push(note.loss(&format!("{evaluation} {}", note.record())));
             }
@@ -2120,17 +2213,73 @@ fn sort(topology: &mut Topology) {
     topology_arenas!(order);
 }
 
-/// Adds to `delta` the change from the state `before` to the state `after`
-/// of one blob: each record of `after` that `before` does not hold as it is,
-/// and the removal of each record of `before` that `after` does not hold. A
-/// record that the blob's head holds as it is takes the current geometry's
-/// version. The error names a procedural construction of the change whose
-/// owner `after` does not state.
+#[derive(Default)]
+struct RevisionDiff {
+    changed: HashSet<i64>,
+    historical: HashSet<i64>,
+}
+
+impl RevisionDiff {
+    fn between(
+        before: Option<&HashMap<i64, i64>>,
+        after: Option<&HashMap<i64, i64>>,
+        head: Option<&HashMap<i64, i64>>,
+        budget: &cadmpeg_core::decode::WorkBudget,
+    ) -> Result<Self, String> {
+        let Some(after) = after else {
+            return Ok(Self::default());
+        };
+        if !budget.charge_by(after.len()) {
+            return Err("the state revision comparison work bound is reached".to_owned());
+        }
+        let mut diff = Self::default();
+        for (&slot, revision) in after {
+            if before.and_then(|table| table.get(&slot)) != Some(revision) {
+                diff.changed.insert(slot);
+            }
+            if head.and_then(|table| table.get(&slot)) != Some(revision) {
+                diff.historical.insert(slot);
+            }
+        }
+        Ok(diff)
+    }
+
+    fn contains(slots: &HashSet<i64>, id: &str) -> bool {
+        crate::history::body_closures::stable_ref(id).is_some_and(|slot| slots.contains(&slot))
+    }
+}
+
+#[cfg(test)]
 fn step(
     before: &Topology,
     after: &Topology,
     head: &Topology,
     current: &Topology,
+    delta: &mut StateDelta,
+) -> Result<(), String> {
+    step_with_revisions(
+        before,
+        after,
+        head,
+        current,
+        &RevisionDiff::default(),
+        delta,
+    )
+}
+
+/// Adds to `delta` the change from the state `before` to the state `after`
+/// of one blob: each record of `after` that `before` does not hold as it is,
+/// and the removal of each record of `before` that `after` does not hold. A
+/// record with the head's native revision and decoded value takes the current
+/// geometry's version. A different native revision is stated even when its
+/// decoded value equals the base record. The error names a procedural construction of the change whose
+/// owner `after` does not state.
+fn step_with_revisions(
+    before: &Topology,
+    after: &Topology,
+    head: &Topology,
+    current: &Topology,
+    revisions: &RevisionDiff,
     delta: &mut StateDelta,
 ) -> Result<(), String> {
     macro_rules! diff {
@@ -2148,11 +2297,11 @@ fn step(
             for record in &after.$field {
                 let id = record.record_identity();
                 kept.insert(id);
-                if earlier.get(id) == Some(&record) {
+                if earlier.get(id) == Some(&record) && !RevisionDiff::contains(&revisions.changed, id) {
                     continue;
                 }
                 let value = match (headed.get(id), present.get(id)) {
-                    (Some(&held), Some(&version)) if held == record => version,
+                    (Some(&held), Some(&version)) if held == record && !RevisionDiff::contains(&revisions.historical, id) => version,
                     _ => record,
                 };
                 delta.records.$field.push(value.clone());
@@ -2165,7 +2314,7 @@ fn step(
         })*};
     }
     topology_arenas!(diff);
-    carry_owners(after, head, current, delta)
+    carry_owners(after, head, current, revisions, delta)
 }
 
 /// Adds to `delta` the owning surface or curve, from `after`, of each
@@ -2175,6 +2324,7 @@ fn carry_owners(
     after: &Topology,
     head: &Topology,
     current: &Topology,
+    revisions: &RevisionDiff,
     delta: &mut StateDelta,
 ) -> Result<(), String> {
     let mut surfaces = Vec::new();
@@ -2206,7 +2356,7 @@ fn carry_owners(
                 owner.id, procedural.id
             ));
         }
-        surfaces.push(version(owner, &head.surfaces, &current.surfaces).clone());
+        surfaces.push(version(owner, &head.surfaces, &current.surfaces, revisions).clone());
     }
     let mut curves = Vec::new();
     for procedural in &delta.records.procedural_curves {
@@ -2232,7 +2382,7 @@ fn carry_owners(
                 owner.id, procedural.id
             ));
         }
-        curves.push(version(owner, &head.curves, &current.curves).clone());
+        curves.push(version(owner, &head.curves, &current.curves, revisions).clone());
     }
     delta.records.surfaces.extend(surfaces);
     delta.records.curves.extend(curves);
@@ -2240,15 +2390,24 @@ fn carry_owners(
 }
 
 /// The version of `record` of a state that a delta states: the current
-/// geometry's record where the head holds `record` as it is.
-fn version<'t, R: ArenaRecord + PartialEq>(record: &'t R, head: &[R], current: &'t [R]) -> &'t R {
+/// geometry's record where the head holds the same native revision and value.
+fn version<'t, R: ArenaRecord + PartialEq>(
+    record: &'t R,
+    head: &[R],
+    current: &'t [R],
+    revisions: &RevisionDiff,
+) -> &'t R {
     let id = record.record_identity();
     let held = head.iter().find(|held| held.record_identity() == id);
     match (
         held,
         current.iter().find(|found| found.record_identity() == id),
     ) {
-        (Some(held), Some(found)) if held == record => found,
+        (Some(held), Some(found))
+            if held == record && !RevisionDiff::contains(&revisions.historical, id) =>
+        {
+            found
+        }
         _ => record,
     }
 }

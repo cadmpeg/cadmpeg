@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# The file license applies to the fetched test input. The input is not redistributed.
+# Feature floors may only rise. Counts use full-depth decoding and design.features.
+
+[[fixture]]
+name = "Mini_AfterSherpa_Orbiter_V2_Test_v2.f3d"
+url = "https://raw.githubusercontent.com/PrintersForAnts/Mini-AfterSherpa/4f2c7d059cf4f6d3fcca9013010991848615a002/CAD/Mini_AfterSherpa_Orbiter_V2_Test_v2.f3d"
+sha256 = "cd8bff3853fa346e9be40735e586fbd2fb2867faf3c69bca6315555069b0e7f0"
+source_repo = "PrintersForAnts/Mini-AfterSherpa"
+source_commit = "4f2c7d059cf4f6d3fcca9013010991848615a002"
+license = "GPL-3.0"
+features = 55
+design_errors = 0

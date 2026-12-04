@@ -69,12 +69,12 @@ macro_rules! declare_records {
             pub(super) stored_histories: bool,
             /// The native ids of the ASM history states that hold a body.
             /// The records of a merged archive name none.
-            pub(super) body_states: BTreeSet<String>,
+            pub(crate) body_states: BTreeSet<String>,
         }
 
         impl Records {
             /// The records of a merged archive.
-            pub(super) fn load(
+            pub(crate) fn load(
                 ctx: &DecodeContext<'_>,
                 namespace: &NativeNamespace,
             ) -> Result<Self, CodecError> {

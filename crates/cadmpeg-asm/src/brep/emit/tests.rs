@@ -1557,3 +1557,121 @@ fn a_reversed_subset_record_localizes_its_cache_and_edge_ranges() {
         }
     }
 }
+
+#[test]
+fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
+    use cadmpeg_ir::ids::VertexId;
+    use std::collections::HashMap;
+
+    let format = crate::asm_format!("f3d");
+    let record = |index, name: &str, tokens: Vec<Token>| Record {
+        index,
+        name: name.into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    };
+    let line = record(
+        10,
+        "straight",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Position([1.0, 0.0, 0.0]),
+            Token::Vector3([2.0, 0.0, 0.0]),
+        ],
+    );
+    let edge = |start, a, end, b, reversed| {
+        record(
+            20,
+            "edge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(start),
+                Token::Double(a),
+                Token::Ref(end),
+                Token::Double(b),
+                Token::Ref(-1),
+                Token::Ref(10),
+                if reversed { Token::True } else { Token::False },
+            ],
+        )
+    };
+    for reversed in [false, true] {
+        let revisions = if reversed {
+            [
+                (edge(31, -1.0, 30, 0.0, true), [31, 30], [-20.0, 0.0]),
+                (edge(32, -0.25, 30, 0.0, true), [32, 30], [-5.0, 0.0]),
+                (edge(31, -1.0, 32, -0.25, true), [31, 32], [-20.0, -5.0]),
+            ]
+        } else {
+            [
+                (edge(30, 0.0, 31, 1.0, false), [30, 31], [0.0, 20.0]),
+                (edge(30, 0.0, 32, 0.25, false), [30, 32], [0.0, 5.0]),
+                (edge(32, 0.25, 31, 1.0, false), [32, 31], [5.0, 20.0]),
+            ]
+        };
+        for (revision, ends, expected) in revisions {
+            let records = [line.clone(), revision];
+            let by_index = records
+                .iter()
+                .map(|r| (i64::try_from(r.index).unwrap(), r))
+                .collect::<HashMap<_, _>>();
+            let reach = Reachable {
+                edges: HashSet::from([20]),
+                vertices: HashSet::from([30, 31, 32]),
+                curves: HashSet::from([10]),
+                ..Reachable::default()
+            };
+            let mut out = AsmBrep::default();
+            let reversed_refs = if reversed {
+                HashSet::from([10])
+            } else {
+                HashSet::new()
+            };
+            emit_edges(
+                &mut out,
+                &records,
+                &by_index,
+                &reach,
+                CurveSenseRefs {
+                    reversed_curve_refs: &reversed_refs,
+                    forward_curve_refs: &HashSet::new(),
+                },
+                format,
+            )
+            .unwrap();
+            let [emitted] = out.edges.as_slice() else {
+                panic!("one edge revision")
+            };
+            assert_eq!(emitted.param_range().unwrap().get(), expected);
+            assert_eq!(
+                emitted.ends,
+                Some(cadmpeg_ir::topology::EdgeEnds::new(
+                    VertexId::from(super::id(format, ends[0])),
+                    VertexId::from(super::id(format, ends[1])),
+                ))
+            );
+            let mut geometry = crate::brep::geometry::decode_curve(&line).unwrap();
+            if reversed {
+                crate::brep::geometry::reverse_curve_geometry(&mut geometry);
+            }
+            let CurveGeometry::Solved(SolvedCurveGeometry::Line(carrier)) = geometry else {
+                panic!("line carrier")
+            };
+            for (parameter, vertex) in expected.into_iter().zip(ends) {
+                let expected_x = match vertex {
+                    30 => 10.0,
+                    31 => 30.0,
+                    32 => 15.0,
+                    _ => unreachable!(),
+                };
+                let x = carrier.origin().get().x + parameter * carrier.direction().as_raw().x;
+                assert!((x - expected_x).abs() < 1.0e-12);
+            }
+        }
+    }
+}
