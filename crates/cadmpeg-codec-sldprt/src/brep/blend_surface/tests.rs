@@ -57,6 +57,31 @@ fn u_range(surface: &NurbsSurface) -> [f64; 2] {
 }
 
 #[test]
+fn many_boundary_points_project_to_a_bounded_nurbs_spine() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            NurbsPoles3::Polynomial {
+                points: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
+            },
+            false,
+        )
+        .unwrap(),
+    ));
+    let spine = super::Spine::new(&ctx, &curve).unwrap().unwrap();
+    let points = (0..=64)
+        .map(|index| Point3::new(10.0 * f64::from(index) / 64.0, 1.0, 0.0))
+        .collect::<Vec<_>>();
+    let (parameters, _) = super::projections(&ctx, &spine, &points).unwrap().unwrap();
+    for (index, parameter) in (0..=64).zip(parameters) {
+        assert!((parameter - f64::from(index) / 64.0).abs() < 1.0e-8);
+    }
+}
+
+#[test]
 fn fillet_between_two_planes_is_a_quarter_cylinder_facing_its_spine() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();

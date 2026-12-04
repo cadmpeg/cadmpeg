@@ -133,14 +133,7 @@ pub(super) fn solve(
     let Some(spine) = Spine::new(ctx, inputs.spine)? else {
         return Ok(None);
     };
-    let mut parameters = Vec::with_capacity(inputs.boundary.len());
-    for point in inputs.boundary {
-        let Some(parameter) = spine.project(ctx, to3(*point))? else {
-            return Ok(None);
-        };
-        parameters.push(parameter);
-    }
-    let Some(extent) = spine.extent(&parameters) else {
+    let Some((_, extent)) = projections(ctx, &spine, inputs.boundary)? else {
         return Ok(None);
     };
     // Boundary points are projected onto the stored spine, which can stop
@@ -220,8 +213,12 @@ fn projections(
     points: &[Point3],
 ) -> Result<Option<Projections>, CodecError> {
     let mut parameters = Vec::with_capacity(points.len());
+    if points.is_empty() {
+        return Ok(None);
+    }
+    let samples = spine.samples(ctx)?;
     for point in points {
-        let Some(parameter) = spine.project(ctx, to3(*point))? else {
+        let Some(parameter) = spine.project(ctx, to3(*point), samples.as_deref())? else {
             return Ok(None);
         };
         parameters.push(parameter);
@@ -256,7 +253,7 @@ fn largest_miss(
     for vertex in vertices {
         let point = to3(*vertex);
         let along = spine
-            .project(ctx, point)?
+            .project(ctx, point, None)?
             .map_or(lerp(extent, 0.5), |parameter| {
                 spine.within(parameter, extent)
             });
@@ -430,8 +427,24 @@ impl<'a> Spine<'a> {
         Ok(evaluation::curve_point(ctx, self.curve, parameter)?.map(|point| to3(point.get())))
     }
 
+    fn samples(&self, ctx: &DecodeContext<'_>) -> Result<Option<Vec<Option<Vec3>>>, CodecError> {
+        let range = match self.domain {
+            SpineDomain::Line => return Ok(None),
+            SpineDomain::Bounded(range) | SpineDomain::Periodic(range) => range,
+        };
+        (0..=SPINE_SAMPLES)
+            .map(|index| self.point(ctx, lerp(range, fraction_of(index, SPINE_SAMPLES))))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+
     /// The spine parameter closest to `point`.
-    fn project(&self, ctx: &DecodeContext<'_>, point: Vec3) -> Result<Option<f64>, CodecError> {
+    fn project(
+        &self,
+        ctx: &DecodeContext<'_>,
+        point: Vec3,
+        samples: Option<&[Option<Vec3>]>,
+    ) -> Result<Option<f64>, CodecError> {
         let [first, last] = match self.domain {
             SpineDomain::Line => {
                 let (Some(origin), Some(unit)) = (self.point(ctx, 0.0)?, self.point(ctx, 1.0)?)
@@ -449,8 +462,11 @@ impl<'a> Spine<'a> {
         };
         let mut best: Option<(usize, f64)> = None;
         for index in 0..=SPINE_SAMPLES {
-            let parameter = lerp([first, last], fraction_of(index, SPINE_SAMPLES));
-            let Some(sample) = self.point(ctx, parameter)? else {
+            let sample = match samples {
+                Some(samples) => samples[index],
+                None => self.point(ctx, lerp([first, last], fraction_of(index, SPINE_SAMPLES)))?,
+            };
+            let Some(sample) = sample else {
                 continue;
             };
             let distance = norm(sub(sample, point));
