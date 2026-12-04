@@ -143,7 +143,9 @@ impl Patcher<'_> {
                     .names
                     .iter()
                     .any(|stated| stated.id == scalar.name && stated.value == name);
-                let same = (scalar.value.get() - number).abs() <= SAME_VALUE * number.abs();
+                let same = scalar
+                    .value
+                    .is_some_and(|value| (value.get() - number).abs() <= SAME_VALUE * number.abs());
                 if scalar.feature_ref.as_deref() == Some(record.as_str()) && named && same {
                     candidates.push((scalar.role, (lane, at)));
                 }
@@ -391,6 +393,11 @@ pub(super) fn write_scalar(
 ) -> Result<(), CodecError> {
     let lane = &mut native.feature_input_lanes[lane];
     let scalar = &mut lane.scalars[at];
+    if scalar.value.is_none() {
+        return Err(CodecError::NotImplemented(
+            "SLDPRT scalar cell is not an f64".into(),
+        ));
+    }
     let value = FiniteReal::new(number)
         .ok_or_else(|| CodecError::malformed("SLDPRT scalar update is non-finite"))?;
     let offset = usize::try_from(scalar.offset)
@@ -404,7 +411,7 @@ pub(super) fn write_scalar(
             ))
         })?
         .copy_from_slice(&number.to_le_bytes());
-    scalar.value = value;
+    scalar.value = Some(value);
     Ok(())
 }
 
