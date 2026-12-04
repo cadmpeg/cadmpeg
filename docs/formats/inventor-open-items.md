@@ -424,7 +424,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** The decoder states a first-face end only on the body the feature acts on, and states another body as a target. It needs a rule that joins an earlier-state wrapper to the body it replaced.
 
-### DR-1071. Hole extent 4
+### DR-1192. Hole extent 4
 
 **Question.** Does a hole of extent 4 end on the first face along the bore axis, or does it leave the next material region?
 

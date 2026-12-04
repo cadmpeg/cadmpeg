@@ -1609,7 +1609,9 @@ fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
         cadmpeg_ir::design::selection::Picks::Unread
     ));
     assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains("the extrusion termination is unread"));
+    assert!(losses[0]
+        .message
+        .contains("the extrusion termination is unread"));
     assert!(losses[0].message.contains("profile"));
 
     let patch = crate::feature::tests::test_property(
