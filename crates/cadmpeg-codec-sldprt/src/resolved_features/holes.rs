@@ -373,9 +373,9 @@ fn hole_profile_from_position_source<'a>(
     first.map(|profile| (profile, 1))
 }
 
-/// Profiles immediately following a hole's serialized position sketch and
-/// strictly between that sketch and the hole by source identity, where
-/// geometry establishes the profile and no other hole claims it.
+/// Profiles immediately following a hole's serialized position sketch, where
+/// their source identities and geometry establish the association and no
+/// other hole claims it.
 pub(crate) fn serialized_hole_profiles<'a>(
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
@@ -397,7 +397,11 @@ pub(crate) fn serialized_hole_profiles<'a>(
                 .find_map(|lane| hole_position_sketch_source(hole, lane))?;
             let source = hole.source_value()?;
             let profile_source = profile.source_value()?;
-            if !(source.min(position) < profile_source && profile_source < source.max(position)) {
+            let between =
+                source.min(position) < profile_source && profile_source < source.max(position);
+            let preceding = position.checked_add(1) == Some(source)
+                && profile_source.checked_add(1) == Some(position);
+            if !between && !preceding {
                 return None;
             }
             (!claimed.contains(&hole_profile_source(profile)) && !claimed.contains(&profile.id))
