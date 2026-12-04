@@ -18,8 +18,8 @@ use crate::decode::sketch_transfer::loci::{
     unique_bounded_curve_segment,
 };
 use crate::feature::definitions::SolverSubtable;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 pub(in super::super) fn section_skamp_constraints_for_geometry(
@@ -574,9 +574,9 @@ mod tests {
     use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
     use crate::decode::section::SectionGeometry;
     use crate::test_support::test_design::entity_kind;
+    use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand, PlanarCurve, SketchRelation};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::SketchEntityId;
     use std::collections::BTreeMap;
 
     fn make_definition(duplicate: bool) -> crate::feature::definitions::FeatureDefinition {
@@ -681,7 +681,7 @@ mod tests {
                 offset: 0,
             });
             let sketch =
-                cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#1").expect("sketch");
+                cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#1").expect("sketch");
             let constraints = crate::decode::with_service_context(|ctx| {
                 super::section_skamp_constraints_for_geometry(ctx, &definition, &sketch, None)
             })
@@ -696,7 +696,7 @@ mod tests {
 
     #[test]
     fn native_skamp_constraints_emit_one_per_row() {
-        let sketch = cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#1")
+        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#1")
             .expect("valid sketch identity");
         let entity =
             crate::decode::sketch_ids::sketch_entity_id(&sketch, 7).expect("valid entity identity");
@@ -766,7 +766,7 @@ mod tests {
             saved_section: None,
             offset: 0,
         };
-        let sketch = cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#1")
+        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#1")
             .expect("valid sketch identity");
         let entity =
             crate::decode::sketch_ids::sketch_entity_id(&sketch, 7).expect("valid entity identity");
@@ -821,7 +821,7 @@ mod tests {
 
     #[test]
     fn typed_skamp_coincident_constraint_resolves() {
-        let sketch = cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#1")
+        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#1")
             .expect("valid sketch identity");
         let definition = crate::feature::definitions::FeatureDefinition {
             identity: crate::feature::definitions::DefinitionIdentity::Parsed {
@@ -1124,8 +1124,8 @@ mod tests {
                 Operand::Entity(point.id.clone())
             ]
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{validation:#?}");
     }
 
@@ -1184,8 +1184,8 @@ mod tests {
                 Operand::Entity(point.id.clone())
             ]
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{validation:#?}");
     }
 
@@ -1306,8 +1306,8 @@ mod tests {
 
     /// The native kind of entity 42, after the document validates.
     fn native_kind_42(result: &cadmpeg_ir::codec::DecodeResult) -> &str {
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{validation:#?}");
         let entity = result
             .ir()
@@ -1358,8 +1358,8 @@ mod tests {
         };
         assert!(point.as_str().ends_with(":43"), "{point:?}");
         assert_eq!(entity, entity_42(&result));
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{validation:#?}");
     }
 }

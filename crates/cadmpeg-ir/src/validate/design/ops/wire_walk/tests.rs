@@ -24,6 +24,10 @@ use crate::design::expr::{
 };
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, Link, StoredOrigin};
 use crate::design::ids::{ArrangementId, ContainerId, SheetMetalRuleId, SpatialSketchConstraintId};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 use crate::design::names::{CodecId, CodecName, NativeNameValue};
 use crate::design::ops::shared::Span;
 use crate::design::ops::sheet_metal::{BendSpec, SheetMetalRule};
@@ -40,17 +44,13 @@ use crate::design::selection::{
 };
 use crate::design::units::ValueKind;
 use crate::document::Design;
-use crate::features::geometry::FinitePoint3;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::ProductDefinitionId;
 use crate::math::{Point2, Point3};
 use crate::report::check::Check;
 use crate::report::Severity;
 use crate::scalar::Length;
-use crate::sketches::{
-    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-};
 use crate::units::FinitePoint2;
+use crate::units::FinitePoint3;
 use crate::validate::design::ops::{options, sketches};
 use crate::validate::design::records::DesignRecords;
 
@@ -368,6 +368,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
     });
 
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id::<ContainerId>("c_ord"),
         kind: OrderedKind::Timeline,
         members: Vec::new(),
@@ -388,6 +389,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         })),
     });
     ir.design.containers.push(Container::Unordered {
+        name: None,
         id: id::<ContainerId>("c_unord"),
         kind: UnorderedKind::Group,
         members: BTreeSet::new(),

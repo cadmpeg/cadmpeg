@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::transform::Transform;
 
 use crate::records::feature::scope_joint::{Operand, ScopeJoint};
 
 #[test]
-fn an_omitted_nested_placement_keeps_an_unbound_joint_native_and_its_feature_valid() {
+fn an_omitted_nested_placement_keeps_an_unbound_joint_native() {
     let id = OccurrenceId::mint("f3d:model:occurrence#member").unwrap();
     let occurrence = cadmpeg_ir::products::Occurrence::new(
         id.clone(),
@@ -26,22 +25,6 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native_and_its_feature_val
     };
     let omitted = joint("omitted", vec!["omitted-child-key".to_owned()]);
     let bound = joint("bound", Vec::new());
-    let feature = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#joint").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: Some("Assemble".to_owned()),
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {}),
-        ),
-        native_ref: Some(omitted.scope.clone()),
-    };
     let mut model = cadmpeg_ir::document::Model::default();
     model
         .product_definitions
@@ -53,7 +36,6 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native_and_its_feature_val
         ));
     model.occurrences.push(occurrence);
     crate::tree::place_top_level(&mut model, id.clone());
-    model.features.push(feature);
     let mut external = joint("external", Vec::new());
     external.connectors[0].operand = Operand::external(
         Some(cadmpeg_core::nonblank_literal!("unbound-document")),
@@ -81,17 +63,13 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native_and_its_feature_val
     let mut losses = Vec::new();
     super::super::omit_unbound_member_joints(&mut model, &mut joints, &members, &mut losses);
     assert_eq!(joints, [bound, partial]);
-    assert!(matches!(
-        model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
-    ));
     assert_eq!(losses.len(), 2);
     assert!(losses
         .iter()
         .all(|loss| loss.code == crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()));
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model = model;
-    let validation = cadmpeg_ir::validate_neutral(&ir, losses).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(&ir).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

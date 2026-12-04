@@ -11,13 +11,12 @@ use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 
 use cadmpeg_ir::design::ops::shared::{DriveAxis, DriveMode, JointDrive};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, MassProperties, PhysicalMaterial, PhysicsTarget,
@@ -26,6 +25,7 @@ use cadmpeg_ir::physics::{
 use cadmpeg_ir::products::{self, JointId};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use cadmpeg_ir::physics::solver::SolverTarget;
 
@@ -800,6 +800,7 @@ impl super::Builder<'_, '_, '_, '_> {
         }
         let group = crate::ids::joint_group();
         self.ir.design.containers.push(Container::Unordered {
+            name: None,
             id: group.clone(),
             kind: UnorderedKind::Group,
             members: self

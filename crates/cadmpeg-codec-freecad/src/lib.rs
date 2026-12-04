@@ -1362,15 +1362,14 @@ impl CodecBackend for FcstdCodec {
                 digest,
             );
         }
-        let mut body = DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+        let mut body = {
+            let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                 ctx.depth(),
                 geometry_transferred,
-            ),
-            coverage: cadmpeg_ir::report::decode::Coverage::default(),
-            losses,
-            notes: summary_notes,
-            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+            ));
+            body.losses = losses;
+            body.notes = summary_notes;
+            body
         };
         if design_beyond_depth {
             body.source_holds(cadmpeg_core::decode::ArenaClass::Design);

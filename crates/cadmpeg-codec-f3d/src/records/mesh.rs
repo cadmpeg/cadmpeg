@@ -7,9 +7,9 @@ use super::identity::Located;
 use super::references::DesignClassTag;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetId;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MESH_GUID_TYPE_GUID: &str = "A8338A26-5436-433C-8BAC-C3CF024AD595";

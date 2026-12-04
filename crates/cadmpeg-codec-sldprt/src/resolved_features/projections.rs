@@ -21,9 +21,9 @@ use crate::records::{
 };
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::Picks;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -40,17 +40,17 @@ fn reference_name(source_name: &str, offset: Option<u64>, suffix: Option<u32>) -
 /// Design parameter names taken per owner.
 #[derive(Default)]
 struct ReferenceNames {
-    taken: HashMap<cadmpeg_ir::features::FeatureId, HashSet<String>>,
+    taken: HashMap<cadmpeg_ir::design::ids::FeatureId, HashSet<String>>,
     /// Where the offset search for an owner, source name and offset resumes.
-    next_suffixes: HashMap<(cadmpeg_ir::features::FeatureId, String, u64), u32>,
+    next_suffixes: HashMap<(cadmpeg_ir::design::ids::FeatureId, String, u64), u32>,
 }
 
 impl ReferenceNames {
-    fn insert(&mut self, owner: &cadmpeg_ir::features::FeatureId, name: String) {
+    fn insert(&mut self, owner: &cadmpeg_ir::design::ids::FeatureId, name: String) {
         self.taken.entry(owner.clone()).or_default().insert(name);
     }
 
-    fn is_taken(&self, owner: &cadmpeg_ir::features::FeatureId, name: &str) -> bool {
+    fn is_taken(&self, owner: &cadmpeg_ir::design::ids::FeatureId, name: &str) -> bool {
         self.taken
             .get(owner)
             .is_some_and(|names| names.contains(name))
@@ -65,7 +65,7 @@ impl ReferenceNames {
     /// stopped.
     fn free(
         &mut self,
-        owner: &cadmpeg_ir::features::FeatureId,
+        owner: &cadmpeg_ir::design::ids::FeatureId,
         source_name: &str,
         offset: u64,
     ) -> Result<String, cadmpeg_core::CodecError> {
@@ -205,6 +205,11 @@ pub(crate) fn bind_parameter_scalars<'a>(
     }
     let native_features = crate::records::HistoryFeatures::new(histories);
     for lane in lanes {
+        let stated = if lane.scalars.iter().any(|scalar| scalar.value.is_none()) {
+            super::parameter_classes::stated_parameters(lane, None)
+        } else {
+            HashMap::new()
+        };
         let mut length_scalars = HashSet::new();
         let mut angle_scalars = HashSet::new();
         let mut detached_scalars = HashSet::new();
@@ -290,6 +295,24 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 }
                 let mut compatible = Vec::new();
                 for scalar in candidates {
+                    let Some(value) = scalar.value else {
+                        if parameter.value.is_none() {
+                            compatible.push(scalar);
+                            continue;
+                        }
+                        if let (
+                            Some(crate::design_read::parameters::ParameterValue::Integer(expected)),
+                            Some(super::parameter_classes::Statement::Parameter(
+                                super::parameter_classes::StatedParameter::Count(actual),
+                            )),
+                        ) = (parameter.value.as_ref(), stated.get(scalar.id.as_str()))
+                        {
+                            if *expected == i64::from(*actual) {
+                                compatible.push(scalar);
+                            }
+                        }
+                        continue;
+                    };
                     let matches_value = match parameter.value.as_ref() {
                         Some(crate::design_read::parameters::ParameterValue::Integer(expected)) => {
                             let Some(expected) =
@@ -300,9 +323,9 @@ pub(crate) fn bind_parameter_scalars<'a>(
                             if length_scalars.contains(scalar.id.as_str())
                                 || angle_scalars.contains(scalar.id.as_str())
                             {
-                                same_dimension_length(scalar.value.get() * 1000.0, expected)
+                                same_dimension_length(value.get() * 1000.0, expected)
                             } else {
-                                scalar.value.get() == expected
+                                value.get() == expected
                             }
                         }
                         Some(crate::design_read::parameters::ParameterValue::Boolean(expected)) => {
@@ -310,9 +333,9 @@ pub(crate) fn bind_parameter_scalars<'a>(
                             if length_scalars.contains(scalar.id.as_str())
                                 || angle_scalars.contains(scalar.id.as_str())
                             {
-                                same_dimension_length(scalar.value.get() * 1000.0, expected)
+                                same_dimension_length(value.get() * 1000.0, expected)
                             } else {
-                                scalar.value.get() == expected
+                                value.get() == expected
                             }
                         }
                         _ => true,
@@ -323,6 +346,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 }
                 if let [scalar] = compatible.as_slice() {
                     parameter.native_ref = Some(scalar.id.clone());
+                    let Some(value) = scalar.value else { continue };
                     let scalar_is_detached = detached_scalars.contains(scalar.id.as_str());
                     let scalar_is_untyped_real = matches!(
                         parameter.value,
@@ -330,16 +354,17 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     ) && !scalar_is_detached;
                     if scalar_is_detached && length_scalars.contains(scalar.id.as_str()) {
                         parameter.expression = crate::history::literals::format_length_mm(
-                            cadmpeg_ir::scalar::Length::new(scalar.value.get() * 1000.0)
-                                .ok_or_else(|| {
+                            cadmpeg_ir::scalar::Length::new(value.get() * 1000.0).ok_or_else(
+                                || {
                                     cadmpeg_core::CodecError::Malformed(
                                         "SolidWorks projected length must be finite".into(),
                                     )
-                                })?,
+                                },
+                            )?,
                         );
                     } else if scalar_is_detached && angle_scalars.contains(scalar.id.as_str()) {
                         parameter.expression = crate::history::literals::format_angle_rad(
-                            cadmpeg_ir::scalar::Angle::from_assigned_real(scalar.value),
+                            cadmpeg_ir::scalar::Angle::from_assigned_real(value),
                         );
                     }
                     let exact = scalar.archive_class;
@@ -347,24 +372,25 @@ pub(crate) fn bind_parameter_scalars<'a>(
                         || (length_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
                         Some(crate::design_read::parameters::ParameterValue::Length(
-                            cadmpeg_ir::scalar::Length::new(scalar.value.get() * 1000.0)
-                                .ok_or_else(|| {
+                            cadmpeg_ir::scalar::Length::new(value.get() * 1000.0).ok_or_else(
+                                || {
                                     cadmpeg_core::CodecError::Malformed(
                                         "SolidWorks projected length must be finite".into(),
                                     )
-                                })?,
+                                },
+                            )?,
                         ))
                     } else if exact == Some(crate::records::ArchiveParameterClass::Angle)
                         || (angle_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
                         Some(crate::design_read::parameters::ParameterValue::Angle(
-                            cadmpeg_ir::scalar::Angle::from_assigned_real(scalar.value),
+                            cadmpeg_ir::scalar::Angle::from_assigned_real(value),
                         ))
                     } else {
                         match parameter.value.as_ref() {
                             Some(crate::design_read::parameters::ParameterValue::Length(_)) => {
                                 Some(crate::design_read::parameters::ParameterValue::Length(
-                                    cadmpeg_ir::scalar::Length::new(scalar.value.get() * 1000.0)
+                                    cadmpeg_ir::scalar::Length::new(value.get() * 1000.0)
                                         .ok_or_else(|| {
                                             cadmpeg_core::CodecError::Malformed(
                                                 "SolidWorks projected length must be finite".into(),
@@ -374,12 +400,12 @@ pub(crate) fn bind_parameter_scalars<'a>(
                             }
                             Some(crate::design_read::parameters::ParameterValue::Angle(_)) => {
                                 Some(crate::design_read::parameters::ParameterValue::Angle(
-                                    cadmpeg_ir::scalar::Angle::from_assigned_real(scalar.value),
+                                    cadmpeg_ir::scalar::Angle::from_assigned_real(value),
                                 ))
                             }
-                            Some(crate::design_read::parameters::ParameterValue::Real(_)) => Some(
-                                crate::design_read::parameters::ParameterValue::Real(scalar.value),
-                            ),
+                            Some(crate::design_read::parameters::ParameterValue::Real(_)) => {
+                                Some(crate::design_read::parameters::ParameterValue::Real(value))
+                            }
                             _ => None,
                         }
                     };
@@ -417,7 +443,7 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
     let mut relation_ids = HashSet::new();
     let mut parameter_ids = HashSet::new();
     let mut names = ReferenceNames::default();
-    let mut next_ordinals = HashMap::<cadmpeg_ir::features::FeatureId, u32>::new();
+    let mut next_ordinals = HashMap::<cadmpeg_ir::design::ids::FeatureId, u32>::new();
     for parameter in parameters.iter() {
         if let Some(relation_id) = parameter.properties.get(RELATION_PARAMETER_ID_PROPERTY) {
             if !relation_ids.contains(relation_id.as_str()) {
@@ -472,8 +498,9 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
             else {
                 continue;
             };
-            let Some((value, display, expression)) =
-                relation_display_parameter_value(relation.family, scalar.value.get())
+            let Some((value, display, expression)) = scalar
+                .value
+                .and_then(|value| relation_display_parameter_value(relation.family, value.get()))
             else {
                 continue;
             };
@@ -607,8 +634,8 @@ fn owned_driving_scalars<'a>(
                 (scalar.role == FeatureInputScalarRole::Driving
                     && scalar.feature_ref.as_deref() == Some(relation.feature_ref.as_str())
                     && scalar.parent == lane.id
-                    && scalar.value.get() >= 0.0)
-                    .then_some(RelationDriver { relation, scalar })
+                    && scalar.value.is_some_and(|value| value.get() >= 0.0))
+                .then_some(RelationDriver { relation, scalar })
             })();
             drivers
                 .entry(parameter.clone())
@@ -633,7 +660,7 @@ pub(crate) fn type_display_relation_parameters(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let ownership = owned_relation_parameters(nodes, parameters, lanes);
     let drivers = owned_driving_scalars(&ownership, lanes);
-    let mut families = HashMap::<&cadmpeg_ir::features::ParameterId, HashSet<_>>::new();
+    let mut families = HashMap::<&cadmpeg_ir::design::ids::ParameterId, HashSet<_>>::new();
     for relation in lanes.iter().flat_map(|lane| &lane.relation_instances) {
         if let Some(Some(parameter)) = ownership.get(&relation.id) {
             let family_set = families.entry(parameter).or_default();
@@ -665,10 +692,17 @@ pub(crate) fn type_display_relation_parameters(
                 .get(&parameter.id)
                 .copied()
                 .flatten()
-                .filter(|driver| parameter.value != Some(ParameterValue::Real(driver.scalar.value)))
+                .filter(|driver| {
+                    driver
+                        .scalar
+                        .value
+                        .is_some_and(|value| parameter.value != Some(ParameterValue::Real(value)))
+                })
             {
-                if let Some((value, display, expression)) =
-                    relation_display_parameter_value(family, driver.scalar.value.get())
+                if let Some((value, display, expression)) = driver
+                    .scalar
+                    .value
+                    .and_then(|value| relation_display_parameter_value(family, value.get()))
                 {
                     parameter.value = Some(value);
                     parameter.expression = expression;

@@ -13,14 +13,13 @@
 
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::serde_erase::json as json_wire;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 
 use cadmpeg_test_support::wire;
 
 use super::super::{
     mesh_attribute_channels, mesh_texture_asset, mesh_texture_assignments,
-    report_design_projection_gaps, MeshProjection,
+    report_design_projection_gaps,
 };
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
@@ -77,13 +76,7 @@ fn sketch_geometry_flag_is_retained_with_a_loss_note() {
     assert!(native.design_sketch_placements[0]
         .visibility
         .is_some_and(|visibility| visibility.sketch_flag));
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: TRANSFERRED_DESIGN,
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
 
     report_gaps(&mut report, &native);
 
@@ -110,13 +103,7 @@ fn history_past_its_binding_bound_reports_a_loss() {
             true,
             Vec::new(),
         ));
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: TRANSFERRED_DESIGN,
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
 
     report_gaps(&mut report, &native);
 
@@ -169,13 +156,7 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
             recipe_structure: None,
         });
     native.design_face_operands.push(operand);
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: TRANSFERRED_DESIGN,
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
 
     report_gaps(&mut report, &native);
 
@@ -221,13 +202,7 @@ fn capped_rectangular_pattern_instance_search_reports_a_loss() {
         );
     }
     native.design_parameter_scopes.push(scope);
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: TRANSFERRED_DESIGN,
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
 
     report_gaps(&mut report, &native);
 
@@ -237,91 +212,6 @@ fn capped_rectangular_pattern_instance_search_reports_a_loss() {
         .find(|loss| loss.code == F3dLossCode::FeaturePatternInstanceSearchCapped.kind())
         .expect("pattern instance search loss");
     assert_eq!(loss.message, "1 rectangular pattern(s) have no instance transforms or direction because their instance search exceeded the local cap RECTANGULAR_PATTERN_RUN_WORK (1048576).");
-}
-
-#[test]
-fn mesh_feature_binds_tessellations_in_design_body_order() {
-    let scope_id = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
-    let mut scope = DesignParameterScope::empty(
-        scope_id,
-        crate::records::feature::scope::DesignFeatureKind::BaseMeshFeature,
-        10,
-    );
-    // The feature's owning entity reference is distinct from its scope index.
-    scope
-        .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![221]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    let mut features = vec![Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:model:feature#mesh-import").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: Some("Base Mesh Feature".into()),
-        source_text: None,
-        source_content: Default::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Base Mesh Feature".into(),
-                parameters: std::collections::BTreeMap::new(),
-            }),
-        ),
-        native_ref: Some(scope_id.into()),
-    }];
-    let projection = MeshProjection {
-        count: 2,
-        unjoined: 0,
-        tessellations_by_scope: std::collections::HashMap::from([(
-            ("f3d:Design/BulkStream.dat".into(), 10),
-            vec![
-                "test:model:tessellation#z-body".into(),
-                "test:model:tessellation#a-body".into(),
-            ],
-        )]),
-    };
-
-    let archive = crate::test_support::zip_fixture::synthetic_f3d(false);
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        with_test_ctx(|ctx| {
-            super::super::mesh_import::bind_features(
-                ctx,
-                scan,
-                &mut features,
-                &[scope],
-                &projection,
-            )
-            .unwrap();
-        });
-    });
-
-    assert_eq!(
-        *features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::MeshImport {
-            tessellations: cadmpeg_ir::features::mesh::MeshSelection::Tessellations(
-                vec![
-                    cadmpeg_ir::tessellation::TessellationId::mint(
-                        "test:model:tessellation#z-body"
-                    )
-                    .unwrap(),
-                    cadmpeg_ir::tessellation::TessellationId::mint(
-                        "test:model:tessellation#a-body"
-                    )
-                    .unwrap(),
-                ]
-                .try_into()
-                .unwrap()
-            ),
-        })
-    );
 }
 
 #[test]
@@ -461,13 +351,7 @@ fn refused_edge_flange_payload_reports_its_retained_scope_loss() {
             crate::records::feature::scope::DesignFeatureKind::EdgeFlange,
             70,
         ));
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: TRANSFERRED_DESIGN,
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
     report_gaps(&mut report, &native);
     assert!(report.losses.iter().any(|loss| loss.code
         == F3dLossCode::FeatureScopePayloadUninterpreted.kind()
@@ -570,13 +454,7 @@ fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
     let mut native = F3dNative::default();
     native.design_parameter_scopes.push(scope);
     native.design_parameter_scopes.push(box_scope);
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: TRANSFERRED_DESIGN,
-        coverage: Default::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
     report_gaps(&mut report, &native);
     assert!(report
         .losses
@@ -596,13 +474,7 @@ fn refused_assemble_payloads_report_the_retained_scope_loss() {
                 index,
             ));
     }
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: TRANSFERRED_DESIGN,
-        coverage: Default::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
     report_gaps(&mut report, &native);
     let losses = report
         .losses
@@ -663,13 +535,7 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
         linked(600, Some(ORDERED_LINK)),
     ];
     native.design_feature_timelines = vec![timeline(&[100, 200, 500])];
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: TRANSFERRED_DESIGN,
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
 
     report_gaps(&mut report, &native);
 

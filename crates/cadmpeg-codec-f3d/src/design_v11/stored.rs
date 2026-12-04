@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Features of stored geometry in the v11 design layer (§5.10, §6.5, §6.6).
 
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ops::surface::Form;
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
@@ -61,7 +62,7 @@ pub(super) fn base(
             ),
         );
     }
-    source
+    if let Some(operation) = source
         .read
         .bound_bodies(source.scope, stored.body_entity_suffixes())
         .or_else(|| {
@@ -71,6 +72,36 @@ pub(super) fn base(
                 .filter(|outputs| outputs.len() == count)
         })
         .map(bodies)
+    {
+        return Some(operation);
+    }
+    if count == 0 {
+        return None;
+    }
+    let suffixes = stored
+        .body_entity_suffixes()
+        .map(|suffix| {
+            i64::try_from(suffix).map_or_else(
+                |_| {
+                    cadmpeg_core::text::NonBlankString::new(suffix.to_string())
+                        .map(|value| NativeOption::Text(Dimension::Literal(value)))
+                },
+                |value| Some(NativeOption::Integer(Dimension::Literal(value))),
+            )
+        })
+        .collect::<Option<Vec<_>>>()?;
+    source.unread.push("the bodies of the base feature");
+    Some(FeatureOperation::Native {
+        kind: cadmpeg_ir::design::names::CodecName::new(
+            &cadmpeg_ir::codec_id!("f3d"),
+            source.scope.kind_name(),
+        )?,
+        native_options: NativeOptions::from([(
+            cadmpeg_ir::codec_name!("f3d:body_entity_suffixes"),
+            NativeOption::List(suffixes),
+        )]),
+        source_settings: NativeOptions::new(),
+    })
 }
 
 fn outputs(source: &Source<'_>) -> Option<FeatureOperation> {

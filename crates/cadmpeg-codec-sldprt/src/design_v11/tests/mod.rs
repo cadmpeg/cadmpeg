@@ -49,6 +49,48 @@ fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
     ))
 }
 
+#[test]
+fn scene_light_classes_keep_lights_out_of_the_design_timeline() {
+    let keywords = br#"<Keywords Name="Part">
+        <Feature Name="Light A" Type="Localized light" id="34"/>
+        <Feature Name="Light B" Type="Localized light" id="36"/>
+        <Extrusion Name="Boss" Type="BossExtrude" id="38"/>
+        <Feature Name="Unknown" Type="Other operation" id="40"/>
+    </Keywords>"#;
+    let mut source = with_history(
+        sldprt_with_body(&triangle_body()),
+        keywords,
+        &[("moExtrusion_c", "Boss", 38)],
+    );
+    let name = b"moDirectionLight_c";
+    let mut scene = vec![0xff, 0xff, 0x01, 0x00];
+    scene.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+    scene.extend_from_slice(name);
+    for id in [34_u32, 36] {
+        scene.extend_from_slice(&crate::layout::display_lists_scene_source_binding::MARKER_VALUE);
+        scene.extend_from_slice(&id.to_le_bytes());
+    }
+    source.extend(make_block(0x42, "Contents/Scene", &scene));
+    let ir = decode(&source);
+    let names: Vec<_> = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|f| f.name.as_deref())
+        .collect();
+    assert!(!names.contains(&"Light A"));
+    assert!(!names.contains(&"Light B"));
+    assert!(names.contains(&"Unknown"));
+    let FeatureOperation::Extrude(extrude) = &feature_named(&ir, "Boss").definition.operation
+    else {
+        panic!("expected an extrude")
+    };
+    assert_eq!(
+        extrude.output.boolean,
+        Some(cadmpeg_ir::design::options::Boolean::NewBody)
+    );
+}
+
 fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u32)]) -> Vec<u8> {
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
@@ -104,7 +146,7 @@ fn feature_named<'a>(ir: &'a CadIr, name: &str) -> &'a cadmpeg_ir::design::featu
 }
 
 pub(crate) fn assert_no_design_findings(ir: &CadIr) {
-    let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
     let design = report
         .findings
         .iter()
@@ -161,6 +203,7 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
         folders,
         rollback: None,
         placement: None,
+        ..
     }] = ir.design.containers.as_slice()
     else {
         panic!("one timeline: {:#?}", ir.design.containers);
@@ -995,7 +1038,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
 
     let (ir, native, mut read) = sketch_and_extrude();
     let center = SketchEntity::new(
-        cadmpeg_ir::sketches::SketchEntityId::mint("sldprt:model:sketch-entity#test:center")
+        cadmpeg_ir::design::ids::SketchEntityId::mint("sldprt:model:sketch-entity#test:center")
             .unwrap(),
         read.sketches[0].id.clone(),
         SketchGeometry::try_from(Geometry::Point {
@@ -1048,8 +1091,10 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     assert_eq!(
         center.roles,
         vec![EntityRole {
-            of: cadmpeg_ir::sketches::SketchEntityId::mint("sldprt:model:sketch-entity#test:hole")
-                .unwrap(),
+            of: cadmpeg_ir::design::ids::SketchEntityId::mint(
+                "sldprt:model:sketch-entity#test:hole"
+            )
+            .unwrap(),
             role: DefiningRole::Center,
         }]
     );
@@ -1131,7 +1176,10 @@ fn typed_timeline_with_read<'a>(
             lanes,
             &crate::resolved_features::assembly::ConfigurationMaps::new(),
         ),
-        None,
+        ir.model
+            .product_definitions
+            .first()
+            .and_then(|definition| definition.units.as_ref().map(|units| units.length)),
         None,
         std::collections::HashMap::new(),
     ));
@@ -1263,7 +1311,7 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
             constraint.definition = Kind::HorizontalDistance {
                 first,
                 second,
-                parameter: cadmpeg_ir::features::ParameterId::mint(parameter).unwrap(),
+                parameter: cadmpeg_ir::design::ids::ParameterId::mint(parameter).unwrap(),
             }
             .try_into()
             .unwrap();
@@ -1310,7 +1358,7 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
         |read| {
             use crate::design_read::sketches::{SketchEntity, SketchGeometry};
             read.sketch_entities.push(SketchEntity::new(
-                cadmpeg_ir::sketches::SketchEntityId::mint(TEXT).unwrap(),
+                cadmpeg_ir::design::ids::SketchEntityId::mint(TEXT).unwrap(),
                 read.sketches[0].id.clone(),
                 SketchGeometry::native(cadmpeg_core::nonblank_literal!("sldprt:sketch-text")),
             ));
@@ -1361,14 +1409,14 @@ fn assert_sketch_stated(
         panic!("diameter")
     };
     let mut reference = hole_constraint.clone();
-    reference.id = cadmpeg_ir::sketches::SketchConstraintId::mint(format!(
+    reference.id = cadmpeg_ir::design::ids::SketchConstraintId::mint(format!(
         "{}:reference",
         reference.id.as_str()
     ))
     .unwrap();
     reference.definition = Kind::Diameter {
         entity,
-        parameter: cadmpeg_ir::features::ParameterId::mint(MINTED).unwrap(),
+        parameter: cadmpeg_ir::design::ids::ParameterId::mint(MINTED).unwrap(),
     }
     .try_into()
     .unwrap();
@@ -1380,12 +1428,12 @@ fn assert_sketch_stated(
         .unwrap()
         .clone();
     let mut minted = hole.clone();
-    minted.id = cadmpeg_ir::features::ParameterId::mint(MINTED).unwrap();
+    minted.id = cadmpeg_ir::design::ids::ParameterId::mint(MINTED).unwrap();
     minted.name = "D9".into();
     read.parameters.push(minted);
     let mut unlisted = hole;
     unlisted.id =
-        cadmpeg_ir::features::ParameterId::mint("sldprt:model:parameter#unlisted").unwrap();
+        cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#unlisted").unwrap();
     unlisted.name = "D8".into();
     unlisted.value = Some(crate::design_read::parameters::ParameterValue::Length(
         cadmpeg_ir::scalar::Length::new(50.0).unwrap(),
@@ -1514,8 +1562,8 @@ fn picks(
     feature: &str,
     picked: &str,
 ) -> [(
-    cadmpeg_ir::features::FeatureId,
-    cadmpeg_ir::features::FeatureId,
+    cadmpeg_ir::design::ids::FeatureId,
+    cadmpeg_ir::design::ids::FeatureId,
 ); 1] {
     let id = |name| {
         timeline.features[member_position(timeline, name)]
@@ -1678,6 +1726,50 @@ const NESTED_FOLDERS: &[u8] = br#"<Keywords Name="Bracket">
                 </Feature>
             </Feature>
         </Keywords>"#;
+
+#[test]
+fn folder_without_a_member_run_is_reported_and_end_marker_is_not_a_folder() {
+    let keywords = br#"<Keywords Name="Part">
+        <Feature Name="Group" Type="Folder" id="110"/>
+        <Feature Name="Group___EndTag___" Type="Folder" id="111"/>
+        <Feature Name="Boss" Type="BossExtrude" id="7"/>
+    </Keywords>"#;
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        keywords,
+        &[
+            ("moFtrFolder_c", "Group", 110),
+            ("moFtrFolder_c", "Group___EndTag___", 111),
+        ],
+    );
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let note = noted(
+        &decoded.report().losses,
+        SldprtLossCode::DesignFolderDropped,
+    )
+    .unwrap();
+    assert!(
+        note.message.contains("1 feature folders"),
+        "{}",
+        note.message
+    );
+    assert!(note.message.contains("Group ("), "{}", note.message);
+    assert!(!note.message.contains("___EndTag___"), "{}", note.message);
+    assert!(decoded
+        .ir()
+        .design
+        .containers
+        .iter()
+        .all(|container| match container {
+            Container::Ordered { folders, .. } => folders.is_empty(),
+            _ => true,
+        }));
+}
 
 /// A folder's run holds the sketch its extrude absorbs and the members of
 /// the folder nested in it.

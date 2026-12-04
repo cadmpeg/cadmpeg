@@ -4,7 +4,17 @@
 
 use crate::records::Feature;
 use crate::records::{FeatureInputClassRole, FeatureInputRelationFamily};
-use cadmpeg_ir::features::PrincipalPlane;
+
+/// Canonical role of a built-in reference plane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrincipalPlane {
+    /// Front plane through the model origin.
+    Front,
+    /// Top plane through the model origin.
+    Top,
+    /// Right plane through the model origin.
+    Right,
+}
 
 /// Semantic family established by native record identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -529,11 +539,11 @@ mod tests {
     use super::{
         classify, native_object_class, principal_plane_with_siblings, FeatureClass, NativeClassKind,
     };
+    use crate::classification::PrincipalPlane;
     use crate::records::Feature;
     use crate::records::FeatureInputClassRole;
     use crate::records::FeatureInputRelationFamily;
     use crate::records::FeatureSource;
-    use cadmpeg_ir::features::PrincipalPlane;
     use std::collections::BTreeMap;
 
     fn feature(xml_tag: &str, name: &str, kind: &str, input_class: Option<&str>) -> Feature {

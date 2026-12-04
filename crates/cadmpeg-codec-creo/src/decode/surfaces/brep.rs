@@ -1184,8 +1184,8 @@ fn scalar_values_agree(first: f64, second: f64) -> bool {
 }
 
 fn points_are_geometrically_coincident(
-    first: cadmpeg_ir::features::geometry::FinitePoint3,
-    second: cadmpeg_ir::features::geometry::FinitePoint3,
+    first: cadmpeg_ir::units::FinitePoint3,
+    second: cadmpeg_ir::units::FinitePoint3,
 ) -> bool {
     let (first, second) = (first.get(), second.get());
     let scale = [first.x, first.y, first.z, second.x, second.y, second.z]
@@ -1202,7 +1202,7 @@ fn vectors_are_parallel(first: Vector3, second: Vector3) -> bool {
 
 #[derive(Clone, Copy)]
 struct NativeCircleLoop {
-    center: cadmpeg_ir::features::geometry::FinitePoint3,
+    center: cadmpeg_ir::units::FinitePoint3,
     axis: Vector3,
     radius: f64,
 }
@@ -3173,14 +3173,7 @@ pub(in super::super) fn transfer_native_brep(
             &crate::identity::VISIBGEOM_POINT,
             vertex_id,
         )?;
-        annotate(
-            annotations,
-            &point_id,
-            "VisibGeom",
-            0,
-            "topological_vertex_point",
-            Exactness::Derived,
-        )?;
+        annotations.exactness(&point_id, Exactness::Derived);
         let source_object = SourceObjectAssociation {
             geometry_role: None,
             format: cadmpeg_ir::codec_id!("creo"),
@@ -3192,7 +3185,7 @@ pub(in super::super) fn transfer_native_brep(
             })?,
             instance_path: Vec::new(),
         };
-        let position = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::from(*position))
+        let position = cadmpeg_ir::units::FinitePoint3::new(Point3::from(*position))
             .ok_or(Point::NON_FINITE_POSITION)
             .map_err(cadmpeg_core::CodecError::malformed)?;
         let point_position = ir.geometry.points.len();
@@ -3269,14 +3262,7 @@ pub(in super::super) fn transfer_native_brep(
             &crate::identity::VISIBGEOM_POINT,
             vertex_id,
         )?;
-        annotate(
-            annotations,
-            &vertex,
-            "VisibGeom",
-            0,
-            "topological_vertex_orbit",
-            Exactness::Derived,
-        )?;
+        annotations.exactness(&vertex, Exactness::Derived);
         ctx.charge_entities(1, "admit Creo model vertices")?;
         let vertex_position = ir.geometry.vertices.len();
         source_carriers.admit_vertex(
@@ -3492,22 +3478,8 @@ pub(in super::super) fn transfer_native_brep(
             &crate::identity::VISIBGEOM_REGION,
             component_index + 1,
         )?;
-        annotate(
-            annotations,
-            &body_id,
-            "VisibGeom",
-            0,
-            "native_component_body",
-            Exactness::Derived,
-        )?;
-        annotate(
-            annotations,
-            &region_id,
-            "VisibGeom",
-            0,
-            "native_component_region",
-            Exactness::Derived,
-        )?;
+        annotations.exactness(&body_id, Exactness::Derived);
+        annotations.exactness(&region_id, Exactness::Derived);
         let BrepComponentTopology {
             component_face_curves,
             wire_curves,
@@ -3549,14 +3521,7 @@ pub(in super::super) fn transfer_native_brep(
                     format_args!("{}:{}", component_index + 1, shell_index + 1),
                 )?
             };
-            annotate(
-                annotations,
-                &shell_id,
-                "VisibGeom",
-                0,
-                "native_component_shell",
-                Exactness::Derived,
-            )?;
+            annotations.exactness(&shell_id, Exactness::Derived);
             if shell.faces.is_empty() && shell.wire_curves.is_empty() {
                 diagnostics.empty_component_count += 1;
                 continue;

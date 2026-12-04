@@ -6,8 +6,8 @@
 use schemars::{JsonSchema, SchemaGenerator};
 
 mod design;
-mod features;
 mod json_schema;
+mod members;
 mod ops;
 mod process;
 mod root;

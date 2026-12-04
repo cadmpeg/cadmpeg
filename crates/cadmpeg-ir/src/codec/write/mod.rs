@@ -34,14 +34,19 @@ use cadmpeg_core::target::{TargetCatalog, TargetRefusal};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
+#[doc(hidden)]
 pub mod approximation;
 mod cages;
 mod canonical;
+#[doc(hidden)]
 pub use cages::{cage_bodies, cage_bodies_clause, remove_cage_bodies, without_cage_bodies};
+#[doc(hidden)]
 pub mod capacity;
 mod carried;
 mod coverage;
+#[doc(hidden)]
 pub mod edge_ranges;
+#[doc(hidden)]
 pub mod edge_recovery;
 mod encode_set;
 mod loss;
@@ -55,8 +60,10 @@ pub use loss::{
     solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
+#[doc(hidden)]
 pub use partial::{without_faces_and_bodies, without_partial_topology};
 mod scene;
+#[doc(hidden)]
 pub mod subset_lowering;
 pub mod target;
 
@@ -123,38 +130,6 @@ pub trait EncoderBackend {
         input: EncodeInput<'_>,
         target: <Self::Target as TargetDomain>::Resolved<'_>,
     ) -> Result<ExportBody, CodecError>;
-
-    /// Restores the arenas that CADIR omits before planning an output. The
-    /// restored document supplies the report's arena and native coverage.
-    fn restore(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _input: EncodeInput<'_>,
-        _target: &<Self::Target as TargetDomain>::Resolved<'_>,
-        _notes: &mut Vec<String>,
-        _losses: &mut Vec<LossNote>,
-    ) -> Result<Option<CadIr>, CodecError> {
-        Ok(None)
-    }
-
-    /// Plans the output and optionally returns the restored document used to
-    /// determine report coverage.
-    fn plan_prepared(
-        &self,
-        ctx: &DecodeContext<'_>,
-        input: EncodeInput<'_>,
-        target: <Self::Target as TargetDomain>::Resolved<'_>,
-    ) -> Result<(ExportBody, Option<CadIr>), CodecError> {
-        let (mut notes, mut losses) = (Vec::new(), Vec::new());
-        let restored = self.restore(ctx, input, &target, &mut notes, &mut losses)?;
-        let effective = restored
-            .as_ref()
-            .map_or(input, |ir| EncodeInput { ir, ..input });
-        let mut body = self.plan_resolved(ctx, effective, target)?;
-        body.notes.append(&mut notes);
-        body.losses.append(&mut losses);
-        Ok((body, restored))
-    }
 }
 
 mod encoder_sealed {
@@ -287,13 +262,9 @@ fn plan_output<E: EncoderBackend>(
     let target = E::TARGET
         .resolve(input.ir, input.target, E::FORMAT)
         .map_err(EncodeError::from_backend)?;
-    let (body, restored) = encoder
-        .plan_prepared(ctx, input, target.clone())
+    let body = encoder
+        .plan_resolved(ctx, input, target.clone())
         .map_err(EncodeError::from_backend)?;
-    let input = match &restored {
-        Some(ir) => EncodeInput { ir, ..input },
-        None => input,
-    };
     let ExportBody {
         bytes,
         census,
@@ -466,18 +437,6 @@ fn plan_output<E: EncoderBackend>(
         .is_some_and(|source| source.format() == E::FORMAT.as_str());
     if same_format && matches!(write_path, WritePath::Synthesized { .. }) {
         losses.extend(loss::dropped_source_loss(input.fidelity));
-    }
-    if !input.ir.model.omitted_arenas_held() && coverage.reads_wire_omitted() {
-        notes.push(format!(
-            "the document was read from CADIR, which does not carry the arenas {}; the {} \
-                 writer writes records of them, and this write holds none",
-            crate::document::ArenaName::WIRE_OMITTED
-                .iter()
-                .map(|arena| arena.as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
-            E::FORMAT
-        ));
     }
     let recorded = input.ir.scope().depth();
     if recorded < E::REQUEST {
@@ -970,10 +929,9 @@ impl EncodeError {
     fn from_backend(error: CodecError) -> Self {
         match error {
             CodecError::UnsupportedTarget(refusal) => Self::UnsupportedTarget(refusal),
-            CodecError::ResourceLimit(limit) => Self::ResourceLimit(ResourceLimit {
-                scope: LimitScope::Session,
-                ..limit
-            }),
+            CodecError::ResourceLimit(limit) => {
+                Self::ResourceLimit(limit.with_scope(LimitScope::Session))
+            }
             error => Self::failed(error),
         }
     }
@@ -1337,6 +1295,7 @@ impl WritePath {
 /// Identity is not here: the wrapper stamps the resolved target, and the
 /// fidelity resolution, onto the report it builds from this body.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ExportBody {
     /// The complete materialized payload.
     pub bytes: Vec<u8>,
@@ -1344,7 +1303,7 @@ pub struct ExportBody {
     pub census: EntityCensus,
     /// How the payload was produced.
     pub write_path: WritePath,
-    /// Which model arenas the payload carries. The wrapper charges a loss for
+    /// Which arenas the payload carries. The wrapper charges a loss for
     /// every non-empty arena this coverage omits.
     pub coverage: ArenaCoverage,
     /// What the payload does with each native record. The wrapper charges
@@ -1370,23 +1329,19 @@ pub struct ExportBody {
 }
 
 impl ExportBody {
-    /// A synthesized payload counted on IR arenas that consumes no fidelity.
+    /// A payload with the stated census, write path, coverage, and native dispositions.
     #[must_use]
-    pub fn synthesized(
+    pub fn new(
         bytes: Vec<u8>,
-        ir: &CadIr,
+        census: EntityCensus,
+        write_path: WritePath,
         coverage: ArenaCoverage,
         native: NativeDispositions,
     ) -> Self {
         Self {
             bytes,
-            census: EntityCensus {
-                basis: CensusBasis::IrArenas,
-                counts: ir.census(),
-            },
-            write_path: WritePath::Synthesized {
-                consumption: Consumption::NotConsumed,
-            },
+            census,
+            write_path,
             coverage,
             native,
             losses: Vec::new(),
@@ -1395,6 +1350,28 @@ impl ExportBody {
             written_row: None,
             annotations: None,
         }
+    }
+
+    /// A synthesized payload counted on IR arenas that consumes no fidelity.
+    #[must_use]
+    pub fn synthesized(
+        bytes: Vec<u8>,
+        ir: &CadIr,
+        coverage: ArenaCoverage,
+        native: NativeDispositions,
+    ) -> Self {
+        Self::new(
+            bytes,
+            EntityCensus {
+                basis: CensusBasis::IrArenas,
+                counts: ir.census(),
+            },
+            WritePath::Synthesized {
+                consumption: Consumption::NotConsumed,
+            },
+            coverage,
+            native,
+        )
     }
 }
 
@@ -1476,7 +1453,7 @@ impl ExportPlan {
 
     /// Charges `export:record.invalid` for each Error of `report` that this
     /// payload carries ([`Self::carried_errors`]): with the kind of the
-    /// record's model arena where the finding names one, and naming the rule
+    /// record's arena where the finding names one, and naming the rule
     /// otherwise (§3.4, Refusals).
     fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
         let carried = self.carried_errors(ir, report);
@@ -1689,7 +1666,7 @@ impl EncoderBackend for CadirEncoder {
             &written
         };
         let empty;
-        let ir = if holds_records(input.ir) && !writes_records(ir) {
+        let ir = if holds_records(input.ir) && !holds_records(ir) {
             losses.push(output_empty(
                 "the written CADIR document holds no record: each record of the document is \
                  dropped or needs one that is",
@@ -1719,13 +1696,8 @@ impl EncoderBackend for CadirEncoder {
         body.losses = losses;
         body.annotations = input.fidelity.map(|fidelity| {
             let mut annotations = fidelity.annotations.clone();
-            if !annotations.is_empty() {
-                let removed = if std::ptr::eq(ir, input.ir) {
-                    crate::annotations::Removed::omitted_by_the_wire(ir)
-                } else {
-                    crate::annotations::Removed::before(input.ir).after_writing(ir)
-                };
-                annotations.remove(&removed);
+            if !annotations.is_empty() && !std::ptr::eq(ir, input.ir) {
+                annotations.remove(&crate::annotations::Removed::before(input.ir).after(ir));
             }
             annotations
         });
@@ -1900,15 +1872,6 @@ fn without_records(ir: &CadIr) -> CadIr {
 /// Whether `ir` holds a record of a home or native arena.
 fn holds_records(ir: &CadIr) -> bool {
     ir.entity_count() > 0 || holds_native_records(ir)
-}
-
-/// Whether `ir` holds a record that its CADIR text writes: a record of a
-/// native arena or of a home arena the wire carries.
-fn writes_records(ir: &CadIr) -> bool {
-    holds_native_records(ir)
-        || ir.arenas().record_ids().iter().any(|(arena, (_, ids))| {
-            !crate::document::ArenaName::WIRE_OMITTED.contains(arena) && !ids.is_empty()
-        })
 }
 
 fn holds_native_records(ir: &CadIr) -> bool {

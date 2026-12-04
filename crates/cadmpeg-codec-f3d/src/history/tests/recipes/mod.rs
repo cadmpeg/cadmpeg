@@ -16,8 +16,6 @@ use crate::records::topology::{
 };
 
 mod body_history;
-mod body_selections;
-mod external_body;
 mod hem_carriers;
 mod record_framing;
 mod surface_patch;

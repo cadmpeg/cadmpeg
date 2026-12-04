@@ -13,7 +13,7 @@ fn read(definition: serde_json::Value) -> (crate::reader::Model, Report) {
         &mut report,
     )
     .unwrap();
-    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir, Vec::new()).unwrap();
+    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir).unwrap();
     assert!(
         !validation
             .findings

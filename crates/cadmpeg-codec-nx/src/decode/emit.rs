@@ -23,7 +23,6 @@ use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
@@ -41,6 +40,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use left_out::LeftOut;
@@ -1562,7 +1562,6 @@ pub(super) fn emit_topology(
                     ir,
                     annotations,
                     &scope,
-                    source_stream,
                     face_node,
                     &pending.id,
                     &sphere,
@@ -2161,7 +2160,6 @@ fn whole_sphere_pole_loops(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     scope: &IdScope,
-    source_stream: &cadmpeg_ir::annotations::StreamHandle,
     node: Option<&Node>,
     face: &FaceId,
     sphere: &cadmpeg_ir::geometry::analytic::SphereSurface,
@@ -2187,10 +2185,7 @@ fn whole_sphere_pole_loops(
         let vertex: VertexId =
             scope.id_from_display(&cadmpeg_ir::identity_component!("vertex"), &label)?;
         let id: LoopId = scope.id_from_display(&cadmpeg_ir::identity_component!("loop"), &label)?;
-        let offset = cadmpeg_core::decode::u64_from_index(node.pos());
-        annotations.note(&point, source_stream, offset, Some("SPHERE_POLE_POINT"));
         annotations.exactness(&point, Exactness::Inferred);
-        annotations.note(&vertex, source_stream, offset, Some("SPHERE_POLE_VERTEX"));
         annotations.exactness(&vertex, Exactness::Inferred);
         ir.geometry
             .points
