@@ -251,18 +251,20 @@ pub(in super::super) fn generated_bounded_cylinder_extent(
     // the sweep; this fallback cannot substitute the side's bounds.
     if scan.features.entity_tables.iter().any(|table| {
         table.feature_id == feature_id
-            && table.table_class_id == 79
-            && matches!(table.entries.as_slice(), [start, end, linked, side]
-                if start.class_id() == 204 && end.class_id() == 203
-                    && start.source_entity_id().is_none() && end.source_entity_id().is_none()
-                    && linked.class_id() == 200 && linked.source_entity_id().is_some()
-                    && side.class_id() == 200 && side.source_entity_id().is_none()
-                    && scan.surfaces.rows.iter().any(|row|
-                        row.feature_id == feature_id && row.id == side.entity_id
-                            && row.kind == crate::surface::SurfaceKind::Cylinder)
-                    && scan.surfaces.nonvisible_rows.iter().any(|row|
-                        row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane
-                            && (row.id == start.entity_id || row.id == end.entity_id)))
+            && table.ordered_extrusion_caps().is_some_and(|(start, end)| {
+                table.entries[2..].iter().any(|side| {
+                    side.source_entity_id().is_none()
+                        && scan.surfaces.rows.iter().any(|row| {
+                            row.feature_id == feature_id
+                                && row.id == side.entity_id
+                                && row.kind == crate::surface::SurfaceKind::Cylinder
+                        })
+                }) && scan.surfaces.nonvisible_rows.iter().any(|row| {
+                    row.feature_id == feature_id
+                        && row.kind == crate::surface::SurfaceKind::Plane
+                        && (row.id == start.entity_id || row.id == end.entity_id)
+                })
+            })
     }) {
         return Ok(None);
     }

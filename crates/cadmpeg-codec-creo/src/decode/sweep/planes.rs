@@ -319,26 +319,20 @@ pub(in super::super) fn generated_cap_plane_extent(
 ) -> Result<Option<(ExtrudeExtent, [f64; 3])>, CodecError> {
     let retained_caps = (|| {
         let table = exactly_one(scan.features.entity_tables.iter().filter(|table| {
-            table.feature_id == feature_id
-                && table.table_class_id == 79
-                && table.entries.len() == 4
-                && table
-                    .entries
-                    .iter()
-                    .map(crate::feature::entity::FeatureEntityTableEntry::class_id)
-                    .eq([204, 203, 200, 200])
+            table.feature_id == feature_id && table.ordered_extrusion_caps().is_some()
         }))?;
-        let [start, end, linked, unlinked] = table.entries.as_slice() else {
-            return None;
-        };
-        (start.source_entity_id().is_none()
-            && end.source_entity_id().is_none()
-            && linked.source_entity_id().is_some()
-            && unlinked.source_entity_id().is_none())
-        .then_some(())?;
-        let side = crate::surface::unique_surface_row(&scan.surfaces.rows, unlinked.entity_id)?;
-        (side.feature_id == feature_id && side.kind == crate::surface::SurfaceKind::Cylinder)
+        let (start, end) = table.ordered_extrusion_caps()?;
+        for side in table.entries[2..]
+            .iter()
+            .filter(|side| side.source_entity_id().is_none())
+        {
+            let row = crate::surface::unique_surface_row(&scan.surfaces.rows, side.entity_id)?;
+            (row.feature_id == feature_id
+                && (row.kind == crate::surface::SurfaceKind::Cylinder
+                    || (table.table_class_id == 29
+                        && matches!(row.kind, crate::surface::SurfaceKind::Extrusion(_)))))
             .then_some(())?;
+        }
         let cap = |id| {
             let row = exactly_one(
                 scan.surfaces

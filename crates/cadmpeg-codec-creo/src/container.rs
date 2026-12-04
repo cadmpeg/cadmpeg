@@ -3185,14 +3185,23 @@ pub(crate) fn scan_bytes<'a>(
     let cap_ids = feature_entity_tables
         .iter()
         .filter(|table| {
-            table.table_class_id == 79
-                && matches!(table.entries.as_slice(), [start, end, linked, side]
-            if start.class_id() == 204 && end.class_id() == 203
-                && start.source_entity_id().is_none() && end.source_entity_id().is_none()
-                && linked.class_id() == 200 && linked.source_entity_id().is_some()
-                && side.class_id() == 200 && side.source_entity_id().is_none()
-                && surface::unique_surface_row(&surface_rows, side.entity_id).is_some_and(|row|
-                    row.feature_id == table.feature_id && row.kind == surface::SurfaceKind::Cylinder))
+            table.ordered_extrusion_caps().is_some()
+                && table.entries[2..]
+                    .iter()
+                    .filter(|side| side.source_entity_id().is_none())
+                    .all(|side| {
+                        surface::unique_surface_row(&surface_rows, side.entity_id).is_some_and(
+                            |row| {
+                                row.feature_id == table.feature_id
+                                    && (row.kind == surface::SurfaceKind::Cylinder
+                                        || (table.table_class_id == 29
+                                            && matches!(
+                                                row.kind,
+                                                surface::SurfaceKind::Extrusion(_)
+                                            )))
+                            },
+                        )
+                    })
         })
         .flat_map(|table| {
             table.entries[..2]

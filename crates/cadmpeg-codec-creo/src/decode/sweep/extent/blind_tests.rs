@@ -374,6 +374,29 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
             [0.0, 0.0, 1.0]
         ))
     );
+    let circular = scan.features.entity_tables[0].clone();
+    scan.features.entity_tables[0] = FeatureEntityTable::new(
+        7,
+        29,
+        vec![
+            entry(31, 204, None),
+            entry(32, 203, None),
+            entry(33, 200, Some(4)),
+            entry(35, 200, Some(5)),
+            entry(36, 200, Some(6)),
+            entry(37, 200, Some(7)),
+        ],
+        &std::collections::BTreeSet::new(),
+        0,
+    );
+    assert_eq!(
+        generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((
+            ExtrudeExtent::OneSided(NonZeroLength::new(13.0).expect("nonzero")),
+            [0.0, 0.0, 1.0]
+        ))
+    );
+    scan.features.entity_tables[0] = circular;
     if let PlaneEnvelope::Standard { corners_3d, .. } =
         &mut scan.planes.nonvisible_envelopes[1].envelope
     {
