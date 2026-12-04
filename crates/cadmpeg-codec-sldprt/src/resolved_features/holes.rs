@@ -400,7 +400,11 @@ pub(crate) fn serialized_hole_profiles<'a>(
             let between =
                 source.min(position) < profile_source && profile_source < source.max(position);
             let preceding = position < source && profile_source.checked_add(1) == Some(position);
-            if !between && !preceding {
+            let following = position < source
+                && source - position <= 2
+                && profile_source > source
+                && profile_source - source <= 2;
+            if !between && !preceding && !following {
                 return None;
             }
             (!claimed.contains(&hole_profile_source(profile)) && !claimed.contains(&profile.id))
