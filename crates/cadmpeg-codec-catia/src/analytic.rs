@@ -10,11 +10,11 @@
 //! decoded by `crate::families::standard::records::decode_curved` has a different layout, endianness,
 //! and axis reconstruction, and keeps its own reader.
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::{
     NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::wire::cursor::Cursor;

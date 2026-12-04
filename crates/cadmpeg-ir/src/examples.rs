@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
     derive_reference_direction, Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry,
@@ -22,6 +21,7 @@ use crate::subd::{
 use crate::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
 };
+use crate::units::FinitePoint3;
 use crate::units::{OrthonormalFrame3, UnitVector3};
 
 const EPS_EXAMPLES_DIRECTED_SUBD_SUM_E9: f64 = 1.0e-9;
@@ -46,7 +46,7 @@ pub enum ExampleError {
     LoopRing(#[from] crate::topology::LoopRingError),
     /// A shell had no admitted members.
     #[error(transparent)]
-    Shell(#[from] crate::features::selections::BodySelectionError),
+    Shell(#[from] crate::members::BodySelectionError),
 }
 
 macro_rules! cube_id {
@@ -71,35 +71,6 @@ type FaceDef = (
     (f64, f64, f64),
     [(usize, bool); 4],
 );
-
-/// [`unit_cube`] with one base feature.
-#[cfg(test)]
-pub(crate) fn unit_cube_with_feature() -> Result<CadIr, ExampleError> {
-    let mut ir = unit_cube()?;
-    let feature = crate::features::FeatureId::mint("synthetic:model:feature#base")
-        .map_err(|_| ExampleError::Geometry("the base feature has an identity"))?;
-    ir.model.features.push(crate::features::Feature {
-        product_definition: None,
-        id: feature,
-        ordinal: 0,
-        name: Some("Base Feature".to_owned()),
-        suppressed: Some(false),
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            crate::features::FeatureDefinition::Operation(
-                crate::features::FeatureOperation::Sketch {
-                    sketch: crate::features::SketchFeatureBinding::Unresolved,
-                },
-            ),
-        ),
-        native_ref: None,
-    });
-    Ok(ir)
-}
 
 /// A `10 mm` axis-aligned cube spanning the origin to `(10, 10, 10)`, with
 /// the root definition that lists its body (§8.1).

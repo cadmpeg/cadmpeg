@@ -53,6 +53,8 @@ use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{
     Feature, FeatureDefinition as DesignDefinition, FeatureOperation, OperationFamily,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
     SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
@@ -63,11 +65,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 use super::parameters::Entries;
 use super::profile_check;
@@ -1296,8 +1296,8 @@ fn needed_state_zero<'a>(
 mod tests {
     use super::endpoint_points;
     use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     #[test]
     fn coincident_block_instances_keep_separate_endpoint_points() {

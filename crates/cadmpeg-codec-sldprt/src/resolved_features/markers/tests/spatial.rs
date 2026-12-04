@@ -29,7 +29,7 @@ use crate::resolved_features::markers::reference_cells;
 use crate::resolved_features::markers::relation_bindings;
 use crate::resolved_features::markers::sketch_input_entities;
 use crate::resolved_features::markers::spatial_sketches;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::Point3;
 use std::collections::BTreeMap;
 
@@ -1368,10 +1368,8 @@ fn spatial_vertex_record_decodes_model_coordinates() {
     assert_eq!(
         crate::resolved_features::markers::spatial_vertex_coordinates(&payload),
         vec![
-            cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                1.25, -2.5, 3.75
-            ))
-            .expect("finite spatial vertex")
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.25, -2.5, 3.75))
+                .expect("finite spatial vertex")
         ]
     );
     payload[7 + 43] = 0x1e;

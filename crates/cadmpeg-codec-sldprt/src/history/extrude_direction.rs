@@ -625,7 +625,7 @@ fn evidence(
                     vertices
                         .get(cadmpeg_core::decode::index_from_u32(i))
                         .and_then(|p| cap.transform.apply_point(p.get()))
-                        .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+                        .map(cadmpeg_ir::units::FinitePoint3::get)
                 });
                 if let [Some(a), Some(b), Some(c)] = points {
                     if [a, b, c].iter().all(|p| {

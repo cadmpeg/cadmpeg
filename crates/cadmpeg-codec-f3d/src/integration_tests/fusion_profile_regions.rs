@@ -15,8 +15,7 @@ fn decoded(bytes: &[u8]) -> serde_json::Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     wire(result.ir())
 }
@@ -71,22 +70,11 @@ fn each_selected_profile_of_a_fusion_extrude_is_one_region() {
 /// The selected region and its hole in the decoded feature.
 #[test]
 fn a_selected_region_with_a_hole_keeps_its_hole() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(include_bytes!("../../../../corpus/f3d/region_C.f3d")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
-    let ir = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    let feature = ir["model"]["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|feature| feature["name"] == "Extrude1")
-        .unwrap();
-    let profile = &feature["definition"]["value"]["value"]["profile"]["value"];
-    assert_eq!(profile["kind"], "sketch_regions");
-    let regions = profile["value"]["regions"].as_array().unwrap();
-    assert_eq!(regions.len(), 1);
-    assert_eq!(regions[0]["hole_boundaries"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        region_holes(
+            include_bytes!("../../../../corpus/f3d/region_C.f3d"),
+            "Extrude1",
+        ),
+        [1],
+    );
 }
