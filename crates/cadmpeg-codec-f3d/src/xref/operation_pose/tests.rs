@@ -151,7 +151,7 @@ fn version_4_paths_project_the_final_matrix_in_the_named_frame() {
         ]);
         ir.model.occurrences.push(outer);
         let mut outer_reference = reference();
-        outer_reference.id = "outer".into();
+        outer_reference.id = "f3d:xref:reference#1-occurrence-1".into();
         outer_reference
             .placement_source
             .as_mut()
@@ -170,7 +170,7 @@ fn version_4_paths_project_the_final_matrix_in_the_named_frame() {
         ir.model.product_definitions = crate::tree::owned_by(&mut occurrences, &[Some(1), None]);
         ir.model.occurrences = occurrences;
         let ordinals = if path.len() == 1 { vec![7] } else { vec![7, 8] };
-        let body = path_ordinal_frame(&path, path.len() as u32, &ordinals);
+        let body = path_ordinal_frame(&path, u32::try_from(path.len()).unwrap(), &ordinals);
         let parsed = parse(&body).unwrap();
         assert_eq!(parsed.target_record_index, 10);
         let mut table = OperationTables::default();
