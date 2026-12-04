@@ -9,7 +9,7 @@ use super::{
 
 rewrite_record!(AnchoredVertexUse, []; {vertex, after, pcurves});
 rewrite_record!(Body, []; {id, kind, transform, name, color, visible, unstated});
-rewrite_scalar!(BodyKind);
+rewrite_enum!(BodyKind, []; {Solid, Sheet, Wire, General});
 rewrite_record!(Coedge, []; {id, owner_loop, edge, radial_next, sense, pcurves, use_curve});
 rewrite_record!(CoedgeUseCurve, []; {curve, parameter_range});
 rewrite_scalar!(Color);
@@ -44,12 +44,16 @@ rewrite_enum!(RegionUnstated, []; {
     Exterior {voids},
     Unclassified {shells},
 });
-rewrite_scalar!(Sense);
+rewrite_enum!(Sense, []; {Forward, Reversed});
 rewrite_record!(Shell, []; {id, region, members, unstated});
-rewrite_scalar!(Unstated);
+rewrite_enum!(Unstated, []; {Members});
 rewrite_enum!(ShellMember, []; {
     WireEdge {id},
     FreeVertex {id},
     Subd {id},
 });
 rewrite_record!(Vertex, []; {id, point, tolerance});
+
+one_zero_record!(Color; {r, g, b, a});
+one_zero_wrapper!(ParameterInterval);
+one_zero_wrapper!(IncreasingParameterInterval);

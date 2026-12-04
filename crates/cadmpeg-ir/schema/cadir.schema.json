@@ -7786,6 +7786,10 @@
                   "description": "The container's identity.",
                   "$ref": "#/$defs/ContainerId"
                 },
+                "name": {
+                  "description": "The user-visible name the source stores, `None` where the source\nstores none or the decoder reads none.",
+                  "type": "string"
+                },
                 "kind": {
                   "description": "What the ordered container is.",
                   "$ref": "#/$defs/OrderedKind"
@@ -7842,6 +7846,10 @@
                 "id": {
                   "description": "The container's identity.",
                   "$ref": "#/$defs/ContainerId"
+                },
+                "name": {
+                  "description": "The user-visible name the source stores, `None` where the source\nstores none or the decoder reads none.",
+                  "type": "string"
                 },
                 "kind": {
                   "description": "What the unordered container is.",
@@ -12841,7 +12849,7 @@
       ]
     },
     "Design": {
-      "description": "The design class's arenas: scopes, containers, features, sketches,\nparameters, spreadsheets, programs, configurations, arrangements,\npublications, and evaluations, and the names of the current\ngeometry.\n\nA record here keeps the id of the `model` record it restates, so\nthe design arenas are a namespace of their own.",
+      "description": "The design class's arenas: scopes, containers, features, sketches,\nparameters, spreadsheets, programs, configurations, arrangements,\npublications, and evaluations, and the names of the current\ngeometry.\n\nA scope shares the id of its product definition; the design arenas\nare a namespace of their own.",
       "type": "object",
       "properties": {
         "scopes": {

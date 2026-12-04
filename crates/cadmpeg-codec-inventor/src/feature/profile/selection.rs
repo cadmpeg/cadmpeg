@@ -65,8 +65,6 @@ impl ProfileIndex<'_> {
             regions: vec![crate::feature::maps::RegionRead::Loops {
                 outer: curves.iter().map(|curve| curve.id.clone()).collect(),
                 holes: Vec::new(),
-                table_outer: 0,
-                table_holes: Vec::new(),
             }],
         })
     }
@@ -172,7 +170,7 @@ impl ProfileIndex<'_> {
         ordinal: u32,
         sketch_ordinal: u32,
         sketch: &ReadSketch,
-    ) -> Option<Vec<cadmpeg_ir::sketches::SketchEntityId>> {
+    ) -> Option<Vec<cadmpeg_ir::design::ids::SketchEntityId>> {
         if self
             .incomplete_sketches
             .contains_key(&(token, sketch_ordinal))
@@ -262,10 +260,7 @@ impl ProfileIndex<'_> {
                     return None;
                 }
                 let (ids, geometry): (Vec<_>, Vec<_>) = found.into_iter().unzip();
-                reference = PathRead::Curves {
-                    sketch: sketch.id.clone(),
-                    curves: ids,
-                };
+                reference = PathRead::Curves { curves: ids };
                 spans = geometry;
                 resolved = true;
             }

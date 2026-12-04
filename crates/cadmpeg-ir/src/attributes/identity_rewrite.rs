@@ -171,3 +171,10 @@ rewrite_enum!(AttributeJson, []; {
     Object(field0),
 });
 rewrite_record!(SourceAttribute, []; {id, target, name, values});
+
+one_zero_enum!(AttributeTarget; {
+    Document, Body(value), Face(value), Shell(value), Loop(value), Coedge(value), Edge(value),
+    Vertex(value), Region(value), Surface(value), Curve(value), Point(value), Feature(value),
+    Sketch(value), Parameter(value), ProductDefinition(value), Occurrence(value),
+    Tessellation(value), Pmi(value), Drawing(value), Configuration(value), Record {arena, id},
+});

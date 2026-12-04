@@ -5,10 +5,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::TrimmedUse;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::ProjectionIndex;
 
@@ -177,10 +177,6 @@ pub(crate) enum RegionRead {
     Loops {
         outer: Vec<SketchEntityId>,
         holes: Vec<Vec<SketchEntityId>>,
-        /// Profile-table index of the exterior loop.
-        table_outer: u32,
-        /// Profile-table indices of the holes.
-        table_holes: Vec<u32>,
     },
     Trimmed {
         outer: Vec<BoundaryPiece>,

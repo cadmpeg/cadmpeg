@@ -1,116 +1,80 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::BTreeMap;
 
+use crate::feature::node::{Node, NodeKind, Nodes};
+use crate::feature::operation::{Operation, SplitTool};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
 use cadmpeg_ir::design::refs::RecordRef;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureContent, FeatureDefinition, FeatureOperation,
-    SketchFeatureBinding, UnresolvedFamily,
-};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::topology::Body;
 
 use super::*;
 use crate::test_support::root_part_ir;
 
-fn feature(key: &str, ordinal: u64, operation: FeatureOperation) -> LegacyFeature {
-    LegacyFeature {
-        product_definition: None,
-        id: FeatureId::mint(format!("inventor:design:feature#{key}")).expect("id"),
-        ordinal,
-        name: Some(key.to_owned()),
-        suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation)),
-        native_ref: Some(format!("inventor:pmdc:feature#{key}")),
+#[derive(Clone)]
+struct FeatureRead {
+    node: Node,
+    operation: Option<Operation>,
+}
+
+fn feature(key: &str, ordinal: u64, kind: NodeKind, operation: Option<Operation>) -> FeatureRead {
+    FeatureRead {
+        node: Node {
+            id: FeatureId::mint(format!("inventor:design:feature#{key}")).expect("id"),
+            record: format!("inventor:pmdc:feature#{key}"),
+            ordinal,
+            name: Some(key.to_owned()),
+            suppressed: Some(false),
+            placed: true,
+            below_end: false,
+            flat_pattern: false,
+            kind,
+        },
+        operation,
     }
 }
 
-fn extrude(key: &str, ordinal: u64) -> LegacyFeature {
+fn extrude(key: &str, ordinal: u64) -> FeatureRead {
     feature(
         key,
         ordinal,
-        FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Extrude,
-        },
+        NodeKind::Feature("InventorFeature".into()),
+        None,
     )
 }
 
-fn stored(key: &str, ordinal: u64) -> LegacyFeature {
-    feature(key, ordinal, FeatureOperation::StoredGeometry {})
+fn stored(key: &str, ordinal: u64) -> FeatureRead {
+    feature(
+        key,
+        ordinal,
+        NodeKind::Feature("InventorFeature".into()),
+        Some(Operation::Stored {
+            keys: Vec::new(),
+            bodies: Vec::new(),
+        }),
+    )
 }
 
-fn split(key: &str, ordinal: u64) -> LegacyFeature {
-    let operation = json::from_value(cadmpeg_core::json!({
-        "kind": "split_body",
-        "value": {
-            "targets": {"kind": "native", "value": "inventor:pmdc:property#target"},
-            "tool": {"kind": "faces", "value": {"kind": "native", "value": "inventor:pmdc:property#tool"}}
-        }
-    })).expect("split");
-    feature(key, ordinal, operation)
-}
-
-/// The splits and stored bodies these fixtures build, as the records the
-/// decoder notes.
-fn records(ir: &CadIr) -> BTreeMap<String, crate::feature::operation::Operation> {
-    use cadmpeg_ir::features::direct_edit::SplitBodyTool;
-    use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
-    let mut operations = BTreeMap::new();
-    for feature in &ir.model.features {
-        if let FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}) =
-            feature.evaluation.definition()
-        {
-            operations.insert(
-                feature.native_ref.clone().expect("native ref"),
-                crate::feature::operation::Operation::Stored {
-                    keys: Vec::new(),
-                    bodies: feature.evaluation.outputs().clone(),
-                },
-            );
-        }
-        let FeatureDefinition::Operation(FeatureOperation::SplitBody {
-            targets: BodySelection::Native(target),
-            tool: SplitBodyTool::Faces(FaceSelection::Native(surface)),
-            extend_tool,
-        }) = feature.evaluation.definition()
-        else {
-            continue;
-        };
-        let Some(key) = feature.native_ref.clone() else {
-            continue;
-        };
-        operations.insert(
-            key,
-            crate::feature::operation::Operation::SplitBody {
-                targets: crate::feature::maps::BodyOperand::one(target.clone()),
-                tool: crate::feature::operation::SplitTool::Surface {
-                    native: surface.clone(),
-                },
-                extend: *extend_tool,
+fn split(key: &str, ordinal: u64) -> FeatureRead {
+    feature(
+        key,
+        ordinal,
+        NodeKind::Feature("InventorFeature".into()),
+        Some(Operation::SplitBody {
+            targets: crate::feature::maps::BodyOperand::one("inventor:pmdc:property#target".into()),
+            tool: SplitTool::Surface {
+                native: "inventor:pmdc:property#tool".into(),
             },
-        );
-    }
-    operations
+            extend: None,
+        }),
+    )
 }
 
-fn sketch(key: &str, ordinal: u64) -> LegacyFeature {
-    feature(
-        key,
-        ordinal,
-        FeatureOperation::Sketch {
-            sketch: SketchFeatureBinding::Unresolved,
-        },
-    )
+fn sketch(key: &str, ordinal: u64) -> FeatureRead {
+    feature(key, ordinal, NodeKind::Sketch, None)
 }
 
 fn body(slot: u32) -> Body {
@@ -134,12 +98,40 @@ fn history_body(key: &str, ordinal: u32, consumed: bool, slot: u32) -> HeldBody 
 
 /// A part whose current geometry holds body slot 7, with `features` in its
 /// timeline.
-fn part(features: Vec<LegacyFeature>) -> CadIr {
+struct Fixture {
+    ir: CadIr,
+    nodes: Vec<Node>,
+    operations: BTreeMap<String, Operation>,
+}
+impl std::ops::Deref for Fixture {
+    type Target = CadIr;
+    fn deref(&self) -> &CadIr {
+        &self.ir
+    }
+}
+impl std::ops::DerefMut for Fixture {
+    fn deref_mut(&mut self) -> &mut CadIr {
+        &mut self.ir
+    }
+}
+
+fn part(features: Vec<FeatureRead>) -> Fixture {
     let mut ir = root_part_ir();
-    ir.model.features = features;
     ir.geometry.bodies.push(body(7));
     ir.model.product_definitions[0].bodies = vec![body(7).id];
-    ir
+    let mut nodes = Vec::new();
+    let mut operations = BTreeMap::new();
+    for feature in features {
+        if let Some(operation) = feature.operation {
+            operations.insert(feature.node.record.clone(), operation);
+        }
+        nodes.push(feature.node);
+    }
+    Fixture {
+        ir,
+        nodes,
+        operations,
+    }
 }
 
 /// A decoded state that holds `bodies`.
@@ -180,7 +172,7 @@ fn bound_history(
 }
 
 fn project_part(
-    ir: &mut CadIr,
+    ir: &mut Fixture,
     bodies: &[HeldBody],
     states: &BTreeMap<u32, StateRecords>,
 ) -> Vec<LossNote> {
@@ -190,7 +182,7 @@ fn project_part(
 /// Project `ir` and return the losses and the undecoded records that the
 /// stated states reference.
 fn project_retaining(
-    ir: &mut CadIr,
+    ir: &mut Fixture,
     bodies: &[HeldBody],
     states: &BTreeMap<u32, StateRecords>,
 ) -> (Vec<LossNote>, Vec<(u32, UnknownRecord)>) {
@@ -201,7 +193,7 @@ fn project_retaining(
 /// `document`, and return the losses and the undecoded records that the
 /// stated states reference.
 fn project_over(
-    ir: &mut CadIr,
+    ir: &mut Fixture,
     bodies: &[HeldBody],
     states: &BTreeMap<u32, StateRecords>,
     document: Vec<UnknownRecord>,
@@ -219,7 +211,7 @@ fn project_over(
 }
 
 fn project_with_evidence(
-    ir: &mut CadIr,
+    ir: &mut Fixture,
     history: Evidence<'_>,
     document: Vec<UnknownRecord>,
 ) -> (Vec<LossNote>, Vec<(u32, UnknownRecord)>) {
@@ -228,14 +220,16 @@ fn project_with_evidence(
     let (ctx, root) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
     let mut losses = Vec::new();
-    let operations = records(ir);
     let reads = super::super::Reads {
-        nodes: crate::test_support::records::read_with(&ir.model.features, &operations),
+        nodes: Nodes {
+            nodes: &ir.nodes,
+            operations: &ir.operations,
+        },
         ..super::super::Reads::EMPTY
     };
     super::super::project(
         &ctx,
-        ir,
+        &mut ir.ir,
         &crate::feature::FeatureInventory::default(),
         super::super::ParameterRecords::default(),
         reads,
@@ -243,10 +237,18 @@ fn project_with_evidence(
     )
     .expect("projection");
     fidelity
-        .attach_native_unknown_records(ir, "inventor", document, &ctx)
+        .attach_native_unknown_records(&mut ir.ir, "inventor", document, &ctx)
         .expect("document records");
     let mut retained = Vec::new();
-    super::project(&ctx, ir, history, &fidelity, &mut retained, &mut losses).expect("evaluations");
+    super::project(
+        &ctx,
+        &mut ir.ir,
+        history,
+        &fidelity,
+        &mut retained,
+        &mut losses,
+    )
+    .expect("evaluations");
     (losses, retained)
 }
 
@@ -420,11 +422,7 @@ fn a_base_state_the_current_geometry_holds_is_the_current_state() {
 #[test]
 fn a_rolled_back_split_enters_the_current_state() {
     let mut split = split("s", 1);
-    split.suppressed = Some(true);
-    split.source_properties.insert(
-        cadmpeg_core::text::NonBlankString::new("end_of_part".to_owned()).expect("key"),
-        "below".to_owned(),
-    );
+    split.node.below_end = true;
     let bodies = [history_body("s", 0, true, 7)];
     let mut ir = part(vec![extrude("a", 0), split]);
     let states = BTreeMap::from([(0, state(vec![body(7)]))]);
@@ -555,11 +553,7 @@ fn a_body_that_its_operation_cannot_name_is_charged() {
 #[test]
 fn a_held_split_without_an_active_state_is_charged_its_identifier() {
     let mut rolled_back = split("s", 1);
-    rolled_back.suppressed = Some(true);
-    rolled_back.source_properties.insert(
-        cadmpeg_core::text::NonBlankString::new("end_of_part".to_owned()).expect("key"),
-        "below".to_owned(),
-    );
+    rolled_back.node.below_end = true;
     let bodies = [history_body("s", 0, true, 7)];
     let mut ir = part(vec![extrude("a", 0), rolled_back.clone()]);
     let states = BTreeMap::from([(0, state(vec![body(7)]))]);
@@ -677,7 +671,7 @@ fn a_state_reports_an_unavailable_byte_image_without_claiming_a_difference() {
 /// The findings of a validation of `ir` that a resolved state references a
 /// record that it does not hold.
 fn unclosed(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
+    cadmpeg_ir::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()
@@ -935,9 +929,10 @@ fn the_active_state_is_named_without_a_history_body() {
         })
         .collect::<Vec<_>>();
     let final_base = features.last_mut().expect("final Base");
-    final_base
-        .evaluation
-        .set_outputs([body(7).id].into_iter().collect());
+    let Some(Operation::Stored { bodies, .. }) = &mut final_base.operation else {
+        panic!("stored")
+    };
+    bodies.push(body(7).id);
     let mut ir = part(features);
     let (losses, _) = project_with_evidence(
         &mut ir,
