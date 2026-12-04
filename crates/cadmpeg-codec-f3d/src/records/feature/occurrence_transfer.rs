@@ -48,7 +48,7 @@ impl DesignOccurrenceTransferIntent {
             DesignOccurrenceTransferMode::Copy => {
                 self.source_owner_component_record_index.is_none()
             }
-            DesignOccurrenceTransferMode::Reparent => self.source_transform.is_none(),
+            DesignOccurrenceTransferMode::Reparent => true,
         };
         let indices_nonzero = [
             self.relation_record_index,

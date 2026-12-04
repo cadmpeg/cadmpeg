@@ -287,7 +287,17 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 options.insert(key, NativeOption::Integer(Dimension::Literal(value)));
             }
         }
-        if let Some(transform) = intent.target_transform {
+        for (name, transform) in [
+            (
+                cadmpeg_ir::codec_name!("f3d:source_world_transform_cm"),
+                intent.source_transform,
+            ),
+            (
+                cadmpeg_ir::codec_name!("f3d:target_transform_cm"),
+                intent.target_transform,
+            ),
+        ] {
+            let Some(transform) = transform else { continue };
             let rows = transform
                 .rows()
                 .into_iter()
@@ -301,10 +311,7 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                         .map(NativeOption::List)
                 })
                 .collect::<Option<Vec<_>>>()?;
-            options.insert(
-                cadmpeg_ir::codec_name!("f3d:target_transform_cm"),
-                NativeOption::List(rows),
-            );
+            options.insert(name, NativeOption::List(rows));
         }
         if let Some(collection) = intent.target_owner_collection_record_index {
             options.insert(
@@ -313,7 +320,9 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
             );
         }
         if let Some(occurrence) = source.cut_occurrence {
-            source.unread.push("the earlier placement (DR-1193)");
+            if intent.source_transform.is_none() {
+                source.unread.push("the earlier placement (DR-1193)");
+            }
             let placement = intent.target_transform.and_then(|matrix| {
                 let transform = crate::design::components::neutral_affine(matrix)?;
                 let mut placement = construction::<kinds::Frame>(Vec::new(), None);
@@ -358,9 +367,11 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 options.insert(key, NativeOption::Integer(Dimension::Literal(value)));
             }
         }
-        source
-            .unread
-            .push("the transferred occurrence and earlier placement");
+        source.unread.push(if intent.source_transform.is_some() {
+            "the transferred occurrence"
+        } else {
+            "the transferred occurrence and earlier placement"
+        });
         return Some(FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:CutPaste"),
             native_options: options,

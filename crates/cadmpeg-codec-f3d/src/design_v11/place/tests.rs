@@ -511,3 +511,69 @@ fn an_unjoined_cut_paste_frame_keeps_the_full_operand_loss() {
     assert!(!stated.lost("DR-1193"));
     assert!(matches!(stated.operation, FeatureOperation::Native { .. }));
 }
+
+#[test]
+fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
+    for active_x in [30.0, 50.0] {
+        let scope = crate::test_support::cut_paste::scope_with_source_world();
+        let stream = crate::ids::native_stream(&scope.id).unwrap().to_owned();
+        let expected = [
+            [1.0, 0.0, 0.0, 5.0],
+            [0.0, 0.0, -1.0, -1.0],
+            [0.0, 1.0, 0.0, -1.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let intent = scope.occurrence_transfer_intent.as_ref().unwrap();
+        assert_eq!(intent.occurrence_record_index, Some(10));
+        assert_eq!(intent.source_transform.unwrap().rows(), expected);
+        let mut document = Document::new([scope]).occurrences(&["a"]);
+        document.records.xref_references.push(cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "id": "f3d:xref:reference#0", "ordinal": 0, "from": "root.f3d", "relative_path": "part.f3d",
+            "neutron_role": "role", "neutron_data": "",
+            "placement_source": {"stream": stream, "carrier_record_index": 10}
+        })).unwrap());
+        document.occurrences[0].native_ref =
+            cadmpeg_ir::native::native_record_id("f3d:xref:reference#0");
+        document.occurrences[0].transform = cadmpeg_ir::transform::Transform::affine([
+            [1.0, 0.0, 0.0, active_x],
+            [0.0, 1.0, 0.0, -20.0],
+            [0.0, 0.0, 1.0, 50.0],
+        ]);
+        let stated = document.stated();
+        assert!(!stated
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureDesignOperandOmitted.kind()));
+        let FeatureOperation::Place(place) = stated.operation else {
+            panic!("expected transfer")
+        };
+        assert_eq!(
+            place.native_options[&cadmpeg_ir::codec_name!("f3d:source_world_transform_cm")],
+            NativeOption::List(
+                expected
+                    .into_iter()
+                    .map(|row| NativeOption::List(
+                        row.into_iter()
+                            .map(|value| NativeOption::Real(Dimension::Literal(
+                                FiniteReal::new(value).unwrap()
+                            )))
+                            .collect()
+                    ))
+                    .collect()
+            )
+        );
+        let placement = place.placement.unwrap();
+        assert!(placement.resolved.is_none());
+        let [PostStep::Fixed(target)] = placement.after.as_slice() else {
+            panic!("target step")
+        };
+        assert_eq!(
+            target.affine_rows(),
+            [
+                [1.0, 0.0, 0.0, 30.0],
+                [0.0, 1.0, 0.0, -20.0],
+                [0.0, 0.0, 1.0, 50.0]
+            ]
+        );
+    }
+}

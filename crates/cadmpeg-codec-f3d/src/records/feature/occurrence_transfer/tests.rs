@@ -145,7 +145,7 @@ fn occurrence_transfer_intent_wire_keeps_unresolved_optionals_and_rejects_bad_in
         .remove("occurrence_transfer");
     changed["kind"] = "CutPaste".into();
     changed["occurrence_transfer_intent"]["mode"] = "reparent".into();
-    assert!(json::from_value::<DesignParameterScope>(changed).is_err());
+    assert!(json::from_value::<DesignParameterScope>(changed).is_ok());
 
     let mut unresolved = intent_scope();
     let intent = unresolved.occurrence_transfer_intent.as_mut().unwrap();

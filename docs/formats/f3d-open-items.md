@@ -432,15 +432,15 @@ it can bind a shorter run. The decoder binds only a run whose cardinality
 equals the operand count. The records of any other run stay unrepaired lost
 edge references.
 
-### DR-1193. CutPaste placement before an occurrence transfer
+### DR-1193. Source placement of compact CutPaste locators
 
-**Question.** Which reference and coordinate frame select the occurrence placement before a CutPaste transfer when its operand-path locator matrix equals its target placement?
+**Question.** Which frame and history state do the source matrices of the compact and typed CutPaste locator forms represent?
 
-**Known.** The CutPaste occurrence relation and the removal's earlier relation name the same Component occurrence carrier. Their paired records name different owner collections. The target scope placement is identity or a row-major matrix. The first operand-path locator can carry a matrix equal to that target placement and the carrier matrix; the second locator can carry identity. The two locators can name different occurrence paths. Matrix equality does not identify the history state or coordinate frame of the placement before the transfer.
+**Known.** The first locator of the 97-byte identity or 225-byte matrix wide form with prefix word `3` and discriminator `0` stores the occurrence's world placement before the transfer. Its second locator stores the destination owner's world frame. The scope matrix stores the target placement relative to that owner. An uncaptured move after the transfer can change the active world pose while these historical operands remain unchanged. Compact source locators have 62-byte identity or 190-byte matrix frames. Their matrices can equal the target scope matrix when the containing frame is identity. The frame of those compact matrices and of typed locator forms is not established by that equality.
 
-**Need.** Save one occurrence before and after CutPaste between two containing components with distinct rotations and translations. Keep the occurrence fixed in model space in one transfer and change its target placement in another. Compare the two locators, their ordered occurrence paths, both relation owners, the earlier relation's owning scope, and the carrier. Identify the placement before the transfer in the source owner's frame and the placement after the transfer in the target owner's frame.
+**Need.** Save a transfer with distinct rotated and translated source and destination owners in generations that write compact or typed source locators. Compare the locator matrices and occurrence paths with the source world pose, the source owner-local pose and the target pose. Repeat after an uncaptured move.
 
-**Note.** A joined transfer states the occurrence and target placement and retains the destination owner collection. It charges `feature.design-operand-omitted` for the earlier placement under DR-1193. An unjoined transfer keeps the loss for the transferred occurrence and earlier placement.
+**Note.** The decoder retains a recognized wide source world placement as `f3d:source_world_transform_cm`. The earlier-placement omission remains for the other forms.
 
 ### DR-472. CopyPaste source occurrence identity
 

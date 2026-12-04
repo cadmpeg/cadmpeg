@@ -423,7 +423,7 @@ pub(super) fn exact_occurrence_transfer(
     };
     let relation_index = *scope.reference_members().values().next()?;
     let (relation_at, occurrence_index, scope_index, target_owner) =
-        relation(bytes, records, relation_index, !is_cut)?;
+        relation(bytes, records, relation_index, true)?;
     if scope_index != scope.record_index || relation_at >= start {
         return None;
     }
@@ -504,7 +504,7 @@ pub(super) fn exact_occurrence_transfer(
         let paired = records.first_at_or_after(removal + 11, removal_index)?;
         let source_owner = owner(bytes, paired, removal_index)?;
         let (source_at, source_occurrence, _, source_relation_owner) =
-            relation(bytes, records, source_relation, false)?;
+            relation(bytes, records, source_relation, true)?;
         if source_at >= relation_at
             || source_occurrence != occurrence_index
             || source_relation_owner != source_owner
@@ -625,7 +625,14 @@ pub(crate) fn occurrence_transfer_intent(
     });
     let source_transform = copy_prefix
         .as_ref()
-        .and_then(|prefix| prefix.source_transform);
+        .and_then(|prefix| prefix.source_transform)
+        .or_else(|| {
+            cut_prefix
+                .as_ref()
+                .filter(|prefix| prefix.complete)
+                .and_then(|prefix| prefix.source_locator_record_index)
+                .and_then(|index| cut_source_world_placement(bytes, records, types, scope, index))
+        });
     let target_transform = copy_prefix
         .as_ref()
         .and_then(|prefix| prefix.target_transform)
@@ -642,7 +649,7 @@ pub(crate) fn occurrence_transfer_intent(
                 types,
                 relation,
                 Some(scope.record_index),
-                mode == DesignOccurrenceTransferMode::Copy,
+                true,
                 scope_at,
             )
         })
@@ -715,15 +722,14 @@ pub(crate) fn occurrence_transfer_intent(
             })
             .flatten(),
         target_owner_component_record_index,
-        source_transform: (mode == DesignOccurrenceTransferMode::Copy)
-            .then_some(source_transform)
-            .flatten(),
+        source_transform,
         target_transform,
     })
 }
 
 #[derive(Clone, Default)]
 struct CutPastePrefix {
+    source_locator_record_index: Option<u32>,
     relation_record_index: Option<u32>,
     table_relation_record_index: Option<u32>,
     removal_record_index: Option<u32>,
@@ -811,10 +817,11 @@ fn cut_paste_prefix_with_shift(
     prefix.removal_record_index = removal;
     let mut all_valid = removal_valid;
     prefix.progress = 2;
-    let Some((_, first_companion_valid)) = reference_field(&mut view) else {
+    let Some((source_locator, first_companion_valid)) = reference_field(&mut view) else {
         return prefix;
     };
     all_valid &= first_companion_valid;
+    prefix.source_locator_record_index = source_locator;
     prefix.progress = 3;
     let Some(companion_flag) = view.u8() else {
         return prefix;
@@ -1193,7 +1200,7 @@ fn cut_source_owner_component(
             types,
             source_relation_index,
             None,
-            false,
+            true,
             scope_at,
         ) else {
             continue;
@@ -1227,3 +1234,63 @@ fn cut_source_owner_component(
 
 #[cfg(test)]
 mod tests;
+
+fn cut_source_world_placement(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    types: &std::collections::HashMap<u64, (&str, u32)>,
+    scope: &DesignParameterScope,
+    index: u32,
+) -> Option<SketchPlacementMatrix> {
+    use crate::layout::assembly_wide_operand_path_locator as wide;
+    if !types
+        .get(&u64::from(index))?
+        .0
+        .eq_ignore_ascii_case("2E3AC990-483D-4A55-8662-C064B976A957")
+    {
+        return None;
+    }
+    let mut found = None;
+    for (at, end) in records.frames(index) {
+        if !matches!(end - at, 97 | 225) || u64::try_from(at).ok()? < scope.paired_byte_offset() {
+            continue;
+        }
+        let mut view = View::over_retained(bytes.get(..end)?);
+        view.seek(at + wide::ZERO_RUN_28)?;
+        if zeros(&mut view, wide::PREFIX_WORD - wide::ZERO_RUN_28).is_none()
+            || view.u32_le() != Some(3)
+            || zeros(
+                &mut view,
+                wide::NONZERO_RECORD_REFERENCE - wide::ZERO_RUN_13,
+            )
+            .is_none()
+            || reference(&mut view).is_none()
+        {
+            continue;
+        }
+        let matrix = match view.u8() {
+            Some(1) => SketchPlacementMatrix::IDENTITY,
+            Some(0) => {
+                let Some(matrix) = rigid_transform_at(bytes, at + wide::TRANSFORM) else {
+                    continue;
+                };
+                view.take(128)?;
+                matrix
+            }
+            _ => continue,
+        };
+        if view.u8() != Some(0)
+            || reference(&mut view) != Some(scope.record_index)
+            || reference(&mut view).is_none()
+            || view.u32_le() != Some(0)
+            || zeros(&mut view, 2).is_none()
+            || view.position() != end
+        {
+            continue;
+        }
+        if found.replace(matrix).is_some() {
+            return None;
+        }
+    }
+    found
+}

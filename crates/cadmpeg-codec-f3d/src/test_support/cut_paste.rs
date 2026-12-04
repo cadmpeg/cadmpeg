@@ -42,6 +42,14 @@ pub(crate) fn scope_with_references(
     shift: usize,
     typed: bool,
 ) -> DesignParameterScope {
+    fixture(identity, shift, typed, false)
+}
+
+pub(crate) fn scope_with_source_world() -> DesignParameterScope {
+    fixture(false, 0, false, true)
+}
+
+fn fixture(identity: bool, shift: usize, typed: bool, source_world: bool) -> DesignParameterScope {
     let mut bytes = Vec::new();
     header(&mut bytes, 3);
     header(&mut bytes, 6);
@@ -60,6 +68,9 @@ pub(crate) fn scope_with_references(
     header(&mut bytes, 14);
     bytes.extend_from_slice(&[0; 10]);
     reference(&mut bytes, 10, typed);
+    if source_world {
+        bytes.push(1);
+    }
     bytes.extend_from_slice(&[0; 2]);
     reference(&mut bytes, 99, typed);
     bytes.push(0);
@@ -124,6 +135,32 @@ pub(crate) fn scope_with_references(
         (if identity { 266 } else { 394 }) + shift + if typed { 320 } else { 0 }
     );
     header(&mut bytes, 21);
+    if source_world {
+        use crate::layout::assembly_wide_operand_path_locator as wide;
+        let locator = bytes.len();
+        header(&mut bytes, 22);
+        bytes.extend_from_slice(&[0; 28]);
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 13]);
+        reference(&mut bytes, 40, false);
+        bytes.push(0);
+        assert_eq!(bytes.len() - locator, wide::TRANSFORM);
+        let rows: [[f64; 4]; 4] = [
+            [1.0, 0.0, 0.0, 5.0],
+            [0.0, 0.0, -1.0, -1.0],
+            [0.0, 1.0, 0.0, -1.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        for value in rows.into_iter().flatten() {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.push(0);
+        reference(&mut bytes, 21, false);
+        reference(&mut bytes, 41, false);
+        bytes.extend_from_slice(&[0; 6]);
+        assert_eq!(bytes.len() - locator, 225);
+        header(&mut bytes, 40);
+    }
     let records = IndexedRecordOffsets::build(&bytes);
     let mut scope = parameter_scope::parse_parameter_scope(
         &bytes,
@@ -135,7 +172,7 @@ pub(crate) fn scope_with_references(
     .unwrap()
     .unwrap();
     scope.id = format!("f3d:Design/BulkStream.dat:design-parameter-scope#{start}");
-    let types = [
+    let mut types: std::collections::HashMap<_, _> = [
         (10, (OCCURRENCE_PLACEMENT_TYPE_GUID, 0)),
         (11, (COMPONENT_TYPE, 0)),
         (3, (COMPONENT_TYPE, 0)),
@@ -144,6 +181,9 @@ pub(crate) fn scope_with_references(
     ]
     .into_iter()
     .collect();
+    if source_world {
+        types.insert(22, ("2E3AC990-483D-4A55-8662-C064B976A957", 0));
+    }
     scope.occurrence_transfer_intent =
         occurrence_transfer::occurrence_transfer_intent(&bytes, &records, &scope, &types);
     scope

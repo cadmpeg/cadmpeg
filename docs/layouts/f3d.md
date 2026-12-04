@@ -16522,6 +16522,49 @@ Parsed by:
 | 113 | 8 | `zero_run` | `bytes[8]` | little | spec | The typed context owner tail |
 | 121 | 51 | `component_reference` | `bytes[51]` | little | spec | The typed context owner tail |
 
+## `cut_paste_wide_world_locator`
+
+Spec §3.1 · layout: byte offsets · size: 225 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 11 | 28 | `zero_run_28` | `bytes[28]` | little | spec | The CutPaste wide world locator |
+| 39 | 4 | `prefix_word` | `u32` | little | spec | The CutPaste wide world locator |
+| 43 | 13 | `zero_run_13` | `bytes[13]` | little | spec | The CutPaste wide world locator |
+| 56 | 11 | `construction_reference` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 67 | 1 | `identity_flag` | `u8` | little | spec | The CutPaste wide world locator |
+| 68 | 128 | `source_world_matrix` | `f64[16]` | little | spec | The CutPaste wide world locator |
+| 196 | 1 | `zero_separator` | `u8` | little | spec | The CutPaste wide world locator |
+| 197 | 11 | `scope_backlink` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 208 | 11 | `wrapper_reference` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 219 | 4 | `discriminator` | `u32` | little | spec | The CutPaste wide world locator |
+| 223 | 2 | `zero_tail` | `bytes[2]` | little | spec | The CutPaste wide world locator |
+
+## `cut_paste_wide_world_identity_locator`
+
+Spec §3.1 · layout: byte offsets · size: 97 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 11 | 28 | `zero_run_28` | `bytes[28]` | little | spec | The CutPaste wide world locator |
+| 39 | 4 | `prefix_word` | `u32` | little | spec | The CutPaste wide world locator |
+| 43 | 13 | `zero_run_13` | `bytes[13]` | little | spec | The CutPaste wide world locator |
+| 56 | 11 | `construction_reference` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 67 | 1 | `identity_flag` | `u8` | little | spec | The CutPaste wide world locator |
+| 68 | 1 | `zero_separator` | `u8` | little | spec | The CutPaste wide world locator |
+| 69 | 11 | `scope_backlink` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 80 | 11 | `wrapper_reference` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 91 | 4 | `discriminator` | `u32` | little | spec | The CutPaste wide world locator |
+| 95 | 2 | `zero_tail` | `bytes[2]` | little | spec | The CutPaste wide world locator |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
