@@ -101,7 +101,27 @@ fn decode_over_routes(
     let mut fell_through = Vec::new();
     for (index, route) in applicable.iter().enumerate() {
         let stated = refusal.note_count();
-        let output = (route.decode)(ctx, &scan, refusal)?;
+        let initial_refusal = refusal.clone();
+        let mut output = (route.decode)(ctx, &scan, refusal)?;
+        let mut standard_face_population = route.standard_face_population;
+        if route.standard_face_population
+            && output.as_ref().is_some_and(|out| {
+                out.ir.geometry.faces.is_empty()
+                    && out.ir.geometry.edges.is_empty()
+                    && out.ir.geometry.surfaces.is_empty()
+            })
+        {
+            let mut fallback_refusal = initial_refusal;
+            if let Some(fallback) =
+                families::try_decode_wire_fallback(ctx, &scan, &mut fallback_refusal)?
+            {
+                if !fallback.ir.geometry.edges.is_empty() {
+                    output = Some(fallback);
+                    *refusal = fallback_refusal;
+                    standard_face_population = false;
+                }
+            }
+        }
         if let Some(out) = output {
             return finish_decode(
                 ctx,
@@ -115,7 +135,7 @@ fn decode_over_routes(
                     given_up: out.given_up,
                     untyped: BTreeSet::new(),
                     admitted_model_entities: out.admitted_model_entities,
-                    standard_face_population: route.standard_face_population,
+                    standard_face_population,
                     fell_through: &fell_through,
                     refusal,
                 },

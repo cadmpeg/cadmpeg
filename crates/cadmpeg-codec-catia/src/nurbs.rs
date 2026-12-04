@@ -45,7 +45,7 @@ fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
 /// a refusal and the report can drop it, and N refusals in one document stay N
 /// notes. Every reader that records a refusal names its record, so each note
 /// carries a source location instead of a bare lane count.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct LaneRefusals {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Refused source records not yet given up.
@@ -71,7 +71,7 @@ pub(crate) struct SourceFrame<'a> {
     pub(crate) bytes: &'a [u8],
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct RefusedFrame {
     kind: &'static str,
     offset: usize,
