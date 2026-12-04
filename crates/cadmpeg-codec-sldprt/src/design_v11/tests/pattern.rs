@@ -94,7 +94,9 @@ fn pattern(
     let record = &native.feature_histories[0].features[1];
     let mut operands = stored.operands;
     if stored.plane_source {
-        operands.plane_sources.push(&native.feature_histories[0].features[0]);
+        operands
+            .plane_sources
+            .push(&native.feature_histories[0].features[0]);
     }
     objects.patterns.insert(record.id.clone(), operands);
     let (timeline, entries, typed) = typed_timeline_with(&ir, &native, None, objects);

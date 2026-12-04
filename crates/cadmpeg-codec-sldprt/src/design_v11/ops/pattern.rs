@@ -311,7 +311,9 @@ impl Reader<'_> {
             .filter(|feature| self.context.precedes(feature, &self.feature.id))
             .cloned()
             .and_then(|datum| {
-                picks::named(std::iter::once(Some(pick(PickTarget::FeatureResult(datum)))))
+                picks::named(std::iter::once(Some(pick(PickTarget::FeatureResult(
+                    datum,
+                )))))
             });
         let plane = match (datum, face) {
             (Some(datum), _) => {

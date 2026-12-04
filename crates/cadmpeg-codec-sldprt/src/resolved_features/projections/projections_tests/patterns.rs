@@ -133,8 +133,11 @@ fn mirror_compact_plane_source_selects_one_datum() {
     bytes[126..130].fill(0xff);
     lane.native_payload = bytes.into();
     let histories = [history.clone()];
-    let patterns = crate::resolved_features::patterns::pattern_operands(&histories, std::slice::from_ref(&lane))
-        .expect("pattern operands");
+    let patterns = crate::resolved_features::patterns::pattern_operands(
+        &histories,
+        std::slice::from_ref(&lane),
+    )
+    .expect("pattern operands");
     assert_eq!(
         patterns["pattern-native"].plane_sources,
         [&histories[0].features[0]]
