@@ -124,6 +124,14 @@ fn derived(
 ) -> DesignPlacedOccurrences {
     let stream = crate::ids::native_stream(&scope.id).unwrap_or_default();
     let mut placed = DesignPlacedOccurrences::default();
+    if stored.is_none() {
+        placed.unjoined.extend(
+            scope
+                .reference_members()
+                .values()
+                .map(|record| u64::from(*record)),
+        );
+    }
     for source in stored.map_or(&[][..], |stored| &stored.sources) {
         let occurrence = source
             .relation
