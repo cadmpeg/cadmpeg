@@ -14,10 +14,10 @@ use super::wire::{record_reads, Reads, StateRead};
 use super::{container_members, EditError};
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::parameter::{ParameterDefinition, ParameterOwner};
 use crate::design::refs::{Member, Position};
 use crate::document::Design;
-use crate::features::{FeatureId, ParameterId};
 use crate::ids::ProductDefinitionId;
 
 /// What a container states of the order of its members (§5.2).

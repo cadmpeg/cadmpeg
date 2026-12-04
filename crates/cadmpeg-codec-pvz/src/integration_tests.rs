@@ -139,7 +139,7 @@ fn decode_classifies_the_package_and_reports_an_undecodable_structure() {
     );
     assert!(result.ir().model.tessellations.is_empty());
 
-    let report = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -263,7 +263,7 @@ fn the_assembly_maps_to_products_placements_meshes_and_appearances() {
             cadmpeg_ir::unknown::part::record_unreadable_kind(),
         ]
     );
-    let report = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -636,7 +636,7 @@ fn exact_streams_become_solids_that_keep_their_tessellation() {
         "{exact:?}"
     );
     assert!(result.report().geometry_transferred());
-    let report = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     let serious: Vec<_> = report
         .findings
         .iter()
@@ -687,7 +687,7 @@ fn closed_and_open_shells_of_one_member_become_a_solid_and_a_sheet() {
         .map(|mesh| mesh.of.body().cloned())
         .collect();
     assert_eq!(meshes, [Some(solid.id.clone())]);
-    let report = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     let serious: Vec<_> = report
         .findings
         .iter()

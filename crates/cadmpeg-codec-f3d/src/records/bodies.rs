@@ -4,9 +4,9 @@
 use super::identity::NativeRecordId;
 use super::mesh::DesignMeshSceneBounds;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_body, BodyId, "body");

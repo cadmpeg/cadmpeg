@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::design::ids::SketchId;
 
 use super::Owned;
 use crate::design::datum::work_point_input_history_state_id;

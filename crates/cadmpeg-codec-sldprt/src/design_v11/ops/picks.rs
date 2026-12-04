@@ -7,12 +7,12 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
 };
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
     Selection,
 };
-use cadmpeg_ir::sketches::SketchId;
 
 use super::super::names::native;
 use super::super::read::selections::Stored;
@@ -290,8 +290,8 @@ fn bounded_edge(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::names::NameKind;
-    use cadmpeg_ir::features::FeatureId;
 
     fn name(list: &[u32]) -> Option<TopoName> {
         let [producer] = list else {

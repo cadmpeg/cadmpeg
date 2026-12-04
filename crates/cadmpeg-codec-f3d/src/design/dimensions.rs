@@ -60,8 +60,8 @@ fn dimension_instance_properties(parameter: &DesignParameter) -> BTreeMap<String
 
 /// A sketch constraint governed by a dimension parameter.
 fn dimension_constraint(
-    id: cadmpeg_ir::sketches::SketchConstraintId,
-    sketch: cadmpeg_ir::sketches::SketchId,
+    id: cadmpeg_ir::design::ids::SketchConstraintId,
+    sketch: cadmpeg_ir::design::ids::SketchId,
     definition: crate::design::sketches::SketchConstraintDefinition,
     driving: Option<bool>,
     native_ref: String,
@@ -377,7 +377,7 @@ fn project_all_dimension_constraints(
         |scope: &str,
          owner_record_index: u32,
          parameter: &DesignParameter,
-         parameter_id: &cadmpeg_ir::features::ParameterId| {
+         parameter_id: &cadmpeg_ir::design::ids::ParameterId| {
             governing_presentation_definition(
                 presentation_frames.iter().filter(|frame| {
                     native_stream(&frame.id) == Some(scope)
@@ -391,7 +391,7 @@ fn project_all_dimension_constraints(
             )
         };
     let sketch_for_geometry =
-        |scope: &str, indices: &[u32]| -> Option<cadmpeg_ir::sketches::SketchId> {
+        |scope: &str, indices: &[u32]| -> Option<cadmpeg_ir::design::ids::SketchId> {
             let projected_sketch = indices
                 .iter()
                 .filter_map(|record_index| projected.get(&(scope, *record_index)))
@@ -420,7 +420,7 @@ fn project_all_dimension_constraints(
             }
         };
     let sketch_for_owner_or_geometry =
-        |scope: &str, owner: u32, indices: &[u32]| -> Option<cadmpeg_ir::sketches::SketchId> {
+        |scope: &str, owner: u32, indices: &[u32]| -> Option<cadmpeg_ir::design::ids::SketchId> {
             if let Some(sketch) = sketches.get(&(scope, owner)) {
                 return Some(sketch.clone());
             }
@@ -471,7 +471,7 @@ fn project_all_dimension_constraints(
                             source_parameter: &DesignParameter,
                             indices: &[u32],
                             kind_mask: Option<u64>,
-                            parameter: cadmpeg_ir::features::ParameterId|
+                            parameter: cadmpeg_ir::design::ids::ParameterId|
      -> Option<Definition> {
         if !design_dimension_unit(source_parameter) {
             return None;
@@ -584,7 +584,7 @@ fn project_all_dimension_constraints(
     let exact_group_definition = |scope: &str,
                                   group: &DesignDimensionLocusGroup,
                                   parameter: &DesignParameter,
-                                  parameter_id: cadmpeg_ir::features::ParameterId|
+                                  parameter_id: cadmpeg_ir::design::ids::ParameterId|
      -> Option<Definition> {
         if !design_dimension_unit(parameter) {
             return None;
@@ -1528,7 +1528,7 @@ fn governing_presentation_definition<'a>(
     scope: &str,
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     let mut definitions = frames.filter_map(|frame| {
@@ -1550,7 +1550,7 @@ fn presentation_dimension_definition(
     frame: &crate::records::dimensions::DesignDimensionPresentationFrame,
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -1639,7 +1639,7 @@ fn presentation_dimension_definition(
 fn tangent_radius_dimension_definition(
     entity: &crate::design::sketches::SketchEntity,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -1665,7 +1665,7 @@ fn tangent_entity_distance_definition(
     first: &crate::design::sketches::SketchEntity,
     second: &crate::design::sketches::SketchEntity,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -1754,7 +1754,7 @@ fn explicit_linear_dimension_definition(
     first: &crate::design::sketches::SketchEntity,
     second: &crate::design::sketches::SketchEntity,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -1802,8 +1802,8 @@ fn preceding_incident_angular_dimension_definition(
     points: &[SketchPoint],
     curves: &[SketchCurveIdentity],
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
-    sketch: &cadmpeg_ir::sketches::SketchId,
-    parameter: (&DesignParameter, &cadmpeg_ir::features::ParameterId),
+    sketch: &cadmpeg_ir::design::ids::SketchId,
+    parameter: (&DesignParameter, &cadmpeg_ir::design::ids::ParameterId),
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -1886,9 +1886,9 @@ fn preceding_incident_angular_dimension_definition(
 /// owning sketch has the evaluated supporting-line angle.
 fn owner_scoped_angular_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -1942,7 +1942,7 @@ fn owner_scoped_angular_dimension_definition(
 fn parallel_group_axis_angle_definition(
     entities: &[&crate::design::sketches::SketchEntity],
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -1976,9 +1976,9 @@ fn parallel_group_axis_angle_definition(
 /// controlled by one linear parameter.
 fn concentric_circle_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::{
@@ -2053,9 +2053,9 @@ fn concentric_circle_dimension_definition(
 /// has the evaluated perpendicular separation.
 fn unique_point_line_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -2107,9 +2107,9 @@ fn unique_point_line_dimension_definition(
 /// pair has the evaluated supporting-line separation.
 fn unique_parallel_line_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -2153,9 +2153,9 @@ fn unique_parallel_line_dimension_definition(
 /// Resolve an owner-scoped distance between fragmented parallel line carriers.
 fn owner_scoped_parallel_line_set_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -2251,9 +2251,9 @@ fn owner_scoped_parallel_line_set_dimension_definition(
 /// Resolve the owner-scoped line lengths governed by one linear parameter.
 fn owner_scoped_line_length_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -2303,9 +2303,9 @@ fn owner_scoped_line_length_dimension_definition(
 /// Resolve the unique owner-scoped distance between solved point loci.
 fn unique_point_class_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -2414,9 +2414,9 @@ fn unique_point_class_dimension_definition(
 /// parameter.
 fn owner_scoped_radial_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -2473,7 +2473,7 @@ fn owner_scoped_radial_dimension_definition(
 
 pub(crate) fn constraint_parameters(
     definition: &crate::design::sketches::SketchConstraintDefinition,
-) -> impl Iterator<Item = &cadmpeg_ir::features::ParameterId> {
+) -> impl Iterator<Item = &cadmpeg_ir::design::ids::ParameterId> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
     let parameters = match definition {
@@ -3004,9 +3004,9 @@ pub(crate) fn project_spatial_dimension_constraints(
 
 fn owner_scoped_spatial_line_length_dimension_definition(
     entities: &[crate::design::sketches::SpatialSketchEntity],
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
@@ -3058,9 +3058,9 @@ fn owner_scoped_spatial_line_length_dimension_definition(
 
 fn unique_spatial_parallel_line_dimension_definition(
     entities: &[crate::design::sketches::SpatialSketchEntity],
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
@@ -3106,9 +3106,9 @@ fn unique_spatial_parallel_line_dimension_definition(
 fn owner_scoped_spatial_repeated_profile_line_distance_definition(
     entities: &[crate::design::sketches::SpatialSketchEntity],
     sketches: &[crate::design::sketches::SpatialSketch],
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
@@ -3170,9 +3170,9 @@ fn owner_scoped_spatial_repeated_profile_line_distance_definition(
 
 fn owner_scoped_spatial_parallel_line_set_dimension_definition(
     entities: &[crate::design::sketches::SpatialSketchEntity],
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     parameter: &DesignParameter,
-    parameter_id: &cadmpeg_ir::features::ParameterId,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
@@ -3282,7 +3282,7 @@ fn spatial_reflection_symmetry(
     native_state: Option<u64>,
     operands: &[crate::design::sketches::SketchNativeOperand],
     native_ref: Option<&str>,
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     spatial_by_record: &HashMap<(&str, u32), &crate::design::sketches::SpatialSketchEntity>,
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
@@ -3364,8 +3364,8 @@ fn spatial_counted_offset_dimension_definition(
         Option<u64>,
         &[crate::design::sketches::SketchNativeOperand],
     ),
-    measurement: (&cadmpeg_ir::features::ParameterId, f64, f64),
-    sketch: &cadmpeg_ir::sketches::SpatialSketchId,
+    measurement: (&cadmpeg_ir::design::ids::ParameterId, f64, f64),
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
     spatial_by_record: &HashMap<(&str, u32), &crate::design::sketches::SpatialSketchEntity>,
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
@@ -3645,7 +3645,7 @@ fn spatial_parallel_line_span_distance(
 
 fn repeated_linear_dimension(
     candidates: &[crate::design::sketches::SketchConstraintDefinition],
-    parameter: cadmpeg_ir::features::ParameterId,
+    parameter: cadmpeg_ir::design::ids::ParameterId,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::{
         SketchConstraintDefinition as Definition, SketchDistanceMeasurement as Measurement,
@@ -3704,7 +3704,7 @@ fn repeated_linear_dimension(
 
 fn locus_entity_id(
     locus: &crate::design::sketches::SketchLocus,
-) -> &cadmpeg_ir::sketches::SketchEntityId {
+) -> &cadmpeg_ir::design::ids::SketchEntityId {
     match locus {
         SketchLocus::Entity(entity)
         | SketchLocus::Start(entity)
@@ -3718,7 +3718,7 @@ pub(super) fn null_locus_dimension_definition(
     entity: &crate::design::sketches::SketchEntity,
     source_kind: &str,
     evaluated_value: f64,
-    parameter: cadmpeg_ir::features::ParameterId,
+    parameter: cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -3756,7 +3756,7 @@ fn radial_dimension_definition(
     entity: &crate::design::sketches::SketchEntity,
     source_kind: &str,
     evaluated_value: f64,
-    parameter: cadmpeg_ir::features::ParameterId,
+    parameter: cadmpeg_ir::design::ids::ParameterId,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     radial_dimension_definition_at_tolerance(entity, source_kind, evaluated_value, parameter, 0.0)
 }
@@ -3765,7 +3765,7 @@ fn radial_dimension_definition_at_tolerance(
     entity: &crate::design::sketches::SketchEntity,
     source_kind: &str,
     evaluated_value: f64,
-    parameter: cadmpeg_ir::features::ParameterId,
+    parameter: cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -3820,7 +3820,7 @@ fn radial_dimension_definition_at_tolerance(
 /// an arbitrary offset when the sketch contains several generated curves.
 fn annotation_offset_dimension_definition(
     frame: &DesignDimensionAnnotationFrame,
-    parameter: (&DesignParameter, &cadmpeg_ir::features::ParameterId),
+    parameter: (&DesignParameter, &cadmpeg_ir::design::ids::ParameterId),
     scope: &str,
     curves: &[SketchCurveIdentity],
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
@@ -3963,7 +3963,7 @@ fn radial_locus_dimension_definition(
     all_entities: &[crate::design::sketches::SketchEntity],
     source_kind: &str,
     evaluated_value: f64,
-    parameter: &cadmpeg_ir::features::ParameterId,
+    parameter: &cadmpeg_ir::design::ids::ParameterId,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -4641,8 +4641,8 @@ fn indirect_angular_lines(
     evaluated_value: f64,
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
 ) -> Option<(
-    cadmpeg_ir::sketches::SketchEntityId,
-    cadmpeg_ir::sketches::SketchEntityId,
+    cadmpeg_ir::design::ids::SketchEntityId,
+    cadmpeg_ir::design::ids::SketchEntityId,
 )> {
     let pair = (|| {
         let [first, second] = operands else {
@@ -4712,7 +4712,7 @@ fn indirect_angular_lines(
 fn oriented_annotation_point_dimension(
     frame: &DesignDimensionAnnotationFrame,
     [first, second]: [&crate::design::sketches::SketchEntity; 2],
-    (parameter, parameter_id): (&DesignParameter, &cadmpeg_ir::features::ParameterId),
+    (parameter, parameter_id): (&DesignParameter, &cadmpeg_ir::design::ids::ParameterId),
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -4779,7 +4779,7 @@ fn oriented_annotation_point_dimension(
 fn directional_point_dimension(
     entities: &[&crate::design::sketches::SketchEntity],
     evaluated_mm: f64,
-    parameter: cadmpeg_ir::features::ParameterId,
+    parameter: cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -4822,9 +4822,9 @@ fn directional_point_dimension(
 
 fn recipe_linear_dimension_candidates(
     entities: &[crate::design::sketches::SketchEntity],
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     evaluated_mm: f64,
-    parameter: &cadmpeg_ir::features::ParameterId,
+    parameter: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Vec<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -4913,11 +4913,11 @@ fn recipe_linear_dimension_candidates(
 
 fn recipe_dimension_candidate_entities(
     candidates: &[crate::design::sketches::SketchConstraintDefinition],
-) -> Vec<cadmpeg_ir::sketches::SketchEntityId> {
+) -> Vec<cadmpeg_ir::design::ids::SketchEntityId> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
     let mut entities = Vec::new();
-    let mut add = |entity: &cadmpeg_ir::sketches::SketchEntityId| {
+    let mut add = |entity: &cadmpeg_ir::design::ids::SketchEntityId| {
         if !entities.contains(entity) {
             entities.push(entity.clone());
         }
@@ -4949,13 +4949,13 @@ fn recipe_dimension_candidate_entities(
 fn recipe_extension_point_dimension(
     candidates: &[crate::design::sketches::SketchConstraintDefinition],
     entities: &[crate::design::sketches::SketchEntity],
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
     let sketch_entities = || entities.iter().filter(|entity| &entity.sketch == sketch);
     let lines = || sketch_entities().filter_map(|entity| Some((entity, line_segment(entity)?)));
-    let point = |id: &cadmpeg_ir::sketches::SketchEntityId| {
+    let point = |id: &cadmpeg_ir::design::ids::SketchEntityId| {
         sketch_entities().find_map(|entity| match entity.geometry {
             SketchGeometry::Curve(PlanarCurve::Point(position)) if entity.id() == id => {
                 Some(position.get())
@@ -5077,7 +5077,7 @@ fn parallel_line_separation(
 fn linear_diameter(
     [first, second]: [&crate::design::sketches::SketchEntity; 2],
     expected_mm: f64,
-    parameter: cadmpeg_ir::features::ParameterId,
+    parameter: cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     let distance =
@@ -5862,10 +5862,8 @@ fn line_angle_matches(
     let second_du = second_end.u - second_start.u;
     let second_dv = second_end.v - second_start.v;
     let unit = |du, dv| {
-        cadmpeg_ir::features::geometry::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
-            du, dv, 0.0,
-        ))
-        .and_then(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero)
+        cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(du, dv, 0.0))
+            .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
     };
     let Some(first) = unit(first_du, first_dv) else {
         return false;
@@ -6157,13 +6155,13 @@ fn parallel_line_offset(
     {
         return None;
     }
-    let source_direction = cadmpeg_ir::features::geometry::FiniteVector3::new(
-        cadmpeg_ir::math::Vector3::new(source_du, source_dv, 0.0),
-    )?
+    let source_direction = cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
+        source_du, source_dv, 0.0,
+    ))?
     .unit_nonzero()?;
-    let result_direction = cadmpeg_ir::features::geometry::FiniteVector3::new(
-        cadmpeg_ir::math::Vector3::new(result_du, result_dv, 0.0),
-    )?
+    let result_direction = cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
+        result_du, result_dv, 0.0,
+    ))?
     .unit_nonzero()?;
     let parallel_error = source_direction.cross(result_direction).norm();
     if parallel_error > EPS_DIMENSIONS_PARALLEL_LINE_OFFSET_E9 {
@@ -6339,7 +6337,7 @@ fn reflect_point(point: Point2, axis_start: Point2, axis_end: Point2) -> Option<
     if direction.norm() <= EPS_REFLECTION_AXIS_LENGTH {
         return None;
     }
-    let unit = cadmpeg_ir::features::geometry::FiniteVector3::new(direction)?.unit_nonzero()?;
+    let unit = cadmpeg_ir::units::FiniteVector3::new(direction)?.unit_nonzero()?;
     let normal = Point2::new(-unit.y, unit.x);
     let distance = normal
         .u

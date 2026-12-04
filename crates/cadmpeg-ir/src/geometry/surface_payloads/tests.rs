@@ -862,7 +862,6 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
         RevolutionSurfaceConstructionWire, SumSurfaceConstruction, SumSurfaceConstructionWire,
         TaperSurfaceConstruction, TaperSurfaceConstructionWire,
     };
-    use crate::features::geometry::FinitePoint3;
     use crate::geometry::deformable_surfaces::{
         DeformableSurfaceConstruction, DeformableSurfaceData,
     };
@@ -873,6 +872,7 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
     };
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
+    use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
     // One value per float field family the shared revision-gated form carries.
@@ -1415,9 +1415,9 @@ fn the_blend_admission_refuses_a_non_finite_radius_law() {
 #[test]
 fn an_axis_revolution_replaces_its_origin_and_keeps_the_admitted_direction() {
     use super::AxisRevolutionSurfaceConstruction;
-    use crate::features::geometry::FinitePoint3;
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
+    use crate::units::FinitePoint3;
 
     let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
     let direction = Vector3::new(0.0, 0.6, 0.8);
@@ -1450,10 +1450,10 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
     use super::{
         admit_revolution_axis, RevolutionSurfaceConstruction, RevolutionSurfaceConstructionWire,
     };
-    use crate::features::geometry::FinitePoint3;
     use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
+    use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
     let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
@@ -1537,8 +1537,8 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
 #[test]
 fn admitted_revolution_axis_keeps_its_finite_origin_and_unit_refusal() {
     use super::{admit_revolution_axis, admit_revolution_axis_from_parts};
-    use crate::features::geometry::{FinitePoint3, FiniteVector3};
     use crate::math::{Point3, Vector3};
+    use crate::units::{FinitePoint3, FiniteVector3};
 
     let origin = Point3::new(1.0, 2.0, 3.0);
     for direction in [Vector3::new(0.0, 0.0, 1.0), Vector3::new(0.0, 0.0, 2.0)] {
@@ -1555,9 +1555,9 @@ fn admitted_revolution_axis_keeps_its_finite_origin_and_unit_refusal() {
 #[test]
 fn a_revolution_replaces_its_origin_and_keeps_the_admitted_fields() {
     use super::RevolutionSurfaceConstruction;
-    use crate::features::geometry::FinitePoint3;
     use crate::ids::CurveId;
     use crate::math::Point3;
+    use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
     let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
@@ -1591,12 +1591,12 @@ fn a_revolution_replaces_its_origin_and_keeps_the_admitted_fields() {
 #[test]
 fn revolution_refusals_name_the_cache_form_first_then_each_interval() {
     use super::RevolutionSurfaceConstruction;
-    use crate::features::geometry::FinitePoint3;
     use crate::geometry::legacy_cache::CacheContract;
     use crate::geometry::revision_forms::{
         RevisionCacheForm, RevisionSurfaceForm, RevisionSurfaceParameterization,
     };
     use crate::ids::CurveId;
+    use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
     let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
@@ -1666,9 +1666,9 @@ fn revolution_refusals_name_the_cache_form_first_then_each_interval() {
 #[test]
 fn a_legacy_revolution_from_admitted_parts_matches_its_raw_admission() {
     use super::RevolutionSurfaceConstruction;
-    use crate::features::geometry::FinitePoint3;
     use crate::ids::CurveId;
     use crate::topology::IncreasingParameterInterval;
+    use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
     let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
@@ -1708,11 +1708,11 @@ fn a_legacy_revolution_from_admitted_parts_matches_its_raw_admission() {
 #[test]
 fn a_legacy_extrusion_from_admitted_parts_matches_its_raw_admission() {
     use super::ExtrusionSurfaceConstruction;
-    use crate::features::geometry::{FinitePoint3, FiniteVector3};
     use crate::geometry::legacy_cache::{CacheContract, FitTolerance, LegacyCache};
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
     use crate::topology::IncreasingParameterInterval;
+    use crate::units::{FinitePoint3, FiniteVector3};
     use crate::units::{FiniteVector, UnitVector3};
 
     let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();

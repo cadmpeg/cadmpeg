@@ -100,7 +100,7 @@ fn unlisted_and_inconsistent_arcs_retain_their_records_with_a_pinned_graph_loss(
     for (listed, radius, sketches, entities, arcs, retained) in [
         (true, 1.0, 1, 4, 1, None),
         (false, 1.0, 1, 3, 0, Some((0, 1))),
-        (true, 2.0, 0, 0, 0, Some((1, 4))),
+        (true, 2.0, 1, 0, 0, Some((1, 4))),
     ] {
         let bytes = arc_envelope(listed, radius);
         let decoded = InventorCodec
@@ -126,6 +126,10 @@ fn unlisted_and_inconsistent_arcs_retain_their_records_with_a_pinned_graph_loss(
                 matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Sketch(id) if id == &sketch.id)
             );
             assert_eq!(feature.native_ref, sketch.native_ref);
+            assert_eq!(
+                feature.unstated,
+                (retained == Some((1, 4))).then_some(cadmpeg_ir::topology::Unstated::Members)
+            );
             let group = ir
                 .design
                 .containers

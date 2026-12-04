@@ -11,10 +11,10 @@ use crate::design::feature::{Feature, FeatureOperation, Link, OperationFamily};
 use crate::design::ops::datum::{Datum, DatumElement};
 use crate::design::refs::Member;
 use crate::document::{ArenaName, CadIr, ScopeViolation};
-use crate::features::geometry::FinitePoint3;
 use crate::ids::Identity;
 use crate::math::Point3;
 use crate::report::Severity;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use crate::validate::design::fixture::{
     assert_finding, assert_no_design_finding, configuration, design_findings, document, feature,
@@ -25,7 +25,7 @@ use crate::NativeRecord;
 #[test]
 fn the_baseline_document_breaks_no_rule() {
     let ir = document();
-    let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(&ir).unwrap();
     assert!(report.findings.is_empty(), "{:#?}", report.findings);
 }
 
@@ -277,11 +277,10 @@ fn a_design_native_ref_with_no_held_namespace_is_reported() {
 fn design_ids_have_a_known_scope_qualifier() {
     let mut ir = document();
     let mut record = unresolved("qualified", OperationFamily::Datum);
-    record.id = crate::FeatureId::mint("test:missing@design:feature#qualified").unwrap();
+    record.id =
+        crate::design::ids::FeatureId::mint("test:missing@design:feature#qualified").unwrap();
     ir.design.features.push(record);
-    let findings = crate::validate::validate_neutral(&ir, Vec::new())
-        .unwrap()
-        .findings;
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
     assert!(findings
         .iter()
         .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));
@@ -289,9 +288,7 @@ fn design_ids_have_a_known_scope_qualifier() {
     ir.design
         .features
         .push(unresolved("qualified", OperationFamily::Datum));
-    let findings = crate::validate::validate_neutral(&ir, Vec::new())
-        .unwrap()
-        .findings;
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
     assert!(!findings
         .iter()
         .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));
@@ -316,11 +313,9 @@ fn design_ids_have_a_known_scope_qualifier() {
         .product_definitions
         .sort_by(|left, right| left.id.cmp(&right.id));
     let mut held = unresolved("held", OperationFamily::Datum);
-    held.id = crate::FeatureId::mint("test:pin@design:feature#held").unwrap();
+    held.id = crate::design::ids::FeatureId::mint("test:pin@design:feature#held").unwrap();
     ir.design.features.push(held);
-    let findings = crate::validate::validate_neutral(&ir, Vec::new())
-        .unwrap()
-        .findings;
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
     assert!(!findings
         .iter()
         .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));

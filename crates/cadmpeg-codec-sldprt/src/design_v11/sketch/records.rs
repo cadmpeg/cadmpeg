@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use cadmpeg_ir::features::{FeatureId, ParameterId};
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 
 use crate::design_read::nodes::Node;
 use crate::design_read::parameters::Parameter;

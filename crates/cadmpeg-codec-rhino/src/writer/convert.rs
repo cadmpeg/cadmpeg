@@ -556,11 +556,11 @@ fn meeting_gap(before: &NurbsCurve, after: &NurbsCurve) -> Result<MeetingGap, St
     let end = before
         .pole_rows()
         .point_at(before.pole_count() - 1)
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get);
+        .map(cadmpeg_ir::units::FinitePoint3::get);
     let start = after
         .pole_rows()
         .point_at(0)
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get);
+        .map(cadmpeg_ir::units::FinitePoint3::get);
     let (Some(end), Some(start)) = (end, start) else {
         return Err("a component has no control point".into());
     };
@@ -1450,7 +1450,7 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
         let reach = PositiveLength::new(gap.reach.next_up())?;
         points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(gap.midpoint)?,
+            cadmpeg_ir::units::FinitePoint3::new(gap.midpoint)?,
             None,
         ));
         vertices.push(Vertex {

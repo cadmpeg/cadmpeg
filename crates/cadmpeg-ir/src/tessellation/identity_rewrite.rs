@@ -34,7 +34,7 @@ rewrite_enum!(TessellationMesh<P, N>, [P, N]; {
 });
 rewrite_record!(TessellationTextureAssignment, []; {source_id, texture, triangles});
 rewrite_record!(TessellationTriangleGroup, []; {source_id, face, triangles});
-rewrite_scalar!(TextureCoordinateAddressing);
+rewrite_enum!(TextureCoordinateAddressing, []; {Vertex, Corner});
 rewrite_record!(TextureCoordinates, []; {name, addressing, values});
-rewrite_scalar!(ColorAddressing);
+rewrite_enum!(ColorAddressing, []; {Vertex, Corner, Triangle});
 rewrite_record!(MeshColors, []; {addressing, values});
