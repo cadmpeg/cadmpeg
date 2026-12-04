@@ -355,8 +355,7 @@ Current codec routes:
   `retained_bytes_available()`.
 - FreeCAD link-array occurrences are admitted against `max_entities` before
   any is built. Sketch profile chaining has one `WorkBudget` per sketch; a
-  sketch that exhausts it keeps no profiles and reports
-  `sketch.profile-matching-bounded`, and later sketches still chain.
+  sketch that exhausts it keeps no profiles, and later sketches still chain.
 - Creo relation string text is working storage, not retained bytes: native
   record text is charged when it is serialized. Relation evaluation bounds it
   with local text caps that drop the value and report

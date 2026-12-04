@@ -828,8 +828,6 @@ impl CodecBackend for FcstdCodec {
         });
         let mut source_fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
         let mut geometry_transferred = false;
-        let mut stored_sketches = design::v11::sketches::StoredSketches::default();
-        let mut read_features = Vec::new();
         let mut design_native_losses = Vec::new();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
@@ -1003,6 +1001,8 @@ impl CodecBackend for FcstdCodec {
             )?;
             let intermediate =
                 design::intermediate_payloads(&graph.objects, &graph.properties, &shape_payloads);
+            let mut stored_sketches = design::v11::sketches::StoredSketches::default();
+            let mut read_features = Vec::new();
             let mut read = design::FileParameters {
                 parameters: Vec::new(),
                 sheets: Vec::new(),
@@ -1015,7 +1015,6 @@ impl CodecBackend for FcstdCodec {
                     parameters: stated,
                     features,
                     native_losses,
-                    copies,
                 } = design::transfer(
                     ctx,
                     &ir,
@@ -1045,7 +1044,6 @@ impl CodecBackend for FcstdCodec {
                         .map(|intermediate| crate::native::id_key(&intermediate.payload.id))
                         .collect(),
                 );
-                design::arenas::fill(copies, &read, &read_features, &mut ir.model)?;
             }
             let measurements = drawing_content::transfer(
                 ctx,
@@ -1209,6 +1207,9 @@ impl CodecBackend for FcstdCodec {
                 &graph.properties,
                 &mut transfer_losses,
             )?;
+            if ctx.depth() >= DecodeDepth::Design {
+                design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);
+            }
             // A persistent name binds the record of the current model it names;
             // the records of other states are not bound.
             let stated = design::v11::states::record_ids(&ir.geometry)

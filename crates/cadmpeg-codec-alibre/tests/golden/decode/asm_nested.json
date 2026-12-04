@@ -5228,6 +5228,24 @@
             "record_index": 6
           }
         ],
+        "inclusions": [
+          {
+            "guid": "5D0E9423-DD53-4DC1-A153-05891E5704BF",
+            "id": "alibre:m1@model:inclusion#5D0E9423-DD53-4DC1-A153-05891E5704BF"
+          },
+          {
+            "guid": "615DEADA-B1A9-4459-9ACB-07C2D227EEEC",
+            "id": "alibre:m1@model:inclusion#615DEADA-B1A9-4459-9ACB-07C2D227EEEC"
+          },
+          {
+            "guid": "00466848-BF40-4288-8BE7-C5A5DF66FC11",
+            "id": "alibre:model:inclusion#00466848-BF40-4288-8BE7-C5A5DF66FC11"
+          },
+          {
+            "guid": "4E2F0B49-450E-4691-A6AB-5B410E3B43B9",
+            "id": "alibre:model:inclusion#4E2F0B49-450E-4691-A6AB-5B410E3B43B9"
+          }
+        ],
         "mesh_surface_sentinels": [],
         "tolerant_coedge_parameters": [],
         "tolerant_edge_tails": [],
@@ -6904,7 +6922,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "65f62b1d95740d2b7d7a1b993b1dd1bd3894bdfbd29cf9f7771428abec6fd981",
+    "content_digest": "4ce68dad712d8f1dcd28bca6cf7066270a0c4845c88eac1b8a6daf3ee19d3467",
     "decode_digest": "e71d533bcaf22eefc813ae6348b0723263450dcd4e595a14abbc7f90f244cbcc",
     "file_digests": {},
     "retained_records": {},

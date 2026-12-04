@@ -709,11 +709,6 @@ pub(crate) fn own_once(
                     definition.bodies.push(body.clone());
                 }
             }
-            for sketch in &placing.sketches {
-                if !definition.sketches.contains(sketch) {
-                    definition.sketches.push(sketch.clone());
-                }
-            }
             definition.occurrences = listed(from);
         } else if reached_owners.contains(&index) {
             definition.occurrences = listed(index);
@@ -789,7 +784,7 @@ pub(crate) fn own_once(
             source
                 .native_ref
                 .as_ref()
-                .and_then(|id| native_keys.get(id))
+                .and_then(|id| native_keys.get(id.as_str()))
                 .cloned()
                 .or_else(|| {
                     let parent = nodes[at].parent.map(|p| &occurrences[nodes[p].occurrence]);

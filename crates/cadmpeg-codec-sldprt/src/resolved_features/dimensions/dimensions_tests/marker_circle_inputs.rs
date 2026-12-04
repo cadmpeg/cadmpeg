@@ -9,7 +9,7 @@ use crate::records::{
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
 };
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;

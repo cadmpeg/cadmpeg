@@ -6,8 +6,7 @@ use super::super::{
 };
 
 use super::*;
-use crate::test_support::sketches::Projected;
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
+use crate::sketch::SketchProjection as Projected;
 
 fn located<T>(value: T, type_id: [u8; 16], ordinal: u32) -> Located<T> {
     Located::new(
@@ -72,27 +71,29 @@ fn polygon_controls_keep_edge_lines_and_native_relation_losses() {
         .push(located(relation, POLYGON_RELATION_TYPE, 12));
     add_members(&mut inventory, &[12, 13]);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
-    assert_eq!(projected.entities.len(), 8);
-    assert!(projected.entities.iter().all(|entity| !matches!(
-        entity.geometry.definition(),
-        SketchGeometryDefinition::Native { .. }
-    )));
+    assert_eq!(projected.reads.sketches.len(), 1);
+    assert_eq!(projected.reads.entities.len(), 8);
+    assert!(projected
+        .reads
+        .entities
+        .iter()
+        .all(|entity| entity.curve.planar.is_some()));
     assert_eq!(
         projected
+            .reads
             .entities
             .iter()
             .filter(|entity| matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Line { .. }
+                entity.curve.planar.as_ref(),
+                Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. })
             ))
             .count(),
         4
     );
-    assert_eq!(projected.sketches[0].profiles[0].len(), 4);
+    assert_eq!(projected.reads.sketches[0].profiles[0].len(), 4);
     assert_eq!(projected.unresolved_entities, 1);
     assert_eq!(projected.unresolved_constraints, 1);
-    assert!(projected.constraints.is_empty());
+    assert!(projected.reads.constraints.is_empty());
     let graph_loss = super::super::graph_loss(
         projected.unresolved_sketches,
         projected.unresolved_entities,
@@ -167,9 +168,9 @@ fn a_polygon_control_relation_keeps_the_sketch_closed_and_stays_a_native_constra
         .push(located(control, POLYGON_CONTROL_TYPE, 11));
     add_members(&mut inventory, &[12]);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
-    assert_eq!(projected.entities.len(), 8);
-    assert!(projected.constraints.is_empty());
+    assert_eq!(projected.reads.sketches.len(), 1);
+    assert_eq!(projected.reads.entities.len(), 8);
+    assert!(projected.reads.constraints.is_empty());
     assert_eq!(projected.unresolved_sketches, 0);
     assert_eq!(projected.unresolved_constraints, 1);
 }
@@ -179,8 +180,8 @@ fn a_polygon_control_member_without_a_record_keeps_the_sketch_unresolved() {
     let (mut inventory, _) = closed_square_inventory();
     add_members(&mut inventory, &[12]);
     let projected = projection(&inventory);
-    assert!(projected.sketches.is_empty());
-    assert!(projected.entities.is_empty());
+    assert!(projected.reads.sketches.is_empty());
+    assert!(projected.reads.entities.is_empty());
     assert_eq!(projected.unresolved_sketches, 1);
 }
 
@@ -198,7 +199,7 @@ fn a_polygon_control_member_listed_twice_keeps_the_sketch_unresolved() {
         .constraints
         .push(located(control, POLYGON_CONTROL_TYPE, 11));
     add_members(&mut inventory, &[12, 12]);
-    assert!(projection(&inventory).sketches.is_empty());
+    assert!(projection(&inventory).reads.sketches.is_empty());
 }
 
 #[test]
@@ -256,18 +257,20 @@ fn block_inventory() -> SketchInventory {
 fn block_members_and_groups_keep_placed_curves_without_native_entities() {
     let inventory = block_inventory();
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
-    assert_eq!(projected.entities.len(), 10);
-    assert!(projected.entities.iter().all(|entity| !matches!(
-        entity.geometry.definition(),
-        SketchGeometryDefinition::Native { .. }
-    )));
+    assert_eq!(projected.reads.sketches.len(), 1);
+    assert_eq!(projected.reads.entities.len(), 10);
     assert!(projected
+        .reads
         .entities
         .iter()
-        .any(|entity| entity.id().as_str() == "inventor:design:sketch-entity#segment-11-21"));
+        .all(|entity| entity.curve.planar.is_some()));
+    assert!(projected
+        .reads
+        .entities
+        .iter()
+        .any(|entity| entity.id.as_str() == "inventor:design:sketch-entity#segment-11-21"));
     assert_eq!(projected.unresolved_constraints, 1);
-    assert!(projected.constraints.is_empty());
+    assert!(projected.reads.constraints.is_empty());
     assert_eq!(projected.unresolved_entities, 7);
     let losses = curve::native_losses(&inventory.entities);
     assert_eq!(losses.len(), 2);
@@ -283,8 +286,8 @@ fn unknown_grammar_and_duplicate_members_keep_the_sketch_unresolved() {
         let (mut inventory, _) = closed_square_inventory();
         add_members(&mut inventory, indices);
         let projected = projection(&inventory);
-        assert!(projected.sketches.is_empty());
-        assert!(projected.entities.is_empty());
+        assert!(projected.reads.sketches.is_empty());
+        assert!(projected.reads.entities.is_empty());
         assert_eq!(projected.unresolved_sketches, 1);
     }
 }
@@ -337,9 +340,9 @@ fn decoded_relations_to_block_members_stay_native_without_removing_the_sketch() 
         inventory.constraints.push(located(source, record_type, 14));
         add_members(&mut inventory, &[15]);
         let projected = projection(&inventory);
-        assert_eq!(projected.sketches.len(), 1);
-        assert_eq!(projected.entities.len(), 10);
-        assert!(projected.constraints.is_empty());
+        assert_eq!(projected.reads.sketches.len(), 1);
+        assert_eq!(projected.reads.entities.len(), 10);
+        assert!(projected.reads.constraints.is_empty());
         assert_eq!(projected.unresolved_constraints, 2);
         assert_eq!(projected.unresolved_sketches, 0);
         let loss = super::super::graph_loss(
@@ -362,7 +365,7 @@ fn duplicate_native_members_and_relations_keep_the_sketch_unresolved() {
         } else {
             inventory.entities.push(inventory.entities[8].clone());
         }
-        assert!(projection(&inventory).sketches.is_empty());
+        assert!(projection(&inventory).reads.sketches.is_empty());
     }
 }
 
@@ -415,7 +418,7 @@ fn a_polygon_control_relation_with_two_different_vertices_keeps_the_sketch_close
         .push(located(control, POLYGON_CONTROL_TYPE, 11));
     add_members(&mut inventory, &[12]);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
+    assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.unresolved_sketches, 0);
     assert_eq!(projected.unresolved_constraints, 1);
 }

@@ -37,12 +37,13 @@ use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
+use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::body::PatternInstances;
 use cadmpeg_ir::design::ops::surface::MeshKind;
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{EntityKind, EntitySchema};
@@ -52,7 +53,7 @@ use super::names::Names;
 pub(super) mod between;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::history::project::neutral_configuration_id;
-use crate::loss::SldprtLossCode;
+use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::FeatureHistory;
 
 /// The scope whose configurations' states are stated.
@@ -110,8 +111,8 @@ pub(super) fn configuration_states(
         let (at, depended) = end_of_tree(scope, &configuration.id)?;
         let native = configuration
             .native_ref
-            .as_deref()
-            .and_then(|id| of_record(scope.stored, id));
+            .as_ref()
+            .and_then(|id| of_record(scope.stored, id.as_str()));
         let stale = native.is_some_and(|native| native.needs_update(ir.source.as_ref()));
         let bodies = native.and_then(|native| native.bodies.as_deref());
         let content = match bodies {
@@ -257,6 +258,56 @@ fn admit_state(ctx: &DecodeContext<'_>, base_depth: u64) -> Result<(), CodecErro
         operation: "SolidWorks evaluation-chain depth",
     }
     .into())
+}
+
+/// The note of the bodies, of the current state `current` and of the states
+/// of `evaluations`, whose last modifying feature in `modifiers` no name of
+/// their faces states.
+pub(super) fn modifiers_unstated(
+    names: &Names<'_>,
+    modifiers: &[(String, u32)],
+    (geometry, bodies, table): (&Topology, &[BodyId], &BTreeMap<EntityRef, NameEntry>),
+    evaluations: &[Evaluation],
+) -> Option<LossNote> {
+    let modifiers = modifiers
+        .iter()
+        .map(|(body, source)| (body.as_str(), *source))
+        .collect::<HashMap<_, _>>();
+    let mut unstated = NamedCount::default();
+    for (body, feature) in
+        names.unnamed_modifiers(&modifiers, geometry, bodies.iter(), table.iter())
+    {
+        unstated.push(&format!("{} by {}", body.as_str(), feature.as_str()));
+    }
+    for evaluation in evaluations {
+        let (Some(configuration), Some(content)) = (&evaluation.configuration, &evaluation.content)
+        else {
+            continue;
+        };
+        let StateDelta {
+            records,
+            names: table,
+            ..
+        } = &content.delta;
+        let table = table.iter();
+        let entries = table.filter_map(|(entity, entry)| Some((entity, entry.as_ref()?)));
+        let bodies = records.bodies.iter().map(|body| &body.id);
+        for (body, feature) in names.unnamed_modifiers(&modifiers, records, bodies, entries) {
+            unstated.push(&format!(
+                "{} of {} by {}",
+                body.as_str(),
+                configuration.as_str(),
+                feature.as_str()
+            ));
+        }
+    }
+    (!unstated.is_empty()).then(|| {
+        SldprtLossCode::DesignBodyModifierUnstated.note(format!(
+            "{} bodies do not state the feature that modified them last, which no name of their \
+             faces states: {unstated}",
+            unstated.count()
+        ))
+    })
 }
 
 /// The loss of a configuration that is not active and whose partition the

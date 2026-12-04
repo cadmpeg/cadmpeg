@@ -76,7 +76,7 @@ fn source_association_is_a_free_carrier_root() {
 fn point(id: &str) -> Point {
     Point::new(
         PointId::mint(id.to_owned()).expect("valid identity"),
-        crate::features::geometry::FinitePoint3::new(Point3 {
+        crate::units::FinitePoint3::new(Point3 {
             x: 0.0,
             y: 0.0,
             z: 0.0,
@@ -296,8 +296,6 @@ proptest! {
 mod reports;
 
 mod geometry_admission;
-
-mod features_admission;
 
 mod borrowed_serialization;
 

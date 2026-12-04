@@ -42,7 +42,10 @@ pub(super) fn project(
         else {
             continue;
         };
-        let record = feature.native_ref.as_deref().and_then(|id| records.get(id));
+        let record = feature
+            .native_ref
+            .as_ref()
+            .and_then(|id| records.get(id.as_str()));
         let Some(Some(record)) = record else {
             continue;
         };

@@ -2,10 +2,11 @@
 //! Parameter design-completeness audits.
 
 use crate::decode::append_design_losses;
+use crate::design_read::parameters::{Parameter, ParameterValue};
+use crate::design_read::DesignRead;
 use crate::records::FeatureHistory;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::parameters::DesignParameter;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;
@@ -13,8 +14,42 @@ use std::collections::BTreeMap;
 const RECORD: &str = "sldprt:history:feature#0:0";
 
 #[test]
+fn shared_point_restatement_discards_only_the_replaced_relation_annotations() {
+    use cadmpeg_ir::{AnnotationBuilder, Exactness};
+    let removed =
+        cadmpeg_ir::design::ids::SketchConstraintId::mint("synthetic:test:constraint#replaced")
+            .unwrap();
+    let kept = cadmpeg_ir::design::ids::SketchConstraintId::mint("synthetic:test:constraint#kept")
+        .unwrap();
+    let stream = cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test"));
+    let mut builder = AnnotationBuilder::new();
+    for id in [&removed, &kept] {
+        builder.note(id, &stream, 0, Some("relation"));
+        builder.exactness(id, Exactness::Derived);
+    }
+    let mut annotations = builder.build();
+    crate::decode::finish_design_projection(
+        &mut CadIr::empty(),
+        &mut [],
+        &mut annotations,
+        &mut [],
+        crate::design_v11::Projection {
+            shared_point_relations: vec![removed.clone()],
+            ..Default::default()
+        },
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert!(!annotations.provenance.contains_key(removed.as_str()));
+    assert!(!annotations.exactness().contains_key(removed.as_str()));
+    assert!(annotations.provenance.contains_key(kept.as_str()));
+    assert!(annotations.exactness().contains_key(kept.as_str()));
+}
+
+#[test]
 fn incomplete_parameter_semantics_are_reported_as_design_losses() {
     let mut ir = CadIr::empty();
+    let mut read = DesignRead::default();
     let owner = crate::history::project::neutral_feature_id(RECORD).unwrap();
     let record: crate::records::Feature = json::from_value(cadmpeg_core::json!({
         "id": RECORD, "parent": "sldprt:history:feature-history#0", "ordinal": 0,
@@ -37,24 +72,20 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
         ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
     )
     .unwrap();
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: ParameterId::mint("synthetic:test:id#base-parameter").expect("identity grammar"),
         owner: Some(owner.clone()),
         ordinal: 0,
         name: "D0".into(),
         expression: "1mm".into(),
         display: None,
-        value: Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            Length::new(1.0).unwrap(),
-        )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        value: Some(ParameterValue::Length(Length::new(1.0).unwrap())),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: Some(owner.clone()),
         ordinal: 1,
@@ -62,97 +93,86 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
         expression: "\"D0@Boss-Extrude1\" + Missing@Sketch1".into(),
         display: None,
         value: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: ParameterId::mint("synthetic:test:id#bare-reference").expect("identity grammar"),
         owner: Some(owner.clone()),
         ordinal: 2,
         name: "D2".into(),
         expression: "D99 + 1".into(),
         display: None,
-        value: Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        value: Some(ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
         )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: ParameterId::mint("synthetic:test:id#malformed-reference").expect("identity grammar"),
         owner: Some(owner.clone()),
         ordinal: 3,
         name: "D3".into(),
         expression: "\"D0@Boss-Extrude1".into(),
         display: None,
-        value: Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        value: Some(ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
         )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
     let future = ParameterId::mint("synthetic:test:id#future").expect("identity grammar");
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: ParameterId::mint("synthetic:test:id#forward-reference").expect("identity grammar"),
         owner: Some(owner.clone()),
         ordinal: 4,
         name: "D4".into(),
         expression: "D5".into(),
         display: None,
-        value: Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        value: Some(ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
         )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-            future.clone()
-        ])
-        .unwrap(),
+        dependencies: vec![future.clone()],
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: future,
         owner: Some(owner.clone()),
         ordinal: 5,
         name: "D5".into(),
         expression: "1".into(),
         display: None,
-        value: Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        value: Some(ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
         )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: ParameterId::mint("synthetic:test:id#omitted-dependency").expect("identity grammar"),
         owner: Some(owner.clone()),
         ordinal: 6,
         name: "D6".into(),
         expression: "D0 + 1mm".into(),
         display: None,
-        value: Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            Length::new(2.0).unwrap(),
-        )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        value: Some(ParameterValue::Length(Length::new(2.0).unwrap())),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: ParameterId::mint("synthetic:test:id#cached-unsupported-expression")
             .expect("identity grammar"),
         owner: Some(owner.clone()),
@@ -160,10 +180,10 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
         name: "D7".into(),
         expression: "unsupported(1)".into(),
         display: None,
-        value: Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        value: Some(ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
         )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -174,8 +194,7 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
         ("shared-b", 10, "Shared"),
         ("ordinal", 10, "Unique"),
     ] {
-        ir.model.parameters.push(DesignParameter {
-            product_definition: None,
+        read.parameters.push(Parameter {
             id: ParameterId::mint(format!("synthetic:test:id#identity:{id}"))
                 .expect("identity grammar"),
             owner: Some(owner.clone()),
@@ -183,10 +202,10 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
             name: name.into(),
             expression: "1".into(),
             display: None,
-            value: Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+            value: Some(ParameterValue::Real(
                 cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
             )),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: Vec::new(),
             properties: BTreeMap::new(),
             pmi: None,
             native_ref: None,
@@ -197,7 +216,7 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
-        &crate::test_support::design_read::read_of(&ir),
+        &read,
         &mut report,
     )
     .unwrap();

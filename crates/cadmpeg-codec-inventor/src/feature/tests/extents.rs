@@ -3,6 +3,10 @@
 
 use super::*;
 use crate::feature::extrusion::Output;
+use crate::feature::maps::ProfileRead;
+use crate::feature::operation::{
+    BodyBoolean, Extent, ExtrudeOrigin, Operation, PlaneSource, Side, Termination,
+};
 
 /// A face-surface form the decoder does not read: not the plane form 25
 /// nor the parametric forms 29 and 73.
@@ -17,30 +21,29 @@ fn reals(values: [f64; 3]) -> [cadmpeg_ir::scalar::FiniteReal; 3] {
 /// Assert a to-plane termination: origin in millimetres, normal, in-plane
 /// axis, and native record.
 fn assert_to_plane(
-    termination: &LinearTermination,
+    termination: &Termination,
     origin: [f64; 3],
     normal: [f64; 3],
     u_axis: [f64; 3],
     native: &str,
 ) {
-    let LinearTermination::ToPlane {
-        plane, native: id, ..
-    } = termination
-    else {
-        panic!("not a to-plane termination: {termination:?}");
+    let Termination::ToPlane(target) = termination else {
+        panic!("not a to-plane termination")
     };
+    let plane = &target.plane;
+    let id = &target.native;
     let close = |actual: cadmpeg_ir::math::Vector3, expected: [f64; 3]| {
         (actual.x - expected[0]).abs() < EPS_SAME_COORDINATE
             && (actual.y - expected[1]).abs() < EPS_SAME_COORDINATE
             && (actual.z - expected[2]).abs() < EPS_SAME_COORDINATE
     };
-    let point = plane.origin().get();
+    let point = plane.origin.get();
     assert!(close(
         cadmpeg_ir::math::Vector3::new(point.x, point.y, point.z),
         origin
     ));
-    assert!(close(plane.normal().get(), normal));
-    assert!(close(plane.u_axis().get(), u_axis));
+    assert!(close(plane.normal.get(), normal));
+    assert!(close(plane.u_axis.get(), u_axis));
     assert_eq!(id.as_str(), native);
 }
 
@@ -69,7 +72,7 @@ fn extent_extrusion(
     symmetric: bool,
     slots: &[(usize, u32)],
     extra: Vec<PmDcFeatureProperty>,
-) -> Option<Feature> {
+) -> Option<Operation> {
     configured_extent_extrusion(extent, symmetric, slots, extra, |_| {}, |_, _, _, _| {})
 }
 
@@ -90,9 +93,9 @@ fn configured_extent_extrusion(
         &PmDcFeature,
         &PmDcFeatureLabel,
         &crate::feature::ProjectionIndex<'_>,
-        Option<&Feature>,
+        Option<&Operation>,
     ),
-) -> Option<Feature> {
+) -> Option<Operation> {
     placed_extent_extrusion(
         extent,
         symmetric,
@@ -118,9 +121,9 @@ fn placed_extent_extrusion(
         &PmDcFeature,
         &PmDcFeatureLabel,
         &crate::feature::ProjectionIndex<'_>,
-        Option<&Feature>,
+        Option<&Operation>,
     ),
-) -> Option<Feature> {
+) -> Option<Operation> {
     build_extent_extrusion(
         ExtentCase {
             output: Output::Solid,
@@ -191,9 +194,9 @@ fn build_extent_extrusion(
         &PmDcFeature,
         &PmDcFeatureLabel,
         &crate::feature::ProjectionIndex<'_>,
-        Option<&Feature>,
+        Option<&Operation>,
     ),
-) -> Option<Feature> {
+) -> Option<Operation> {
     let ExtentCase {
         output,
         operation,
@@ -254,21 +257,7 @@ fn build_extent_extrusion(
         segment(),
         50,
     );
-    let neutral_sketch = Sketch {
-        id: SketchId::mint(format!("inventor:design:sketch#{}-50", segment()))
-            .expect("valid test fixture"),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid test fixture"),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-        native_ref: Some(raw_sketch.id()),
-    };
+    let neutral_sketch = test_sketch(&raw_sketch);
     let direction = Located::new(
         crate::sketch::PmDcDirectionPayload {
             save_version_major: 19,
@@ -520,11 +509,15 @@ fn build_extent_extrusion(
     configure(&mut index);
     let mut losses = Vec::new();
     let projected = match output {
-        Output::Solid => copies::extrusion(&ctx, &feature, &label, &index, &mut losses),
-        Output::Surface => copies::surface_extrusion(&ctx, &feature, &label, &index, &mut losses),
+        Output::Solid => {
+            crate::feature::extrusion::project(&ctx, &feature, &label, &index, &mut losses)
+        }
+        Output::Surface => {
+            crate::feature::extrusion::project_surface(&ctx, &feature, &label, &index, &mut losses)
+        }
     }
     .map(|projected| projected.expect("extrusion projection"))
-    .map(|(feature, result)| {
+    .map(|result| {
         if output == Output::Surface {
             let wrapper = test_property(
                 8,
@@ -535,14 +528,19 @@ fn build_extent_extrusion(
             .id();
             assert_eq!(
                 result
-                    .bodies()
+                    .bodies
                     .iter()
                     .map(cadmpeg_core::text::NonBlankString::as_str)
                     .collect::<Vec<_>>(),
                 [wrapper.as_str()]
             );
         }
-        feature
+        index
+            .operations
+            .borrow()
+            .get(&feature.id())
+            .expect("operation")
+            .clone()
     });
     let face_targets = if projected.is_some() && matches!(extent, 6 | 7) {
         let slots = feature.properties.references();
@@ -596,10 +594,7 @@ fn build_extent_extrusion(
         );
         assert_eq!(profile_losses, usize::from(projected.is_some()));
         assert_eq!(polarity_losses, usize::from(projected.is_some()));
-    } else if projected
-        .as_ref()
-        .is_some_and(|feature| has_native_profile(feature.evaluation.definition()))
-    {
+    } else if projected.as_ref().is_some_and(has_native_profile) {
         assert!(losses.iter().any(|note| note.code.local_code()
             == crate::loss::InventorLossCode::FeatureExtrusionProfileNative.code()));
     } else if projected.is_none() {
@@ -612,15 +607,11 @@ fn build_extent_extrusion(
     projected
 }
 
-fn extrude_definition(
-    feature: &Feature,
-) -> (&ExtrudeExtent, &cadmpeg_ir::features::extents::ExtrudeStart) {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Extrude { extent, start, .. }) => {
-            (extent, start)
-        }
-        other => panic!("not an extrusion: {other:?}"),
-    }
+fn extrude_definition(feature: &Operation) -> (&Extent, &ExtrudeOrigin) {
+    let Operation::Extrude { extent, origin, .. } = feature else {
+        panic!("not an extrusion")
+    };
+    (extent, origin)
 }
 
 fn enum_property(ordinal: u32, family: PmDcFeatureEnumFamily, value: u16) -> PmDcFeatureProperty {
@@ -656,7 +647,7 @@ fn plane_surface_with(ordinal: u32, extension: Option<u32>) -> PmDcFeatureProper
     surface
 }
 
-fn typed_extent_extrusion(version: u8, type_value: i16) -> Option<Feature> {
+fn typed_extent_extrusion(version: u8, type_value: i16) -> Option<Operation> {
     let property = Located::new(
         PmDcFeaturePropertyPayload {
             save_version_major: version,
@@ -679,19 +670,11 @@ fn versioned_extent_types_project_the_same_one_sided_extrusion() {
     let expected = typed_extent_extrusion(21, 11).expect("type-11 distance extrusion");
     assert!(matches!(
         extrude_definition(&expected).0,
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind { length },
-                draft: None,
-            }
-        } if length.get() == 12.0
+        Extent::One(Side { termination: Termination::Blind(length), draft: None }) if length.get() == 12.0
     ));
     for version in [22, 23, 25, 28, 29, 30, 31] {
         let actual = typed_extent_extrusion(version, 12).expect("type-12 distance extrusion");
-        assert_eq!(
-            actual.evaluation.definition(),
-            expected.evaluation.definition()
-        );
+        assert_eq!(extrude_definition(&actual), extrude_definition(&expected));
     }
 }
 
@@ -709,18 +692,13 @@ fn extrusion_extent_branches_project_exactly() {
     let symmetric = extent_extrusion(2, true, &[], Vec::new()).expect("symmetric distance");
     assert!(matches!(
         extrude_definition(&symmetric).0,
-        ExtrudeExtent::Symmetric {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind { length },
-                draft: None,
-            }
-        } if length.get() == 12.0
+        Extent::Symmetric(Side { termination: Termination::Blind(length), draft: None }) if length.get() == 12.0
     ));
     assert!(extent_extrusion(2, false, &[], Vec::new()).is_none());
     assert!(extent_extrusion(7, true, &[(11, 40)], Vec::new()).is_none());
 
     let to_plane = extent_extrusion(7, false, &[(11, 40)], Vec::new()).expect("to work plane");
-    let ExtrudeExtent::OneSided { side } = extrude_definition(&to_plane).0 else {
+    let Extent::One(side) = extrude_definition(&to_plane).0 else {
         panic!("to-plane extrusion is one-sided");
     };
     assert_to_plane(
@@ -742,7 +720,7 @@ fn extrusion_extent_branches_project_exactly() {
         ],
     )
     .expect("to face");
-    let ExtrudeExtent::OneSided { side } = extrude_definition(&to_face).0 else {
+    let Extent::One(side) = extrude_definition(&to_face).0 else {
         panic!("to-face extrusion is one-sided");
     };
     assert_to_plane(
@@ -765,20 +743,20 @@ fn extrusion_extent_branches_project_exactly() {
 
     let from_to = extent_extrusion(6, false, &[(8, 41), (11, 40)], Vec::new()).expect("from-to");
     let (extent, start) = extrude_definition(&from_to);
-    let cadmpeg_ir::features::extents::ExtrudeStart::FromPlane { plane, native, .. } = start else {
-        panic!("from-to extrusion starts at a plane: {start:?}");
+    let ExtrudeOrigin::Plane(target) = start else {
+        panic!("from-to extrusion starts at a plane")
     };
+    let plane = &target.plane;
+    let native = &target.native;
     assert_eq!(native.as_str(), work_plane(41).id());
-    assert_eq!(plane.origin().get(), Point3::new(10.0, -20.0, 5.0));
-    assert_eq!(plane.normal().get(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(plane.origin.get(), Point3::new(10.0, -20.0, 5.0));
+    assert_eq!(plane.normal.get(), Vector3::new(0.0, 0.0, 1.0));
     assert!(matches!(
         extent,
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::ToPlane { .. },
-                ..
-            }
-        }
+        Extent::One(Side {
+            termination: Termination::ToPlane(_),
+            ..
+        })
     ));
 
     let two_sided = extent_extrusion(
@@ -790,16 +768,7 @@ fn extrusion_extent_branches_project_exactly() {
     .expect("two-sided");
     assert!(matches!(
         extrude_definition(&two_sided).0,
-        ExtrudeExtent::TwoSided {
-            first: ExtrudeSide {
-                termination: LinearTermination::Blind { length: first },
-                ..
-            },
-            second: ExtrudeSide {
-                termination: LinearTermination::Blind { length: second },
-                ..
-            },
-        } if first.get() == 12.0 && second.get() == 3.0
+        Extent::Two { first: Side { termination: Termination::Blind(first), .. }, second: Side { termination: Termination::Blind(second), .. } } if first.get() == 12.0 && second.get() == 3.0
     ));
     assert!(extent_extrusion(
         1,
@@ -905,16 +874,16 @@ fn operands_state(
     index: &crate::feature::ProjectionIndex<'_>,
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
-    definition: &FeatureDefinition,
+    operation: &Operation,
 ) -> bool {
-    let FeatureDefinition::Operation(FeatureOperation::Extrude {
+    let Operation::Extrude {
         direction,
-        start,
+        origin,
         extent,
         op,
-        solid: Some(solid),
+        solid,
         ..
-    }) = definition
+    } = operation
     else {
         return false;
     };
@@ -924,13 +893,9 @@ fn operands_state(
         Output::Surface
     };
     crate::feature::extrusion::indexed_operands(source, label, index, output).is_some_and(|read| {
-        *direction
-            == ExtrudeDirection::Explicit {
-                vector: read.direction.into(),
-                source: Some(cadmpeg_ir::features::extents::ExtrusionDirectionSource::Custom {}),
-            }
-            && *start == read.start
-            && *extent == read.extent
+        *direction == read.direction
+            && *origin == read.origin
+            && **extent == read.extent
             && *op == read.op
     })
 }
@@ -939,11 +904,11 @@ fn assert_native_profile(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &crate::feature::ProjectionIndex<'_>,
-    feature: Option<&Feature>,
+    feature: Option<&Operation>,
 ) {
     use crate::feature::extrusion;
     let feature = feature.expect("extrusion with native profile");
-    let definition = feature.evaluation.definition();
+    let definition = feature;
     assert!(has_native_profile(definition));
     assert!(operands_state(index, source, label, definition));
     assert_eq!(
@@ -1047,21 +1012,12 @@ fn native_profile_extrusion_forms_and_operands() {
             |index| index.sketch_ids.clear(),
             assert_native_profile,
         );
-        let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = projected
-            .expect("native profile form")
-            .evaluation
-            .definition()
-            .clone()
-        else {
+        let Operation::Extrude { profile, .. } = projected.expect("native profile form") else {
             panic!("extrusion fixture");
         };
         assert_eq!(
             profile,
-            cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                cadmpeg_ir::features::profiles::PlanarProfileRef::Native(
-                    "inventor:pmdc:feature-property#generated-2".into()
-                )
-            )
+            ProfileRead::Native("inventor:pmdc:feature-property#generated-2".into())
         );
     }
 }
@@ -1216,21 +1172,12 @@ fn native_profile_keeps_the_complete_boundary_patch() {
         |index| index.sketch_ids.clear(),
         |source, label, index, feature| {
             assert_native_profile(source, label, index, feature);
-            let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = feature
-                .as_ref()
-                .expect("multiple selections")
-                .evaluation
-                .definition()
-            else {
+            let Operation::Extrude { profile, .. } = feature.expect("multiple selections") else {
                 panic!("extrusion fixture");
             };
             assert_eq!(
                 *profile,
-                cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                    cadmpeg_ir::features::profiles::PlanarProfileRef::Native(
-                        "inventor:pmdc:feature-property#generated-22".into()
-                    )
-                )
+                ProfileRead::Native("inventor:pmdc:feature-property#generated-22".into())
             );
         },
     )
@@ -1315,11 +1262,11 @@ fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
     )
     .expect("positive fixed-distance cut");
     assert!(matches!(
-        positive.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            op: BooleanOp::Cut,
+        positive,
+        Operation::Extrude {
+            op: BodyBoolean::Cut,
             ..
-        })
+        }
     ));
     assert!(build_extent_extrusion(
         case,
@@ -1340,7 +1287,10 @@ fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
                 .expect("projection context");
             let mut losses = Vec::new();
-            assert!(copies::extrusion(&ctx, source, label, index, &mut losses).is_none());
+            assert!(
+                crate::feature::extrusion::project(&ctx, source, label, index, &mut losses)
+                    .is_none()
+            );
             assert_eq!(losses.len(), 1);
             assert_eq!(losses[0].code.namespace(), "inventor");
             assert_eq!(
@@ -1363,7 +1313,7 @@ fn native_profile_retains_signed_taper_on_each_side() {
         assert_native_profile,
     )
     .expect("two tapered sides");
-    let ExtrudeExtent::TwoSided { first, second } = extrude_definition(&projected).0 else {
+    let Extent::Two { first, second } = extrude_definition(&projected).0 else {
         panic!("two-sided fixture");
     };
     assert_eq!(first.draft.expect("first draft").get(), 0.2);
@@ -1373,10 +1323,10 @@ fn native_profile_retains_signed_taper_on_each_side() {
 #[test]
 fn native_profile_direction_and_operation_values_are_exact() {
     for (value, expected) in [
-        (1, BooleanOp::NewBody),
-        (2, BooleanOp::Cut),
-        (3, BooleanOp::Join),
-        (4, BooleanOp::Intersect),
+        (1, BodyBoolean::NewBody),
+        (2, BodyBoolean::Cut),
+        (3, BodyBoolean::Join),
+        (4, BodyBoolean::Intersect),
     ] {
         let feature = configured_extent_extrusion(
             1,
@@ -1404,19 +1354,11 @@ fn native_profile_direction_and_operation_values_are_exact() {
             assert_native_profile,
         )
         .expect("reversed extrusion");
-        let FeatureDefinition::Operation(FeatureOperation::Extrude { direction, op, .. }) =
-            feature.evaluation.definition()
-        else {
+        let Operation::Extrude { direction, op, .. } = feature else {
             panic!("extrusion fixture");
         };
-        assert_eq!(*op, expected);
-        assert_eq!(
-            *direction,
-            ExtrudeDirection::Explicit {
-                vector: cadmpeg_ir::features::geometry::FeatureDirection3::Z_AXIS.reversed(),
-                source: Some(cadmpeg_ir::features::extents::ExtrusionDirectionSource::Custom {}),
-            }
-        );
+        assert_eq!(op, expected);
+        assert_eq!(*direction.as_raw(), Vector3::new(0.0, 0.0, -1.0));
     }
 }
 
@@ -1560,7 +1502,7 @@ fn work_point_with(
 /// The slot of a work point in the point fixtures: record 24.
 const POINT_SLOTS: [(usize, u32); 1] = [(25, 24)];
 
-fn point_extrusion(point: PmDcFeatureProperty, slots: &[(usize, u32)]) -> Option<Feature> {
+fn point_extrusion(point: PmDcFeatureProperty, slots: &[(usize, u32)]) -> Option<Operation> {
     let mut all = POINT_SLOTS.to_vec();
     all.extend_from_slice(slots);
     extent_extrusion(7, false, &all, vec![point])
@@ -1578,29 +1520,26 @@ fn work_point_extent_ends_at_a_resolved_plane() {
         vec![point],
         |_| {},
         |source, label, index, projected| {
-            let definition = projected.expect("projected").evaluation.definition();
+            let definition = projected.expect("projected");
             assert!(operands_state(index, source, label, definition));
         },
     )
     .expect("to work point");
-    let ExtrudeExtent::OneSided { side } = extrude_definition(&feature).0 else {
+    let Extent::One(side) = extrude_definition(&feature).0 else {
         panic!("to-point extrusion is one-sided");
     };
-    let LinearTermination::ToPlane {
-        plane,
-        native: actual,
-        ..
-    } = &side.termination
-    else {
+    let Termination::ToPlane(target) = &side.termination else {
         panic!("resolved plane termination");
     };
+    let actual = &target.native;
+    let plane = &target.plane;
     assert_eq!(actual.as_str(), native);
-    assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 25.0));
-    assert_eq!(plane.normal().get(), Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(plane.u_axis().get(), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(plane.origin.get(), Point3::new(0.0, 0.0, 25.0));
+    assert_eq!(plane.normal.get(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(plane.u_axis.get(), Vector3::new(1.0, 0.0, 0.0));
     assert!(matches!(
         extrude_definition(&feature).1,
-        cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {}
+        ExtrudeOrigin::ProfilePlane
     ));
 }
 
@@ -1811,16 +1750,12 @@ mod plane_controls;
 mod surface;
 mod work_point;
 
-fn has_native_profile(definition: &cadmpeg_ir::features::FeatureDefinition) -> bool {
+fn has_native_profile(operation: &Operation) -> bool {
     matches!(
-        definition,
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Extrude {
-                profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                    cadmpeg_ir::features::profiles::PlanarProfileRef::Native(_)
-                ),
-                ..
-            }
-        )
+        operation,
+        Operation::Extrude {
+            profile: ProfileRead::Native(_),
+            ..
+        }
     )
 }

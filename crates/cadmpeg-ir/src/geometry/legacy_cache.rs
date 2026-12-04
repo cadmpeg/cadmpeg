@@ -287,7 +287,7 @@ pub enum ProceduralGeometryError {
     Cache(#[from] CacheContractError),
     /// A member list violates its member contract.
     #[error(transparent)]
-    Members(#[from] crate::features::selections::BodySelectionError),
+    Members(#[from] crate::members::BodySelectionError),
 }
 
 /// A construction whose layout states no solved-cache fit tolerance.

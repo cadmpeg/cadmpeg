@@ -2,15 +2,12 @@
 //! The operation of a feature, as the decoder reads it.
 //!
 //! Each operand has a field of its role. The design feature is built from
-//! this record. [`Record::arena`] is the copy the feature arena still
-//! carries for the writers that read it.
+//! this record.
 
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use crate::sketch::record::SketchRecord;
-
-mod arena;
 
 /// A feature the decoder admits from a design object.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,11 +18,7 @@ pub(crate) struct Record {
     /// The byte offset of the design object's first field: its place in the
     /// source.
     pub(crate) ordinal: u64,
-    /// The class the admission read.
-    pub(crate) class: String,
     pub(crate) operation: Operation,
-    /// The nearest admitted feature on the design object's owner chain.
-    pub(crate) owner: Option<FeatureId>,
     /// The earlier admitted features that the design object's payload
     /// relations select, in relation order.
     pub(crate) parents: Vec<FeatureId>,

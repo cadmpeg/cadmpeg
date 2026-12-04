@@ -11,11 +11,12 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{FeatureOperation, LinkState};
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DistanceAxis, EntityDefinition, EntityForm,
-    Operand, Planar, RadialMeasure, SketchConstraint, SketchEntity, SketchPlane, SketchRelation,
-    SolveState,
+    Operand, Planar, PlanarCurve, RadialMeasure, SketchConstraint, SketchEntity, SketchPlane,
+    SketchRelation, SolveState,
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::DesignParameter;
@@ -23,7 +24,6 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, NativeOwner, Ordered, PickTarget, Picks, PrincipalEntity, Selection,
 };
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use super::{offset_steps, OffsetBindings};
@@ -617,7 +617,7 @@ fn source_selection<'a>(ir: &'a CadIr, object: &str, index: usize) -> &'a Select
 
 fn after(object: &str) -> Anchor {
     Anchor::Pinned(Position::After(Member::Feature(
-        cadmpeg_ir::features::FeatureId::mint(format!("fcstd:design:feature#{object}")).unwrap(),
+        cadmpeg_ir::design::ids::FeatureId::mint(format!("fcstd:design:feature#{object}")).unwrap(),
     )))
 }
 
@@ -790,7 +790,7 @@ fn a_group_sketch_picks_an_edge_of_a_body_sketch_after_the_tip_within_that_sketc
         picked.target,
         PickTarget::Native {
             within: Some(NativeOwner::Feature(
-                cadmpeg_ir::features::FeatureId::mint("fcstd:design:feature#Later").unwrap()
+                cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Later").unwrap()
             ))
         }
     );
@@ -828,7 +828,7 @@ fn a_group_sketch_attached_to_a_body_sketch_after_the_tip_picks_a_plane_of_its_f
     assert_eq!(
         support(&ir, "Sketch"),
         PickTarget::SketchFrame {
-            sketch: cadmpeg_ir::sketches::SketchId::mint("fcstd:design:sketch#Later").unwrap(),
+            sketch: cadmpeg_ir::design::ids::SketchId::mint("fcstd:design:sketch#Later").unwrap(),
             entity: PrincipalEntity::XyPlane
         }
     );
@@ -961,7 +961,7 @@ fn a_sketch_attached_to_a_sketch_picks_a_plane_of_its_frame() {
             ),
         );
     let ir = decode(&document);
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
     for (object, entity) in [
         ("OnXz", PrincipalEntity::XzPlane),
         ("OnXy", PrincipalEntity::XyPlane),
@@ -1314,7 +1314,7 @@ fn a_sketch_attached_by_the_shape_of_a_sketch_picks_the_sketch_with_no_role() {
     let whole = r#"<Link obj="Sketch" sub=""/>"#;
     let document = attached_sketches(&[("Inertial", whole, 45), ("Normal", whole, 7)]);
     let ir = decode(&document);
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
     for (object, mode) in [("Inertial", "InertialCS"), ("Normal", "NormalToEdge")] {
         assert_eq!(roles(&ir, object), [None], "{object}");
         assert_eq!(support(&ir, object), PickTarget::Sketch(sketch.clone()));
@@ -1351,7 +1351,7 @@ fn parallel_plane_and_folding_attachments_state_their_relations() {
             Some((Subject::Whole, Relation::Coincident)),
         ]
     );
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
     let picks = input_picks(&ir, "Parallel");
     assert_eq!(
         picks[0],
@@ -1457,7 +1457,7 @@ fn an_offset_component_an_expression_binds_binds_its_step() {
 }
 
 #[test]
-fn an_out_of_range_pitch_expression_reports_the_rejected_rotation() {
+fn an_out_of_range_pitch_expression_disagrees_with_the_stored_rotation() {
     let document = BODY_SKETCH
         .replace(r#"<Properties Count="7">"#, r#"<Properties Count="8">"#)
         .replace(
@@ -1483,20 +1483,13 @@ fn an_out_of_range_pitch_expression_reports_the_rejected_rotation() {
     assert!(
         report.findings.iter().any(|finding| {
             finding.entity.as_deref() == Some(parameter.id.as_str())
-                && finding
-                    .message
-                    .contains("FreeCAD rejects a pitch outside [-90, 90] degrees")
+                && finding.rule.as_str()
+                    == "design.parameter-cached-value-disagrees-expression-value"
                 && finding.message.contains("2.094")
         }),
         "{:?}",
         report.findings
     );
-    let in_range = decode(&document.replace("expression=\"120\"", "expression=\"45\""));
-    let report = cadmpeg_ir::validate::validate_neutral(&in_range, Vec::new()).unwrap();
-    assert!(!report
-        .findings
-        .iter()
-        .any(|finding| finding.message.contains("FreeCAD rejects a pitch")));
 }
 
 #[test]
@@ -1534,6 +1527,50 @@ fn an_external_geometry_that_stores_no_link_has_an_unread_source() {
         crate::loss::FreecadLossCode::DesignSketchSourceUnread,
         "stores no link to its source"
     ));
+}
+
+#[test]
+fn an_ellipse_stored_smaller_radius_first_keeps_its_curve_and_its_axes() {
+    let document = BODY_SKETCH
+        .replace(r#"<GeometryList count="3">"#, r#"<GeometryList count="5">"#)
+        .replace(
+            "</GeometryList>",
+            r#"<Geometry type="Part::GeomArcOfEllipse"><ArcOfEllipse CenterX="20" CenterY="0" MajorRadius="2" MinorRadius="4" MajorAngle="0" StartAngle="0.25" EndAngle="1.5"/><Construction value="0"/></Geometry>
+   <Geometry type="Part::GeomLineSegment"><LineSegment StartX="18" StartY="0" EndX="22" EndY="0"/><Construction value="1"/></Geometry>
+  </GeometryList>"#,
+        )
+        .replace(r#"<ConstraintList count="7">"#, r#"<ConstraintList count="8">"#)
+        .replace(
+            "</ConstraintList>",
+            r#"<Constrain Name="" Type="15" First="4" FirstPos="0" Second="3" SecondPos="0" InternalAlignmentType="1"/></ConstraintList>"#,
+        );
+    let ir = decode(&document);
+    let EntityDefinition::Free(PlanarCurve::Ellipse {
+        major,
+        radii,
+        range: Some([start, end]),
+        ..
+    }) = &entity(&ir, "4").definition
+    else {
+        panic!("{:?}", entity(&ir, "4"));
+    };
+    assert_eq!(
+        radii.map(cadmpeg_ir::scalar::PositiveLength::get),
+        [4.0, 2.0]
+    );
+    assert!(major.get()[0].abs() < 1e-15 && major.get()[1] == 1.0);
+    assert_eq!(
+        [start.get(), end.get()],
+        [0.25 - FRAC_PI_2, 1.5 - FRAC_PI_2]
+    );
+    assert!(
+        entity(&ir, "5")
+            .roles
+            .iter()
+            .any(|role| role.role == DefiningRole::MinorAxis),
+        "{:?}",
+        entity(&ir, "5")
+    );
 }
 
 #[test]

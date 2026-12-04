@@ -11,7 +11,6 @@ use locations::{Located, Locations};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::pcurve::{PcurveMetadata, PcurveNurbsPoles, WeightedPole2};
@@ -38,6 +37,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::NonzeroPoint2;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::SourceObjectAssociation;
 
 use crate::brep::{
@@ -48,6 +48,8 @@ use crate::brep::{
 use crate::loss::FreecadLossCode;
 use crate::native::PropertyRecord;
 use cadmpeg_ir::report::loss::LossNote;
+
+const EMPTY_SHELL: &str = "FreeCAD shell has no faces and no wire edges";
 
 const EPS_TOPOLOGY_TRANSFER_GEOMETRY: f64 = 1.0e-9;
 const EPS_TOPOLOGY_TRANSFER_DEGENERATE: f64 = 1.0e-10;
@@ -860,9 +862,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 }
                 retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
                 if faces.is_empty() && wire_edges.is_empty() {
-                    return Err(cadmpeg_core::CodecError::Malformed(
-                        cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
-                    ));
+                    return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
                 }
                 ir.geometry.shells.push(Shell::with_members(
                     component_id.clone(),
@@ -941,9 +941,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         }
         retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
         if faces.is_empty() && wire_edges.is_empty() {
-            return Err(cadmpeg_core::CodecError::Malformed(
-                cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
-            ));
+            return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
         }
         ir.geometry.shells.push(Shell::with_members(
             shell_id.clone(),
@@ -2336,7 +2334,7 @@ fn uniform_scale(transform: Transform) -> Result<cadmpeg_ir::scalar::PositiveRea
         CodecError::Malformed("B-rep location is not a finite similarity transform".into())
     })?;
     let lengths = columns.map(|column| column.norm());
-    let units = columns.map(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero);
+    let units = columns.map(cadmpeg_ir::units::FiniteVector3::unit_nonzero);
     if lengths.iter().any(|length| {
         !length.is_finite()
             || (*length / scale.get() - 1.0).abs() > EPS_TOPOLOGY_TRANSFER_DEGENERATE

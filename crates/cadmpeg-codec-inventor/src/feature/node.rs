@@ -3,7 +3,7 @@
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::PlaneValue;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 use super::operation::{Operation, Operations};
 use super::PmDcFeatureLabel;
@@ -78,7 +78,7 @@ impl Node {
             record,
             flags,
             label,
-            NodeKind::Feature(family.as_str().to_owned()),
+            NodeKind::Feature(family.into_owned()),
         )
     }
 
@@ -91,7 +91,7 @@ impl Node {
     /// Whether the node is a feature of the label class `class`.
     pub(super) fn is_of(&self, class: super::ClassId) -> bool {
         matches!(&self.kind, NodeKind::Feature(family)
-            if family == super::native_kind(Some(class)).as_str())
+            if *family == super::native_kind(Some(class)))
     }
 
     /// The operation read from the node's record.

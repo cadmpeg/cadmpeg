@@ -15,8 +15,8 @@ use super::expr::Expression;
 use super::ids::{ContainerId, ParameterProgramId};
 use super::options::NativeOptions;
 use super::units::{Unit, ValueKind};
-use crate::features::{FeatureId, ParameterId};
-use crate::ids::{AttributeId, ProductDefinitionId};
+use crate::design::ids::{FeatureId, ParameterId};
+use crate::ids::{AttributeId, Identity, ProductDefinitionId};
 use crate::pmi::LimitsAndFits;
 use crate::scalar::FiniteReal;
 
@@ -126,7 +126,7 @@ pub struct DesignParameter {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// The record the source lists a parameter under.

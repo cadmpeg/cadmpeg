@@ -1332,7 +1332,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             return polyline.point(s);
         }
         match super::evaluation::curve_point(self.ctx, self.spine, s) {
-            Ok(point) => point.map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+            Ok(point) => point.map(cadmpeg_ir::units::FinitePoint3::get),
             Err(error) => {
                 self.refusal.borrow_mut().get_or_insert(error);
                 None
@@ -1594,12 +1594,12 @@ const fn analytic(surface: &SurfaceGeometry) -> bool {
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
     use cadmpeg_ir::geometry::{
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::UnitVector3;
 
     use super::Side;

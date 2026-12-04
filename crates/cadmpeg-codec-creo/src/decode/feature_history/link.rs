@@ -9,12 +9,13 @@ use crate::container::ContainerScan;
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::section::{SectionGeometry, SectionUse};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in super::super) fn link_feature_sketch_history(
     scan: &ContainerScan,
+    feature_ids: &BTreeSet<IrFeatureId>,
     features: &mut [FeatureRecord],
 ) -> Result<(), CodecError> {
     for transform in &scan.features.section_transforms {
@@ -46,13 +47,7 @@ pub(in super::super) fn link_feature_sketch_history(
         else {
             continue;
         };
-        if exactly_one(
-            features
-                .iter()
-                .filter(|feature| feature.id == sketch_feature),
-        )
-        .is_none()
-        {
+        if !feature_ids.contains(&sketch_feature) {
             continue;
         }
         let Some(feature) = exactly_one(features.iter_mut().filter(|feature| feature.id == owner))

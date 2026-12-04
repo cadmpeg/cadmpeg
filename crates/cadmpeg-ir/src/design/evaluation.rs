@@ -19,9 +19,9 @@ use super::names::NameEntry;
 use super::read;
 use super::refs::{EntityRef, Evaluated, Position, RecordRef};
 use super::selection::OccurrencePath;
+use crate::design::ids::ConfigurationId;
 use crate::document::Topology;
-use crate::features::ConfigurationId;
-use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 
 /// A state of a scope under one configuration: the model at a position, or a
@@ -54,14 +54,13 @@ pub struct Evaluation {
         deserialize_with = "deserialize_content"
     )]
     pub content: Option<StateContent>,
-    /// The source's record of the state, so a writer to the same codec
-    /// re-emits the chain from it.
+    /// The source's record of the state.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// A stored state: its base with a delta applied.
@@ -285,7 +284,7 @@ pub struct CurrentState {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// Walks every chain of state bases of `evaluations` and refuses one deeper

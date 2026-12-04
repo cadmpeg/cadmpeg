@@ -59,11 +59,11 @@ use crate::feature::schema::SchemaClass;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveLength};
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The tolerance a feature definition's `local_sys` parameter frame is written to.
@@ -74,9 +74,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// This bound gates both: each pairwise dot against zero, and the determinant against one.
 /// `placement.rs` reads the same record at the same value under `EPS_PLACEMENT_EXACT_GEOMETRY`.
 ///
-/// [`PlaneFrame::new`] and [`CoordinateFrame::new`] restate these conditions at
-/// `1.0e-9`, in the one-sided determinant form used below, so this narrower bound is what
-/// decides which matrices become a datum plane or a coordinate system.
+/// [`PlaneFrame::new`] and [`CoordinateFrame::new`] restate these conditions at the
+/// tolerances the design layer checks, so this narrower bound is what decides which matrices become a datum plane or a coordinate system.
 const EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL: f64 = 1.0e-12;
 
 pub(super) fn thicken_operation(
@@ -145,7 +144,7 @@ fn hole_face_selection(
     feature_id: u32,
     surface_id: u32,
     result_surface_ids: &BTreeMap<u32, Vec<u32>>,
-    available_features: &BTreeSet<cadmpeg_ir::features::FeatureId>,
+    available_features: &BTreeSet<cadmpeg_ir::design::ids::FeatureId>,
 ) -> Result<Faces, cadmpeg_core::CodecError> {
     let native = format!("creo:visibgeom:surface#{surface_id}");
     let candidate_id = format!("creo:visibgeom:face#{surface_id}");
@@ -832,8 +831,11 @@ fn reconciled_datum_plane_operation(
             }
         })
         .unwrap_or_else(|| cadmpeg_ir::geometry::derive_reference_direction(normal));
-    Ok(PlaneFrame::new(Point3::from(plane.origin), normal, u_axis)
-        .map(|frame| Operation::DatumPlane(Some(frame))))
+    Ok(Some(Operation::DatumPlane(PlaneFrame::new(
+        Point3::from(plane.origin),
+        normal,
+        u_axis,
+    ))))
 }
 
 pub(in super::super) fn unbounded_feature_plane_operation(

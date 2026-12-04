@@ -1,49 +1,56 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::units::FinitePoint2;
 
 use super::*;
 
-fn sketch_id() -> cadmpeg_ir::sketches::SketchId {
-    cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#islands").expect("sketch id")
+fn sketch_id() -> cadmpeg_ir::design::ids::SketchId {
+    cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#islands").expect("sketch id")
 }
 
-fn entity(ordinal: u32, definition: SketchGeometryDefinition) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(format!("test:model:sketch-entity#{ordinal}")).expect("entity id"),
-        sketch_id(),
-        SketchGeometry::try_from(definition).expect("geometry"),
+fn point(value: (f64, f64)) -> FinitePoint2 {
+    FinitePoint2::new(Point2::new(value.0, value.1)).expect("point")
+}
+
+fn entity(ordinal: u32, curve: ReadCurve) -> ReadEntity {
+    ReadEntity {
+        id: SketchEntityId::mint(format!("test:model:sketch-entity#{ordinal}")).expect("entity id"),
+        sketch: sketch_id(),
+        curve,
+        construction: false,
+        native_ref: None,
+        endpoint_refs: Vec::new(),
+    }
+}
+
+fn line(ordinal: u32, start: (f64, f64), end: (f64, f64)) -> ReadEntity {
+    entity(
+        ordinal,
+        ReadCurve::geometric(PlanarCurve::Line {
+            start: point(start),
+            end: point(end),
+        }),
     )
 }
 
-fn line(ordinal: u32, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
+fn circle(ordinal: u32, center: (f64, f64), radius: f64) -> ReadEntity {
     entity(
         ordinal,
-        SketchGeometryDefinition::Line {
-            start: Point2::new(start.0, start.1),
-            end: Point2::new(end.0, end.1),
-        },
-    )
-}
-
-fn circle(ordinal: u32, center: (f64, f64), radius: f64) -> SketchEntity {
-    entity(
-        ordinal,
-        SketchGeometryDefinition::Circle {
-            center: Point2::new(center.0, center.1),
-            radius: Length::new(radius).expect("radius"),
-        },
+        ReadCurve::geometric(PlanarCurve::Circle {
+            center: point(center),
+            radius: cadmpeg_ir::scalar::PositiveLength::new(radius).expect("radius"),
+        }),
     )
 }
 
 /// The four sides of an axis-aligned rectangle, numbered from `first`.
-fn rectangle(first: u32, low: (f64, f64), high: (f64, f64)) -> Vec<SketchEntity> {
+fn rectangle(first: u32, low: (f64, f64), high: (f64, f64)) -> Vec<ReadEntity> {
     let corners = [low, (high.0, low.1), high, (low.0, high.1)];
     (0..4_u32)
         .map(|side| {
@@ -57,32 +64,34 @@ fn rectangle(first: u32, low: (f64, f64), high: (f64, f64)) -> Vec<SketchEntity>
         .collect()
 }
 
-fn use_of(entity: &SketchEntity) -> SketchEntityUse {
-    SketchEntityUse {
-        entity: entity.id().clone(),
+fn use_of(entity: &ReadEntity) -> CurveUse {
+    CurveUse {
+        entity: entity.id.clone(),
         reversed: false,
     }
 }
 
-fn sketch(loops: Vec<Vec<SketchEntityUse>>) -> Sketch {
-    Sketch {
+fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
+    let axes = SketchAxes::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .expect("placement");
+    ReadSketch {
         id: sketch_id(),
+        owner: cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#sketch")
+            .expect("owner"),
         name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("placement"),
-        profiles: SketchProfiles::try_from(loops).expect("profiles"),
+        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+        axes,
+        profiles,
         native_ref: None,
     }
 }
 
 /// A 40 mm square (loop 0) followed by one loop per circle.
-fn square_and_circles(circles: &[((f64, f64), f64)]) -> (Sketch, Vec<SketchEntity>) {
+fn square_and_circles(circles: &[((f64, f64), f64)]) -> (ReadSketch, Vec<ReadEntity>) {
     let mut entities = rectangle(1, (0.0, 0.0), (40.0, 40.0));
     for (ordinal, (center, radius)) in (10..).zip(circles) {
         entities.push(circle(ordinal, *center, *radius));
@@ -94,30 +103,21 @@ fn square_and_circles(circles: &[((f64, f64), f64)]) -> (Sketch, Vec<SketchEntit
 
 fn faces(
     circles: &[((f64, f64), f64)],
-    extra: Vec<SketchEntity>,
+    extra: Vec<ReadEntity>,
     selected: &[usize],
     nested: &[(usize, Vec<usize>)],
-) -> Option<Vec<SketchProfileRegion>> {
+) -> Option<Vec<LoopRegion>> {
     let (sketch, mut entities) = square_and_circles(circles);
     entities.extend(extra);
-    let index = ProfileIndex::new(
-        &[],
-        &[],
-        &[],
-        &[],
-        crate::test_support::sketches::entities(&entities),
-    );
-    index.material_faces(
-        crate::test_support::sketches::sketch(&sketch),
-        sketch.profiles.as_slice(),
-        selected,
-        nested,
-        &[],
-    )
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    index.material_faces(&sketch, &sketch.profiles, selected, nested, &[])
 }
 
-fn region(outer: u32, holes: &[u32]) -> SketchProfileRegion {
-    SketchProfileRegion::loops(outer, holes.to_vec()).expect("region")
+fn region(outer: u32, holes: &[u32]) -> LoopRegion {
+    LoopRegion {
+        outer,
+        holes: holes.to_vec(),
+    }
 }
 
 #[test]
@@ -229,35 +229,13 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
     let (mut sketch, mut entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
     let ellipse = entity(
         50,
-        SketchGeometryDefinition::Ellipse {
-            center: Point2::new(30.0, 30.0),
-            major_angle: Angle::new(0.0).expect("angle"),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: Length::new(2.0).expect("radius"),
-                minor_radius: Length::new(1.0).expect("radius"),
-            },
-            bounds: None,
-        },
+        ReadCurve::native(cadmpeg_core::nonblank_literal!("ellipse")),
     );
-    let mut loops = sketch.profiles.iter().cloned().collect::<Vec<_>>();
-    loops.push(vec![use_of(&ellipse)]);
+    sketch.profiles.push(vec![use_of(&ellipse)]);
     entities.push(ellipse);
-    sketch.profiles = SketchProfiles::try_from(loops).expect("profiles");
-    let index = ProfileIndex::new(
-        &[],
-        &[],
-        &[],
-        &[],
-        crate::test_support::sketches::entities(&entities),
-    );
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
     assert_eq!(
-        index.material_faces(
-            crate::test_support::sketches::sketch(&sketch),
-            sketch.profiles.as_slice(),
-            &[0],
-            &[(0, Vec::new())],
-            &[]
-        ),
+        index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
         None
     );
     let many = (100..)
@@ -265,25 +243,13 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
         .map(|(ordinal, _)| circle(ordinal, (f64::from(ordinal) * 0.2 - 19.0, 1.0), 0.05))
         .collect::<Vec<_>>();
     let (mut sketch, mut entities) = square_and_circles(&[]);
-    let mut loops = sketch.profiles.iter().cloned().collect::<Vec<_>>();
-    loops.extend(many.iter().map(|circle| vec![use_of(circle)]));
+    sketch
+        .profiles
+        .extend(many.iter().map(|circle| vec![use_of(circle)]));
     entities.extend(many);
-    sketch.profiles = SketchProfiles::try_from(loops).expect("profiles");
-    let index = ProfileIndex::new(
-        &[],
-        &[],
-        &[],
-        &[],
-        crate::test_support::sketches::entities(&entities),
-    );
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
     assert_eq!(
-        index.material_faces(
-            crate::test_support::sketches::sketch(&sketch),
-            sketch.profiles.as_slice(),
-            &[0],
-            &[(0, Vec::new())],
-            &[]
-        ),
+        index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
         None
     );
 }
@@ -420,12 +386,12 @@ fn loose_round_curves_use_their_locus_for_the_split() {
     ] {
         let arc = entity(
             50,
-            SketchGeometryDefinition::Arc {
-                center: Point2::new(center.0, center.1),
-                radius: Length::new(radius).expect("radius"),
-                start_angle: Angle::new(start).expect("angle"),
-                end_angle: Angle::new(end).expect("angle"),
-            },
+            ReadCurve::geometric(PlanarCurve::Arc {
+                center: point(center),
+                radius: cadmpeg_ir::scalar::PositiveLength::new(radius).expect("radius"),
+                start: Angle::new(start).expect("angle"),
+                end: Angle::new(end).expect("angle"),
+            }),
         );
         assert_eq!(
             faces(&circles, vec![arc], &[0], &[(0, Vec::new())]).is_none(),
@@ -460,13 +426,14 @@ fn raw_with_flags(
     entity
 }
 
-fn native(raw: &crate::sketch::PmDcSketchEntity) -> SketchEntity {
-    SketchEntity::new(
-        crate::sketch::entity_id(raw).expect("id"),
-        sketch_id(),
-        SketchGeometry::native(cadmpeg_core::nonblank_literal!("test")),
-    )
-    .with_native_ref(Some(raw.id()))
+fn native(raw: &crate::sketch::PmDcSketchEntity) -> ReadEntity {
+    let mut read = entity(
+        0,
+        ReadCurve::native(cadmpeg_core::nonblank_literal!("test")),
+    );
+    read.id = crate::sketch::entity_id(raw).expect("id");
+    read.native_ref = Some(raw.id());
+    read
 }
 
 fn non_curve_kinds() -> [serde_json::Value; 3] {
@@ -488,38 +455,14 @@ fn helper_records_are_classified_by_their_raw_kind() {
         let (sketch, mut entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
         entities.push(native(&helper));
         let raw_entities = [helper];
-        let index = ProfileIndex::new(
-            &[],
-            &[],
-            &[],
-            &raw_entities,
-            crate::test_support::sketches::entities(&entities),
-        );
+        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
         assert_eq!(
-            index.material_faces(
-                crate::test_support::sketches::sketch(&sketch),
-                sketch.profiles.as_slice(),
-                &[0],
-                &[(0, Vec::new())],
-                &[]
-            ),
+            index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
             Some(vec![region(0, &[1]), region(1, &[])])
         );
-        let unknown = ProfileIndex::new(
-            &[],
-            &[],
-            &[],
-            &[],
-            crate::test_support::sketches::entities(&entities),
-        );
+        let unknown = ProfileIndex::new(&[], &[], &[], &[], &entities);
         assert_eq!(
-            unknown.material_faces(
-                crate::test_support::sketches::sketch(&sketch),
-                sketch.profiles.as_slice(),
-                &[0],
-                &[(0, Vec::new())],
-                &[]
-            ),
+            unknown.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
             None
         );
     }
@@ -561,38 +504,23 @@ fn a_block_requires_every_placed_definition_curve() {
         let (sketch, mut entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
         entities.push(native(&instance));
         for definition in &definitions[..placed_count] {
-            entities.push(SketchEntity::new(
-                crate::sketch::block_curve_id(&instance, definition).expect("id"),
-                sketch_id(),
-                if native_geometry {
-                    SketchGeometry::native(cadmpeg_core::nonblank_literal!("test"))
-                } else {
-                    circle(60, (60.0, 20.0), 2.0).geometry
-                },
-            ));
+            let mut placed = circle(60, (60.0, 20.0), 2.0);
+            placed.id = crate::sketch::block_curve_id(&instance, definition).expect("id");
+            if native_geometry {
+                placed.curve = ReadCurve::native(cadmpeg_core::nonblank_literal!("test"));
+            }
+            entities.push(placed);
         }
         let mut raw_entities = vec![instance.clone()];
         raw_entities.extend(definitions[..definition_count].iter().cloned());
-        let index = ProfileIndex::new(
-            &[],
-            &[],
-            &[],
-            &raw_entities,
-            crate::test_support::sketches::entities(&entities),
-        );
+        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
         let missing = index
             .incomplete_sketches
             .get(&("segment", 0))
             .map_or(&[][..], Vec::as_slice);
         assert_eq!(
             index
-                .material_faces(
-                    crate::test_support::sketches::sketch(&sketch),
-                    sketch.profiles.as_slice(),
-                    &[0],
-                    &[(0, Vec::new())],
-                    missing
-                )
+                .material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], missing)
                 .is_some(),
             definition_count == 2 && placed_count == 2 && !native_geometry
         );
@@ -639,33 +567,19 @@ fn block_completion_requires_every_geometry_producer_in_the_definition() {
     ) {
         let (sketch, mut entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
         entities.push(native(&instance));
-        entities.push(SketchEntity::new(
-            crate::sketch::block_curve_id(&instance, &curve).expect("id"),
-            sketch_id(),
-            circle(60, (60.0, 20.0), 2.0).geometry,
-        ));
+        let mut placed = circle(60, (60.0, 20.0), 2.0);
+        placed.id = crate::sketch::block_curve_id(&instance, &curve).expect("id");
+        entities.push(placed);
         let mut raw_entities = vec![instance.clone(), curve.clone()];
         raw_entities.extend(additional);
-        let index = ProfileIndex::new(
-            &[],
-            &[],
-            &[],
-            &raw_entities,
-            crate::test_support::sketches::entities(&entities),
-        );
+        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
         let missing = index
             .incomplete_sketches
             .get(&("segment", 0))
             .map_or(&[][..], Vec::as_slice);
         assert_eq!(
             index
-                .material_faces(
-                    crate::test_support::sketches::sketch(&sketch),
-                    sketch.profiles.as_slice(),
-                    &[0],
-                    &[(0, Vec::new())],
-                    missing,
-                )
+                .material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], missing,)
                 .is_some(),
             complete
         );
@@ -688,26 +602,14 @@ fn block_definition_nullness_qualifies_the_construction_curve_join() {
         let (sketch, mut entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
         entities.push(native(&instance));
         let raw_entities = [instance, construction];
-        let index = ProfileIndex::new(
-            &[],
-            &[],
-            &[],
-            &raw_entities,
-            crate::test_support::sketches::entities(&entities),
-        );
+        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
         let missing = index
             .incomplete_sketches
             .get(&("segment", 0))
             .map_or(&[][..], Vec::as_slice);
         assert_eq!(
             index
-                .material_faces(
-                    crate::test_support::sketches::sketch(&sketch),
-                    sketch.profiles.as_slice(),
-                    &[0],
-                    &[(0, Vec::new())],
-                    missing,
-                )
+                .material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], missing,)
                 .is_some(),
             complete
         );
@@ -717,13 +619,7 @@ fn block_definition_nullness_qualifies_the_construction_curve_join() {
 #[test]
 fn missing_curves_share_the_unused_curve_intersection_gate() {
     let (sketch, entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
-    let index = ProfileIndex::new(
-        &[],
-        &[],
-        &[],
-        &[],
-        crate::test_support::sketches::entities(&entities),
-    );
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
     for (curve, blocks) in [
         (Some(segment((50.0, 10.0), (60.0, 10.0))), false),
         (Some(segment((-10.0, 20.0), (50.0, 20.0))), true),
@@ -733,8 +629,8 @@ fn missing_curves_share_the_unused_curve_intersection_gate() {
         assert_eq!(
             index
                 .material_faces(
-                    crate::test_support::sketches::sketch(&sketch),
-                    sketch.profiles.as_slice(),
+                    &sketch,
+                    &sketch.profiles,
                     &[0],
                     &[(0, Vec::new())],
                     &[curve]
@@ -749,15 +645,7 @@ fn missing_curves_share_the_unused_curve_intersection_gate() {
 fn loose_ellipses_stay_conservative() {
     let ellipse = entity(
         50,
-        SketchGeometryDefinition::Ellipse {
-            center: Point2::new(60.0, 60.0),
-            major_angle: Angle::new(0.0).expect("angle"),
-            radii: cadmpeg_ir::sketches::EllipseRadii {
-                major_radius: Length::new(2.0).expect("radius"),
-                minor_radius: Length::new(1.0).expect("radius"),
-            },
-            bounds: None,
-        },
+        ReadCurve::native(cadmpeg_core::nonblank_literal!("ellipse")),
     );
     assert_eq!(
         faces(
@@ -810,13 +698,7 @@ fn missing_raw_lines_are_located_before_the_split_gate() {
             ),
         ];
         let (sketch, entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
-        let index = ProfileIndex::new(
-            &[],
-            &[],
-            &[],
-            &raw_entities,
-            crate::test_support::sketches::entities(&entities),
-        );
+        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
         let missing = index
             .incomplete_sketches
             .get(&("segment", 0))
@@ -824,35 +706,17 @@ fn missing_raw_lines_are_located_before_the_split_gate() {
         assert!(matches!(missing.as_slice(), [Some(LoopCurve::Line { .. })]));
         assert_eq!(
             index
-                .material_faces(
-                    crate::test_support::sketches::sketch(&sketch),
-                    sketch.profiles.as_slice(),
-                    &[0],
-                    &[(0, Vec::new())],
-                    missing
-                )
+                .material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], missing)
                 .is_none(),
             blocks
         );
         let mut construction = json::to_value(&raw_entities[2]).expect("line");
         construction["entity_flags"] = cadmpeg_core::json!(0x80000);
         raw_entities[2] = json::from_value(construction).expect("construction line");
-        let index = ProfileIndex::new(
-            &[],
-            &[],
-            &[],
-            &raw_entities,
-            crate::test_support::sketches::entities(&entities),
-        );
+        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
         assert!(!index.incomplete_sketches.contains_key(&("segment", 0)));
         assert!(index
-            .material_faces(
-                crate::test_support::sketches::sketch(&sketch),
-                sketch.profiles.as_slice(),
-                &[0],
-                &[(0, Vec::new())],
-                &[]
-            )
+            .material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[])
             .is_some());
     }
 }

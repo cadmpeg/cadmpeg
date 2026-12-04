@@ -2,6 +2,7 @@
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Sketch, SketchEntity, SketchPlane, SketchSolve,
@@ -12,13 +13,12 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::Exactness;
 
 use super::*;
 use crate::design_v11::body::tests::{
-    datum, entity, group, names, picks, reference, scope, state, work_plane, Document, Stated,
-    SCOPE, STREAM,
+    datum, entity, face_operand, group, names, picks, reference, scope, state, work_plane,
+    Document, Stated, STREAM,
 };
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
@@ -32,7 +32,6 @@ use crate::records::topology::construction::{
 use crate::records::topology::extrude_selection::{
     DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
 };
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
 };
@@ -163,41 +162,6 @@ fn end(ordinal: u32, record: u32, member: u32) -> DesignConstructionOperandGroup
     faces(ordinal, record, member, DesignExtrudeFaceRole::Termination)
 }
 
-fn face(record: u32, slot: i64) -> DesignFaceOperand {
-    DesignFaceOperand::try_new(DesignFaceOperandDraft {
-        id: format!("{STREAM}:face-operand#{record}"),
-        scope_record_index: SCOPE,
-        scope_reference_ordinal: 0,
-        group: None,
-        record_index: record,
-        byte_offset: 10,
-        class_tag: "256".to_owned().try_into().unwrap(),
-        paired_byte_offset: 30,
-        paired_class_tag: "257".to_owned().try_into().unwrap(),
-        recipe_record_index: record + 3,
-        recipe_record_byte_offset: 40,
-        recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
-        recipe_prefix_offset: 51,
-        recipe_prefix_bytes: Vec::new(),
-        recipe_references: Vec::new(),
-        recipe_kind: crate::records::recipes::ConstructionRecipeKind::BoundedFace,
-        recipe_program_offset: 60,
-        recipe_program: vec![0, -1],
-        recipe_nodes: Vec::new(),
-        candidate_faces: Vec::new(),
-        unreferenced_candidate_faces: Vec::new(),
-        alternate_selector_candidate_faces: Vec::new(),
-        preceding_candidate_faces: Vec::new(),
-        changed_candidate_faces: Vec::new(),
-        historical_support_contexts: Vec::new(),
-        resolved_face_slots: vec![slot],
-        resolved_active_face: None,
-        next_record_index: record + 20,
-        next_byte_offset: 70,
-    })
-    .unwrap()
-}
-
 /// An extrusion of the sketch on the xy plane, with a plane face of slot 7 at
 /// the operand record 121. `normal` is the normal of the face's plane.
 fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
@@ -242,7 +206,10 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
             paired_class_tag: "257".to_owned().try_into().unwrap(),
             display_name: None,
         });
-    document.records.design_face_operands.push(face(121, 7));
+    document
+        .records
+        .design_face_operands
+        .push(face_operand(121, 7));
     let across = Vector3::new(0.0, 1.0, 0.0);
     let plane = PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), normal, across).unwrap();
     let face = DesignInputEntity {
@@ -597,13 +564,7 @@ fn the_offset_of_a_target_is_positive_the_way_its_limit_is_measured() {
         };
         let document = over_face(form, UP, normal_reversed).groups([end(1, 120, 121)]);
         let stated = length(document, "Side1Offset", 2.0).stated();
-        let [loss] = stated.losses.as_slice() else {
-            panic!("expected the assumption")
-        };
-        assert_eq!(
-            loss.code,
-            F3dLossCode::FeatureExtrudeTargetOffsetAssumed.kind()
-        );
+        assert!(stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
         let offset = target(limits(&stated).1).1;
         assert_eq!(offset, Some(&LimitOffset::Distance(expected)));
     }
@@ -657,7 +618,9 @@ fn the_offset_of_a_start_face_runs_along_the_direction() {
         let document = over_face(form, normal, reversed).groups([start]);
         let document = length(document, "ProfileOffset", 2.0);
         let stated = length(document, "AlongDistance", distance).stated();
-        assert_eq!(stated.complete(), normal == UP);
+        assert!(stated.complete());
+        let assumed = stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed);
+        assert_eq!(assumed, normal != UP);
         let Some(ExtrudeOrigin::Faces { faces, offset }) = &extrude(&stated).origin else {
             panic!("expected start faces")
         };
@@ -729,6 +692,10 @@ fn the_wall_thickness_is_an_option() {
     let document = length(document(DISTANCE), "AlongDistance", 8.0);
     let stated = length(document, "Side1WallThickness", 1.0).stated();
     assert!(stated.marked && stated.lost("the wall thickness"));
+    assert!(!stated.losses.iter().any(|loss| {
+        loss.code == F3dLossCode::FeatureDesignOperandNative.kind()
+            && loss.message.contains("f3d:Side1WallThickness")
+    }));
     assert_eq!(
         extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:Side1WallThickness")],
         NativeOption::Length(parameter(1))
@@ -936,7 +903,7 @@ fn several_profile_groups_give_the_members_that_are_no_groups() {
 #[test]
 fn a_profile_of_a_sketch_that_the_scope_does_not_hold_is_its_operands() {
     let mut extrusion = extrusion(stored(to(DesignExtrudeExtent::OneSidedThroughAll)));
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("f3d:model:sketch#absent").unwrap();
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#absent").unwrap();
     extrusion.swept_selection = Some(DesignSweptSelection {
         profile: Some(DesignSelectedProfile::Sketch(sketch)),
         axis: None,

@@ -553,10 +553,8 @@ fn a_decode_sidecar_passed_as_the_model_is_named() {
 fn cube_with_stale_sidecar(dir: &std::path::Path) -> std::path::PathBuf {
     let mut document = unit_cube().expect("unit cube fixture is admitted");
     document.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            50.0, 0.0, 0.0,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(50.0, 0.0, 0.0))
+            .expect("a finite position is a point"),
     );
     let cadir = fixture(dir, "cube.cadir.json", &document);
     fs::write(

@@ -43,28 +43,6 @@ pub enum EntityKind {
     ProceduralCurve,
     /// Embedded or externally referenced document resource.
     Asset,
-    /// Feature.
-    Feature,
-    /// Feature input topology.
-    FeatureInputTopology,
-    /// Feature result topology.
-    FeatureResultTopology,
-    /// Design configuration of the `model` home.
-    Configuration,
-    /// Design parameter of the `model` home.
-    Parameter,
-    /// Planar sketch.
-    Sketch,
-    /// Planar sketch entity.
-    SketchEntity,
-    /// Planar sketch constraint.
-    SketchConstraint,
-    /// Spatial sketch.
-    SpatialSketch,
-    /// Spatial sketch entity.
-    SpatialSketchEntity,
-    /// Spatial sketch constraint.
-    SpatialSketchConstraint,
     /// Product definition.
     ProductDefinition,
     /// Product occurrence.
@@ -179,68 +157,57 @@ impl EntityKind {
             Self::ProceduralSurface => 13,
             Self::ProceduralCurve => 14,
             Self::Asset => 15,
-            Self::Feature => 16,
-            Self::FeatureInputTopology => 17,
-            Self::FeatureResultTopology => 18,
-            Self::Configuration => 19,
-            Self::Parameter => 20,
-            Self::Sketch => 21,
-            Self::SketchEntity => 22,
-            Self::SketchConstraint => 23,
-            Self::SpatialSketch => 24,
-            Self::SpatialSketchEntity => 25,
-            Self::SpatialSketchConstraint => 26,
-            Self::ProductDefinition => 27,
-            Self::Occurrence => 28,
-            Self::Drawing => 29,
-            Self::Tessellation => 30,
-            Self::Appearance => 31,
-            Self::AppearanceBinding => 32,
-            Self::SourceAttribute => 33,
-            Self::PmiAnnotation => 34,
-            Self::PresentationLayer => 35,
-            Self::PhysicalMaterial => 36,
-            Self::MassProperties => 37,
-            Self::RigidBody => 38,
-            Self::Collider => 39,
-            Self::Articulation => 40,
-            Self::PhysicsScene => 41,
-            Self::SolverSettings => 42,
-            Self::DeclaredMeasure => 43,
-            Self::PointCloud => 44,
-            Self::DesignScope => 45,
-            Self::DesignContainer => 46,
-            Self::DesignFeature => 47,
-            Self::DesignSketch => 48,
-            Self::DesignSketchEntity => 49,
-            Self::DesignSketchConstraint => 50,
-            Self::DesignSpatialSketch => 51,
-            Self::DesignSpatialSketchEntity => 52,
-            Self::DesignSpatialSketchConstraint => 53,
-            Self::DesignParameter => 54,
-            Self::DesignSpreadsheet => 55,
-            Self::DesignSheetMetalRule => 56,
-            Self::DesignProgram => 57,
-            Self::DesignConfiguration => 58,
-            Self::DesignArrangement => 59,
-            Self::DesignPublication => 60,
-            Self::DesignEvaluation => 61,
-            Self::ProcessSetup => 62,
-            Self::ProcessOperation => 63,
-            Self::ProcessFeature => 64,
-            Self::ProcessGroup => 65,
-            Self::ProcessTool => 66,
-            Self::ProcessPreset => 67,
-            Self::ProcessMachine => 68,
-            Self::ProcessProgram => 69,
-            Self::ProcessParameter => 70,
-            Self::ProcessToolpath => 71,
-            Self::ProcessState => 72,
+            Self::ProductDefinition => 16,
+            Self::Occurrence => 17,
+            Self::Drawing => 18,
+            Self::Tessellation => 19,
+            Self::Appearance => 20,
+            Self::AppearanceBinding => 21,
+            Self::SourceAttribute => 22,
+            Self::PmiAnnotation => 23,
+            Self::PresentationLayer => 24,
+            Self::PhysicalMaterial => 25,
+            Self::MassProperties => 26,
+            Self::RigidBody => 27,
+            Self::Collider => 28,
+            Self::Articulation => 29,
+            Self::PhysicsScene => 30,
+            Self::SolverSettings => 31,
+            Self::DeclaredMeasure => 32,
+            Self::PointCloud => 33,
+            Self::DesignScope => 34,
+            Self::DesignContainer => 35,
+            Self::DesignFeature => 36,
+            Self::DesignSketch => 37,
+            Self::DesignSketchEntity => 38,
+            Self::DesignSketchConstraint => 39,
+            Self::DesignSpatialSketch => 40,
+            Self::DesignSpatialSketchEntity => 41,
+            Self::DesignSpatialSketchConstraint => 42,
+            Self::DesignParameter => 43,
+            Self::DesignSpreadsheet => 44,
+            Self::DesignSheetMetalRule => 45,
+            Self::DesignProgram => 46,
+            Self::DesignConfiguration => 47,
+            Self::DesignArrangement => 48,
+            Self::DesignPublication => 49,
+            Self::DesignEvaluation => 50,
+            Self::ProcessSetup => 51,
+            Self::ProcessOperation => 52,
+            Self::ProcessFeature => 53,
+            Self::ProcessGroup => 54,
+            Self::ProcessTool => 55,
+            Self::ProcessPreset => 56,
+            Self::ProcessMachine => 57,
+            Self::ProcessProgram => 58,
+            Self::ProcessParameter => 59,
+            Self::ProcessToolpath => 60,
+            Self::ProcessState => 61,
         }
     }
 
     /// Every registered entity kind in canonical arena order.
-    pub const ALL: [Self; 73] = [
+    pub const ALL: [Self; 62] = [
         Self::Body,
         Self::Region,
         Self::Shell,
@@ -257,17 +224,6 @@ impl EntityKind {
         Self::ProceduralSurface,
         Self::ProceduralCurve,
         Self::Asset,
-        Self::Feature,
-        Self::FeatureInputTopology,
-        Self::FeatureResultTopology,
-        Self::Configuration,
-        Self::Parameter,
-        Self::Sketch,
-        Self::SketchEntity,
-        Self::SketchConstraint,
-        Self::SpatialSketch,
-        Self::SpatialSketchEntity,
-        Self::SpatialSketchConstraint,
         Self::ProductDefinition,
         Self::Occurrence,
         Self::Drawing,
@@ -502,52 +458,7 @@ impl EntitySchema for crate::geometry::ProceduralCurve {
     }
 }
 impl_entity_schema!(crate::assets::Asset, Asset, id; id, name, media_type, content, native_ref);
-impl_entity_schema!(crate::features::Feature, Feature, id; id, product_definition, ordinal, name, suppressed, dependencies, source_properties, source_tag, source_text, source_content, evaluation, native_ref);
-impl_entity_schema!(
-    crate::features::evaluation::FeatureInputTopology,
-    FeatureInputTopology,
-    id;
-    id, input_of, bodies, faces, edges, vertices, edge_geometry, face_owners, face_geometry, body_writers, native_ref
-);
-impl EntitySchema for crate::features::evaluation::FeatureResultTopology {
-    const KIND: EntityKind = EntityKind::FeatureResultTopology;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
-impl_entity_schema!(
-    crate::features::parameters::DesignConfiguration,
-    Configuration,
-    id;
-    id, ordinal, active, source_index, name, material, properties, parameter_overrides,
-    bodies, parameter_values, feature_states, native_ref
-);
-impl_entity_schema!(crate::features::parameters::DesignParameter, Parameter, id; id, product_definition, owner, ordinal, name, expression, display, value, dependencies, properties, pmi, native_ref);
-impl_entity_schema!(crate::sketches::Sketch, Sketch, id; id, name, configuration, visible, placement, profiles, native_ref);
-impl EntitySchema for crate::sketches::SketchEntity {
-    const KIND: EntityKind = EntityKind::SketchEntity;
-
-    fn identity(&self) -> &str {
-        self.id().as_str()
-    }
-}
-impl_entity_schema!(crate::sketches::SketchConstraint, SketchConstraint, id; id, sketch, definition, name, driving, active, virtual_space, visible, orientation, label_distance, label_position, metadata, native_ref);
-impl_entity_schema!(crate::sketches::SpatialSketch, SpatialSketch, id; id, name, configuration, visible, profiles, native_ref);
-impl EntitySchema for crate::sketches::SpatialSketchEntity {
-    const KIND: EntityKind = EntityKind::SpatialSketchEntity;
-
-    fn identity(&self) -> &str {
-        self.id().as_str()
-    }
-}
-impl_entity_schema!(
-    crate::sketches::SpatialSketchConstraint,
-    SpatialSketchConstraint,
-    id;
-    id, sketch, definition, native_ref
-);
-impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, sketches, units, general_tolerance, unstated, active, native_ref);
+impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, units, general_tolerance, unstated, active, native_ref);
 impl_entity_schema!(crate::products::Occurrence, Occurrence, id; id, prototype, transform, suppressed, visible, representation, overrides, name, native_ref);
 impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, name, visible, definition, assets, native_ref, unstated, native_options, source_settings);
 impl EntitySchema for crate::tessellation::Tessellation {
@@ -574,7 +485,7 @@ impl_entity_schema!(crate::physics::Articulation, Articulation, id; id, root);
 impl_entity_schema!(crate::physics::PhysicsScene, PhysicsScene, id; id, name, gravity_direction, gravity_magnitude);
 impl_entity_schema!(crate::physics::solver::SolverSettings, SolverSettings, id; id, solver, schema, target, values);
 impl_entity_schema!(crate::declared_measures::DeclaredMeasure, DeclaredMeasure, id; id, target, quantity, label, basis, precision, native_ref);
-impl_entity_schema!(crate::point_cloud::PointCloud, PointCloud, id; id, definition, name, color, visible, positions, normals, colors, channels, native_ref);
+impl_entity_schema!(crate::point_cloud::PointCloud, PointCloud, id; id, definition, name, color, visible, positions, normals, colors, channels);
 impl_entity_schema!(crate::physics::Collider, Collider, id; id, target, shape, enabled, material);
 
 #[cfg(test)]

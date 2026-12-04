@@ -8,11 +8,11 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::text::{stored_scale, Text};
@@ -63,8 +63,8 @@ impl Patcher<'_> {
     pub(super) fn feature_record(&self, feature: &Feature) -> Result<RecordPlace, Unwritable> {
         let place = feature
             .native_ref
-            .as_deref()
-            .and_then(|id| self.record(id))
+            .as_ref()
+            .and_then(|id| self.record(id.as_str()))
             .ok_or("no stored history record states the feature")?;
         let features = &self.stored.design.features;
         let stated = features
@@ -112,7 +112,11 @@ impl Patcher<'_> {
     /// The place of the lane scalar that holds `parameter`'s value: the one
     /// the decode binds, else the one of its name and value in its feature.
     fn scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
-        let Some(id) = parameter.native_ref.as_deref() else {
+        let Some(id) = parameter
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
             return self.unbound_scalar(parameter);
         };
         self.native
@@ -301,7 +305,7 @@ impl Patcher<'_> {
         let stored = self.stored;
         let owner = ParameterOwner::Feature(feature.clone());
         let owned =
-            |id: &cadmpeg_ir::features::ParameterId| {
+            |id: &cadmpeg_ir::design::ids::ParameterId| {
                 stored.design.parameters.iter().any(|parameter| {
                     parameter.id == *id && parameter.owner.as_ref() == Some(&owner)
                 })

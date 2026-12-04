@@ -5,7 +5,6 @@ use crate::design::feature_project::reverse_normal;
 use crate::design::feature_project::thread_companions;
 
 use crate::design::design_feature_family;
-use crate::design::feature_project::ComponentHistoryNamespace;
 use crate::ids;
 use crate::ids::native_stream;
 use crate::records::bodies::DesignBodyBinding;
@@ -15,31 +14,6 @@ use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_core::CodecError;
 use std::collections::HashMap;
 use std::collections::HashSet;
-
-/// Authored construction ordinal of every parameter scope represented by a
-/// neutral top-level feature. All input scopes must share one Design stream.
-pub(super) fn authored_scope_ordinals<'a>(
-    scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
-) -> Result<HashMap<(&'a str, u32), u64>, CodecError> {
-    let Some(first_scope) = scopes.first() else {
-        return Ok(HashMap::new());
-    };
-    let stream = native_stream(&first_scope.id).unwrap_or(ids::DEFAULT_STREAM);
-    if scopes
-        .iter()
-        .any(|scope| native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM) != stream)
-    {
-        return Err(CodecError::NotImplemented(
-            "independent Design scope streams have no shared authored timeline order".into(),
-        ));
-    }
-    let mut stream_scopes = Vec::new();
-    for scope in scopes {
-        stream_scopes.push(scope);
-    }
-    authored_scope_ordinals_for_stream(&stream_scopes, timelines)
-}
 
 /// Authored scope ordinals evaluated independently for every Design stream.
 pub(crate) fn authored_scope_ordinals_per_stream<'a>(
@@ -386,7 +360,7 @@ impl<'a> ScopeHistoryGraph<'a> {
             .map(|space| ComponentHistoryNamespace::Component(space.component_record_index))
     }
 
-    pub(super) fn history_id(&self, scope: &DesignParameterScope) -> Option<&str> {
+    pub(crate) fn history_id(&self, scope: &DesignParameterScope) -> Option<&str> {
         match &self.binding {
             ScopeHistoryBinding::Absent => Some(""),
             ScopeHistoryBinding::Bound(bound) => bound.get(&scope.id).map(String::as_str),
@@ -411,6 +385,28 @@ impl<'a> ScopeHistoryGraph<'a> {
             history_id.to_owned(),
             state_id,
         ))
+    }
+
+    /// The one scope accepted by `held` whose result is `state` of the history
+    /// of `scope`.
+    pub(crate) fn state_scope<F>(
+        &self,
+        scope: &DesignParameterScope,
+        state: i64,
+        held: F,
+    ) -> Option<&'a DesignParameterScope>
+    where
+        F: Fn(&DesignParameterScope) -> bool,
+    {
+        let key = self.state_key(scope, state)?;
+        let mut scopes = self
+            .scopes_by_state
+            .get(&key)?
+            .iter()
+            .copied()
+            .filter(|scope| held(scope));
+        let found = scopes.next()?;
+        scopes.next().is_none().then_some(found)
     }
 
     /// Follow `scope.previous_history_state_id()` until a scope accepted by
@@ -476,38 +472,8 @@ impl<'a> ScopeHistoryGraph<'a> {
     }
 }
 
-pub(super) fn ensure_feature_dependencies_precede(
-    features: &[cadmpeg_ir::features::Feature],
-) -> Result<(), CodecError> {
-    let mut ordinals = HashMap::new();
-    for feature in features {
-        ordinals.insert(&feature.id, feature.ordinal);
-    }
-    if ordinals.len() != features.len() {
-        return Err(CodecError::Malformed(
-            "projected Design feature identity is not unique".into(),
-        ));
-    }
-    let mut unique_ordinals = HashSet::new();
-    for feature in features {
-        if !unique_ordinals.insert(feature.ordinal) {
-            return Err(CodecError::Malformed(
-                "projected Design feature ordinal is not unique".into(),
-            ));
-        }
-        if let Some((dependency, dependency_ordinal)) =
-            feature.dependencies.iter().find_map(|dependency| {
-                ordinals
-                    .get(dependency)
-                    .filter(|ordinal| **ordinal >= feature.ordinal)
-                    .map(|ordinal| (dependency, ordinal))
-            })
-        {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "Design feature dependency does not precede its authored timeline position: {dependency} at ordinal {dependency_ordinal} -> {} at ordinal {}",
-                feature.id, feature.ordinal,
-            )));
-        }
-    }
-    Ok(())
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum ComponentHistoryNamespace {
+    Aggregate,
+    Component(u64),
 }

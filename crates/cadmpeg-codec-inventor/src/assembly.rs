@@ -8,6 +8,7 @@ use std::num::NonZeroUsize;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{Identity, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -360,7 +361,7 @@ pub(crate) fn project_occurrences(
         occurrence.name = source.title.clone().filter(|title| !title.is_empty());
         occurrence.suppressed = suppressed.then_some(true);
         occurrence.visible = hidden.then_some(false);
-        occurrence.native_ref = Some(source.id.clone());
+        occurrence.native_ref = native_record_id(source.id.clone());
         occurrences.push(occurrence);
         if grounded_record(occurrence_record, &grounding_records).is_some() {
             ctx.charge_entities(1, "project Inventor occurrence grounding")?;

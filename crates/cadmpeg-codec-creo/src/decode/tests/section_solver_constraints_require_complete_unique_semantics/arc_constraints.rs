@@ -8,7 +8,7 @@ use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use crate::feature::definitions::test_support::{append_points, with_points};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 #[test]
@@ -524,10 +524,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         )[0]
         .0
         .kind,
-        SectionRelationKind::Native {
-            native_flags: Some(0),
-            ..
-        }
+        SectionRelationKind::Native { .. }
     ));
     type_33_bounded_curve
         .relations
@@ -629,10 +626,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         )[0]
         .0
         .kind,
-        SectionRelationKind::Native {
-            native_flags: Some(393_216),
-            ..
-        }
+        SectionRelationKind::Native { .. }
     ));
 
     type_33_line
@@ -651,10 +645,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         )[0]
         .0
         .kind,
-        SectionRelationKind::Native {
-            native_flags: Some(0),
-            ..
-        }
+        SectionRelationKind::Native { .. }
     ));
     let mut mixed_tangent = definition.clone();
     let mixed_tangent_relations = mixed_tangent.relations.as_mut().expect("relations");

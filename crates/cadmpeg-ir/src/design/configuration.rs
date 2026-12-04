@@ -23,8 +23,8 @@ use super::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use super::program::{ParameterProgram, ProgramBody, Statement};
 use super::refs::ConfigurationRef;
 use super::selection::{OccurrencePath, Picked, SetSelection};
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
-use crate::ids::{AppearanceId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::ids::{AppearanceId, Identity, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
 use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::Fraction;
 use crate::transform::Transform;
@@ -91,7 +91,7 @@ pub struct DesignConfiguration {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 impl DesignConfiguration {
@@ -534,7 +534,7 @@ pub struct Arrangement {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 impl Arrangement {
