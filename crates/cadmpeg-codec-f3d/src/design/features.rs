@@ -3,9 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 
 use crate::design::feature_project::paste_copy;
 use crate::design::feature_project::scope_order::authored_scope_ordinals_for_stream;
@@ -129,7 +129,8 @@ fn name(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> String {
     name
 }
 
-fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
+/// Whether the feature of `scope` is suppressed.
+pub(crate) fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
     if let Some(flags) = scope.tail_flags {
         losses.extend(flags.assumption_notes(&format!("scope {}", scope.id)));
     }

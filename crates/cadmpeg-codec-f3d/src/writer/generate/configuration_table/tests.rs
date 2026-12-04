@@ -5,11 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    ConfigurationId, Feature, FeatureDefinition, FeatureId, FeatureOperation,
-};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::scalar::Length;
 
 use cadmpeg_ir::design::scope::DesignScope;
@@ -19,10 +15,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::columns::Columns;
 use super::{evaluated, regenerate, row_id, Written};
-use crate::design::configurations::{
-    project, read, reconcile_active_configurations, CellValue, Configuration, ParameterCell,
-    TableRows,
-};
+use crate::design::configurations::{read, CellValue, Configuration, ParameterCell, TableRows};
 use crate::ids::neutral_configuration_id;
 use crate::records::configuration::table::ConfiguredValue;
 use crate::records::configuration::{
@@ -33,7 +26,7 @@ use crate::records::feature::scope::{
 };
 use crate::test_support::configuration_table::{
     bool_cell, expression_cell, neutral_feature, object_target, property_target, scope,
-    string_cell, table_document, Natives,
+    string_cell, table_document, Natives, NeutralFeature,
 };
 use crate::writer::primitives::projects;
 
@@ -106,7 +99,7 @@ const RULE: &str =
 fn natives() -> Natives {
     let mut natives = Natives::complete();
     for parameter in &mut natives.neutral_parameters {
-        parameter.value = Some(ParameterValue::Length(Length::new(10.0).unwrap()));
+        parameter.value = Some(CellValue::Length(Length::new(10.0).unwrap()));
     }
     natives
 }
@@ -231,7 +224,7 @@ fn an_unedited_projection_writes_every_document_as_stated() {
 #[test]
 fn a_state_equal_to_the_feature_s_is_not_charged() {
     let mut natives = natives();
-    let other = neutral_feature(&scope(2), "f3d:test:feature#a");
+    let other = neutral_feature(&scope(2));
     natives.neutral_features.push(other.clone());
     let outcome = regenerated(&natives, &documents(), |configurations| {
         configuration(configurations, "tall")
@@ -247,18 +240,10 @@ fn a_state_equal_to_the_feature_s_is_not_charged() {
 /// row suppresses that feature: `tall` made active by the configurations
 /// (`Moved`) or by the design scope (`Scoped`), or `c1` edited to suppress
 /// it (`Edited`).
-fn active_row_suppression(state: State, change: Change) -> (Feature, Vec<(String, String)>) {
+fn active_row_suppression(state: State, change: Change) -> (NeutralFeature, Vec<(String, String)>) {
     let mut natives = natives();
     match state {
         State::Undecided => natives.neutral_features[0].suppressed = None,
-        State::Sketch => {
-            natives.neutral_features[0].suppressed = Some(false);
-            natives.neutral_features[0]
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                }));
-        }
         State::Decided => natives.neutral_features[0].suppressed = Some(false),
     }
     if !matches!(state, State::Undecided) {
@@ -313,19 +298,16 @@ enum Change {
 }
 
 /// The current state of the feature of [`active_row_suppression`]: a
-/// suppression of `None`, a Sketch that is not suppressed, or another feature
-/// that is not suppressed. A stored state decides a Sketch as it decides
-/// every feature.
+/// suppression of `None`, or a feature that is not suppressed.
 #[derive(Debug, Clone, Copy)]
 enum State {
     Undecided,
-    Sketch,
     Decided,
 }
 
 #[test]
 fn a_feature_the_written_active_row_suppresses_is_charged() {
-    for state in [State::Undecided, State::Sketch, State::Decided] {
+    for state in [State::Undecided, State::Decided] {
         for change in [Change::Moved, Change::Scoped, Change::Edited] {
             let (feature, losses) = active_row_suppression(state, change);
             assert_eq!(losses.len(), 1, "{state:?} {change:?}: {losses:#?}");
@@ -345,7 +327,6 @@ fn a_feature_the_written_active_row_suppresses_is_charged() {
 #[test]
 fn a_feature_the_decoder_suppressed_with_the_active_row_is_not_charged() {
     let mut natives = natives();
-    natives.neutral_features[0].suppressed = None;
     let mut documents = documents();
     documents[0]
         .set_active_row(DesignConfigurationActiveRow {
@@ -354,13 +335,7 @@ fn a_feature_the_decoder_suppressed_with_the_active_row_is_not_charged() {
             row_id: "tall".into(),
         })
         .unwrap();
-    let mut arena = project(&documents, &natives.targets())
-        .unwrap()
-        .configurations;
-    let configured = BTreeMap::from([(natives.neutral_features[0].id.clone(), true)]);
-    reconcile_active_configurations(&mut natives.neutral_features, &mut arena, &configured)
-        .unwrap();
-    assert_eq!(natives.neutral_features[0].suppressed, Some(true));
+    natives.neutral_features[0].suppressed = Some(true);
     let decoded = decoded(&natives, &documents);
     let (written, losses) = write(&documents, &decoded, &decoded.configurations, &natives);
     assert!(matches!(written.documents, Cow::Borrowed(_)));
@@ -376,10 +351,12 @@ fn an_unedited_feature_whose_state_the_active_row_supplies_is_not_charged() {
     let mut natives = natives();
     natives.scopes[0] =
         DesignParameterScope::empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314);
-    natives.neutral_features[0] = neutral_feature(&natives.scopes[0], "f3d:model:feature#sketch");
+    natives.neutral_features[0] = neutral_feature(&natives.scopes[0]);
     assert_eq!(natives.neutral_features[0].suppressed, Some(false));
     let documents = active_in_source("tall");
     natives.attach(&documents);
+    assert_eq!(natives.scopes[0].configured_suppression, Some(true));
+    natives.neutral_features[0].suppressed = natives.scopes[0].configured_suppression;
     assert_eq!(natives.neutral_features[0].suppressed, Some(true));
     let decoded = decoded(&natives, &documents);
     let (unchanged, losses) = charged(&natives, &documents, &decoded, &decoded.configurations);
@@ -405,21 +382,15 @@ fn a_producer_the_active_row_suppresses_is_charged_with_the_condition_of_the_rea
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let mut producer = neutral_feature(&natives.scopes[0], "f3d:model:feature#sketch");
+    let mut producer = neutral_feature(&natives.scopes[0]);
     producer.native_ref = Some(natives.scopes[0].id.clone());
-    producer.evaluation.set_outputs(
-        DistinctMembers::try_from(vec![cadmpeg_ir::ids::BodyId::mint(
-            "test:model:body#unowned",
-        )
-        .unwrap()])
-        .unwrap(),
-    );
-    natives.scopes[0].output_bodies = producer.evaluation.outputs().as_slice().to_vec();
+    natives.scopes[0].output_bodies =
+        vec![cadmpeg_ir::ids::BodyId::mint("test:model:body#unowned").unwrap()];
     natives.neutral_features[0] = producer;
     let documents = active_in_source("tall");
     natives.attach(&documents);
+    assert!(natives.scopes[0].output_bodies.is_empty());
     let feature = &natives.neutral_features[0];
-    assert!(feature.evaluation.outputs().is_empty());
     assert_eq!(feature.suppressed, Some(false));
     let decoded = decoded(&natives, &documents);
     let (unchanged, losses) = charged(&natives, &documents, &decoded, &decoded.configurations);
@@ -441,48 +412,38 @@ fn a_producer_the_active_row_suppresses_is_charged_with_the_condition_of_the_rea
     );
 }
 
-/// The feature of column `F`, an Extrude and then a Sketch, whose scope
-/// tail stores an active state, under row `tall`, which suppresses it. A
+/// The feature of column `F`, whose scope tail stores an active state, under row `tall`, which suppresses it. A
 /// write that keeps that stored state and the cell of the source's active row
 /// is not charged: the source holds the same contradiction. A write that
 /// makes `tall` active over source row `c1`, which computes the feature, is.
 #[test]
 fn a_stored_state_the_source_row_contradicts_is_charged_only_where_the_write_changes_the_row() {
-    for sketch in [false, true] {
-        let mut natives = natives();
-        store_active_feature_state(&mut natives.scopes[0]);
-        if sketch {
-            natives.neutral_features[0]
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                }));
-        }
-        let feature = natives.neutral_features[0].id.clone();
+    let mut natives = natives();
+    store_active_feature_state(&mut natives.scopes[0]);
+    let feature = natives.neutral_features[0].id.clone();
 
-        let tall = active_in_source("tall");
-        natives.attach(&tall);
-        assert_eq!(natives.neutral_features[0].suppressed, Some(false));
-        let rows = decoded(&natives, &tall);
-        let (unchanged, losses) = charged(&natives, &tall, &rows, &rows.configurations);
-        assert!(unchanged);
-        assert!(losses.is_empty(), "sketch {sketch}: {losses:#?}");
+    let tall = active_in_source("tall");
+    natives.attach(&tall);
+    assert_eq!(natives.neutral_features[0].suppressed, Some(false));
+    let rows = decoded(&natives, &tall);
+    let (unchanged, losses) = charged(&natives, &tall, &rows, &rows.configurations);
+    assert!(unchanged);
+    assert!(losses.is_empty(), "{losses:#?}");
 
-        let c1 = active_in_source("c1");
-        let rows = decoded(&natives, &c1);
-        let mut moved = rows.configurations.clone();
-        configuration(&mut moved, "c1").active = false;
-        configuration(&mut moved, "tall").active = true;
-        let (_, losses) = charged(&natives, &c1, &rows, &moved);
-        assert_eq!(losses.len(), 1, "sketch {sketch}: {losses:#?}");
-        assert_eq!(losses[0].0, "export/value.unwritable");
-        assert!(
-            losses[0].1.contains(&format!(
-                "{feature} stated {{\"kind\":\"active\",\"outputs\":[]}}, the active row states {{\"kind\":\"suppressed\"}}"
-            )),
-            "sketch {sketch}: {losses:#?}"
-        );
-    }
+    let c1 = active_in_source("c1");
+    let rows = decoded(&natives, &c1);
+    let mut moved = rows.configurations.clone();
+    configuration(&mut moved, "c1").active = false;
+    configuration(&mut moved, "tall").active = true;
+    let (_, losses) = charged(&natives, &c1, &rows, &moved);
+    assert_eq!(losses.len(), 1, "{losses:#?}");
+    assert_eq!(losses[0].0, "export/value.unwritable");
+    assert!(
+        losses[0].1.contains(&format!(
+            "{feature} stated {{\"kind\":\"active\",\"outputs\":[]}}, the active row states {{\"kind\":\"suppressed\"}}"
+        )),
+        "{losses:#?}"
+    );
 }
 
 fn store_active_feature_state(scope: &mut DesignParameterScope) {
@@ -806,7 +767,7 @@ fn tall_active() -> (
 ) {
     let mut natives = natives();
     natives.neutral_features[0].suppressed = Some(true);
-    let mut suppressed = neutral_feature(&scope(2), "f3d:test:feature#a");
+    let mut suppressed = neutral_feature(&scope(2));
     suppressed.suppressed = Some(true);
     natives.neutral_features.push(suppressed.clone());
     let documents = active_in_source("tall");
@@ -913,7 +874,7 @@ fn a_state_no_cell_holds_is_charged_where_it_resolves_otherwise() {
         suppressed
     )));
 
-    let other = neutral_feature(&scope(3), "f3d:test:feature#b");
+    let other = neutral_feature(&scope(3));
     let mut added = stated.clone();
     configuration(&mut added, "c1")
         .features
@@ -932,7 +893,7 @@ fn a_state_no_cell_holds_is_charged_where_it_resolves_otherwise() {
 fn a_state_added_to_a_configuration_the_write_makes_inactive_is_charged() {
     let (mut natives, documents, _, stated) = tall_active();
     natives.neutral_features[0].suppressed = Some(false);
-    let other = neutral_feature(&scope(3), "f3d:test:feature#b");
+    let other = neutral_feature(&scope(3));
     let mut configurations = stated.clone();
     configuration(&mut configurations, "tall").active = false;
     configuration(&mut configurations, "c1").active = true;
@@ -998,7 +959,7 @@ fn shaped(shape: Shape, active: Option<&str>) -> (Natives, Vec<DesignConfigurati
     let mut natives = natives();
     let [columned, unnamed_suppressed] = shape.suppressed;
     natives.neutral_features[0].suppressed = Some(columned);
-    let mut unnamed = neutral_feature(&scope(2), "f3d:test:feature#a");
+    let mut unnamed = neutral_feature(&scope(2));
     unnamed.suppressed = Some(unnamed_suppressed);
     natives.neutral_features.push(unnamed);
     let table = table_document(

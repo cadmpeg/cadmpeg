@@ -4,7 +4,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_ir::features::{ConfigurationId, ParameterId};
+use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 
 pub(crate) mod configurations;
 pub(crate) mod nodes;
@@ -24,11 +25,22 @@ use spatial_sketches::{SpatialSketch, SpatialSketchConstraint, SpatialSketchEnti
 pub(crate) type ConfigurationValues =
     HashMap<ConfigurationId, BTreeMap<ParameterId, ParameterValue>>;
 
+/// The exact selection read from a sweep's path record.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SweepPath {
+    Direct,
+    Planar(Vec<SketchEntityId>),
+    Spatial(Vec<SpatialSketchEntityId>),
+    Unread,
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct DesignRead {
     pub(crate) nodes: Vec<Node>,
     /// The nodes of each configuration that its own lane enriches.
     pub(crate) configuration_nodes: HashMap<ConfigurationId, Vec<Node>>,
+    pub(crate) sweep_paths: HashMap<String, SweepPath>,
+    pub(crate) configuration_sweep_paths: HashMap<ConfigurationId, HashMap<String, SweepPath>>,
     pub(crate) configurations: Vec<Configuration>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) values: ConfigurationValues,

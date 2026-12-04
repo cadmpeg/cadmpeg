@@ -246,7 +246,7 @@ pub(super) fn boolean_participant_writer<'a>(
     offset_store_body_blocks: Option<&BTreeMap<u32, String>>,
     body_alias_roots: &BTreeMap<u32, u32>,
     history: &'a crate::native::history::BodyWriterHistory,
-) -> Option<&'a cadmpeg_ir::features::FeatureId> {
+) -> Option<&'a cadmpeg_ir::design::ids::FeatureId> {
     let offset_store_selection = matches!(operand, BodyOperand::Local { bodies, .. }
         if !bodies.is_empty() && bodies.iter().all(|body| offset_store_identity(body).is_some()));
     if offset_store_selection {

@@ -15,7 +15,7 @@ use crate::solve::missing_edge::{
 use crate::solve::union_find::UnionFind;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::selections::NonEmptyMembers;
+use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::{HashMap, HashSet};

@@ -10,6 +10,10 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand, RadialMeasure,
@@ -18,13 +22,9 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-};
 
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
@@ -384,9 +384,9 @@ fn a_group_beside_a_timeline_and_a_group_alone_are_roots_that_hold_their_members
         into.containers
             .iter()
             .find_map(|container| match container {
-                Container::Unordered { id, kind, members } if id.as_str() == GROUP => {
-                    Some((*kind, members.clone()))
-                }
+                Container::Unordered {
+                    id, kind, members, ..
+                } if id.as_str() == GROUP => Some((*kind, members.clone())),
                 _ => None,
             })
     };
@@ -402,6 +402,7 @@ fn a_group_beside_a_timeline_and_a_group_alone_are_roots_that_hold_their_members
 
     let mut beside = super::timeline::Projected::default();
     beside.containers.push(Container::Ordered {
+        name: None,
         id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
         kind: OrderedKind::Timeline,
         members: Vec::new(),
@@ -729,7 +730,7 @@ fn a_relation_on_a_line_end_names_a_point_minted_there() {
     assert_eq!(
         point.roles,
         vec![EntityRole {
-            of: cadmpeg_ir::sketches::SketchEntityId::mint(entity("line")).unwrap(),
+            of: cadmpeg_ir::design::ids::SketchEntityId::mint(entity("line")).unwrap(),
             role: DefiningRole::End,
         }]
     );
@@ -1167,7 +1168,7 @@ fn the_stored_sketch_origin_is_the_frame_origin_and_no_entity() {
             .relation
     };
     let origin = Operand::Frame(cadmpeg_ir::design::selection::PrincipalEntity::Origin);
-    let p1 = Operand::Entity(cadmpeg_ir::sketches::SketchEntityId::mint(entity("p1")).unwrap());
+    let p1 = Operand::Entity(cadmpeg_ir::design::ids::SketchEntityId::mint(entity("p1")).unwrap());
     assert!(
         matches!(relation("on_origin"), SketchRelation::Coincident { a, b } if *a == p1 && *b == origin),
         "{:#?}",

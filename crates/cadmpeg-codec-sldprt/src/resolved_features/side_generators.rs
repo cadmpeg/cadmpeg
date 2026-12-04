@@ -17,8 +17,8 @@ use cadmpeg_core::decode::View;
 use crate::design_read::nodes::{Profile, Role};
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::design_read::DesignRead;
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 use crate::records::{
     FeatureHistory, FeatureInputEdgeSelection, FeatureInputGeneratedSurfaceIdentity,

@@ -213,7 +213,6 @@ fn a_process_record_outside_the_scope_is_kept_and_named() {
 #[test]
 fn process_arenas_are_named_by_their_home() {
     for (arena, home) in [
-        ("features", ArenaHome::Model),
         ("design.features", ArenaHome::Design),
         ("process.features", ArenaHome::Process),
         ("process.parameters", ArenaHome::Process),

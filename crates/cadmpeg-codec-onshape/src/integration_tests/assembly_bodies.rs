@@ -10,7 +10,7 @@ fn decode(bytes: &[u8]) -> crate::reader::Model {
     read_bytes(Path::new("synthetic.onshape-bundle"), bytes, &mut report).unwrap()
 }
 fn errors(model: &crate::reader::Model) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(&model.ir, Vec::new())
+    cadmpeg_ir::validate::validate_neutral(&model.ir)
         .unwrap()
         .findings
         .iter()

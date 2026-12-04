@@ -1,4 +1,5 @@
 use super::{planar_fixture, project_relation_bindings};
+use crate::design_read::nodes::Role;
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
@@ -8,21 +9,14 @@ use crate::records::{
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::{
-    FeatureDefinition, FeatureOperation, ParameterId, SketchFeatureBinding,
-};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 fn project_compact_operand_markers_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (mut sketch, mut feature, mut lane) = planar_fixture();
     sketch.id = SketchId::mint("sldprt:model:sketch#compact:lane:1").unwrap();
-    feature.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Sketch {
-            sketch: SketchFeatureBinding::Planar(Some(sketch.id.clone())),
-        },
-    ));
+    feature.role = Role::Sketch(Some(sketch.id.clone()));
     lane.sketch_entities.clear();
     lane.relation_instances[0].family = FeatureInputRelationFamily::PointPointDistance;
     lane.relation_instances[0].operands = (0u16..2)
@@ -87,7 +81,7 @@ fn project_compact_operand_markers_with_policy(policy: &DecodePolicy) -> Result<
         &ctx,
         &mut constraints,
         &[sketch],
-        &crate::test_support::design_read::nodes(&[feature]),
+        &[feature],
         &entities,
         &[parameter],
         &[lane],

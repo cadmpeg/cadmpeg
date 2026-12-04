@@ -171,6 +171,7 @@ impl<R> ExpressionToken<R> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ExpressionDialect {
     /// `SolidWorks` equations.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]

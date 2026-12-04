@@ -12,6 +12,7 @@ fn graph_scopes_equal_names_by_native_unit_label() {
                 unit,
                 expression: formula.into(),
                 value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
+                cached_value: None,
                 source_entry: "part".into(),
                 source_table: cadmpeg_core::text::NonBlankString::new("table").unwrap(),
                 source_offset: 0,
