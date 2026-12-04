@@ -3218,17 +3218,12 @@ pub(crate) fn scan_bytes<'a>(
                         })))
         })
         .flat_map(|table| {
-            table
-                .entries
+            table.entries[..2]
                 .iter()
-                .filter(|entry| {
-                    matches!(entry.class_id(), 203 | 204)
-                        || (entry.class_id() == 200 && entry.source_entity_id().is_some())
-                })
                 .map(move |entry| (table.feature_id, entry.entity_id))
         })
         .collect::<BTreeSet<_>>();
-    let nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
+    let mut nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
         ctx,
         nonvisible_geometry_sections.iter(),
         &nonvisible_rows_per_section,
@@ -3237,6 +3232,67 @@ pub(crate) fn scan_bytes<'a>(
         true,
         |row| cap_ids.contains(&(row.feature_id, row.id)),
     )?;
+    // Linked sides are needed only when the two admitted cap boxes differ.
+    // Avoid probing unrelated side envelopes and reporting their parse losses.
+    let side_ids = feature_entity_tables
+        .iter()
+        .filter_map(|table| {
+            let (start, end) = table.ordered_extrusion_caps()?;
+            let find_cap = |id| {
+                let mut records = plane_envelopes
+                    .iter()
+                    .chain(&nonvisible_plane_envelopes)
+                    .filter(|record| record.surface_id == id);
+                let first = records.next()?;
+                records.next().is_none().then_some(first)
+            };
+            let a = find_cap(start.entity_id)?;
+            let b = find_cap(end.entity_id)?;
+            let surface::PlaneEnvelope::Standard {
+                corners_3d: first, ..
+            } = &a.envelope
+            else {
+                return None;
+            };
+            let surface::PlaneEnvelope::Standard {
+                corners_3d: second, ..
+            } = &b.envelope
+            else {
+                return None;
+            };
+            let mut axes = (0..3).filter(|&i| a.corner_coordinate_equal[i] == Some(true));
+            let axis = axes.next()?;
+            if axes.next().is_some() || b.corner_coordinate_equal[axis] != Some(true) {
+                return None;
+            }
+            let differs = (0..3).filter(|&i| i != axis).any(|i| {
+                (0..2).any(|corner| match (first[corner][i], second[corner][i]) {
+                    (Some(left), Some(right)) => {
+                        (left - right).abs() > 1.0e-9 * left.abs().max(right.abs()).max(1.0)
+                    }
+                    _ => false,
+                })
+            });
+            differs.then_some(table)
+        })
+        .flat_map(|table| {
+            table.entries[2..]
+                .iter()
+                .filter(|entry| entry.source_entity_id().is_some())
+                .map(move |entry| (table.feature_id, entry.entity_id))
+        })
+        .collect::<BTreeSet<_>>();
+    if !side_ids.is_empty() {
+        nonvisible_plane_envelopes.extend(plane_envelopes_for_section_rows(
+            ctx,
+            nonvisible_geometry_sections.iter(),
+            &nonvisible_rows_per_section,
+            &mut local_work_cap_losses,
+            &[],
+            true,
+            |row| side_ids.contains(&(row.feature_id, row.id)),
+        )?);
+    }
     let (feature_definitions, raw_replay_definitions) = feature_definitions_and_replays(sections)?;
     let feature_definitions =
         feature::definitions::bind_definition_owners(feature_definitions, &feature_geometry_tables);
