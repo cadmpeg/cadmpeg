@@ -243,6 +243,16 @@ pub struct Measurer<'ir> {
     owners: Owners<'ir>,
 }
 
+struct ResolvedRows<'ir> {
+    space: Option<crate::occurrence::Space<'ir>>,
+    body_level: bool,
+    face_rows: BTreeSet<&'ir str>,
+    edge_rows: BTreeSet<&'ir str>,
+    body_rows: Vec<&'ir cadmpeg_ir::topology::Body>,
+    needed_faces: BTreeSet<&'ir str>,
+    needed_edges: BTreeSet<&'ir str>,
+}
+
 impl<'ir> Measurer<'ir> {
     /// A measurer over one document.
     #[must_use]
@@ -262,10 +272,58 @@ impl<'ir> Measurer<'ir> {
         ctx: &DecodeContext<'_>,
         selection: &Selection,
     ) -> Result<MeasureReport, MeasureError> {
+        let rows = self.resolve_rows(selection)?;
+        let mut surface_ids: BTreeSet<&str> = rows
+            .needed_faces
+            .iter()
+            .filter_map(|id| self.owners.face(id))
+            .map(|face| face.surface.as_str())
+            .collect();
+        surface_ids.extend(
+            selection
+                .surfaces
+                .iter()
+                .map(cadmpeg_ir::ids::SurfaceId::as_str),
+        );
+        for id in &rows.needed_edges {
+            let Some(edge) = self.owners.edge(id) else {
+                continue;
+            };
+            if edge.carrier.curve().is_some()
+                || edge
+                    .start()
+                    .and_then(|id| self.owners.vertex_position(id.as_str()))
+                    .is_none()
+                || edge
+                    .end()
+                    .and_then(|id| self.owners.vertex_position(id.as_str()))
+                    .is_none()
+            {
+                continue;
+            }
+            if let Some(coedge) = self
+                .owners
+                .edge_coedges(id)
+                .iter()
+                .copied()
+                .find(|coedge| !coedge.pcurves.is_empty())
+            {
+                if let Some(face) = self
+                    .owners
+                    .coedge_face(coedge)
+                    .and_then(|id| self.owners.face(id))
+                {
+                    surface_ids.insert(face.surface.as_str());
+                }
+            }
+        }
         let mut sampled = std::collections::BTreeMap::new();
         let mut approximator =
             cadmpeg_ir::codec::write::approximation::Approximator::new(self.input.ir, ctx);
-        for surface in &self.input.ir.geometry.surfaces {
+        for id in surface_ids {
+            let Some(surface) = self.owners.surface(id) else {
+                continue;
+            };
             if !matches!(
                 surface.geometry,
                 cadmpeg_ir::geometry::SurfaceGeometry::Procedural { .. }
@@ -298,7 +356,7 @@ impl<'ir> Measurer<'ir> {
             return Err(limit.into());
         }
         if sampled.is_empty() {
-            return self.measure_rows(ctx, selection);
+            return self.measure_rows(ctx, selection, rows);
         }
         let mut owners = Owners::new(self.input.ir);
         owners.sampled = Some(&sampled);
@@ -307,14 +365,10 @@ impl<'ir> Measurer<'ir> {
             options: self.options.clone(),
             owners,
         };
-        prepared.measure_rows(ctx, selection)
+        prepared.measure_rows(ctx, selection, rows)
     }
 
-    fn measure_rows(
-        &self,
-        ctx: &DecodeContext<'_>,
-        selection: &Selection,
-    ) -> Result<MeasureReport, MeasureError> {
+    fn resolve_rows(&self, selection: &Selection) -> Result<ResolvedRows<'ir>, MeasureError> {
         let geometry = &self.input.ir.geometry;
         let space = match &selection.occurrence {
             None => None,
@@ -393,6 +447,34 @@ impl<'ir> Measurer<'ir> {
                 }
             }
         }
+
+        Ok(ResolvedRows {
+            space,
+            body_level,
+            face_rows,
+            edge_rows,
+            body_rows,
+            needed_faces,
+            needed_edges,
+        })
+    }
+
+    fn measure_rows(
+        &self,
+        ctx: &DecodeContext<'_>,
+        selection: &Selection,
+        rows: ResolvedRows<'ir>,
+    ) -> Result<MeasureReport, MeasureError> {
+        let ResolvedRows {
+            space,
+            body_level,
+            face_rows,
+            edge_rows,
+            body_rows,
+            needed_faces,
+            needed_edges,
+        } = rows;
+        let geometry = &self.input.ir.geometry;
 
         let pass = self.pass("measurement pass allowance")?;
 
@@ -1103,6 +1185,114 @@ mod tests {
                 vec![([2.0, 0.0, 0.0], 1.0), ([2.0, 2.0, 0.0], 1.0)],
             ],
         )
+    }
+
+    #[test]
+    fn unrelated_rows_do_not_sample_a_procedural_face() {
+        use super::{MeasureInput, MeasureOptions, Measurer};
+        use crate::select::Selection;
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::{
+            Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
+        use cadmpeg_ir::math::Point3;
+
+        let mut builder = Builder::new();
+        let plane = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let boundary = ring(&mut builder, 0.0);
+        let edge = boundary[0].0.clone();
+        let analytic = builder.face(&plane, Sense::Forward, &[boundary], false);
+        let procedural_surface = patch(&mut builder);
+        let procedural = builder.face(&procedural_surface, Sense::Forward, &[], false);
+        let mut ir = builder.finish(BodyKind::Sheet);
+        let rails = [0.0, 2.0].map(|y| {
+            let id = CurveId::mint(format!("test:model:curve#rail-{y}")).unwrap();
+            ir.geometry.curves.push(Curve {
+                id: id.clone(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                    NurbsCurve::new(
+                        1,
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        NurbsPoles3::from_lanes(
+                            vec![Point3::new(0.0, y, 0.0), Point3::new(2.0, y, 0.0)],
+                            None,
+                        )
+                        .unwrap(),
+                        false,
+                    )
+                    .unwrap(),
+                )),
+                parameter_range: None,
+                source_object: None,
+            });
+            id
+        });
+        let construction = ProceduralSurfaceId::mint("test:model:construction#ruled").unwrap();
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::Ruled {
+                first: rails[0].clone(),
+                second: rails[1].clone(),
+                cache: None,
+            },
+            None,
+        ));
+        ir.geometry
+            .surfaces
+            .iter_mut()
+            .find(|surface| surface.id == procedural_surface)
+            .unwrap()
+            .geometry = SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        };
+        ir.finalize();
+        let measurer = Measurer::new(
+            MeasureInput {
+                ir: &ir,
+                fidelity: None,
+                geometry_transferred: true,
+            },
+            MeasureOptions::default(),
+        );
+        let mut policy = DecodePolicy::desktop();
+        policy.limits.max_recursion_depth = 0;
+        for selection in [
+            Selection {
+                edges: vec![edge],
+                ..Selection::default()
+            },
+            Selection {
+                faces: vec![analytic],
+                ..Selection::default()
+            },
+        ] {
+            let arena = DecodeArena::new();
+            let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+            let report = measurer.measure(&ctx, &selection).unwrap();
+            assert_eq!(report.edges().len() + report.faces().len(), 1);
+            assert!(ctx.resource_refusal().is_none());
+        }
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let selection = Selection {
+            faces: vec![procedural],
+            ..Selection::default()
+        };
+        let Err(super::MeasureError::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))) =
+            measurer.measure(&ctx, &selection)
+        else {
+            panic!("the procedural fit must enter model evaluation");
+        };
+        assert_eq!(
+            limit.dimension,
+            cadmpeg_core::decode::ResourceDimension::RecursionDepth
+        );
+        assert_eq!(limit.limit, 0);
+        assert!(ctx.resource_refusal().is_some());
     }
 
     #[test]
