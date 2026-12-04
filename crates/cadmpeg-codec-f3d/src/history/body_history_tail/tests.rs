@@ -907,7 +907,7 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
             crate::test_support::history::history(source.id.clone(), 0, None, false, states);
         history.cache_record_archive(CachedRecordArchive {
             archive,
-            subtypes: Default::default(),
+            subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
         });
         let output = [body(2)];
         let first = FeatureId::mint("test:model:feature#first").unwrap();
