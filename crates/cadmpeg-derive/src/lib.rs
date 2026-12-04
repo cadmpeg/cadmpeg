@@ -65,6 +65,17 @@ pub fn structural_ord(input: TokenStream) -> TokenStream {
         .unwrap_or_default()
 }
 
+/// Derives the in-place floating-point zero walk of every field.
+#[proc_macro_derive(OneZero, attributes(one_zero))]
+pub fn one_zero(input: TokenStream) -> TokenStream {
+    let expanded =
+        structural::derive_one_zero(input).unwrap_or_else(|message| compile_error(&message));
+    expanded
+        .parse()
+        .or_else(|error: LexError| compile_error(&error.to_string()).parse())
+        .unwrap_or_default()
+}
+
 fn compile_error(message: &str) -> String {
     format!("::core::compile_error!({message:?});")
 }

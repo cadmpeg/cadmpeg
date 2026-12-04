@@ -31,10 +31,10 @@ rewrite_enum!(ViewDerivation, []; {
 });
 rewrite_record!(ProjectionGroup, []; {items, anchor, shows, scale, scale_from, projection});
 rewrite_record!(Clip, []; {items, size});
-rewrite_scalar!(EdgeClass);
-rewrite_scalar!(ScaleFrom);
-rewrite_scalar!(ProjectionAngle);
-rewrite_scalar!(HiddenLineMethod);
+rewrite_enum!(EdgeClass, []; {VisibleSmooth, VisibleSeam, VisibleIso, HiddenHard, HiddenSmooth, HiddenSeam, HiddenIso});
+rewrite_enum!(ScaleFrom, []; {Sheet, Fit, Own});
+rewrite_enum!(ProjectionAngle, []; {First, Third});
+rewrite_enum!(HiddenLineMethod, []; {Exact, Polygonal});
 rewrite_record!(TitleBlockField, []; {name, value});
 rewrite_record!(DrawingCurve, []; {geometry, visibility, displayed, source});
 rewrite_enum!(DrawingCurveGeometry, []; {

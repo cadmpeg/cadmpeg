@@ -26,6 +26,7 @@ use crate::design::expr::{
     Neutral, Node,
 };
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::names::{NameEntry, NameKind, TopoName};
 use crate::design::ops::datum::{Datum, DatumElement};
 use crate::design::options::{NativeOption, NativeOptions};
@@ -37,14 +38,13 @@ use crate::design::refs::{ConfigurationRef, EntityRef, Evaluated, Member, Positi
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use crate::features::geometry::FinitePoint3;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::pmi::{
     FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
 };
 use crate::scalar::{FiniteReal, Length};
 use crate::topology::{Body, BodyKind, Region};
+use crate::units::FinitePoint3;
 use crate::CadIr;
 
 mod configuration_switch;

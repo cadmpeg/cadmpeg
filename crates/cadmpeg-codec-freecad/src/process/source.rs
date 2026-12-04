@@ -6,9 +6,9 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::selection::NativeOwner;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::native::{id_key, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
 use crate::placement::placement_matrix_unreported;

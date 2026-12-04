@@ -178,7 +178,7 @@ fn topology(keys: &[i64], changed: bool) -> AsmHistoricalTopology {
             .iter()
             .map(|&key| AsmHistoricalFaceSample {
                 face: key,
-                surface: cadmpeg_ir::features::evaluation::HistoricalFaceSurface::Plane(
+                surface: crate::history_records::HistoricalFaceSurface::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         origin,
                         axis,

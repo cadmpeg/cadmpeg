@@ -6,6 +6,7 @@ use std::num::NonZeroU32;
 use cadmpeg_core::text::NonBlankString;
 
 use crate::design::dimension::Dimension;
+use crate::design::ids::ParameterId;
 use crate::design::names::NativeName;
 use crate::design::parameter::{
     DesignParameter, Deviations, FitDeviations, LimitSide, ParameterDefinition, Tolerance,
@@ -13,7 +14,6 @@ use crate::design::parameter::{
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
 use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
-use crate::features::ParameterId;
 use crate::ids::CurveId;
 use crate::ids::{PmiId, ProductDefinitionId};
 use crate::pmi::modifiers::ToleranceModifier;
@@ -60,23 +60,6 @@ fn design_parameter(key: &str, kind: ValueKind) -> DesignParameter {
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-        native_ref: None,
-    }
-}
-
-fn model_parameter(key: &str) -> crate::features::parameters::DesignParameter {
-    crate::features::parameters::DesignParameter {
-        product_definition: None,
-        id: parameter_id(key),
-        owner: None,
-        ordinal: 0,
-        name: key.into(),
-        expression: "1mm".into(),
-        display: None,
-        value: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        properties: BTreeMap::new(),
-        pmi: None,
         native_ref: None,
     }
 }
@@ -315,13 +298,6 @@ fn a_bound_nominal_names_a_parameter_of_the_document() {
         Dimension::Parameter(parameter_id("missing")),
     )]);
     assert_errors(&mut ir, "which is no parameter of the document", 1);
-
-    let mut ir = document([bound(
-        PmiDimensionKind::Size,
-        Dimension::Parameter(parameter_id("model")),
-    )]);
-    ir.model.parameters.push(model_parameter("model"));
-    assert_errors(&mut ir, "", 0);
 }
 
 fn literal(value: f64, quantity: PmiQuantity) -> Dimension<PmiValue> {

@@ -24,9 +24,9 @@ use crate::decode::sketch_transfer::profiles::{
     section_entity_has_conic_owner, unique_section_incidence_curve_family,
     SectionEntityIncidenceFamily,
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::Curve;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1006,7 +1006,7 @@ mod tests {
         placed_source_object, push_section_entity, section_row_suffix,
     };
     use crate::decode::section::{SectionEntity, SectionGeometry};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
     #[test]
     fn native_section_geometry_wraps_the_kind() {
