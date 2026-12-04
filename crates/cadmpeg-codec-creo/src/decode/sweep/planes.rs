@@ -471,16 +471,83 @@ pub(in super::super) fn generated_cap_plane_extent(
             );
         };
         (axis == other_axis).then_some(())?;
-        for coordinate in 0..3 {
-            if coordinate != axis {
-                for corner in 0..2 {
+        let bounds_match = (0..3)
+            .filter(|&coordinate| coordinate != axis)
+            .all(|coordinate| {
+                (0..2).all(|corner| {
                     let left = first[corner][coordinate];
                     let right = second[corner][coordinate];
-                    ((left - right).abs()
-                        <= EPS_GEOMETRY_AGREEMENT * left.abs().max(right.abs()).max(1.0))
-                    .then_some(())?;
-                }
-            }
+                    (left - right).abs()
+                        <= EPS_GEOMETRY_AGREEMENT * left.abs().max(right.abs()).max(1.0)
+                })
+            });
+        if !bounds_match {
+            let matching_sides = table.entries[2..]
+                .iter()
+                .filter(|side| side.source_entity_id().is_some())
+                .filter(|side| {
+                    let Some(row) = exactly_one(
+                        scan.surfaces
+                            .nonvisible_rows
+                            .iter()
+                            .filter(|row| row.id == side.entity_id),
+                    ) else {
+                        return false;
+                    };
+                    if row.feature_id != feature_id
+                        || row.kind != crate::surface::SurfaceKind::Plane
+                    {
+                        return false;
+                    }
+                    let Some(envelope) = exactly_one(
+                        scan.planes
+                            .nonvisible_envelopes
+                            .iter()
+                            .filter(|e| e.surface_id == side.entity_id),
+                    ) else {
+                        return false;
+                    };
+                    let crate::surface::PlaneEnvelope::Standard { corners_3d, .. } =
+                        &envelope.envelope
+                    else {
+                        return false;
+                    };
+                    if envelope.corner_coordinate_equal[axis] != Some(false)
+                        || !(0..3)
+                            .any(|i| i != axis && envelope.corner_coordinate_equal[i] == Some(true))
+                    {
+                        return false;
+                    }
+                    let Some(a) = corners_3d[0][axis] else {
+                        return false;
+                    };
+                    let Some(b) = corners_3d[1][axis] else {
+                        return false;
+                    };
+                    let start = first[0][axis];
+                    let end = second[0][axis];
+                    let tolerance = EPS_GEOMETRY_AGREEMENT * start.abs().max(end.abs()).max(1.0);
+                    if !(((a - start).abs() <= tolerance && (b - end).abs() <= tolerance)
+                        || ((b - start).abs() <= tolerance && (a - end).abs() <= tolerance))
+                    {
+                        return false;
+                    }
+                    corners_3d.iter().all(|corner| {
+                        (0..3).filter(|&i| i != axis).all(|i| {
+                            let Some(value) = corner[i] else {
+                                return false;
+                            };
+                            [first, second].iter().all(|cap| {
+                                let lo = cap[0][i].min(cap[1][i]);
+                                let hi = cap[0][i].max(cap[1][i]);
+                                let tolerance =
+                                    EPS_GEOMETRY_AGREEMENT * lo.abs().max(hi.abs()).max(1.0);
+                                value >= lo - tolerance && value <= hi + tolerance
+                            })
+                        })
+                    })
+                });
+            exactly_one(matching_sides)?;
         }
         if unsupported_side {
             (table.table_class_id == 29).then_some(())?;

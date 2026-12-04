@@ -374,6 +374,70 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
             [0.0, 0.0, 1.0]
         ))
     );
+    if let PlaneEnvelope::Standard { corners_3d, .. } =
+        &mut scan.planes.nonvisible_envelopes[1].envelope
+    {
+        corners_3d[0][0] = Some(-0.8);
+        corners_3d[1][0] = Some(0.8);
+    }
+    scan.surfaces
+        .nonvisible_rows
+        .push(row(33, SurfaceKind::Plane));
+    scan.planes.nonvisible_envelopes.push(PlaneEnvelopeRecord {
+        surface_id: 33,
+        body: Vec::new(),
+        envelope: PlaneEnvelope::Standard {
+            bounds_2d: [[None, None], [None, None]],
+            corners_3d: [
+                [Some(0.0), Some(-0.5), Some(-6.0)],
+                [Some(0.0), Some(0.5), Some(7.0)],
+            ],
+        },
+        corner_coordinate_equal: [Some(true), Some(false), Some(false)],
+        scalar_tokens: Vec::new(),
+        row_offset: 0,
+        offset: 0,
+    });
+    assert_eq!(
+        generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((
+            ExtrudeExtent::OneSided(NonZeroLength::new(13.0).expect("nonzero")),
+            [0.0, 0.0, 1.0]
+        ))
+    );
+    scan.surfaces
+        .nonvisible_rows
+        .last_mut()
+        .expect("side")
+        .feature_id = 8;
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
+    scan.surfaces
+        .nonvisible_rows
+        .last_mut()
+        .expect("side")
+        .feature_id = 7;
+    if let PlaneEnvelope::Standard { corners_3d, .. } =
+        &mut scan.planes.nonvisible_envelopes[2].envelope
+    {
+        corners_3d[0][0] = Some(1.5);
+    }
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
+    if let PlaneEnvelope::Standard { corners_3d, .. } =
+        &mut scan.planes.nonvisible_envelopes[2].envelope
+    {
+        corners_3d[0][0] = Some(0.0);
+        corners_3d[1][2] = Some(6.0);
+    }
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
+    scan.planes.nonvisible_envelopes.pop();
+    scan.surfaces.nonvisible_rows.pop();
+    scan.planes.nonvisible_envelopes[1] = envelope(32, 7.0);
     let circular = scan.features.entity_tables[0].clone();
     scan.features.entity_tables[0] = FeatureEntityTable::new(
         7,

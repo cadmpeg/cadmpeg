@@ -3218,8 +3218,13 @@ pub(crate) fn scan_bytes<'a>(
                         })))
         })
         .flat_map(|table| {
-            table.entries[..2]
+            table
+                .entries
                 .iter()
+                .filter(|entry| {
+                    matches!(entry.class_id(), 203 | 204)
+                        || (entry.class_id() == 200 && entry.source_entity_id().is_some())
+                })
                 .map(move |entry| (table.feature_id, entry.entity_id))
         })
         .collect::<BTreeSet<_>>();
