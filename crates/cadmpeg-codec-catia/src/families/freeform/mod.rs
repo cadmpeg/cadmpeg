@@ -4314,8 +4314,8 @@ mod tests {
     #[test]
     fn standalone_wires_report_missing_surface_roster_faces() {
         standalone_wire_face_losses(
-            &[],
             &crate::test_support::test_container::surf_stream(),
+            &[],
             true,
         );
     }
