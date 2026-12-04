@@ -851,17 +851,18 @@ fn rebind_joint_descent(
             carrier.map(|carrier| (carrier.id, carrier.occurrence_guid.as_str().to_owned()))
         })
         .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-    let external = namespace
+    let references = namespace
         .arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
-        .filter_map(|reference| match reference {
-            Ok(reference) => reference.placement_source.and_then(|source| {
-                source
-                    .occurrence_guid
-                    .map(|guid| Ok((reference.id, guid.as_str().to_owned())))
-            }),
-            Err(error) => Some(Err(error)),
+        .collect::<Result<Vec<_>, _>>()?;
+    let external = references
+        .iter()
+        .filter_map(|reference| {
+            let source = reference.placement_source.as_ref()?;
+            let guid = source.occurrence_guid.as_ref()?;
+            Some((reference.id.clone(), guid.as_str().to_owned()))
         })
-        .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut insertion_keys = external.clone();
     let types = namespace
         .arena_iter_as_for_decode::<crate::records::entity_header::SegmentType>(ctx, "design_types")
         .collect::<Result<Vec<_>, _>>()?;
@@ -872,7 +873,21 @@ fn rebind_joint_descent(
             "design_parameter_scopes",
         )
     {
-        complete_scopes.add(scope?);
+        let scope = scope?;
+        if let Some(construction) = scope.component_insert_construction() {
+            if let (Some(key), Some(stream)) = (
+                &construction.occurrence_key,
+                crate::ids::native_stream(&scope.id),
+            ) {
+                insertion_keys.insert(scope.id.clone(), key.value.as_str().to_owned());
+                if let Some(reference) =
+                    crate::xref::component_insert_reference(&references, stream, construction)
+                {
+                    insertion_keys.insert(reference.id.clone(), key.value.as_str().to_owned());
+                }
+            }
+        }
+        complete_scopes.add(scope);
     }
     let children = joint_children(
         &ir.model.product_definitions,
@@ -888,6 +903,18 @@ fn rebind_joint_descent(
         member_roots,
         Some(children.clone()),
     );
+    let root_keys = ir
+        .model
+        .occurrences
+        .iter()
+        .filter_map(|occurrence| {
+            let native = occurrence.native_ref.as_ref()?.as_str();
+            let key = insertion_keys
+                .get(native)
+                .or_else(|| carriers.get(native))?;
+            Some((occurrence.id.clone(), key.to_ascii_lowercase()))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
     for joint in joints.iter_mut() {
         let binding_prefix = format!("joint {}: linked assembly member", joint.id);
         losses.retain(|note| {
@@ -899,6 +926,7 @@ fn rebind_joint_descent(
                 &mut connector.operand,
                 joint.id.as_str(),
                 linked_assets,
+                &root_keys,
                 &complete_children,
                 losses,
             );
@@ -922,6 +950,7 @@ fn bind_linked_operand(
     operand: &mut crate::records::feature::scope_joint::Operand,
     joint: &str,
     assets: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
+    root_keys: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     children: &JointChildren<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
@@ -931,9 +960,19 @@ fn bind_linked_operand(
     else {
         return;
     };
+    let keyed = assets.iter().any(|(root, asset)| {
+        asset.eq_ignore_ascii_case(document.as_str()) && root_keys.contains_key(root)
+    });
     let mut candidates = std::collections::BTreeSet::new();
     for (root, asset) in assets {
         if !asset.eq_ignore_ascii_case(document.as_str()) {
+            continue;
+        }
+        if keyed
+            && !root_keys
+                .get(root)
+                .is_some_and(|key| key.eq_ignore_ascii_case(&operand.object))
+        {
             continue;
         }
         let mut selected = root;

@@ -22,6 +22,7 @@ fn direct_linked_member_selects_the_decoded_source_insertion() {
         &mut operand,
         "synthetic-joint",
         &assets,
+        &BTreeMap::new(),
         &JointChildren::new(),
         &mut losses,
     );
@@ -43,6 +44,7 @@ fn depth_two_proxy_descends_by_the_source_occurrence_key() {
         &mut operand,
         "synthetic-joint",
         &assets,
+        &BTreeMap::new(),
         &children,
         &mut losses,
     );
@@ -61,6 +63,7 @@ fn missing_source_keeps_the_member_unjoined_with_a_named_loss() {
     bind_linked_operand(
         &mut operand,
         "synthetic-joint",
+        &BTreeMap::new(),
         &BTreeMap::new(),
         &JointChildren::new(),
         &mut losses,
@@ -86,9 +89,86 @@ fn repeated_source_insertions_do_not_select_an_arbitrary_member() {
         &mut operand,
         "synthetic-joint",
         &assets,
+        &BTreeMap::new(),
         &JointChildren::new(),
         &mut losses,
     );
     assert_eq!(operand, original);
     assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn repeated_proxy_members_select_insertions_by_the_first_occurrence_key() {
+    let first = OccurrenceId::mint("first-insertion").unwrap();
+    let second = OccurrenceId::mint("second-insertion").unwrap();
+    let first_child = OccurrenceId::mint("first-source-child").unwrap();
+    let second_child = OccurrenceId::mint("second-source-child").unwrap();
+    let assets = BTreeMap::from([
+        (first.clone(), ASSET.to_owned()),
+        (second.clone(), ASSET.to_owned()),
+    ]);
+    let root_keys = BTreeMap::from([
+        (
+            first.clone(),
+            "33333333-3333-4333-8333-333333333333".to_owned(),
+        ),
+        (
+            second.clone(),
+            "44444444-4444-4444-8444-444444444444".to_owned(),
+        ),
+    ]);
+    let children = BTreeMap::from([
+        ((first.clone(), CHILD.to_owned()), Some(&first_child)),
+        ((second.clone(), CHILD.to_owned()), Some(&second_child)),
+    ]);
+    for (root, expected) in [(&first, &first_child), (&second, &second_child)] {
+        let mut operand = external(vec![CHILD.to_owned()]);
+        operand.object = root_keys[root].clone();
+        let mut losses = Vec::new();
+        bind_linked_operand(
+            &mut operand,
+            "synthetic-joint",
+            &assets,
+            &root_keys,
+            &children,
+            &mut losses,
+        );
+        assert!(
+            matches!(operand.container, OperandContainer::Occurrence { ref occurrence, ref occurrence_path } if occurrence == expected && occurrence_path.is_empty())
+        );
+        assert!(operand.subelements.is_empty());
+        assert!(losses.is_empty());
+    }
+    let mut unmatched = external(vec![CHILD.to_owned()]);
+    let original = unmatched.clone();
+    let mut losses = Vec::new();
+    bind_linked_operand(
+        &mut unmatched,
+        "synthetic-joint",
+        &assets,
+        &root_keys,
+        &children,
+        &mut losses,
+    );
+    assert_eq!(unmatched, original);
+    assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn a_recreated_local_two_key_member_is_not_rebound_as_a_source_member() {
+    let root = OccurrenceId::mint("copied-local-insertion").unwrap();
+    let mut operand =
+        Operand::occurrence(root, "local-parent-key".to_owned(), vec![CHILD.to_owned()]);
+    let original = operand.clone();
+    let mut losses = Vec::new();
+    bind_linked_operand(
+        &mut operand,
+        "synthetic-joint",
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &JointChildren::new(),
+        &mut losses,
+    );
+    assert_eq!(operand, original);
+    assert!(losses.is_empty());
 }
