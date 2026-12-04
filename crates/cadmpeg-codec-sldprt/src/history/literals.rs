@@ -286,17 +286,20 @@ pub(crate) fn format_parameter_value(value: &ParameterValue) -> String {
 #[cfg(test)]
 mod direction_tests {
     use super::{parse_vector3, valid_direction};
-    fn parse_valid_direction(value: &str) -> Option<cadmpeg_ir::units::FeatureDirection3> {
+    fn parse_valid_direction(
+        value: &str,
+    ) -> Option<cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3> {
         parse_vector3(value)
             .filter(|value| valid_direction(*value))
-            .and_then(cadmpeg_ir::units::FeatureDirection3::new)
+            .and_then(cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new)
     }
     use cadmpeg_ir::math::Vector3;
 
     #[test]
     fn parsed_direction_retains_codec_threshold_and_components() {
         assert_eq!(
-            parse_valid_direction("2,0,-3").map(cadmpeg_ir::units::FeatureDirection3::get),
+            parse_valid_direction("2,0,-3")
+                .map(cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::get),
             Some(Vector3::new(2.0, 0.0, -3.0))
         );
         assert!(parse_valid_direction("0,0,0").is_none());

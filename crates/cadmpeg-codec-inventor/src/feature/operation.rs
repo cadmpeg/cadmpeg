@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FiniteNonzeroSquaredNormVector3, FinitePoint3, FiniteVector3};
 
 use super::maps::{BodyOperand, ProfileRead};
 
@@ -61,8 +61,8 @@ pub(crate) enum PlaneSource {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct PlaneFrame {
     pub(crate) origin: FinitePoint3,
-    pub(crate) normal: FeatureDirection3,
-    pub(crate) u_axis: FeatureDirection3,
+    pub(crate) normal: FiniteNonzeroSquaredNormVector3,
+    pub(crate) u_axis: FiniteNonzeroSquaredNormVector3,
 }
 
 impl PlaneFrame {
@@ -71,8 +71,8 @@ impl PlaneFrame {
     pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
         Some(Self {
             origin: FinitePoint3::new(origin)?,
-            normal: FeatureDirection3::new(normal)?,
-            u_axis: FeatureDirection3::new(u_axis)?,
+            normal: FiniteNonzeroSquaredNormVector3::new(normal)?,
+            u_axis: FiniteNonzeroSquaredNormVector3::new(u_axis)?,
         })
     }
 }
@@ -126,7 +126,7 @@ pub(crate) enum Seed {
 /// The second direction of a rectangular pattern.
 #[derive(Clone)]
 pub(crate) struct LinearAxis {
-    pub(crate) direction: FeatureDirection3,
+    pub(crate) direction: FiniteNonzeroSquaredNormVector3,
     pub(crate) spacing: PositiveLength,
     pub(crate) count: u32,
     pub(crate) symmetric: bool,
@@ -136,7 +136,7 @@ pub(crate) struct LinearAxis {
 #[derive(Clone)]
 pub(crate) enum PatternLaw {
     Linear {
-        direction: Option<FeatureDirection3>,
+        direction: Option<FiniteNonzeroSquaredNormVector3>,
         spacing: PositiveLength,
         count: u32,
         symmetric: bool,
@@ -145,7 +145,7 @@ pub(crate) enum PatternLaw {
     },
     Mirror {
         origin: FinitePoint3,
-        normal: FeatureDirection3,
+        normal: FiniteNonzeroSquaredNormVector3,
     },
 }
 
@@ -216,7 +216,7 @@ pub(crate) enum Operation {
     Revolve {
         profile: ProfileRead,
         origin: FinitePoint3,
-        direction: FeatureDirection3,
+        direction: FiniteNonzeroSquaredNormVector3,
         angle: PositiveAngle,
         op: BodyBoolean,
         unread_control: bool,
@@ -315,7 +315,7 @@ pub(crate) enum Operation {
 #[derive(Clone)]
 pub(crate) struct Turn {
     pub(crate) origin: FinitePoint3,
-    pub(crate) direction: FeatureDirection3,
+    pub(crate) direction: FiniteNonzeroSquaredNormVector3,
     pub(crate) angle: Angle,
 }
 

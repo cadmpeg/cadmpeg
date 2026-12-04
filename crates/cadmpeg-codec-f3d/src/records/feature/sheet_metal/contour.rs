@@ -3,7 +3,7 @@ use crate::layout::{
 };
 use crate::records::identity::Located;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::units::FeatureDirection3;
+use cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -54,7 +54,7 @@ pub(crate) struct DesignContourTravel {
     pub(crate) owner: Located<u32>,
     #[serde(default)]
     pub(crate) owner_role_assumed: bool,
-    pub(crate) direction: Located<FeatureDirection3>,
+    pub(crate) direction: Located<FiniteNonzeroSquaredNormVector3>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

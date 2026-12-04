@@ -10,13 +10,15 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
+use cadmpeg_ir::units::{FiniteNonzeroSquaredNormVector3, FinitePoint3};
 
 use crate::feature::operation::{BodyBoolean, PlaneSource};
 
 use super::{selections, Projected};
 
-pub(super) fn direction(value: FeatureDirection3) -> Projected<Construction<kinds::Direction>> {
+pub(super) fn direction(
+    value: FiniteNonzeroSquaredNormVector3,
+) -> Projected<Construction<kinds::Direction>> {
     Ok(Construction {
         resolved: Some(
             UnitVector3::normalized_nonzero(value.into()).ok_or("the direction is degenerate")?,
@@ -31,7 +33,7 @@ pub(super) fn direction(value: FeatureDirection3) -> Projected<Construction<kind
 
 pub(super) fn axis(
     origin: FinitePoint3,
-    value: FeatureDirection3,
+    value: FiniteNonzeroSquaredNormVector3,
 ) -> Projected<Construction<kinds::Axis>> {
     Ok(Construction {
         resolved: Some(AxisValue {

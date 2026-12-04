@@ -272,7 +272,7 @@ fn pattern_signature(operation: &Operation) -> serde_json::Value {
     let second = second.as_ref().map(|axis| cadmpeg_core::json!({
         "direction": axis.direction.get(), "spacing": axis.spacing.get(), "count": axis.count, "symmetric": axis.symmetric
     }));
-    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::units::FeatureDirection3::get),
+    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::get),
         "spacing": spacing.get(), "count": count, "symmetric": symmetric, "second": second, "omitted": omitted })
 }
 
@@ -1153,7 +1153,7 @@ fn cached_work_axes_use_the_shared_grammar_and_direct_axes_stay_native() {
     let mut operands = Operands::default();
     assert!(direction(&source, 22, &index, &operands).is_none());
     operands.note_record("generated", 87, WORK_AXIS_TYPE);
-    let actual = FeatureDirection3::from(
+    let actual = FiniteNonzeroSquaredNormVector3::from(
         axis_direction(&properties[0], 25).expect("valid synthetic work axis"),
     );
     assert_eq!(actual, Vector3::new(0.0, 0.0, -1.0));

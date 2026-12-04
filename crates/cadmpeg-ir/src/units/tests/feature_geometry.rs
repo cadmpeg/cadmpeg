@@ -7,7 +7,7 @@ use cadmpeg_core::serde_erase::json as json_wire;
 #[test]
 fn block_placement_admission_requires_a_right_handed_rigid_transform() {
     use crate::transform::Transform;
-    use crate::units::FeatureRigidPlacement;
+    use crate::units::ProperRigidTransform;
     for rows in [
         [
             [1.0, 0.0, 0.0, 0.0],
@@ -21,11 +21,11 @@ fn block_placement_admission_requires_a_right_handed_rigid_transform() {
         ],
     ] {
         let transform = Transform::affine(rows).unwrap();
-        let placement = FeatureRigidPlacement::new(transform).unwrap();
+        let placement = ProperRigidTransform::new(transform).unwrap();
         let wire = json_wire::to_value(transform).unwrap();
         assert_eq!(json_wire::to_value(placement).unwrap(), wire);
         assert_eq!(
-            json_wire::from_value::<FeatureRigidPlacement>(wire).unwrap(),
+            json_wire::from_value::<ProperRigidTransform>(wire).unwrap(),
             placement
         );
     }
@@ -47,8 +47,8 @@ fn block_placement_admission_requires_a_right_handed_rigid_transform() {
         ],
     ] {
         let transform = Transform::affine(rows).unwrap();
-        assert!(FeatureRigidPlacement::new(transform).is_none());
-        assert!(json_wire::from_value::<FeatureRigidPlacement>(
+        assert!(ProperRigidTransform::new(transform).is_none());
+        assert!(json_wire::from_value::<ProperRigidTransform>(
             json_wire::to_value(transform).unwrap()
         )
         .is_err());
@@ -59,8 +59,9 @@ fn block_placement_admission_requires_a_right_handed_rigid_transform() {
 fn checked_feature_frame_parts_preserve_wire_and_cross_field_refusal() {
     use crate::units::UnitVector3;
     use crate::units::{
-        FeatureCoordinateFrame, FeatureDatumPlaneFrame, FeatureDirection3,
-        FeatureSupportPlaneFrame, FeatureUnitPlaneFrame, FinitePoint3,
+        FiniteNonzeroSquaredNormVector3, FinitePoint3, PerpendicularUnitPlaneFrame,
+        ProductScaledOrthogonalPlaneFrame, RightHandedUnitCoordinateFrame,
+        SequentiallyScaledOrthogonalPlaneFrame,
     };
 
     let origin = Point3::new(1.0, 2.0, 3.0);
@@ -68,48 +69,66 @@ fn checked_feature_frame_parts_preserve_wire_and_cross_field_refusal() {
     let y = Vector3::new(0.0, 1.0, 0.0);
     let z = Vector3::new(0.0, 0.0, 1.0);
     let admitted_origin = FinitePoint3::new(origin).unwrap();
-    let plane = FeatureUnitPlaneFrame::from_parts(
+    let plane = PerpendicularUnitPlaneFrame::from_parts(
         admitted_origin,
         UnitVector3::new(x).unwrap(),
         UnitVector3::new(y).unwrap(),
     )
     .unwrap();
-    let frame = FeatureCoordinateFrame::from_parts(plane, UnitVector3::new(z).unwrap()).unwrap();
-    assert_eq!(frame, FeatureCoordinateFrame::new(origin, x, y, z).unwrap());
-    assert!(FeatureCoordinateFrame::from_parts(plane, UnitVector3::new(x).unwrap()).is_none());
+    let frame =
+        RightHandedUnitCoordinateFrame::from_parts(plane, UnitVector3::new(z).unwrap()).unwrap();
+    assert_eq!(
+        frame,
+        RightHandedUnitCoordinateFrame::new(origin, x, y, z).unwrap()
+    );
+    assert!(
+        RightHandedUnitCoordinateFrame::from_parts(plane, UnitVector3::new(x).unwrap()).is_none()
+    );
 
     let normal = Vector3::new(0.0, 0.0, 2.0);
     let u_axis = Vector3::new(-3.0, 0.0, 0.0);
-    let admitted_normal = FeatureDirection3::new(normal).unwrap();
-    let admitted_u_axis = FeatureDirection3::new(u_axis).unwrap();
-    let datum =
-        FeatureDatumPlaneFrame::from_parts(admitted_origin, admitted_normal, admitted_u_axis)
-            .unwrap();
-    let support =
-        FeatureSupportPlaneFrame::from_parts(admitted_origin, admitted_normal, admitted_u_axis)
-            .unwrap();
+    let admitted_normal = FiniteNonzeroSquaredNormVector3::new(normal).unwrap();
+    let admitted_u_axis = FiniteNonzeroSquaredNormVector3::new(u_axis).unwrap();
+    let datum = ProductScaledOrthogonalPlaneFrame::from_parts(
+        admitted_origin,
+        admitted_normal,
+        admitted_u_axis,
+    )
+    .unwrap();
+    let support = SequentiallyScaledOrthogonalPlaneFrame::from_parts(
+        admitted_origin,
+        admitted_normal,
+        admitted_u_axis,
+    )
+    .unwrap();
     assert_eq!(
         datum,
-        FeatureDatumPlaneFrame::new(origin, normal, u_axis).unwrap()
+        ProductScaledOrthogonalPlaneFrame::new(origin, normal, u_axis).unwrap()
     );
     assert_eq!(
         support,
-        FeatureSupportPlaneFrame::new(origin, normal, u_axis).unwrap()
+        SequentiallyScaledOrthogonalPlaneFrame::new(origin, normal, u_axis).unwrap()
     );
-    let parallel = FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
-    assert!(
-        FeatureDatumPlaneFrame::from_parts(admitted_origin, admitted_normal, parallel).is_none()
-    );
-    assert!(
-        FeatureSupportPlaneFrame::from_parts(admitted_origin, admitted_normal, parallel).is_none()
-    );
+    let parallel = FiniteNonzeroSquaredNormVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+    assert!(ProductScaledOrthogonalPlaneFrame::from_parts(
+        admitted_origin,
+        admitted_normal,
+        parallel
+    )
+    .is_none());
+    assert!(SequentiallyScaledOrthogonalPlaneFrame::from_parts(
+        admitted_origin,
+        admitted_normal,
+        parallel
+    )
+    .is_none());
 }
 
 #[test]
 fn feature_unit_plane_and_image_bounds_reject_degenerate_geometry() {
     use crate::math::{Point2, Point3, Vector3};
     use crate::units::EPS_FEATURE_UNIT_FRAME;
-    use crate::units::{FeatureImageBounds, FeatureUnitPlaneFrame};
+    use crate::units::{NondegenerateImageBounds, PerpendicularUnitPlaneFrame};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let x = Vector3::new(1.0, 0.0, 0.0);
     for other in [
@@ -117,21 +136,21 @@ fn feature_unit_plane_and_image_bounds_reject_degenerate_geometry() {
         x,
         Vector3::new(f64::INFINITY, 0.0, 0.0),
     ] {
-        assert!(FeatureUnitPlaneFrame::new(origin, x, other).is_none());
+        assert!(PerpendicularUnitPlaneFrame::new(origin, x, other).is_none());
     }
-    assert!(FeatureUnitPlaneFrame::new(
+    assert!(PerpendicularUnitPlaneFrame::new(
         origin,
         x,
         Vector3::new(EPS_FEATURE_UNIT_FRAME * 0.5, 1.0, 0.0)
     )
     .is_some());
-    assert!(FeatureUnitPlaneFrame::new(
+    assert!(PerpendicularUnitPlaneFrame::new(
         origin,
         x,
         Vector3::new(EPS_FEATURE_UNIT_FRAME * 2.0, 1.0, 0.0)
     )
     .is_none());
-    assert!(json_wire::from_value::<FeatureUnitPlaneFrame>(
+    assert!(json_wire::from_value::<PerpendicularUnitPlaneFrame>(
         cadmpeg_core::json!({"origin":origin,"u_axis":x,"v_axis":x})
     )
     .is_err());
@@ -139,7 +158,7 @@ fn feature_unit_plane_and_image_bounds_reject_degenerate_geometry() {
         [Point2::new(2.0, 3.0), Point2::new(-2.0, -3.0)],
         [Point2::new(-2.0, 3.0), Point2::new(2.0, -3.0)],
     ] {
-        let bounds = FeatureImageBounds::new(corners).unwrap();
+        let bounds = NondegenerateImageBounds::new(corners).unwrap();
         assert_eq!(bounds.corners(), corners);
         assert_eq!(
             bounds.corners(),
@@ -148,7 +167,7 @@ fn feature_unit_plane_and_image_bounds_reject_degenerate_geometry() {
         let wire = json_wire::to_value(corners).unwrap();
         assert_eq!(json_wire::to_value(bounds).unwrap(), wire);
         assert_eq!(
-            json_wire::from_value::<FeatureImageBounds>(wire).unwrap(),
+            json_wire::from_value::<NondegenerateImageBounds>(wire).unwrap(),
             bounds
         );
     }
@@ -156,18 +175,21 @@ fn feature_unit_plane_and_image_bounds_reject_degenerate_geometry() {
         [Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)],
         [Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
     ] {
-        assert!(FeatureImageBounds::new(corners).is_none());
-        assert!(
-            json_wire::from_value::<FeatureImageBounds>(json_wire::to_value(corners).unwrap())
-                .is_err()
-        );
+        assert!(NondegenerateImageBounds::new(corners).is_none());
+        assert!(json_wire::from_value::<NondegenerateImageBounds>(
+            json_wire::to_value(corners).unwrap()
+        )
+        .is_err());
     }
-    assert!(FeatureImageBounds::new([Point2::new(f64::NAN, 0.0), Point2::new(1.0, 1.0)]).is_none());
+    assert!(
+        NondegenerateImageBounds::new([Point2::new(f64::NAN, 0.0), Point2::new(1.0, 1.0)])
+            .is_none()
+    );
 }
 
 #[test]
 fn feature_geometry_admission_preserves_nonunit_directions_and_zero_displacements() {
-    use crate::units::{FeatureDirection3, FinitePoint3, FiniteVector3};
+    use crate::units::{FiniteNonzeroSquaredNormVector3, FinitePoint3, FiniteVector3};
     for point in [Point3::new(0.0, 0.0, 0.0), Point3::new(-1.0, 2.0, f64::MAX)] {
         let admitted = FinitePoint3::new(point).unwrap();
         let wire = json_wire::to_value(point).unwrap();
@@ -190,11 +212,11 @@ fn feature_geometry_admission_preserves_nonunit_directions_and_zero_displacement
         );
     }
     for vector in [Vector3::new(0.0, 0.0, -2.0), Vector3::new(3.0, 4.0, 0.0)] {
-        let admitted = FeatureDirection3::new(vector).unwrap();
+        let admitted = FiniteNonzeroSquaredNormVector3::new(vector).unwrap();
         let wire = json_wire::to_value(vector).unwrap();
         assert_eq!(json_wire::to_value(admitted).unwrap(), wire);
         assert_eq!(
-            json_wire::from_value::<FeatureDirection3>(wire).unwrap(),
+            json_wire::from_value::<FiniteNonzeroSquaredNormVector3>(wire).unwrap(),
             admitted
         );
     }
@@ -202,11 +224,11 @@ fn feature_geometry_admission_preserves_nonunit_directions_and_zero_displacement
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(f64::MAX, 0.0, 0.0),
     ] {
-        assert!(FeatureDirection3::new(vector).is_none());
-        assert!(
-            json_wire::from_value::<FeatureDirection3>(json_wire::to_value(vector).unwrap())
-                .is_err()
-        );
+        assert!(FiniteNonzeroSquaredNormVector3::new(vector).is_none());
+        assert!(json_wire::from_value::<FiniteNonzeroSquaredNormVector3>(
+            json_wire::to_value(vector).unwrap()
+        )
+        .is_err());
     }
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for axis in 0..3 {
@@ -214,7 +236,7 @@ fn feature_geometry_admission_preserves_nonunit_directions_and_zero_displacement
             components[axis] = invalid;
             assert!(FinitePoint3::new(Point3::from(components)).is_none());
             assert!(FiniteVector3::new(Vector3::from(components)).is_none());
-            assert!(FeatureDirection3::new(Vector3::from(components)).is_none());
+            assert!(FiniteNonzeroSquaredNormVector3::new(Vector3::from(components)).is_none());
             let deserialize_point = || {
                 serde::de::value::MapDeserializer::<_, serde::de::value::Error>::new(
                     [
@@ -232,8 +254,10 @@ fn feature_geometry_admission_preserves_nonunit_directions_and_zero_displacement
                 <FiniteVector3 as serde::Deserialize>::deserialize(deserialize_point()).is_err()
             );
             assert!(
-                <FeatureDirection3 as serde::Deserialize>::deserialize(deserialize_point())
-                    .is_err()
+                <FiniteNonzeroSquaredNormVector3 as serde::Deserialize>::deserialize(
+                    deserialize_point()
+                )
+                .is_err()
             );
         }
     }
@@ -259,34 +283,48 @@ fn a_point_from_finite_coordinates_holds_them_bit_for_bit() {
 
 #[test]
 fn plane_frame_admission_rejects_nonfinite_degenerate_and_nonorthogonal_directions() {
-    use crate::units::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
+    use crate::units::{ProductScaledOrthogonalPlaneFrame, SequentiallyScaledOrthogonalPlaneFrame};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let normal = Vector3::new(0.0, 0.0, 2.0);
     for u_axis in [Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 1.0)] {
-        assert!(FeatureDatumPlaneFrame::new(origin, normal, u_axis).is_none());
-        assert!(FeatureSupportPlaneFrame::new(origin, normal, u_axis).is_none());
+        assert!(ProductScaledOrthogonalPlaneFrame::new(origin, normal, u_axis).is_none());
+        assert!(SequentiallyScaledOrthogonalPlaneFrame::new(origin, normal, u_axis).is_none());
         let wire = cadmpeg_core::json!({"origin":origin,"normal":normal,"u_axis":u_axis});
-        assert!(json_wire::from_value::<FeatureDatumPlaneFrame>(wire.clone()).is_err());
-        assert!(json_wire::from_value::<FeatureSupportPlaneFrame>(wire).is_err());
+        assert!(json_wire::from_value::<ProductScaledOrthogonalPlaneFrame>(wire.clone()).is_err());
+        assert!(json_wire::from_value::<SequentiallyScaledOrthogonalPlaneFrame>(wire).is_err());
     }
     let u_axis = Vector3::new(3.0, 0.0, 0.0);
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert!(
-            FeatureDatumPlaneFrame::new(Point3::new(value, 0.0, 0.0), normal, u_axis).is_none()
-        );
-        assert!(
-            FeatureSupportPlaneFrame::new(origin, Vector3::new(0.0, 0.0, value), u_axis).is_none()
-        );
+        assert!(ProductScaledOrthogonalPlaneFrame::new(
+            Point3::new(value, 0.0, 0.0),
+            normal,
+            u_axis
+        )
+        .is_none());
+        assert!(SequentiallyScaledOrthogonalPlaneFrame::new(
+            origin,
+            Vector3::new(0.0, 0.0, value),
+            u_axis
+        )
+        .is_none());
     }
     let small = f64::EPSILON / 2.0;
-    assert!(FeatureDatumPlaneFrame::new(origin, Vector3::new(0.0, 0.0, small), u_axis).is_some());
-    assert!(FeatureSupportPlaneFrame::new(origin, normal, Vector3::new(small, 0.0, 0.0)).is_some());
+    assert!(
+        ProductScaledOrthogonalPlaneFrame::new(origin, Vector3::new(0.0, 0.0, small), u_axis)
+            .is_some()
+    );
+    assert!(SequentiallyScaledOrthogonalPlaneFrame::new(
+        origin,
+        normal,
+        Vector3::new(small, 0.0, 0.0)
+    )
+    .is_some());
 }
 
 #[test]
 fn plane_frame_owners_preserve_their_distinct_floating_point_thresholds() {
     use crate::units::EPS_FEATURE_PLANE_ORTHOGONAL;
-    use crate::units::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
+    use crate::units::{ProductScaledOrthogonalPlaneFrame, SequentiallyScaledOrthogonalPlaneFrame};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let normal = Vector3::new(0.0, 0.0, 0.1);
     let u_axis = Vector3::new(0.7, 0.0, EPS_FEATURE_PLANE_ORTHOGONAL * 0.7);
@@ -295,13 +333,13 @@ fn plane_frame_owners_preserve_their_distinct_floating_point_thresholds() {
     let support_bound = (EPS_FEATURE_PLANE_ORTHOGONAL * normal.norm()) * u_axis.norm();
     assert!(dot > datum_bound);
     assert!(dot <= support_bound);
-    assert!(FeatureDatumPlaneFrame::new(origin, normal, u_axis).is_none());
-    assert!(FeatureSupportPlaneFrame::new(origin, normal, u_axis).is_some());
+    assert!(ProductScaledOrthogonalPlaneFrame::new(origin, normal, u_axis).is_none());
+    assert!(SequentiallyScaledOrthogonalPlaneFrame::new(origin, normal, u_axis).is_some());
 }
 
 #[test]
 fn feature_direction_from_unit_vector_keeps_the_admitted_components() {
-    use crate::units::FeatureDirection3;
+    use crate::units::FiniteNonzeroSquaredNormVector3;
     use crate::units::{OrthonormalFrame3, UnitVector3};
 
     for vector in [
@@ -318,29 +356,32 @@ fn feature_direction_from_unit_vector_keeps_the_admitted_components() {
                 Vector3::new(-vector.x, -vector.y, -vector.z),
             ),
         ] {
-            let direction = FeatureDirection3::from(unit);
+            let direction = FiniteNonzeroSquaredNormVector3::from(unit);
             assert_eq!(
                 [direction.x, direction.y, direction.z].map(f64::to_bits),
                 [expected.x, expected.y, expected.z].map(f64::to_bits)
             );
-            assert_eq!(FeatureDirection3::new(expected), Some(direction));
+            assert_eq!(
+                FiniteNonzeroSquaredNormVector3::new(expected),
+                Some(direction)
+            );
         }
     }
     let frame =
         OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap();
     assert_eq!(
-        FeatureDirection3::from(*frame.axis()).get(),
+        FiniteNonzeroSquaredNormVector3::from(*frame.axis()).get(),
         *frame.axis().as_raw()
     );
     assert_eq!(
-        FeatureDirection3::from(*frame.reference()).get(),
+        FiniteNonzeroSquaredNormVector3::from(*frame.reference()).get(),
         *frame.reference().as_raw()
     );
 }
 
 #[test]
 fn feature_direction_reversed_negates_the_components_and_stays_admitted() {
-    use crate::units::FeatureDirection3;
+    use crate::units::FiniteNonzeroSquaredNormVector3;
 
     for vector in [
         Vector3::new(0.0, 0.0, 1.0),
@@ -350,13 +391,16 @@ fn feature_direction_reversed_negates_the_components_and_stays_admitted() {
         Vector3::new(1.0e-160, 0.0, 0.0),
         Vector3::new(-2.5, 1.0e-300, 7.0e100),
     ] {
-        let direction = FeatureDirection3::new(vector).unwrap();
+        let direction = FiniteNonzeroSquaredNormVector3::new(vector).unwrap();
         let reversed = direction.reversed();
         assert_eq!(
             [reversed.x, reversed.y, reversed.z].map(f64::to_bits),
             [-vector.x, -vector.y, -vector.z].map(f64::to_bits)
         );
-        assert_eq!(FeatureDirection3::new(reversed.get()), Some(reversed));
+        assert_eq!(
+            FiniteNonzeroSquaredNormVector3::new(reversed.get()),
+            Some(reversed)
+        );
         assert_eq!(
             reversed.dot(reversed.get()).to_bits(),
             direction.dot(direction.get()).to_bits()
@@ -397,8 +441,8 @@ fn finite_point_negated_negates_the_coordinates_and_stays_admitted() {
 #[test]
 fn feature_frames_replace_the_origin_and_keep_the_admitted_axes() {
     use crate::units::{
-        FeatureCoordinateFrame, FeatureDatumPlaneFrame, FeatureSupportPlaneFrame,
-        FeatureUnitPlaneFrame, FinitePoint3,
+        FinitePoint3, PerpendicularUnitPlaneFrame, ProductScaledOrthogonalPlaneFrame,
+        RightHandedUnitCoordinateFrame, SequentiallyScaledOrthogonalPlaneFrame,
     };
 
     let origin = Point3::new(1.0, 2.0, 3.0);
@@ -408,32 +452,32 @@ fn feature_frames_replace_the_origin_and_keep_the_admitted_axes() {
     let y = Vector3::new(-0.8, 0.6, 0.0);
     let z = Vector3::new(0.0, 0.0, 1.0);
 
-    let unit = FeatureUnitPlaneFrame::new(origin, x, y).unwrap();
+    let unit = PerpendicularUnitPlaneFrame::new(origin, x, y).unwrap();
     assert_eq!(
         unit.with_origin(moved_origin),
-        FeatureUnitPlaneFrame::new(moved, x, y).unwrap()
+        PerpendicularUnitPlaneFrame::new(moved, x, y).unwrap()
     );
-    let coordinate = FeatureCoordinateFrame::new(origin, x, y, z).unwrap();
+    let coordinate = RightHandedUnitCoordinateFrame::new(origin, x, y, z).unwrap();
     assert_eq!(
         coordinate.with_origin(moved_origin),
-        FeatureCoordinateFrame::new(moved, x, y, z).unwrap()
+        RightHandedUnitCoordinateFrame::new(moved, x, y, z).unwrap()
     );
 
     // The plane frames keep non-unit directions with their magnitudes.
     let normal = Vector3::new(0.0, 0.0, 2.0);
     let u_axis = Vector3::new(3.0, 0.0, 0.0);
-    let datum = FeatureDatumPlaneFrame::new(origin, normal, u_axis).unwrap();
+    let datum = ProductScaledOrthogonalPlaneFrame::new(origin, normal, u_axis).unwrap();
     let moved_datum = datum.with_origin(moved_origin);
     assert_eq!(
         moved_datum,
-        FeatureDatumPlaneFrame::new(moved, normal, u_axis).unwrap()
+        ProductScaledOrthogonalPlaneFrame::new(moved, normal, u_axis).unwrap()
     );
     assert_eq!(moved_datum.normal(), normal);
     assert_eq!(moved_datum.u_axis(), u_axis);
-    let support = FeatureSupportPlaneFrame::new(origin, normal, u_axis).unwrap();
+    let support = SequentiallyScaledOrthogonalPlaneFrame::new(origin, normal, u_axis).unwrap();
     assert_eq!(
         support.with_origin(moved_origin),
-        FeatureSupportPlaneFrame::new(moved, normal, u_axis).unwrap()
+        SequentiallyScaledOrthogonalPlaneFrame::new(moved, normal, u_axis).unwrap()
     );
     assert_eq!(
         [
@@ -449,7 +493,7 @@ fn feature_frames_replace_the_origin_and_keep_the_admitted_axes() {
 #[test]
 fn with_translation_keeps_the_linear_rows_and_the_rigid_admission() {
     use crate::transform::Transform;
-    use crate::units::{FeatureRigidPlacement, FiniteVector3};
+    use crate::units::{FiniteVector3, ProperRigidTransform};
 
     let (sine, cosine) = 0.6_f64.sin_cos();
     let transform = Transform::affine([
@@ -470,9 +514,9 @@ fn with_translation_keeps_the_linear_rows_and_the_rigid_admission() {
     );
     assert_eq!(Transform::affine(expected), Some(moved));
 
-    let placement = FeatureRigidPlacement::new(transform).unwrap();
+    let placement = ProperRigidTransform::new(transform).unwrap();
     let placed = placement.with_translation(translation);
-    assert_eq!(FeatureRigidPlacement::new(moved), Some(placed));
+    assert_eq!(ProperRigidTransform::new(moved), Some(placed));
 }
 
 #[test]
@@ -561,7 +605,7 @@ fn apply_vector_hands_back_an_admitted_vector_bit_for_bit() {
 
 #[test]
 fn feature_geometry_constants_are_the_admitted_literals() {
-    use crate::units::{FeatureDirection3, FinitePoint3};
+    use crate::units::{FiniteNonzeroSquaredNormVector3, FinitePoint3};
 
     let origin = Point3::new(0.0, 0.0, 0.0);
     assert_eq!(FinitePoint3::new(origin), Some(FinitePoint3::ZERO));
@@ -576,14 +620,14 @@ fn feature_geometry_constants_are_the_admitted_literals() {
     );
     let z_axis = Vector3::new(0.0, 0.0, 1.0);
     assert_eq!(
-        FeatureDirection3::new(z_axis),
-        Some(FeatureDirection3::Z_AXIS)
+        FiniteNonzeroSquaredNormVector3::new(z_axis),
+        Some(FiniteNonzeroSquaredNormVector3::Z_AXIS)
     );
     assert_eq!(
         [
-            FeatureDirection3::Z_AXIS.x,
-            FeatureDirection3::Z_AXIS.y,
-            FeatureDirection3::Z_AXIS.z
+            FiniteNonzeroSquaredNormVector3::Z_AXIS.x,
+            FiniteNonzeroSquaredNormVector3::Z_AXIS.y,
+            FiniteNonzeroSquaredNormVector3::Z_AXIS.z
         ]
         .map(f64::to_bits),
         [z_axis.x, z_axis.y, z_axis.z].map(f64::to_bits)
@@ -594,20 +638,21 @@ fn feature_geometry_constants_are_the_admitted_literals() {
 fn feature_frames_hold_their_admitted_unit_axes() {
     use crate::units::UnitVector3;
     use crate::units::{
-        FeatureCoordinateFrame, FeatureDirection3, FeatureUnitPlaneFrame, FiniteVector3,
+        FiniteNonzeroSquaredNormVector3, FiniteVector3, PerpendicularUnitPlaneFrame,
+        RightHandedUnitCoordinateFrame,
     };
 
     let origin = Point3::new(1.0, 2.0, 3.0);
     let u = Vector3::new(0.0, 1.0, 0.0);
     let v = Vector3::new(0.0, 0.0, 1.0);
-    let plane = FeatureUnitPlaneFrame::new(origin, u, v).unwrap();
+    let plane = PerpendicularUnitPlaneFrame::new(origin, u, v).unwrap();
     assert_eq!(plane.u_axis(), UnitVector3::new(u).unwrap());
     assert_eq!(plane.v_axis(), UnitVector3::new(v).unwrap());
     assert_eq!(
         json_wire::to_value(plane).unwrap(),
         cadmpeg_core::json!({"origin": origin, "u_axis": u, "v_axis": v})
     );
-    let frame = FeatureCoordinateFrame::new(
+    let frame = RightHandedUnitCoordinateFrame::new(
         origin,
         Vector3::new(1.0, 0.0, 0.0),
         Vector3::new(0.0, 1.0, 0.0),
@@ -622,7 +667,7 @@ fn feature_frames_hold_their_admitted_unit_axes() {
             UnitVector3::Z_AXIS
         ]
     );
-    let direction = FeatureDirection3::new(Vector3::new(0.0, 3.0, 4.0)).unwrap();
+    let direction = FiniteNonzeroSquaredNormVector3::new(Vector3::new(0.0, 3.0, 4.0)).unwrap();
     assert_eq!(
         FiniteVector3::from(direction),
         FiniteVector3::new(Vector3::new(0.0, 3.0, 4.0)).unwrap()

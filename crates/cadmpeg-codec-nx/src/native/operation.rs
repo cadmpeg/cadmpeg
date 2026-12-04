@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
+use cadmpeg_ir::units::{FiniteNonzeroSquaredNormVector3, FinitePoint3};
 
 use super::features::FeatureBooleanKind;
 
@@ -299,12 +299,12 @@ pub(crate) enum HolePosition {
     /// A line the hole lies on, with no drilling direction.
     Axis {
         origin: FinitePoint3,
-        axis: FeatureDirection3,
+        axis: FiniteNonzeroSquaredNormVector3,
     },
     /// The entry point and the drilling direction.
     Directed {
         position: FinitePoint3,
-        direction: FeatureDirection3,
+        direction: FiniteNonzeroSquaredNormVector3,
     },
 }
 

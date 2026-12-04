@@ -532,7 +532,7 @@ pub(in crate::decode) fn counterbore_axis_placement_from_sources(
     }))?;
     Some(crate::decode::operation::HolePlacement::Axis {
         origin: carrier.origin(),
-        axis: cadmpeg_ir::units::FeatureDirection3::from(*carrier.frame().axis()),
+        axis: cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::from(*carrier.frame().axis()),
     })
 }
 

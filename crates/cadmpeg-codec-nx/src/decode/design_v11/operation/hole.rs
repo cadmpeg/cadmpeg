@@ -7,7 +7,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Bore, Cone, Hole, HoleHead, HolePositions, HoleShape};
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::units::FeatureDirection3;
+use cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::{coincident, resolved_construction, unread};
@@ -71,7 +71,7 @@ fn chamfer(chamfer: HoleChamfer) -> Cone {
     }
 }
 
-fn unit(direction: FeatureDirection3) -> Option<UnitVector3> {
+fn unit(direction: FiniteNonzeroSquaredNormVector3) -> Option<UnitVector3> {
     UnitVector3::normalized_nonzero(direction.into())
 }
 

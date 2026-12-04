@@ -26,7 +26,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FiniteNonzeroSquaredNormVector3, FinitePoint3, UnitVector3};
 use std::collections::{BTreeMap, HashSet};
 
 fn compact_line_reference_directions_test(
@@ -60,7 +60,7 @@ fn profile_roster_construction_axis_test(
     profile_native: &str,
     sketch: &Sketch,
     surfaces: &[Surface],
-) -> Option<(FinitePoint3, FeatureDirection3)> {
+) -> Option<(FinitePoint3, FiniteNonzeroSquaredNormVector3)> {
     let profile = PlacedProfile {
         record: profile_native,
         sketch: &sketch.id,
@@ -674,7 +674,8 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
         Some((
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
-            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+            cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                .unwrap()
         ))
     );
     let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
@@ -706,7 +707,8 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
         Some((
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
-            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+            cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                .unwrap()
         ))
     );
 
@@ -729,7 +731,8 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
         Some((
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
-            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+            cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                .unwrap()
         ))
     );
 
@@ -758,7 +761,8 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
         Some((
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
-            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+            cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                .unwrap()
         ))
     );
 }
@@ -838,7 +842,8 @@ fn compact_profile_construction_role_places_a_revolution_axis() {
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
         Some((
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
-            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+            cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                .unwrap()
         ))
     );
     lane.sketch_entities[0].reclassify(SketchInputKind::Arc);
@@ -925,7 +930,8 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
         Some((
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+            cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                .unwrap()
         ))
     );
 
@@ -1018,7 +1024,8 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
         Some((
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+            cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                .unwrap()
         ))
     );
 
@@ -1033,7 +1040,8 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
         Some((
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+            cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                .unwrap()
         ))
     );
 
@@ -1044,7 +1052,8 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
         Some((
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+            cadmpeg_ir::units::FiniteNonzeroSquaredNormVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                .unwrap()
         ))
     );
 }

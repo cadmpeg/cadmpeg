@@ -6,7 +6,8 @@ use crate::math::Vector3;
 fn unit_feature_direction_zeroes_tiny_components_without_readmission() {
     let unit =
         crate::units::UnitVector3::new(Vector3::new(-0.0, 1.0, 1.0e-13)).expect("unit direction");
-    let direction = crate::units::FeatureDirection3::from_unit_without_small_components(unit);
+    let direction =
+        crate::units::FiniteNonzeroSquaredNormVector3::from_unit_without_small_components(unit);
     let raw = direction.get();
     assert_eq!(
         [raw.x.to_bits(), raw.y.to_bits(), raw.z.to_bits()],
