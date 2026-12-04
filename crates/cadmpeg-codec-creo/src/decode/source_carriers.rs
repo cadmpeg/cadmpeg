@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface,
     SurfaceGeometry,
@@ -14,7 +15,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 
@@ -781,19 +781,18 @@ mod tests {
 
     fn record(id: &str, operation: Operation) -> FeatureRecord {
         FeatureRecord::new(
-            cadmpeg_ir::features::FeatureId::mint(format!("creo:test:feature#{id}"))
+            cadmpeg_ir::design::ids::FeatureId::mint(format!("creo:test:feature#{id}"))
                 .expect("identity grammar"),
             operation,
         )
     }
 
-    fn at(x: f64, y: f64, z: f64) -> cadmpeg_ir::features::geometry::FinitePoint3 {
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
+    fn at(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
     }
 
-    fn along_z() -> cadmpeg_ir::features::geometry::FeatureDirection3 {
-        cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0))
-            .expect("direction")
+    fn along_z() -> cadmpeg_ir::units::FeatureDirection3 {
+        cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
     }
 
     fn depth(value: f64) -> NonZeroLength {
@@ -894,10 +893,8 @@ mod tests {
             helix(HelixAxis::Placed {
                 origin: at(unit, 0.0, 0.0),
                 direction: along_z(),
-                reference: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                    1.0, 0.0, 0.0,
-                ))
-                .expect("direction"),
+                reference: cadmpeg_ir::units::FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0))
+                    .expect("direction"),
                 radius: length(unit),
                 pitch: depth(unit),
             }),
@@ -1267,7 +1264,7 @@ mod tests {
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let point = Point::new(
             cadmpeg_ir::ids::PointId::mint("creo:visibgeom:point#1").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                 .expect("finite source point"),
             None,
         );

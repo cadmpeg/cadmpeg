@@ -80,7 +80,7 @@ pub(crate) fn sketch_supports<'a>(
 fn principal_plane_feature<'a>(
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     by_object: &HashMap<u32, Option<&'a str>>,
-    plane: cadmpeg_ir::features::PrincipalPlane,
+    plane: crate::classification::PrincipalPlane,
 ) -> Option<&'a str> {
     let mut features = plane_frames
         .iter()
@@ -93,8 +93,8 @@ fn principal_plane_feature<'a>(
 #[cfg(test)]
 mod tests {
     use super::principal_plane_feature;
+    use crate::classification::PrincipalPlane;
     use crate::resolved_features::curves::SketchPlaneFrame;
-    use cadmpeg_ir::features::PrincipalPlane;
     use std::collections::HashMap;
 
     /// A profile that its own principal record places is supported by the

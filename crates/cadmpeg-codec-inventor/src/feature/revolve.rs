@@ -3,12 +3,12 @@
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 use serde::{Deserialize, Serialize};
 
 use super::maps::{ProfileRead, RegionRead};
@@ -470,7 +470,7 @@ fn unit(vector: [f64; 3]) -> Option<[f64; 3]> {
 pub(crate) fn profile_crosses_axis<'a>(
     profile: &ProfileRead,
     axis: &Axis,
-    sketch: impl Fn(&cadmpeg_ir::sketches::SketchId) -> Option<&'a ReadSketch>,
+    sketch: impl Fn(&cadmpeg_ir::design::ids::SketchId) -> Option<&'a ReadSketch>,
     entity: impl Fn(&SketchEntityId) -> Option<&'a ReadEntity>,
 ) -> Option<bool> {
     let ProfileRead::Regions {

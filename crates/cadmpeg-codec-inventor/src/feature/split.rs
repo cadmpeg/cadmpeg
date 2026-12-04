@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::pmdc::{content_header, Cursor, PmDcReference};
@@ -575,7 +575,7 @@ pub(crate) mod tests {
     pub(crate) mod solid {
         use crate::feature::maps::BodyForm;
         use crate::feature::operation::{Operation, SplitTool};
-        use cadmpeg_ir::features::FeatureId;
+        use cadmpeg_ir::design::ids::FeatureId;
 
         use crate::feature::split::noted;
         use crate::feature::tests::{reference, test_feature, test_property};

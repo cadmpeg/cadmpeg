@@ -273,8 +273,8 @@ struct RectangularPatternSourceDirection {
     direction: [f64; 2],
     count: u32,
     distance: cadmpeg_ir::scalar::Length,
-    distance_parameter: Option<cadmpeg_ir::features::ParameterId>,
-    count_parameter: Option<cadmpeg_ir::features::ParameterId>,
+    distance_parameter: Option<cadmpeg_ir::design::ids::ParameterId>,
+    count_parameter: Option<cadmpeg_ir::design::ids::ParameterId>,
 }
 
 #[derive(Clone, Copy)]
@@ -436,7 +436,7 @@ fn exact_rectangular_pattern_instances(
     directions: &[crate::design::sketches::SketchPatternDirection; 2],
     counts: [u32; 2],
     entities: &[&crate::design::sketches::SketchEntity],
-) -> Option<Vec<Vec<Vec<cadmpeg_ir::sketches::SketchEntityId>>>> {
+) -> Option<Vec<Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>>> {
     let instance_count = usize::try_from(counts[0]).ok().and_then(|first| {
         usize::try_from(counts[1])
             .ok()

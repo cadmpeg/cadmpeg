@@ -20,7 +20,7 @@ fn configuration(
     slot: Option<u32>,
 ) -> crate::design_read::configurations::Configuration {
     crate::design_read::configurations::Configuration {
-        id: cadmpeg_ir::features::ConfigurationId::mint(format!(
+        id: cadmpeg_ir::design::ids::ConfigurationId::mint(format!(
             "synthetic:test:id#configuration-{name}"
         ))
         .unwrap(),
@@ -36,7 +36,7 @@ fn configuration(
 }
 
 fn node(
-    id: cadmpeg_ir::features::FeatureId,
+    id: cadmpeg_ir::design::ids::FeatureId,
     native: &str,
     role: crate::design_read::nodes::Role,
 ) -> crate::design_read::nodes::Node {
@@ -165,7 +165,7 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
         Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
     };
     use crate::design_read::spatial_sketches::SpatialSketch;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchId};
 
     let native_feature = feature("sketch-native", Some("7"), 0);
     let history = FeatureHistory {
@@ -176,11 +176,11 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
         configurations: Vec::new(),
         features: vec![native_feature],
     };
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#sketch")
+    let feature_id = cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#sketch")
         .expect("identity grammar");
     let mut ir = cadmpeg_ir::CadIr::empty();
     let spatial_feature_id =
-        cadmpeg_ir::features::FeatureId::mint("sldprt:model:feature#spatial").unwrap();
+        cadmpeg_ir::design::ids::FeatureId::mint("sldprt:model:feature#spatial").unwrap();
     let spatial_sketch_id = SpatialSketchId::mint("sldprt:model:spatial-sketch#spatial").unwrap();
     let sketch_id = SketchId::mint("synthetic:test:id#projected-sketch").unwrap();
     let mut read = crate::design_read::DesignRead::default();
@@ -313,7 +313,7 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
 #[test]
 fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
     use crate::design_read::nodes::{Node, Role};
-    use cadmpeg_ir::features::FeatureId;
+    use cadmpeg_ir::design::ids::FeatureId;
 
     let mut owner = feature("owner-native", Some("63"), 0);
     owner.xml_tag = "Sketch".into();
@@ -367,8 +367,8 @@ fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
 fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
     use crate::design_read::nodes::Role;
     use crate::design_read::spatial_sketches::SpatialSketch;
-    use cadmpeg_ir::features::FeatureId;
-    use cadmpeg_ir::sketches::SpatialSketchId;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::ids::SpatialSketchId;
 
     let feature_id = FeatureId::mint("sldprt:model:feature#spatial").expect("identity grammar");
     let sketch_id = SpatialSketchId::mint("sldprt:model:spatial-sketch#spatial").unwrap();
@@ -445,8 +445,8 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
 fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
     use crate::design_read::nodes::Role;
     use crate::design_read::spatial_sketches::SpatialSketch;
-    use cadmpeg_ir::features::FeatureId;
-    use cadmpeg_ir::sketches::SpatialSketchId;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::ids::SpatialSketchId;
 
     let feature_id =
         FeatureId::mint("sldprt:model:feature#scoped-spatial").expect("identity grammar");
@@ -491,7 +491,7 @@ fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
 #[test]
 fn configuration_numeric_override_inherits_parameter_dimension() {
     use crate::design_read::parameters::{Parameter, ParameterValue};
-    use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
+    use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 
     let mut read = crate::design_read::DesignRead::default();
     let parameter_id = ParameterId::mint("test:model:parameter#depth").expect("identity grammar");
@@ -598,7 +598,7 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
 #[test]
 fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
     use crate::design_read::parameters::{Parameter, ParameterValue};
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::scalar::FiniteReal;
 
     let mut read = crate::design_read::DesignRead::default();
@@ -654,8 +654,9 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
 #[test]
 fn an_offset_plane_inherits_a_reference_through_other_offset_planes() {
     use super::inherit_plane_references;
+    use crate::classification::PrincipalPlane;
     use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
-    use cadmpeg_ir::features::{FeatureId, PrincipalPlane};
+    use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::scalar::Length;
 
     let feature = |key: &str| FeatureId::mint(format!("synthetic:test:id#{key}")).unwrap();
