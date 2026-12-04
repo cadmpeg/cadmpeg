@@ -212,22 +212,22 @@ pub(crate) fn plan(
              so no other target avoids it",
         ));
     }
-    Ok(ExportBody {
-        bytes,
-        synthesis_cause: None,
-        census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
-            counts: source.census(),
-        },
-        write_path: WritePath::Synthesized {
-            consumption: Consumption::NotConsumed,
-        },
-        coverage: ArenaCoverage::Declared(COVERAGE),
-        native: native_dispositions(input.ir),
-        losses,
-        notes: vec![format!("3DM archive version {}", version.value())],
-        written_row: None,
-        annotations: None,
+    Ok({
+        let mut body = ExportBody::new(
+            bytes,
+            cadmpeg_ir::report::export::EntityCensus {
+                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                counts: source.census(),
+            },
+            WritePath::Synthesized {
+                consumption: Consumption::NotConsumed,
+            },
+            ArenaCoverage::Declared(COVERAGE),
+            native_dispositions(input.ir),
+        );
+        body.losses = losses;
+        body.notes = vec![format!("3DM archive version {}", version.value())];
+        body
     })
 }
 
