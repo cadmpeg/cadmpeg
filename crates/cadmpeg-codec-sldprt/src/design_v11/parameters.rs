@@ -2070,6 +2070,28 @@ fn source_tokens(
     owner: Option<&FeatureId>,
     aliases: &Aliases,
 ) -> Vec<ExpressionToken<ParameterRef>> {
+    // A plain phrase is not an expression merely because one word happens
+    // to be another parameter's name. A whole bare name can still be a link.
+    if is_text(text) {
+        let name = text.trim();
+        let Some(parameter) = aliases.resolve(name, owner) else {
+            return vec![ExpressionToken::Text(text.to_owned())];
+        };
+        let start = text.len() - text.trim_start().len();
+        let end = start + name.len();
+        let mut tokens = Vec::new();
+        if start != 0 {
+            tokens.push(ExpressionToken::Text(text[..start].to_owned()));
+        }
+        tokens.push(ExpressionToken::Reference(ParameterRef {
+            target: RefTarget::Parameter(parameter.clone()),
+            through: None,
+        }));
+        if end != text.len() {
+            tokens.push(ExpressionToken::Text(text[end..].to_owned()));
+        }
+        return tokens;
+    }
     let mut tokens = Vec::new();
     let mut cursor = 0;
     for identifier in expression_identifier_tokens(text).unwrap_or_default() {
