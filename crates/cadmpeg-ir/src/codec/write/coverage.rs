@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Per-arena export coverage declared by every write path.
 //!
-//! A backend states, for each model arena, whether its payload represents the
+//! A backend states, for each arena, whether its payload represents the
 //! arena. The sealed wrapper charges one export loss for every non-empty arena
 //! the payload omits, so a drop is reported even when the backend has no code
 //! path that knows about the arena.
@@ -12,7 +12,7 @@ use crate::schema::{ArenaRecord, EntityKind};
 
 use super::loss::ExportLossCode;
 
-/// What one write path does with one model arena.
+/// What one write path does with one arena.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArenaDisposition {
     /// The payload represents every record of the arena.
@@ -38,7 +38,7 @@ impl ArenaDisposition {
     }
 }
 
-/// Which model arenas a payload carries.
+/// Which arenas a payload carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArenaCoverage {
     /// The payload carries the whole neutral document by construction: a
@@ -50,7 +50,7 @@ pub enum ArenaCoverage {
 }
 
 impl ArenaCoverage {
-    /// Whether the payload may carry a record of this model arena.
+    /// Whether the payload may carry a record of this arena.
     pub fn carries(&self, kind: EntityKind) -> bool {
         match self {
             Self::Complete => true,
@@ -169,7 +169,7 @@ macro_rules! declare_arena_dispositions {
             }
 
             /// The label of each arena of `ir` whose records the write omits and
-            /// names in an `arena.omitted` loss: a model arena by its field name,
+            /// names in an `arena.omitted` loss: an arena by its field name,
             /// a design or process arena as `design.<field>` or `process.<field>`.
             #[must_use]
             pub fn omitted(&self, ir: &CadIr) -> Vec<&'static str> {

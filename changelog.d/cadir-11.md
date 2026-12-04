@@ -1,5 +1,8 @@
 ### Breaking
 
+- Core resource refusals use constructors; match resource dimensions, container roles, compression methods, and registry views with a wildcard for future additions. Internal serde and scan APIs are hidden.
+- The CADIR Rust API hides workspace tools, seals internal traits, and changes arena names, report bodies, edit values, and repro types for extensibility. `diff` reports fragment changes.
+
 - `ValidationReport.losses` is removed. Read losses from the decode, read, and stale sections of the command report.
 
 - No tool converts a CADIR 10 document to CADIR 11: keep the source CAD files. [Upgrading from CADIR 10](https://github.com/cadmpeg/cadmpeg/blob/main/docs/upgrading-to-cadir-11.md) lists the layout changes and the new arena paths.
@@ -11,3 +14,4 @@
 - Loss codes and severities change for several formats: for example, an unreadable record is `decode/record.unreadable`, and a defective STEP statement is an `Error`. A script that matches loss codes, or `--reject-lossy` with an `Error` floor, can give a different result. The list below names each change.
 - `cadmpeg_ir::features`, `cadmpeg_ir::sketches`, and `cadmpeg_ir::spreadsheets` are removed, with the `Model` and `ProductDefinition` fields that held the version 10 history: read features, parameters, sketches, and configurations from `CadIr.design`. The value types that remain moved, and the crate root no longer re-exports them: the design ids to `cadmpeg_ir::design::ids`, the checked points, directions, frames, and placements to `cadmpeg_ir::units`, `DistinctMembers`, `NonEmptyMembers`, `BodySelectionError`, and `FeatureCollectionError` to `cadmpeg_ir::members`, `NativeSelections` to `cadmpeg_ir::design::selection`, `OrderedMajorRadius` to `cadmpeg_ir::geometry::analytic`, and the spreadsheet types to `cadmpeg_ir::design::spreadsheet`. `scripts/move-design-value-types.py` rewrites downstream imports.
 - The Rust API of the `cadmpeg-*` crates changes, including `CadIr::from_json` refusing out-of-order or repeated arena IDs (use `CadIr::read` to read every document). The list below names each change.
+- Rename `FeatureDirection3` to `NonzeroVector3`, `FeatureRigidPlacement` to `ProperRigidTransform`, `FeatureUnitPlaneFrame` to `PerpendicularUnitPlaneFrame`, `FeatureCoordinateFrame` to `RightHandedUnitCoordinateFrame`, `FeatureImageBounds` to `NondegenerateImageBounds`, `FeatureDatumPlaneFrame` to `OrthogonalPlaneFrame`, `FeatureSupportPlaneFrame` to `OrthogonalPlaneFrame`, and `FeatureCollectionError` to `DistinctMembersError`; migrate Rust callers with `scripts/rename-feature-value-types.py`.
