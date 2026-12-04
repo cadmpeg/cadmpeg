@@ -169,6 +169,16 @@ impl AssemblyScopeGeneration {
                     layout::SECOND_LOCATOR_REFERENCE + 11 * count,
                 ]),
             }
+        } else if let Some((count, shift)) = wide_placement_as_built_layout(scope) {
+            use crate::layout::assembly_as_built_scope_378 as layout;
+            Self {
+                operand_frame: None,
+                alignment: AssemblyAlignmentLanes::Fixed(Some((4 + count, 0, 4))),
+                locator_offsets: Some([
+                    layout::FIRST_LOCATOR_REFERENCE + 11 * count + shift,
+                    layout::SECOND_LOCATOR_REFERENCE + 11 * count + shift,
+                ]),
+            }
         } else if let Some(shift) = compact_placement_as_built_prefix_shift(scope) {
             use crate::layout::assembly_as_built_scope_378 as layout;
             Self {
@@ -728,7 +738,7 @@ pub(crate) fn placement_ordered_as_built_scope(scope: &DesignParameterScope) -> 
         && !ownerless_as_built_scope(scope)
         && scope.kind() == crate::records::feature::scope::DesignFeatureKind::AsBuilt
         && (compact_placement_as_built_scope(scope)
-            || wide_as_built_additional_owner_count(scope.frame_length()).is_some())
+            || wide_placement_as_built_layout(scope).is_some())
 }
 
 pub(crate) fn compact_placement_as_built_scope(scope: &DesignParameterScope) -> bool {
@@ -793,7 +803,7 @@ pub(crate) fn as_built_additional_owner_count(scope: &DesignParameterScope) -> O
     if compact_placement_as_built_scope(scope) {
         return Some(0);
     }
-    wide_as_built_additional_owner_count(scope.frame_length())
+    wide_placement_as_built_layout(scope).map(|(count, _)| count)
 }
 
 pub(crate) fn placement_ordered_references_hold(
@@ -810,7 +820,9 @@ pub(crate) fn placement_ordered_references_hold(
     };
     let table = scope.reference_members();
     let compact_shift = compact_placement_as_built_prefix_shift(scope);
-    let shift = compact_shift.unwrap_or_default();
+    let shift = compact_shift
+        .or_else(|| wide_placement_as_built_layout(scope).map(|(_, shift)| shift))
+        .unwrap_or_default();
     usize::try_from(run.count.value) == Ok(count)
         && run.count.offset
             == scope.byte_offset() + u64_from_index(layout::ADDITIONAL_OWNER_COUNT + shift)
@@ -856,13 +868,28 @@ pub(crate) fn placement_ordered_references_hold(
             == 1
 }
 
-fn wide_as_built_additional_owner_count(frame_length: u64) -> Option<usize> {
-    match frame_length {
-        378 => Some(0),
-        422 => Some(2),
-        444 => Some(3),
-        _ => None,
+pub(crate) fn wide_placement_as_built_layout(
+    scope: &DesignParameterScope,
+) -> Option<(usize, usize)> {
+    use crate::layout::assembly_as_built_scope_378 as layout;
+    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt {
+        return None;
     }
+    let (count, shift) = match scope.canonical_name_frame_length()? {
+        378 => (0, 0),
+        382 => (0, 4),
+        422 => (2, 0),
+        426 => (2, 4),
+        444 => (3, 0),
+        448 => (3, 4),
+        _ => return None,
+    };
+    (scope.reference_members().len() == 9 + count
+        && scope
+            .reference_count_offset()
+            .checked_sub(scope.byte_offset())
+            == Some(u64_from_index(layout::REFERENCE_COUNT + 11 * count + shift)))
+    .then_some((count, shift))
 }
 
 pub(crate) fn ownerless_as_built_owner_count(scope: &DesignParameterScope) -> Option<usize> {

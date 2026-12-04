@@ -8898,7 +8898,6 @@ pub(crate) mod assembly_as_built_scope_381_403_prefix {
     /// Stated value of `property_presence` (`u8`). Spec §Assembly operands.
     pub(crate) const PROPERTY_PRESENCE_VALUE: u8 = 1;
     /// Offset of `property_count` (`u32`, little-endian). Spec §Assembly operands.
-    #[cfg(test)]
     pub(crate) const PROPERTY_COUNT: usize = 21;
     /// Stated value of `property_count` (`u32`). Spec §Assembly operands.
     pub(crate) const PROPERTY_COUNT_VALUE: u32 = 0x0000_0000;

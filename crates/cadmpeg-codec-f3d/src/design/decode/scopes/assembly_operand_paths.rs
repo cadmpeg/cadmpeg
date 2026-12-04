@@ -294,7 +294,7 @@ fn exact_assembly_operand_path_envelope(
         let locator_end = next_indexed_record_offset(bytes, locator_at.checked_add(1)?)?;
         let assemble = position.is_some()
             || super::assembly_v3::registered(scope, stream_types)
-            || crate::design::assembly::ownerless_as_built_scope(scope);
+            || crate::design::assembly::wide_as_built_scope(scope);
         let group_layout = if rigid_as_built || compact_as_built || assemble {
             Some(if assemble {
                 RigidGroupLocatorLayout::admit_assemble(

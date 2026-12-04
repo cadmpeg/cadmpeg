@@ -16438,6 +16438,51 @@ Unstated regions:
 - `106..185` (79 B): Fields outside the counted owner and connector runs.
 - `266..378` (112 B): Scope state, family name and tail.
 
+## `assembly_placement_as_built_scope_382`
+
+Spec §Assembly operands · layout: byte offsets · size: 382 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `property_presence` | `u8` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 21 | 4 | `property_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 47 | 4 | `additional_owner_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 51 | 4 | `locator_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 55 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 66 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 167 | 4 | `reference_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 171 | 99 | `reference_members` | `bytes[99]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+
+Unstated regions:
+
+- `0..20` (20 B): Fields outside the property and owner runs.
+- `25..47` (22 B): Fields outside the property and owner runs.
+- `77..167` (90 B): Fields outside the property and owner runs.
+- `270..382` (112 B): State, family name and scope tail.
+
+## `assembly_placement_as_built_scope_426`
+
+Spec §Assembly operands · layout: byte offsets · size: 426 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `property_presence` | `u8` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 21 | 4 | `property_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 47 | 4 | `additional_owner_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 51 | 22 | `additional_owners` | `bytes[22]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 73 | 4 | `locator_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 77 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 88 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 189 | 4 | `reference_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 193 | 121 | `reference_members` | `bytes[121]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+
+Unstated regions:
+
+- `0..20` (20 B): Fields outside the property and owner runs.
+- `25..47` (22 B): Fields outside the property and owner runs.
+- `99..189` (90 B): Fields outside the property and owner runs.
+- `314..426` (112 B): State, family name and scope tail.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

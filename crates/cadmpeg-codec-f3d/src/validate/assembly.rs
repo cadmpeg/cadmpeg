@@ -144,7 +144,7 @@ pub(super) fn as_built_operand_frame_link(
         .and_then(|length| usize::try_from(length).ok());
     if design::assembly::rigid_as_built_scope(scope)
         || design::assembly::compact_placement_as_built_scope(scope)
-        || design::assembly::ownerless_as_built_scope(scope)
+        || design::assembly::wide_as_built_scope(scope)
     {
         let Some(layout) = as_built_locator_layout(scope, path, stream_types) else {
             return false;
@@ -203,7 +203,7 @@ pub(super) fn as_built_locator_layout(
         .get(&u64::from(link.locator_record_index))
         .copied();
     let length = usize::try_from(path.byte_offset().checked_sub(link.locator_byte_offset)?).ok()?;
-    if design::assembly::ownerless_as_built_scope(scope) {
+    if design::assembly::wide_as_built_scope(scope) {
         design::assembly::RigidGroupLocatorLayout::admit_assemble(registered, length)
     } else if design::assembly::compact_placement_as_built_scope(scope) {
         design::assembly::RigidGroupLocatorLayout::admit_compact_as_built(registered, length)
@@ -242,7 +242,7 @@ pub(super) fn valid_assembly_operand_path_link(
         || design::assembly::wide_as_built_scope(scope);
     let (locator_length, scope_backlink, wrapper_reference) = if compact_as_built
         || design::assembly::rigid_as_built_scope(scope)
-        || design::assembly::ownerless_as_built_scope(scope)
+        || design::assembly::wide_as_built_scope(scope)
     {
         let Some(layout) = as_built_locator_layout(scope, path, stream_types) else {
             return false;

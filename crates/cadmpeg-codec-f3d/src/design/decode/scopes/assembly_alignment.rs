@@ -86,7 +86,11 @@ fn placement_ordered_owner_run(
         return false;
     };
     let compact_shift = compact_placement_as_built_prefix_shift(scope);
-    let shift = compact_shift.unwrap_or_default();
+    let shift = compact_shift
+        .or_else(|| {
+            crate::design::assembly::wide_placement_as_built_layout(scope).map(|(_, shift)| shift)
+        })
+        .unwrap_or_default();
     let stored = View::u32_le_at(bytes, start + as_built::ADDITIONAL_OWNER_COUNT + shift);
     let additional_owners = lanes.get(4..).unwrap_or_default();
     let table = scope.reference_members();
@@ -219,6 +223,25 @@ fn legacy_assembly_alignment(
             {
                 return Ok(None);
             }
+        }
+    }
+    if let Some((count, shift)) = crate::design::assembly::wide_placement_as_built_layout(scope) {
+        use crate::layout::assembly_as_built_scope_381_403_prefix as property;
+        use crate::layout::assembly_ownerless_as_built_scope as prefix;
+        let Some(start) = usize::try_from(scope.byte_offset()).ok() else {
+            return Ok(None);
+        };
+        if (shift != 0
+            && (bytes.get(start + property::PROPERTY_PRESENCE).copied()
+                != Some(property::PROPERTY_PRESENCE_VALUE)
+                || View::u32_le_at(bytes, start + property::PROPERTY_COUNT)
+                    != Some(property::PROPERTY_COUNT_VALUE)))
+            || super::shared_frames::marked_record_reference(
+                bytes,
+                start + prefix::JOINT_REFERENCE + 11 * count + shift,
+            ) != scope.record_index.checked_sub(1)
+        {
+            return Ok(None);
         }
     }
     let matching = |owner: &&DesignParameterOwner| {
@@ -583,7 +606,7 @@ fn legacy_assembly_alignment(
         let additional_owner_run = if crate::design::assembly::placement_ordered_as_built_scope(scope)
             || crate::design::assembly::ownerless_as_built_owner_count(scope).is_some_and(|count| count != 0) {
             let start = usize::try_from(scope.byte_offset()).ok()?;
-            let shift = compact_placement_as_built_prefix_shift(scope).unwrap_or_default();
+            let shift = compact_placement_as_built_prefix_shift(scope).or_else(|| crate::design::assembly::wide_placement_as_built_layout(scope).map(|(_, shift)| shift)).unwrap_or_default();
             let count_at = start + as_built::ADDITIONAL_OWNER_COUNT + shift;
             let count = View::u32_le_at(bytes, count_at)?;
             let references = (0..usize::try_from(count).ok()?).map(|ordinal| {

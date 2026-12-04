@@ -1276,11 +1276,21 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
 #[test]
 fn ownerless_as_built_reads_registered_wide_connectors() {
     for (count, null_construction) in [(0, false), (0, true), (2, false)] {
-        assert_ownerless_connectors(count, null_construction);
+        assert_ownerless_connectors(count, null_construction, false, false);
+    }
+    for (count, empty_properties) in [(0, false), (0, true), (2, true)] {
+        assert_ownerless_connectors(count, true, true, empty_properties);
     }
 }
 
-fn assert_ownerless_connectors(count: u32, null_construction: bool) {
+fn assert_ownerless_connectors(
+    count: u32,
+    null_construction: bool,
+    alignment_owners: bool,
+    empty_properties: bool,
+) {
+    let alignment_count = if alignment_owners { 4 } else { 0 };
+    let shift = usize::from(empty_properties) * 4;
     use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
     use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
     use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
@@ -1290,11 +1300,15 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
     let mut bytes = Vec::new();
     push_header(&mut bytes, b"405", 10);
     bytes.extend([0; 10]);
+    if empty_properties {
+        bytes[20] = 1;
+        bytes.extend(0_u32.to_le_bytes());
+    }
     push_marked(&mut bytes, 70);
     push_marked(&mut bytes, 71);
     bytes.extend(count.to_le_bytes());
     for ordinal in 0..count {
-        push_marked(&mut bytes, 90 + 3 * ordinal);
+        push_marked(&mut bytes, 90 + 3 * (alignment_count + ordinal));
     }
     bytes.extend(2_u32.to_le_bytes());
     push_marked(&mut bytes, 64);
@@ -1302,19 +1316,25 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
     push_marked(&mut bytes, 9);
     push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
     bytes.extend([0; 3]);
-    assert_eq!(bytes.len(), 163 + 11 * count as usize);
-    bytes.extend((5 + count).to_le_bytes());
+    assert_eq!(bytes.len(), 163 + 11 * count as usize + shift);
+    bytes.extend((5 + count + alignment_count).to_le_bytes());
     for member in [70, 72, 73, 75, 76] {
         push_marked(&mut bytes, member);
     }
-    for ordinal in 0..count {
+    for ordinal in 0..count + alignment_count {
         push_marked(&mut bytes, 90 + 3 * ordinal);
     }
     bytes.extend(u32::MAX.to_le_bytes());
     push_lp_utf16(&mut bytes, "As-built");
-    assert_eq!(bytes.len(), 246 + 22 * count as usize);
+    assert_eq!(
+        bytes.len(),
+        246 + 22 * count as usize + 11 * alignment_count as usize + shift
+    );
     push_ordinary_tail(&mut bytes, true, true);
-    assert_eq!(bytes.len(), 334 + 22 * count as usize);
+    assert_eq!(
+        bytes.len(),
+        334 + 22 * count as usize + 11 * alignment_count as usize + shift
+    );
     push_header(&mut bytes, b"262", 10);
     bytes.extend([0; 19]);
     for (index, guid) in [
@@ -1344,7 +1364,7 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
     }
     push_header(&mut bytes, b"300", 74);
     let records = IndexedRecordOffsets::build(&bytes);
-    let scope = parse_parameter_scope(
+    let mut scope = parse_parameter_scope(
         &bytes,
         &records,
         10,
@@ -1353,6 +1373,7 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
     )
     .unwrap()
     .unwrap();
+    scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
     let types = std::collections::HashMap::from([
         (10, (AS_BUILT_SCOPE_TYPE_GUID, 1)),
         (64, ("2E3AC990-483D-4A55-8662-C064B976A957", 5)),
@@ -1361,7 +1382,7 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
         (68, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
     ]);
     use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
-    let owners: Vec<_> = (0..count)
+    let owners: Vec<_> = (0..count + alignment_count)
         .map(|ordinal| {
             let at = 5000 + u64::from(ordinal) * 200;
             DesignParameterOwner::try_from(DesignParameterOwnerWire {
@@ -1372,7 +1393,13 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
                 record_index: 90 + 3 * ordinal,
                 scope_record_index: 10,
                 local_ordinal: ordinal,
-                evaluated_value: f64::from(ordinal),
+                evaluated_value: if ordinal < alignment_count {
+                    0.0
+                } else if ordinal == alignment_count {
+                    -0.4
+                } else {
+                    1.1
+                },
                 evaluated_value_offset: at + 40,
                 parameter_record_index: 91 + 3 * ordinal,
                 owned_ordinal: ordinal,
@@ -1388,10 +1415,14 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
                 .unwrap()
         })
     };
-    assert!(crate::design::assembly::ownerless_as_built_scope(&scope));
-    assert!(!crate::design::assembly::placement_ordered_as_built_scope(
-        &scope
-    ));
+    assert_eq!(
+        crate::design::assembly::ownerless_as_built_scope(&scope),
+        !alignment_owners
+    );
+    assert_eq!(
+        crate::design::assembly::placement_ordered_as_built_scope(&scope),
+        alignment_owners
+    );
     let alignment = read(&bytes, &types).unwrap();
     assert!(alignment.angle().abs() < f64::EPSILON);
     assert!(alignment.offset().iter().all(|v| v.abs() < f64::EPSILON));
@@ -1405,26 +1436,33 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
     if count != 0 {
         let run = alignment.additional_owner_run.as_ref().unwrap();
         assert_eq!(run.count.value, count);
-        assert_eq!(run.count.offset, 43);
+        assert_eq!(run.count.offset, 43 + shift as u64);
         assert_eq!(
             run.references.iter().map(|r| r.value).collect::<Vec<_>>(),
-            vec![90, 93]
+            vec![90 + 3 * alignment_count, 93 + 3 * alignment_count]
         );
         let mut wrong_reference = bytes.clone();
-        wrong_reference[48..52].copy_from_slice(&95_u32.to_le_bytes());
+        wrong_reference[48 + shift..52 + shift].copy_from_slice(&95_u32.to_le_bytes());
         assert!(read(&wrong_reference, &types).is_none());
     }
     let frames = alignment.operand_frames().unwrap();
     assert!(frames[0].transform.rows()[0][3].abs() < f64::EPSILON);
     assert!((frames[1].transform.rows()[0][3] - 7.0).abs() < f64::EPSILON);
+    if empty_properties {
+        let mut malformed_properties = bytes.clone();
+        malformed_properties[21] = 1;
+        assert!(read(&malformed_properties, &types).is_none());
+    }
     let mut unregistered = types.clone();
     unregistered.remove(&10);
-    assert!(read(&bytes, &unregistered).is_none());
+    if !alignment_owners {
+        assert!(read(&bytes, &unregistered).is_none());
+    }
     let mut wrong_owner_count = bytes.clone();
-    wrong_owner_count[43..47].copy_from_slice(&(count + 1).to_le_bytes());
+    wrong_owner_count[43 + shift..47 + shift].copy_from_slice(&(count + 1).to_le_bytes());
     assert!(read(&wrong_owner_count, &types).is_none());
     let mut wrong_joint = bytes.clone();
-    wrong_joint[74 + 11 * count as usize..78 + 11 * count as usize]
+    wrong_joint[74 + 11 * count as usize + shift..78 + 11 * count as usize + shift]
         .copy_from_slice(&8_u32.to_le_bytes());
     assert!(read(&wrong_joint, &types).is_none());
 
@@ -1457,8 +1495,6 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
             .unwrap()
         })
         .collect();
-    let mut scope = scope;
-    scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
     let DesignScopePayloadMut::AsBuilt(slot) = scope.payload_mut() else {
         panic!("As-built scope")
     };
@@ -1518,5 +1554,85 @@ fn assert_ownerless_connectors(count: u32, null_construction: bool) {
         } else {
             matches!(joint.form, JointForm::Revolute { .. })
         });
+    }
+}
+
+#[test]
+fn expanded_rigid_groups_read_null_construction_member_frames() {
+    use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
+    use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+    for member_count in [2_u32, 3] {
+        let mut bytes = Vec::new();
+        push_header(&mut bytes, b"405", 10);
+        bytes.extend([0; 10]);
+        bytes[20] = 1;
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.push(0);
+        push_marked(&mut bytes, 90);
+        bytes.extend([0; 4]);
+        bytes.extend(member_count.to_le_bytes());
+        for ordinal in 0..member_count {
+            push_marked(&mut bytes, 64 + 3 * ordinal);
+        }
+        push_marked(&mut bytes, 9);
+        push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+        bytes.extend([0; 3]);
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(u32::MAX.to_le_bytes());
+        push_lp_utf16(&mut bytes, "As-built");
+        push_ordinary_tail(&mut bytes, true, true);
+        assert_eq!(bytes.len(), 273 + 11 * (member_count as usize - 2));
+        push_header(&mut bytes, b"262", 10);
+        bytes.extend([0; 19]);
+        let mut types = std::collections::HashMap::new();
+        for ordinal in 0..member_count {
+            let index = 64 + 3 * ordinal;
+            let start = bytes.len();
+            push_wide_operand_path(
+                &mut bytes,
+                index,
+                10,
+                [
+                    "11111111-1111-1111-1111-111111111111",
+                    "66666666-6666-6666-6666-666666666666",
+                    "77777777-7777-7777-7777-777777777777",
+                ][ordinal as usize],
+            );
+            bytes[start + 67] = 0;
+            let rows = cadmpeg_ir::transform::Transform::identity().rows();
+            bytes.splice(
+                start + 68..start + 68,
+                rows.iter().flatten().flat_map(|value| value.to_le_bytes()),
+            );
+            bytes.splice(start + 56..start + 67, [0]);
+            types.insert(
+                u64::from(index),
+                ("2E3AC990-483D-4A55-8662-C064B976A957", 5),
+            );
+            types.insert(u64::from(index + 1), (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4));
+        }
+        push_header(&mut bytes, b"300", 80);
+        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let mut scope = crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
+            &bytes,
+            &records,
+            10,
+            &"405".to_owned().try_into().unwrap(),
+            0,
+        )
+        .unwrap()
+        .unwrap();
+        scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
+        assert!(crate::design::assembly::rigid_as_built_scope(&scope));
+        let alignment = crate::test_support::with_decode_context(|ctx| {
+            exact_assembly_alignment_with_types(ctx, &bytes, &records, &scope, &[], &types)
+                .unwrap()
+                .unwrap()
+        });
+        assert!(alignment.operand_frames().is_some());
+        assert_eq!(
+            alignment.additional_members.len(),
+            member_count as usize - 2
+        );
     }
 }
