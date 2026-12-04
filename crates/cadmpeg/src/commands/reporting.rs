@@ -780,7 +780,6 @@ mod tests {
                 entity: Some("e1".into()),
                 related: Vec::new(),
             }],
-            losses: Vec::new(),
         };
         let mut out = Vec::new();
         super::print_check_report(&mut out, &report).unwrap();

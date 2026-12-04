@@ -74,8 +74,6 @@ pub(crate) enum FreecadLossCode {
     FeatureOperandNotTransferred,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
-    /// A Body's name cannot be stated on its design container.
-    FeatureBodyNameNotStated,
     /// The design has no state that identifies a feature's stored output bodies.
     FeatureOutputNotStated,
     /// A revolution has no complete admitted angular construction.
@@ -124,6 +122,10 @@ pub(crate) enum FreecadLossCode {
     /// An expression references a property that is no parameter; the
     /// reference stays the source's text.
     ParameterDependencyDropped,
+    /// A composite-pattern stage parameter has no design owner.
+    ParameterStageNotTransferred,
+    /// A bound enumeration configuration table is not stated as configurations.
+    ParameterConfigurationTableNotTransferred,
     /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
@@ -235,7 +237,6 @@ impl FreecadLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
-            Self::FeatureBodyNameNotStated => "feature.body-name-not-stated",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
@@ -244,6 +245,10 @@ impl FreecadLossCode {
             Self::ParameterIntegerAssumed => "parameter.integer-assumed",
             Self::ParameterValueNonFinite => "parameter.value-non-finite",
             Self::ParameterDependencyDropped => "parameter.dependency-dropped",
+            Self::ParameterStageNotTransferred => "parameter.stage-not-transferred",
+            Self::ParameterConfigurationTableNotTransferred => {
+                "parameter.configuration-table-not-transferred"
+            }
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
             Self::SketchNurbsNative => "sketch.nurbs-native",
@@ -322,6 +327,8 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
+            | Self::ParameterStageNotTransferred
+            | Self::ParameterConfigurationTableNotTransferred
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
@@ -330,7 +337,6 @@ impl FreecadLossCode {
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
             | Self::FeatureNativeValueOmitted
-            | Self::FeatureBodyNameNotStated
             | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
@@ -396,7 +402,6 @@ impl FreecadLossCode {
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
             | Self::FeatureNativeValueOmitted
-            | Self::FeatureBodyNameNotStated
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
@@ -409,6 +414,8 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
+            | Self::ParameterStageNotTransferred
+            | Self::ParameterConfigurationTableNotTransferred
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -509,7 +516,6 @@ mod tests {
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
                 "feature.native-value-omitted",
-                "feature.body-name-not-stated",
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",
                 "feature.removal-without-base",
@@ -526,6 +532,8 @@ mod tests {
                 "parameter.integer-assumed",
                 "parameter.value-non-finite",
                 "parameter.dependency-dropped",
+                "parameter.stage-not-transferred",
+                "parameter.configuration-table-not-transferred",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
                 "sketch.native-constraint",

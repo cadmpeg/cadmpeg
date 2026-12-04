@@ -19,15 +19,15 @@ use super::dimension::Dimension;
 use super::ids::{ContainerId, PublicationId};
 use super::names::{CodecName, NameKind, NativeName, TopoName};
 use super::refs::{ConfigurationRef, EntityRef, Position};
+use crate::design::ids::FeatureId;
+use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::document::Topology;
-use crate::features::geometry::FinitePoint3;
-use crate::features::selections::NativeSelections;
-use crate::features::FeatureId;
 use crate::geometry::{InlineCurve, InlineSurface};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
+use crate::members::BodySelectionError;
 use crate::scalar::{Angle, FiniteReal, Length};
-use crate::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::structural_order::StructuralOrd;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 /// The order marker of a [`Members`] list.
@@ -76,6 +76,12 @@ pub trait Keyed {
 pub struct Members<T, O> {
     items: Vec<T>,
     order: PhantomData<O>,
+}
+
+impl<T: crate::one_zero::OneZero, O> crate::one_zero::OneZero for Members<T, O> {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.items);
+    }
 }
 
 impl<T, O> Default for Members<T, O> {
@@ -1020,3 +1026,57 @@ cadmpeg_core::named_optional_field!(deserialize_surface, InlineSurface, "surface
 cadmpeg_core::named_optional_field!(deserialize_target, OccurrencePath, "target");
 cadmpeg_core::named_optional_field!(deserialize_within, NativeOwner, "within");
 cadmpeg_core::named_optional_field!(deserialize_witness, Witness, "witness");
+
+/// Nonempty distinct nonblank native selection names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(transparent)]
+pub struct NativeSelections(pub(crate) Vec<String>);
+
+one_zero_wrapper!(NativeSelections);
+
+impl TryFrom<Vec<String>> for NativeSelections {
+    type Error = BodySelectionError;
+    /// Admit nonempty, nonblank, pairwise distinct native names, in source order.
+    fn try_from(value: Vec<String>) -> Result<Self, Self::Error> {
+        if value.is_empty() {
+            return Err(BodySelectionError::Empty);
+        }
+        if value.iter().any(|name| name.trim().is_empty()) {
+            return Err(BodySelectionError::BlankNativeMember);
+        }
+        if !crate::members::distinct(&value, |_| true) {
+            return Err(BodySelectionError::RepeatedNativeMember);
+        }
+        Ok(Self(value))
+    }
+}
+
+impl NativeSelections {
+    /// The native names in source order.
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl IntoIterator for NativeSelections {
+    type Item = String;
+    type IntoIter = std::vec::IntoIter<String>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl std::ops::Deref for NativeSelections {
+    type Target = [String];
+    fn deref(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for NativeSelections {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let values = Vec::<String>::deserialize(deserializer)?;
+        Self::try_from(values).map_err(serde::de::Error::custom)
+    }
+}

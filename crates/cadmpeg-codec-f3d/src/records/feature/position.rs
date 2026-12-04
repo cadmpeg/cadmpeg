@@ -15,6 +15,11 @@ cadmpeg_core::named_optional_field!(
     "matrix"
 );
 cadmpeg_core::named_optional_field!(deserialize_position_path_index, usize, "path_index");
+cadmpeg_core::named_optional_field!(
+    deserialize_position_occurrence,
+    cadmpeg_ir::ids::OccurrenceId,
+    "occurrence"
+);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +37,12 @@ pub(crate) struct DesignCapturedPosition {
         deserialize_with = "deserialize_position_path_index"
     )]
     pub(crate) path_index: Option<usize>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_position_occurrence"
+    )]
+    pub(crate) occurrence: Option<cadmpeg_ir::ids::OccurrenceId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,6 +74,9 @@ impl DesignCapturedPositions {
         let mut next_path = 0;
         let mut targets = std::collections::BTreeSet::new();
         for position in &self.rows {
+            if position.occurrence.is_some() && position.path_index.is_none() {
+                return false;
+            }
             if at.checked_add(u64_from_index(row::TARGET)) != Some(position.target.offset)
                 || position.matrix.as_ref().is_some_and(|value| {
                     at.checked_add(u64_from_index(row::LEN)) != Some(value.offset)
@@ -104,5 +118,5 @@ impl DesignCapturedPositions {
     }
 }
 
-rewrite_native_record!(DesignCapturedPosition, []; {target, matrix, path_index});
+rewrite_native_record!(DesignCapturedPosition, []; {target, matrix, path_index, occurrence});
 rewrite_native_record!(DesignCapturedPositions, []; {rows, paths});

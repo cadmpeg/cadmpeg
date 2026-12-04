@@ -137,7 +137,7 @@ fn joint_write_matches_after_json_with_offset_and_bound_limit() {
         panic!("rotation bounds")
     };
     bounds.min = Some(Dimension::Parameter(
-        cadmpeg_ir::features::ParameterId::mint("test:design:parameter#limit").unwrap(),
+        cadmpeg_ir::design::ids::ParameterId::mint("test:design:parameter#limit").unwrap(),
     ));
     let (direct, direct_report) = encode(&ir);
     let json = ir.to_canonical_json().expect("serialize CADIR");
@@ -859,7 +859,7 @@ fn physics_joints_are_design_joint_features() {
         .find(|scope| scope.definition == crate::ids::stage())
         .expect("the stage's scope");
     assert_eq!(scope.roots, [crate::ids::joint_group()]);
-    let report = cadmpeg_ir::validate::validate_neutral(ir, Vec::new()).expect("validate");
+    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validate");
     assert_eq!(report.error_count(), 0, "{:#?}", report.findings);
 }
 
@@ -1346,9 +1346,9 @@ fn box_with_mass() -> cadmpeg_ir::CadIr {
             target: PhysicsTarget::Body { body }.into(),
             mass: cadmpeg_ir::scalar::PositiveReal::new(2.0),
             density: None,
-            center_of_mass: cadmpeg_ir::features::geometry::FinitePoint3::new(
-                cadmpeg_ir::math::Point3::new(5.0, 10.0, 15.0),
-            ),
+            center_of_mass: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                5.0, 10.0, 15.0,
+            )),
             inertia: None,
             material: None,
         });

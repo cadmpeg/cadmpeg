@@ -25,7 +25,7 @@ fn angular_tolerance_above_pi_is_written_as_the_default_and_named() {
         .expect("positive finite tolerances are admitted");
     ir.geometry.points.push(Point::new(
         PointId::mint("cadir:model:point#angular").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -140,7 +140,7 @@ fn nonempty_user_string_presentation_is_omitted_and_named() {
     let mut source = CadIr::empty();
     source.geometry.points.push(Point::new(
         PointId::mint("cadir:model:point#user-strings").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -195,7 +195,7 @@ fn nonempty_mesh_modifier_presentation_is_omitted_and_named() {
     let mut source = CadIr::empty();
     source.geometry.points.push(Point::new(
         PointId::mint("cadir:model:point#mesh-modifiers").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -250,7 +250,7 @@ fn nonempty_layer_per_viewport_settings_are_omitted_and_named() {
     let mut source = CadIr::empty();
     source.geometry.points.push(Point::new(
         PointId::mint("cadir:model:point#layer-settings").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));

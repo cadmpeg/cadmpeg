@@ -12,10 +12,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, Face, FaceUse};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::sketch::{pick, selection};
 
