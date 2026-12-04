@@ -4,6 +4,7 @@
 
 use super::surface_rows::{Carrier, StateRows};
 use crate::design_v11::move_faces::FaceMotion;
+use crate::history::{body_closures::stable_ref, face_resolution::effective_faces};
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::face::DesignFaceOperand;
@@ -445,9 +446,9 @@ fn shared_surface_selection(
         .iter()
         .filter(|reference| reference.design_reference >= 0)
         .any(|reference| {
-            super::face_resolution::effective_faces(reference)
+            effective_faces(reference)
                 .iter()
-                .map(|face| super::body_closures::stable_ref(face.as_str()))
+                .map(|face| stable_ref(face.as_str()))
                 .collect::<Option<BTreeSet<_>>>()
                 .is_some_and(|named| named == moved_set)
         })
