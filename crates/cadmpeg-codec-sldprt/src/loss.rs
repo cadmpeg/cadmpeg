@@ -1629,6 +1629,7 @@ mod tests {
                 "feature.blend-edge-generator-unstated",
                 "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",
+                "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-merge-assumed",

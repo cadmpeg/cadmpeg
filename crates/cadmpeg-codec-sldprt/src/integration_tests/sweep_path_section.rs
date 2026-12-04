@@ -95,8 +95,11 @@ fn check_circular_section(sweep_class: &str) {
             &DecodeOptions::default(),
         )
         .unwrap();
-    assert!(decoded.report().losses.iter().any(|loss| loss.code
-        == crate::loss::SldprtLossCode::FeatureSweepOptionsRetained.kind()));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::SldprtLossCode::FeatureSweepOptionsRetained.kind()));
     let sweep = decoded
         .ir()
         .design
