@@ -48,8 +48,8 @@ use crate::decode::analytic::planes::{
 };
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{
-    Chamfer, CoordinateFrame, Edges, Effect, Extrude, ExtrudeExtent, Faces, Hole, HoleForm,
-    HolePlacement, Operation, PlaneFrame, Profile, Revolve, Round, Thicken,
+    Chamfer, CoordinateFrame, Edges, Effect, Extrude, Faces, Hole, HoleForm, HolePlacement,
+    Operation, PlaneFrame, Profile, Revolve, Round, SweepTravel, Thicken,
 };
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_recipe_effect, feature_section_sweep_semantics_conflict,
@@ -185,7 +185,7 @@ pub(super) fn linear_extrusion_extent_and_direction(
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-) -> Result<Option<(ExtrudeExtent, [f64; 3])>, cadmpeg_core::CodecError> {
+) -> Result<Option<SweepTravel>, cadmpeg_core::CodecError> {
     let mut transforms = scan
         .features
         .section_transforms
@@ -215,10 +215,14 @@ pub(super) fn linear_extrusion_extent_and_direction(
                 });
         }
         if let Some(extent) = extent {
-            return Ok(Some(extent));
+            return Ok(Some((Some(extent.0), extent.1)));
         }
     }
-    let mut extent = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
+    let cap = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
+    if let Some((None, direction)) = cap {
+        return Ok(Some((None, direction)));
+    }
+    let mut extent = cap.and_then(|(extent, direction)| extent.map(|extent| (extent, direction)));
     if extent.is_none() {
         if let Some(transform) = unique_transform {
             extent = generated_bounded_cylinder_extent(
@@ -245,7 +249,7 @@ pub(super) fn linear_extrusion_extent_and_direction(
         extent =
             generated_rectilinear_plane_extent(scan, ir, source_carriers, feature_id, section)?;
     }
-    Ok(extent)
+    Ok(extent.map(|(extent, direction)| (Some(extent), direction)))
 }
 
 fn section_datum_frame(

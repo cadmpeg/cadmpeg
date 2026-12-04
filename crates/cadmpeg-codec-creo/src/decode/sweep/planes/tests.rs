@@ -146,7 +146,9 @@ fn generated_table_cap_classes_use_placed_cap_planes() {
         )
         .expect("cap planes admitted"),
         Some((
-            ExtrudeExtent::OneSided(NonZeroLength::new(6.0).expect("nonzero length fixture")),
+            Some(ExtrudeExtent::OneSided(
+                NonZeroLength::new(6.0).expect("nonzero length fixture")
+            )),
             [0.0, 0.0, 1.0],
         ))
     );
@@ -519,4 +521,109 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         ),
         expected
     );
+}
+
+#[test]
+fn trimmed_perpendicular_sides_prove_only_travel_direction() {
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::surface::{
+        BoundaryType, PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind, SurfaceRow,
+    };
+    let entry = |entity_id, class_id, source| FeatureEntityTableEntry {
+        entity_id,
+        payload: entry_payload(class_id, source, None, None),
+        prefixed: false,
+        offset: 0,
+        end_offset: 0,
+    };
+    let row = |id| SurfaceRow {
+        id,
+        kind: SurfaceKind::Plane,
+        feature_id: 7,
+        reversed: false,
+        boundary_type: BoundaryType::Code00,
+        next_surface: 0,
+        offset: 0,
+    };
+    let envelope = |id, corners, equal| PlaneEnvelopeRecord {
+        surface_id: id,
+        body: Vec::new(),
+        envelope: PlaneEnvelope::Standard {
+            bounds_2d: [[None, None], [None, None]],
+            corners_3d: corners,
+        },
+        corner_coordinate_equal: equal,
+        scalar_tokens: Vec::new(),
+        row_offset: 0,
+        offset: 0,
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.entity_tables.push(FeatureEntityTable::new(
+        7,
+        29,
+        vec![
+            entry(31, 204, None),
+            entry(32, 203, None),
+            entry(33, 200, Some(4)),
+            entry(34, 200, Some(5)),
+        ],
+        &std::collections::BTreeSet::new(),
+        0,
+    ));
+    scan.surfaces.nonvisible_rows.extend([row(31), row(32)]);
+    scan.surfaces.rows.extend([row(33), row(34)]);
+    scan.planes.nonvisible_envelopes.extend([
+        envelope(
+            31,
+            [
+                [Some(-1.0), Some(-1.0), Some(-6.0)],
+                [Some(1.0), Some(1.0), Some(-6.0)],
+            ],
+            [Some(false), Some(false), Some(true)],
+        ),
+        envelope(
+            32,
+            [
+                [Some(-0.8), Some(-0.8), Some(7.0)],
+                [Some(0.8), Some(0.8), Some(7.0)],
+            ],
+            [Some(false), Some(false), Some(true)],
+        ),
+    ]);
+    scan.planes.envelopes.extend([
+        envelope(
+            33,
+            [
+                [Some(0.6), Some(-0.5), Some(-5.0)],
+                [Some(0.6), Some(0.5), Some(6.0)],
+            ],
+            [Some(true), Some(false), Some(false)],
+        ),
+        envelope(
+            34,
+            [
+                [Some(-0.5), Some(0.6), Some(-5.0)],
+                [Some(0.5), Some(0.6), Some(6.0)],
+            ],
+            [Some(false), Some(true), Some(false)],
+        ),
+    ]);
+    let ir = CadIr::empty();
+    let sources = crate::decode::source_carriers::SourceUnitCarriers::default();
+    assert_eq!(
+        generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((None, [0.0, 0.0, 1.0]))
+    );
+    let side = scan.planes.envelopes.pop().expect("side");
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
+    scan.planes.envelopes.push(side);
+    if let PlaneEnvelope::Standard { corners_3d, .. } = &mut scan.planes.envelopes[1].envelope {
+        corners_3d[0][2] = Some(6.5);
+        corners_3d[1][2] = Some(6.8);
+    }
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
 }

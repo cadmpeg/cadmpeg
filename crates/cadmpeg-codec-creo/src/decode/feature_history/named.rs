@@ -235,7 +235,7 @@ pub(super) fn extrude_operation(
     let (travel, extent) =
         linear_extrusion_extent_and_direction(scan, ir, source_carriers, feature_id)?
             .map_or((Travel::Unread, None), |(extent, direction)| {
-                (Travel::new(direction), Some(extent))
+                (Travel::new(direction), extent)
             });
     Ok(Operation::Extrude(Extrude {
         profile: unique_feature_profile_ref(scan, source_carriers, feature_id),

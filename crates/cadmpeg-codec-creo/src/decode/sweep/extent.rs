@@ -1075,7 +1075,10 @@ pub(in super::super) fn resolved_feature_extrusion_span(
     }
     if span.is_none() {
         span = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?.and_then(
-            |(extent, direction)| derived_blind_extrusion_span(transform, &extent, direction),
+            |(extent, direction)| {
+                extent
+                    .and_then(|extent| derived_blind_extrusion_span(transform, &extent, direction))
+            },
         );
     }
     if span.is_none() {

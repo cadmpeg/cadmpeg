@@ -116,6 +116,9 @@ pub(super) enum ExtrudeExtent {
     },
 }
 
+/// A resolved travel vector and an extent when its limits are established.
+pub(super) type SweepTravel = (Option<ExtrudeExtent>, [f64; 3]);
+
 /// The travel of an extrusion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Travel {

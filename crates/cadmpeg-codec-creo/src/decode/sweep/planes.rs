@@ -5,7 +5,7 @@ use super::super::uniqueness::exactly_one;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
-use crate::decode::operation::ExtrudeExtent;
+use crate::decode::operation::{ExtrudeExtent, SweepTravel};
 use crate::surface::SurfaceParameterRecord;
 use crate::vecmath::dot;
 use crate::vecmath::unit_length;
@@ -316,7 +316,7 @@ pub(in super::super) fn generated_cap_plane_extent(
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-) -> Result<Option<(ExtrudeExtent, [f64; 3])>, CodecError> {
+) -> Result<Option<SweepTravel>, CodecError> {
     let mut plane_error = None;
     let retained_caps = (|| {
         let table = exactly_one(scan.features.entity_tables.iter().filter(|table| {
@@ -468,7 +468,8 @@ pub(in super::super) fn generated_cap_plane_extent(
                     normal,
                 },
                 end_plane,
-            );
+            )
+            .map(|(extent, direction)| (Some(extent), direction));
         };
         (axis == other_axis).then_some(())?;
         let bounds_match = (0..3)
@@ -547,7 +548,93 @@ pub(in super::super) fn generated_cap_plane_extent(
                         })
                     })
                 });
-            exactly_one(matching_sides)?;
+            if exactly_one(matching_sides).is_none() {
+                (table.table_class_id == 29).then_some(())?;
+                let mut side_spans = Vec::new();
+                for side in table.entries[2..]
+                    .iter()
+                    .filter(|side| side.source_entity_id().is_some())
+                {
+                    let Some(row) = exactly_one(
+                        scan.surfaces
+                            .rows
+                            .iter()
+                            .chain(&scan.surfaces.nonvisible_rows)
+                            .filter(|row| row.id == side.entity_id),
+                    ) else {
+                        continue;
+                    };
+                    if row.feature_id != feature_id
+                        || row.kind != crate::surface::SurfaceKind::Plane
+                    {
+                        continue;
+                    }
+                    let Some(envelope) = exactly_one(
+                        scan.planes
+                            .envelopes
+                            .iter()
+                            .chain(&scan.planes.nonvisible_envelopes)
+                            .filter(|e| e.surface_id == side.entity_id),
+                    ) else {
+                        continue;
+                    };
+                    let crate::surface::PlaneEnvelope::Standard { corners_3d, .. } =
+                        &envelope.envelope
+                    else {
+                        continue;
+                    };
+                    if envelope.corner_coordinate_equal[axis] != Some(false) {
+                        continue;
+                    }
+                    let mut normals = (0..3).filter(|&i| {
+                        i != axis && envelope.corner_coordinate_equal[i] == Some(true)
+                    });
+                    let Some(normal) = normals.next() else {
+                        continue;
+                    };
+                    if normals.next().is_some() {
+                        continue;
+                    }
+                    let Some(a) = corners_3d[0][axis] else {
+                        continue;
+                    };
+                    let Some(b) = corners_3d[1][axis] else {
+                        continue;
+                    };
+                    let inside = corners_3d.iter().all(|corner| {
+                        (0..3).all(|i| {
+                            let Some(value) = corner[i] else {
+                                return false;
+                            };
+                            let lo = first[0][i]
+                                .min(first[1][i])
+                                .min(second[0][i])
+                                .min(second[1][i]);
+                            let hi = first[0][i]
+                                .max(first[1][i])
+                                .max(second[0][i])
+                                .max(second[1][i]);
+                            let tolerance =
+                                EPS_GEOMETRY_AGREEMENT * lo.abs().max(hi.abs()).max(1.0);
+                            value >= lo - tolerance && value <= hi + tolerance
+                        })
+                    });
+                    if inside {
+                        side_spans.push((normal, a.min(b), a.max(b)));
+                    }
+                }
+                let agrees = side_spans.iter().enumerate().any(|(i, a)| {
+                    side_spans[i + 1..]
+                        .iter()
+                        .any(|b| a.0 != b.0 && a.2.min(b.2) - a.1.max(b.1) > EPS_SIGNED_LENGTH)
+                });
+                agrees.then_some(())?;
+                let distance = second[0][axis] - first[0][axis];
+                (distance.abs() > EPS_SIGNED_LENGTH).then_some(())?;
+                let mut direction = [0.0; 3];
+                direction[axis] = distance.signum();
+                return Some((None, direction));
+            }
         }
         if unsupported_side {
             (table.table_class_id == 29).then_some(())?;
@@ -617,6 +704,7 @@ pub(in super::super) fn generated_cap_plane_extent(
                 normal,
             },
         )
+        .map(|(extent, direction)| (Some(extent), direction))
     })();
     if let Some(error) = plane_error {
         return Err(error);
@@ -659,7 +747,8 @@ pub(in super::super) fn generated_cap_plane_extent(
     };
     Ok(plane(start_id)
         .zip(plane(end_id))
-        .and_then(|(start, end)| ordered_parallel_cap_extent(start, end)))
+        .and_then(|(start, end)| ordered_parallel_cap_extent(start, end))
+        .map(|(extent, direction)| (Some(extent), direction)))
 }
 
 pub(in super::super) fn unique_available_positional_cylinder_frame_records(

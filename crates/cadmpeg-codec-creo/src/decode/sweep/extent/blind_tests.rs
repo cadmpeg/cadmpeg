@@ -277,7 +277,9 @@ fn generated_table_cap_classes_bind_the_ordered_cap_planes() {
         )
         .expect("cap planes admitted"),
         Some((
-            ExtrudeExtent::OneSided(NonZeroLength::new(6.0).expect("nonzero length fixture")),
+            Some(ExtrudeExtent::OneSided(
+                NonZeroLength::new(6.0).expect("nonzero length fixture")
+            )),
             [0.0, 0.0, 1.0],
         ))
     );
@@ -370,7 +372,9 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
     assert_eq!(
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((
-            ExtrudeExtent::OneSided(NonZeroLength::new(13.0).expect("nonzero")),
+            Some(ExtrudeExtent::OneSided(
+                NonZeroLength::new(13.0).expect("nonzero")
+            )),
             [0.0, 0.0, 1.0]
         ))
     );
@@ -401,7 +405,9 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
     assert_eq!(
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((
-            ExtrudeExtent::OneSided(NonZeroLength::new(13.0).expect("nonzero")),
+            Some(ExtrudeExtent::OneSided(
+                NonZeroLength::new(13.0).expect("nonzero")
+            )),
             [0.0, 0.0, 1.0]
         ))
     );
@@ -456,7 +462,9 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
     assert_eq!(
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((
-            ExtrudeExtent::OneSided(NonZeroLength::new(13.0).expect("nonzero")),
+            Some(ExtrudeExtent::OneSided(
+                NonZeroLength::new(13.0).expect("nonzero")
+            )),
             [0.0, 0.0, 1.0]
         ))
     );
@@ -491,7 +499,9 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
     assert_eq!(
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((
-            ExtrudeExtent::OneSided(NonZeroLength::new(13.0).expect("nonzero")),
+            Some(ExtrudeExtent::OneSided(
+                NonZeroLength::new(13.0).expect("nonzero")
+            )),
             [0.0, 0.0, 1.0]
         ))
     );
@@ -592,7 +602,9 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
     assert_eq!(
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((
-            ExtrudeExtent::OneSided(NonZeroLength::new(13.0).expect("nonzero")),
+            Some(ExtrudeExtent::OneSided(
+                NonZeroLength::new(13.0).expect("nonzero")
+            )),
             [0.0, 0.0, 1.0]
         ))
     );
