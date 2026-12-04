@@ -399,8 +399,7 @@ pub(crate) fn serialized_hole_profiles<'a>(
             let profile_source = profile.source_value()?;
             let between =
                 source.min(position) < profile_source && profile_source < source.max(position);
-            let preceding = position.checked_add(1) == Some(source)
-                && profile_source.checked_add(1) == Some(position);
+            let preceding = position < source && profile_source.checked_add(1) == Some(position);
             if !between && !preceding {
                 return None;
             }
