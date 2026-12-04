@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Values of operations that remain native in the design layer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -23,6 +23,7 @@ pub(super) fn project(
     parameters: &[DesignParameter],
     histories: &[FeatureHistory],
     entries: &Entries<'_>,
+    stated_instances: &HashSet<&str>,
     losses: &mut Vec<LossNote>,
 ) {
     let mut records = BTreeMap::new();
@@ -67,6 +68,11 @@ pub(super) fn project(
         }
         let missing = match classify(record) {
             Some(FeatureClass::SketchBlockDefinition) => Some("the block definition operands"),
+            Some(FeatureClass::SketchBlockInstance)
+                if stated_instances.contains(record.id.as_str()) =>
+            {
+                Some("the instance placement")
+            }
             Some(FeatureClass::SketchBlockInstance) => {
                 Some("the block definition reference or instance placement")
             }

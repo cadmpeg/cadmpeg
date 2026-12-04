@@ -578,7 +578,20 @@ pub(crate) fn project(
         containers.push(group);
         features.extend(members);
     }
-    native_values::project(&mut features, &parameters, histories, &entries, losses);
+    let stated_instances = sketches
+        .entities
+        .iter()
+        .filter(|entity| matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. } if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(_))))
+        .filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str))
+        .collect();
+    native_values::project(
+        &mut features,
+        &parameters,
+        histories,
+        &entries,
+        &stated_instances,
+        losses,
+    );
     let roots = containers
         .iter()
         .map(|container| container.id().clone())

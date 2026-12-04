@@ -56,8 +56,8 @@ use cadmpeg_ir::design::feature::{
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
-    SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
+    BlockInstance, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure,
+    Sketch, SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay};
@@ -84,7 +84,7 @@ use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
-use crate::design_read::nodes::Node;
+use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
 use crate::resolved_features::transforms::Frame;
@@ -320,7 +320,62 @@ pub(super) fn project(
         preceding.insert(feature.id.clone());
     }
     out.outside = outside(features, context, &mut out)?;
+    block_instances(context.records, &mut out);
     Ok(out)
+}
+
+/// State a placed block's definition where the source reader established
+/// its owning profile and the two sketches are present in the design.
+fn block_instances(records: &Records<'_>, out: &mut Sketches) {
+    let present = out
+        .records
+        .iter()
+        .map(|sketch| &sketch.id)
+        .collect::<HashSet<_>>();
+    for instance in &records.read.nodes {
+        let Role::Instance {
+            block: Some((_, block)),
+            host: Some(host),
+            ..
+        } = &instance.role
+        else {
+            continue;
+        };
+        let Some((host_sketch, false)) = records.node(host).and_then(Node::owned_sketch) else {
+            continue;
+        };
+        let Some((block_sketch, true)) = records.node(block).and_then(Node::owned_sketch) else {
+            continue;
+        };
+        if !present.contains(host_sketch) || !present.contains(block_sketch) {
+            continue;
+        }
+        let Some((_, key)) = instance.id.as_str().split_once('#') else {
+            continue;
+        };
+        let Ok(id) = SketchEntityId::mint(format!("sldprt:model:sketch-entity#block:{key}")) else {
+            continue;
+        };
+        out.entities.push(SketchEntity {
+            id,
+            sketch: host_sketch.clone(),
+            definition: EntityDefinition::Defined {
+                form: Box::new(EntityForm::BlockInstance(BlockInstance {
+                    block: block_sketch.clone(),
+                    angle: None,
+                    scale: None,
+                })),
+                solved: None,
+            },
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: native_record_id(instance.native_ref.clone()),
+        });
+    }
 }
 
 /// The nodes that become members of the root sketch group.
@@ -1294,10 +1349,88 @@ fn needed_state_zero<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::endpoint_points;
+    use super::{
+        block_instances, endpoint_points, EntityDefinition, EntityForm, Records, Sketch,
+        SketchPlane, SketchSolve, Sketches,
+    };
+    use crate::design_read::nodes::{Node, Role};
     use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
+
+    #[test]
+    fn owned_block_instance_states_its_definition_without_inventing_placement() {
+        use cadmpeg_ir::design::evaluation::EvaluationStatus;
+        use cadmpeg_ir::design::ids::FeatureId;
+        use cadmpeg_ir::design::options::NativeOptions;
+        let host = FeatureId::mint("synthetic:test:feature#host").unwrap();
+        let block = FeatureId::mint("synthetic:test:feature#block").unwrap();
+        let instance = FeatureId::mint("synthetic:test:feature#instance").unwrap();
+        let host_sketch = SketchId::mint("synthetic:test:sketch#host").unwrap();
+        let block_sketch = SketchId::mint("synthetic:test:sketch#block").unwrap();
+        let node = |id, role| Node {
+            id,
+            name: None,
+            suppressed: false,
+            native_ref: "synthetic:native:feature#one".into(),
+            role,
+            component: None,
+            references: Vec::new(),
+            repeats: None,
+        };
+        let read = crate::design_read::DesignRead {
+            nodes: vec![
+                node(host.clone(), Role::Sketch(Some(host_sketch.clone()))),
+                node(block.clone(), Role::Block(Some(block_sketch.clone()))),
+                node(
+                    instance,
+                    Role::Instance {
+                        block: Some((23, block.clone())),
+                        host: Some(host.clone()),
+                        placement: None,
+                    },
+                ),
+            ],
+            ..Default::default()
+        };
+        let record = |id, owner| Sketch {
+            id,
+            owner,
+            name: None,
+            plane: SketchPlane::Block,
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
+            },
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        };
+        let mut out = Sketches {
+            records: vec![
+                record(host_sketch.clone(), host),
+                record(block_sketch.clone(), block),
+            ],
+            ..Default::default()
+        };
+        block_instances(&Records::of(&read), &mut out);
+        let [entity] = out.entities.as_slice() else {
+            panic!("one block instance")
+        };
+        assert_eq!(entity.sketch, host_sketch);
+        let EntityDefinition::Defined { form, solved: None } = &entity.definition else {
+            panic!("unplaced block")
+        };
+        let EntityForm::BlockInstance(placed) = form.as_ref() else {
+            panic!("block instance")
+        };
+        assert_eq!(placed.block, block_sketch);
+        assert!(placed.angle.is_none() && placed.scale.is_none());
+        out.records.pop();
+        out.entities.clear();
+        block_instances(&Records::of(&read), &mut out);
+        assert!(out.entities.is_empty());
+    }
 
     #[test]
     fn coincident_block_instances_keep_separate_endpoint_points() {

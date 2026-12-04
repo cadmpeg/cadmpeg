@@ -3334,6 +3334,7 @@ pub(crate) fn project_sketch_block_profiles(
                     let Role::Instance {
                         block: Some((block_source_number, block)),
                         placement: Some(transform),
+                        ..
                     } = &nodes[instance_index].role
                     else {
                         instances_complete = false;
