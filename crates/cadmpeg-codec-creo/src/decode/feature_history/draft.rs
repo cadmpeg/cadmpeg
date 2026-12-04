@@ -48,8 +48,8 @@ use crate::decode::analytic::planes::{
 };
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{
-    Chamfer, CoordinateFrame, Edges, Effect, Extrude, ExtrudeExtent, Faces, Hole, HoleForm,
-    HolePlacement, Operation, PlaneFrame, Profile, Revolve, Round, Thicken,
+    Chamfer, CoordinateFrame, Edges, Effect, Extrude, Faces, Hole, HoleForm, HolePlacement,
+    Operation, PlaneFrame, Profile, Revolve, Round, SweepTravel, Thicken,
 };
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_recipe_effect, feature_section_sweep_semantics_conflict,
@@ -77,6 +77,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// [`PlaneFrame::new`] and [`CoordinateFrame::new`] restate these conditions at the
 /// tolerances the design layer checks, so this narrower bound is what decides which matrices become a datum plane or a coordinate system.
 const EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL: f64 = 1.0e-12;
+/// Agreement of independently inferred sweep travel directions.
+const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
 
 pub(super) fn thicken_operation(
     scan: &ContainerScan,
@@ -185,7 +187,7 @@ pub(super) fn linear_extrusion_extent_and_direction(
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-) -> Result<Option<(ExtrudeExtent, [f64; 3])>, cadmpeg_core::CodecError> {
+) -> Result<Option<(SweepTravel, bool)>, cadmpeg_core::CodecError> {
     let mut transforms = scan
         .features
         .section_transforms
@@ -215,10 +217,12 @@ pub(super) fn linear_extrusion_extent_and_direction(
                 });
         }
         if let Some(extent) = extent {
-            return Ok(Some(extent));
+            return Ok(Some(((Some(extent.0), extent.1), true)));
         }
     }
-    let mut extent = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
+    let cap = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
+    let mut extent = cap.and_then(|(extent, direction)| extent.map(|extent| (extent, direction)));
+    let mut measured_from_section = false;
     if extent.is_none() {
         if let Some(transform) = unique_transform {
             extent = generated_bounded_cylinder_extent(
@@ -228,6 +232,7 @@ pub(super) fn linear_extrusion_extent_and_direction(
                 feature_id,
                 transform,
             )?;
+            measured_from_section = extent.is_some() && transform.is_some();
         }
     }
     if extent.is_none() {
@@ -239,13 +244,25 @@ pub(super) fn linear_extrusion_extent_and_direction(
                 feature_id,
                 transform,
             )?;
+            measured_from_section = extent.is_some() && transform.is_some();
         }
     }
     if extent.is_none() && matches!(unique_transform, Some(None)) {
         extent =
             generated_rectilinear_plane_extent(scan, ir, source_carriers, feature_id, section)?;
     }
-    Ok(extent)
+    match (cap, extent) {
+        (Some((None, cap_direction)), Some((extent, direction)))
+            if dot(cap_direction, direction) >= 1.0 - EPS_SWEEP_DIRECTION_AGREEMENT =>
+        {
+            Ok(Some(((Some(extent), direction), measured_from_section)))
+        }
+        (Some((None, direction)), _) => Ok(Some(((None, direction), false))),
+        (_, Some((extent, direction))) => {
+            Ok(Some(((Some(extent), direction), measured_from_section)))
+        }
+        _ => Ok(None),
+    }
 }
 
 fn section_datum_frame(
