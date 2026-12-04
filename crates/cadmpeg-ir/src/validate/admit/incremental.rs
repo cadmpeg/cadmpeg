@@ -168,9 +168,9 @@ impl AdmittedState {
         }
         crate::document::arena_registry!(take_appended);
         let result = if allowed.annotations() {
-            super::admit_with_annotations(ctx, &candidate, changes, allowed, Vec::new())
+            super::admit_with_annotations(ctx, &candidate, changes, allowed)
         } else {
-            super::admit(ctx, &candidate, allowed, Vec::new())
+            super::admit(ctx, &candidate, allowed)
         };
         // No fallible operation may precede restoration after the split.
         ir.geometry.append(candidate.geometry);

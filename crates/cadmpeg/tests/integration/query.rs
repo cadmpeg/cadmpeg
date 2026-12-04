@@ -24,17 +24,16 @@ const CHECK_REPORT: &str = r#"{
     "findings": [
       {"check": "identity", "rule": "identity.duplicate-id", "severity": "error", "message": "duplicate id", "entity": "e1"},
       {"check": "tolerances", "rule": "tolerances.negative-radius", "severity": "warning", "message": "negative radius"}
-    ],
-    "losses": [
-      {
-        "code": {"kind": "namespaced", "value": {"namespace": "shared",
-                 "code": "topology_not_transferred", "kind": "topology_not_transferred"}},
-        "severity": "warning",
-        "message": "wire dropped"
-      }
     ]
   }
 }"#;
+
+fn loss_decode_report() -> serde_json::Value {
+    cadmpeg_core::json!({"losses": [{
+        "code": {"kind": "namespaced", "value": {"namespace": "shared", "code": "topology_not_transferred", "kind": "topology_not_transferred"}},
+        "severity": "warning", "message": "wire dropped"
+    }]})
+}
 
 const CADIR_DOC: &str = r#"{
   "ir_version": "11",
@@ -449,7 +448,9 @@ fn sidecar_summary_discloses_unchecked_fidelity() {
 #[test]
 fn findings_and_losses_project_tsv_with_a_header() {
     let dir = tempdir().unwrap();
-    let report = write(dir.path(), "report.json", CHECK_REPORT);
+    let mut wire: serde_json::Value = serde_json::from_str(CHECK_REPORT).unwrap();
+    wire["decode_report"] = loss_decode_report();
+    let report = write(dir.path(), "report.json", &wire.to_string());
 
     cadmpeg()
         .args(["query", "findings", report.to_str().unwrap()])
@@ -469,6 +470,35 @@ fn findings_and_losses_project_tsv_with_a_header() {
             "severity\tcode\tmessage\n\
              warning\tshared/topology_not_transferred\twire dropped\n",
         );
+}
+
+#[test]
+fn losses_include_decode_read_and_stale_with_a_check_report() {
+    let dir = tempdir().unwrap();
+    let mut wire: serde_json::Value = serde_json::from_str(CHECK_REPORT).unwrap();
+    let mut decode = loss_decode_report();
+    let mut read = loss_decode_report();
+    let mut stale = decode["losses"][0].clone();
+    decode["losses"][0]["message"] = "decode".into();
+    read["losses"][0]["message"] = "read".into();
+    stale["message"] = "stale".into();
+    wire["decode_report"] = decode;
+    wire["read_report"] = read;
+    wire["sidecar_stale"] = stale;
+    let report = write(dir.path(), "report.json", &wire.to_string());
+    let output = cadmpeg()
+        .args(["query", "losses", "--json", report.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    let messages: Vec<_> = value["payload"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(messages, ["decode", "read", "stale"]);
 }
 
 #[test]
@@ -1780,9 +1810,8 @@ fn query_projects_export_identity_and_losses_from_a_generated_report() {
             .unwrap(),
         export_loss_count
     );
-    // Keep the chosen check-stage losses and append the distinct export stage.
-    let check: serde_json::Value = serde_json::from_str(CHECK_REPORT).unwrap();
-    wire["check_report"]["losses"] = check["check_report"]["losses"].clone();
+    // Include decode and export losses in the projection.
+    wire["decode_report"] = loss_decode_report();
     fs::write(&report, json::to_vec(&wire).unwrap()).unwrap();
     let losses = cadmpeg()
         .args(["query", "losses", "--json", report.to_str().unwrap()])

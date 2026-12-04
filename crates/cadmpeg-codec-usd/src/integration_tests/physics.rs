@@ -859,7 +859,7 @@ fn physics_joints_are_design_joint_features() {
         .find(|scope| scope.definition == crate::ids::stage())
         .expect("the stage's scope");
     assert_eq!(scope.roots, [crate::ids::joint_group()]);
-    let report = cadmpeg_ir::validate::validate_neutral(ir, Vec::new()).expect("validate");
+    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validate");
     assert_eq!(report.error_count(), 0, "{:#?}", report.findings);
 }
 

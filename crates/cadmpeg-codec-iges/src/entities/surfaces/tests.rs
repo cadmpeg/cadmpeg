@@ -388,8 +388,7 @@ fn decode_solves_a_parameter_matched_ruled_surface() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::RuledDevelopabilityNotTransferred.kind()));
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -429,7 +428,7 @@ fn decode_projects_an_interval_certified_linear_bezier_ruled_surface() {
         midpoint.distance(Point3::new(1.5, 0.5, 0.0)) <= EPS_LINEAR_BEZIER_RULED,
         "{midpoint:?}"
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -488,7 +487,7 @@ fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
             "{actual:?} vs {expected:?}"
         );
     }
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -702,7 +701,7 @@ fn decode_projects_rational_circular_arc_length_ruled_surface() {
         loss.code == IgesLossCode::GeometryNotProjected.kind()
             && loss.message.contains("entity type 118")
     }));
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -746,7 +745,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::RuledDevelopabilityNotTransferred.kind()));
-    assert!(cadmpeg_ir::validate_neutral(ruled.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(ruled.ir())
         .expect("validate the neutral model")
         .is_ok());
 
@@ -762,7 +761,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
         "{:#?}",
         tabulated.report().losses
     );
-    assert!(cadmpeg_ir::validate_neutral(tabulated.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(tabulated.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -796,8 +795,7 @@ fn decode_solves_a_surface_of_revolution_as_rational_quadratic_spans() {
     assert!((point.y - expected).abs() < 1.0e-12);
     assert!((point.z - 1.0).abs() < 1.0e-12);
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -831,8 +829,7 @@ fn decode_solves_a_surface_of_revolution_from_an_ellipse_carrier() {
     assert!((point.x - 0.5).abs() < 1.0e-12);
     assert!((point.y - 1.5).abs() < 1.0e-12);
     assert!(point.z.abs() < 1.0e-12);
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -903,8 +900,7 @@ fn decode_solves_a_surface_of_revolution_from_a_line_with_roundoff_endpoints() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1040,8 +1036,8 @@ fn decode_solves_a_surface_of_revolution_from_an_exact_hyperbola_carrier() {
             "{:#?}",
             result.report().losses
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -1115,8 +1111,7 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
         ),
         "a boundary with no closed parameter-space image keeps its source traversal with one loss"
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

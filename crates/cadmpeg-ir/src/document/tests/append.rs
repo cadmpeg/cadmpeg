@@ -108,7 +108,6 @@ fn actual_admission_rejects_duplicate_identity_without_changing_the_document() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             combined,
             crate::DRAFT_CORE,
-            Vec::new(),
         )
         .expect("admit the model");
         if report.is_ok() {

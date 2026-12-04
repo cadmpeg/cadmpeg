@@ -548,7 +548,7 @@ fn cube_with_cacheless_blend(face: usize) -> CadIr {
 
 fn assert_valid(ir: &CadIr) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(ir, Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "validation findings: {:#?}",
@@ -658,8 +658,8 @@ fn faces_left_apart_are_written_in_separate_shells() {
             1
         );
     }
-    let validation = cadmpeg_ir::validate::validate_neutral(&decoded, Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(&decoded).expect("validate the neutral model");
     assert!(
         !validation.findings.iter().any(|finding| finding.check
             == cadmpeg_ir::report::check::Check::ShellTopology

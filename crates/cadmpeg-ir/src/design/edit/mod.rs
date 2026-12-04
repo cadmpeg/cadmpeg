@@ -234,7 +234,7 @@ impl CadIr {
 }
 
 fn validate(document: &CadIr) -> Result<ValidationReport, EditError> {
-    crate::validate::validate_neutral(document, Vec::new()).map_err(|error| match error {
+    crate::validate::validate_neutral(document).map_err(|error| match error {
         cadmpeg_core::CodecError::ResourceLimit(limit) => EditError::ResourceLimit(limit),
         error => EditError::Validation(error.to_string()),
     })

@@ -17,7 +17,6 @@ use crate::document::{CadIr, Topology};
 use crate::native::view::NativeView;
 use crate::report::{
     check::{Check, Finding, RuleName, ValidationReport},
-    loss::LossNote,
     Severity,
 };
 use cadmpeg_core::decode::DecodeContext;
@@ -215,12 +214,8 @@ pub fn admit(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     allowed: &Admission,
-    losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
-    Ok(filter_rules(
-        super::validate_model(ctx, ir, losses)?,
-        allowed,
-    ))
+    Ok(filter_rules(super::validate_model(ctx, ir)?, allowed))
 }
 
 /// Admit with borrowed annotations under the caller's live session.
@@ -229,10 +224,9 @@ pub fn admit_with_annotations(
     ir: &CadIr,
     annotations: &Annotations,
     allowed: &Admission,
-    losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
     Ok(filter_rules(
-        super::validate_model_with_annotations(ctx, ir, annotations, losses)?,
+        super::validate_model_with_annotations(ctx, ir, annotations)?,
         allowed,
     ))
 }
@@ -243,11 +237,10 @@ pub fn admit_with_additional_native_identities<'a>(
     ir: &'a CadIr,
     additional: impl IntoIterator<Item = &'a str>,
     allowed: &Admission,
-    losses: Vec<LossNote>,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::with_additional_native_identities(ir, additional);
     Ok(filter_rules(
-        super::validate_model_with_index(ctx, ir, losses, &index)?,
+        super::validate_model_with_index(ctx, ir, &index)?,
         allowed,
     ))
 }
@@ -260,14 +253,13 @@ pub fn admit_with_native_unknowns(
     (format, records): (&str, &[crate::unknown::UnknownRecord]),
     annotations: Option<&Annotations>,
     allowed: &Admission,
-    losses: Vec<LossNote>,
 ) -> Result<Result<ValidationReport, crate::native::NativeConvertError>, CodecError> {
     let positions = match native_unknown_order(records) {
         Ok(positions) => positions,
         Err(error) => return Ok(Err(error)),
     };
     let index = crate::index::ModelIndex::with_native_unknowns(ir, format, records, &positions);
-    let mut report = super::validate_model_with_index(ctx, ir, losses, &index)?;
+    let mut report = super::validate_model_with_index(ctx, ir, &index)?;
     if let Some(annotations) = annotations {
         super::validate_annotations(
             ctx,
@@ -293,7 +285,7 @@ pub(crate) fn admit_annotation_delta(
         Err(error) => return Ok(Err(error)),
     };
     let index = crate::index::ModelIndex::with_native_unknowns(ir, format, records, &positions);
-    let mut report = super::validate_model_with_index(ctx, ir, Vec::new(), &index)?;
+    let mut report = super::validate_model_with_index(ctx, ir, &index)?;
     let mut old = Vec::new();
     super::validate_annotations(
         ctx,
@@ -422,40 +414,37 @@ mod tests {
     #[test]
     fn draft_core_agrees_with_full_on_freeze_fixtures() {
         let accepted = accepted_empty();
-        assert!(super::super::validate_neutral(&accepted, Vec::new())
+        assert!(super::super::validate_neutral(&accepted)
             .expect("validate the neutral model")
             .is_ok());
         assert!(admit(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &accepted,
-            DRAFT_CORE,
-            Vec::new()
+            DRAFT_CORE
         )
         .expect("admit the model")
         .is_ok());
 
         let missing_point = rejected_missing_point("test:model").expect("valid identity");
-        assert!(!super::super::validate_neutral(&missing_point, Vec::new())
+        assert!(!super::super::validate_neutral(&missing_point)
             .expect("validate the neutral model")
             .is_ok());
         assert!(!admit(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &missing_point,
-            DRAFT_CORE,
-            Vec::new()
+            DRAFT_CORE
         )
         .expect("admit the model")
         .is_ok());
 
         let missing_region = rejected_missing_region("test:model").expect("valid identity");
-        assert!(!super::super::validate_neutral(&missing_region, Vec::new())
+        assert!(!super::super::validate_neutral(&missing_region)
             .expect("validate the neutral model")
             .is_ok());
         assert!(!admit(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &missing_region,
-            DRAFT_CORE,
-            Vec::new()
+            DRAFT_CORE
         )
         .expect("admit the model")
         .is_ok());
@@ -470,7 +459,6 @@ mod tests {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &ir,
             &identity_only,
-            Vec::new(),
         )
         .expect("admit the model");
         assert!(filtered.is_ok(), "{filtered:?}");
@@ -492,7 +480,6 @@ mod tests {
             let report = ValidationReport {
                 entity_counts: std::collections::BTreeMap::new(),
                 findings: vec![finding.clone()],
-                losses: Vec::new(),
             };
             assert!(super::filter_rules(report, allowed).is_ok());
         }
@@ -558,16 +545,14 @@ mod tests {
             assert!(admit(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 &accepted,
-                allowed,
-                Vec::new()
+                allowed
             )
             .expect("admit the model")
             .is_ok());
             assert!(!admit(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 &rejected,
-                allowed,
-                Vec::new()
+                allowed
             )
             .expect("admit the model")
             .is_ok());
@@ -586,16 +571,13 @@ mod tests {
             policy.limits.max_recursion_depth = 0;
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
             let result = match route {
-                0 => admit(&ctx, &ir, DRAFT_CORE, Vec::new()),
-                1 => {
-                    super::admit_with_annotations(&ctx, &ir, &annotations, RHINO_DRAFT, Vec::new())
-                }
+                0 => admit(&ctx, &ir, DRAFT_CORE),
+                1 => super::admit_with_annotations(&ctx, &ir, &annotations, RHINO_DRAFT),
                 _ => super::admit_with_additional_native_identities(
                     &ctx,
                     &ir,
                     std::iter::empty(),
                     DRAFT_CORE,
-                    Vec::new(),
                 ),
             };
             let Err(CodecError::ResourceLimit(limit)) = result else {
