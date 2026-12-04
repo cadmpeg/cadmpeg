@@ -1005,6 +1005,18 @@
         },
         "message": "The model length unit is unread; length values are interpreted as millimetres",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.extrude-direction-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "Extrusion travel directions are unread; source feature records remain native: creo:model:feature#40",
+        "severity": "warning"
       }
     ],
     "notes": [
