@@ -82,7 +82,7 @@ use crate::history::parameters::{
 use crate::history::project::{
     neutral_feature_id, neutral_parameter_id, projected_parameter_names,
 };
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::{NamedCount, SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::records::{
     ArchiveParameterClass, Feature, FeatureContent, FeatureHistory, FeatureInputLane,
     FeatureInputScalarRole, HistoryFeatures,
@@ -873,8 +873,8 @@ impl<'a> Entries<'a> {
             .iter()
             .map(|parameter| &parameter.id)
             .collect::<HashSet<_>>();
-        let mut nodes = NamedCount::default();
-        let mut under = NamedCount::default();
+        let mut nodes = Vec::new();
+        let mut under = Vec::new();
         for outside in self
             .outside
             .iter()
@@ -888,22 +888,24 @@ impl<'a> Entries<'a> {
             named.push(outside.id.as_str());
         }
         let mut notes = Vec::new();
-        if !nodes.is_empty() {
+        for names in nodes.chunks(NAMED_INSTANCES_PER_NOTE) {
             notes.push(
                 SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
                     "{} model parameters whose owner is a feature-tree node outside the timeline \
-                 state no design parameter: {nodes}",
-                    nodes.count()
+                 state no design parameter: {}",
+                    names.len(),
+                    names.join(", ")
                 )),
             );
         }
-        if !under.is_empty() {
+        for names in under.chunks(NAMED_INSTANCES_PER_NOTE) {
             notes.push(
                 SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
                     "{} model parameters whose owner is a feature under a feature-tree node \
                  outside the timeline state no design parameter: no design feature states \
-                 their owner: {under}",
-                    under.count()
+                 their owner: {}",
+                    names.len(),
+                    names.join(", ")
                 )),
             );
         }
@@ -1002,7 +1004,7 @@ impl<'a> Entries<'a> {
         let mut assumed = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
-        let mut unread_added = NamedCount::default();
+        let mut unread_added = Vec::new();
         let mut unvalued = Unvalued::ALL.map(|reason| (reason, NamedCount::default()));
         let parameters = self
             .list
@@ -1041,10 +1043,11 @@ impl<'a> Entries<'a> {
             })
             .collect();
         let mut losses = Vec::new();
-        if !unread_added.is_empty() {
+        for names in unread_added.chunks(NAMED_INSTANCES_PER_NOTE) {
             losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
-                "{} parameters have no readable source value: {unread_added}",
-                unread_added.count()
+                "{} parameters have no readable source value: {}",
+                names.len(),
+                names.join(", ")
             )));
         }
         if !configuration_only.is_empty() {

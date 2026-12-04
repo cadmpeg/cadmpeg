@@ -96,6 +96,45 @@ fn an_added_ambiguous_cell_uses_its_proven_class_value() {
 }
 
 #[test]
+fn every_unread_added_parameter_is_named_in_a_loss() {
+    use super::super::parameters::{Decoded, Entries, Readings};
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Pattern" Type="LPattern" id="7"/></Keywords>"#,
+        &[],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut enriched = native.feature_histories.clone();
+    for i in 0..19 {
+        enriched[0].features[0].parameters.insert(
+            cadmpeg_core::text::NonBlankString::new(format!("D{i}")).unwrap(),
+            String::new(),
+        );
+    }
+    let decoded = Decoded {
+        parameters: std::collections::HashMap::default(),
+        classes: std::collections::HashMap::default(),
+        stated: std::collections::HashMap::default(),
+        named: std::collections::HashMap::default(),
+    };
+    let readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
+    let timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
+    let (parameters, notes, _) = Entries::new(&native.feature_histories, &enriched, &timeline)
+        .unwrap()
+        .parameters(&ir.design.scopes[0].definition, &readings);
+    assert_eq!(parameters.len(), 19);
+    for parameter in &parameters {
+        assert!(notes.iter().any(|note| note.code
+            == SldprtLossCode::DesignParameterValueUnread.kind()
+            && note.message.contains(parameter.id.as_str())));
+    }
+}
+
+#[test]
 fn native_operation_keeps_properties_and_binds_dimensions() {
     use cadmpeg_ir::design::options::{BlankText, NativeOption};
 
