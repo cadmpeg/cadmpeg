@@ -1543,12 +1543,13 @@ fn assert_ownerless_connectors(
             motions,
         );
         assert_eq!(projection.joints.len(), 1);
-        assert!(
-            !projection
+        assert_eq!(
+            projection
                 .losses
                 .iter()
                 .any(|loss| loss.code
-                    == crate::loss::F3dLossCode::AssemblyJointMotionUndecoded.kind())
+                    == crate::loss::F3dLossCode::AssemblyJointMotionUndecoded.kind()),
+            motions.is_empty() && (alignment_owners || count != 0)
         );
         let joint = &projection.joints[0];
         assert!(joint

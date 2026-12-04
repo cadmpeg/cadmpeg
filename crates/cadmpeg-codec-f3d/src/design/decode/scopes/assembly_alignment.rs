@@ -171,6 +171,15 @@ fn legacy_assembly_alignment(
     let Some(stream) = native_stream(&scope.id) else {
         return Ok(None);
     };
+    if scope.kind() == scope::DesignFeatureKind::AsBuilt
+        && matches!(
+            scope.canonical_name_frame_length(),
+            Some(378 | 382 | 422 | 426 | 444 | 448)
+        )
+        && !crate::design::assembly::wide_as_built_scope(scope)
+    {
+        return Ok(None);
+    }
     if let Some(count) = crate::design::assembly::ownerless_as_built_owner_count(scope) {
         use crate::layout::assembly_ownerless_as_built_scope as layout;
         let Some(start) = usize::try_from(scope.byte_offset()).ok() else {
