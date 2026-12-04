@@ -38,10 +38,82 @@ enum Fields {
 
 /// The generated order of the type in `input`, or why the derive refuses it.
 pub(super) fn derive(input: TokenStream) -> Result<String, String> {
-    parse(input).map(|item| expand(&item))
+    parse(input, TRAIT, false).map(|item| expand(&item))
 }
 
-fn parse(input: TokenStream) -> Result<Item, String> {
+pub(super) fn derive_one_zero(input: TokenStream) -> Result<String, String> {
+    const ZERO: &str = "::cadmpeg_ir::one_zero::OneZero";
+    let mut item = parse(input.clone(), ZERO, true)?;
+    let parameters: Vec<_> = item
+        .arguments
+        .trim_matches(['<', '>'])
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    for path in associated_types(input.clone(), &parameters)
+        .into_iter()
+        .chain(explicit_zero_bounds(input))
+    {
+        item.clause.push_str(&path);
+        item.clause.push_str(": ");
+        item.clause.push_str(ZERO);
+        item.clause.push(',');
+    }
+    Ok(expand_one_zero(&item, ZERO))
+}
+
+fn explicit_zero_bounds(input: TokenStream) -> Vec<String> {
+    let tokens: Vec<_> = input.into_iter().collect();
+    let mut bounds = Vec::new();
+    for pair in tokens.windows(2) {
+        let [TokenTree::Punct(hash), TokenTree::Group(attribute)] = pair else {
+            continue;
+        };
+        if hash.as_char() != '#' || attribute.delimiter() != Delimiter::Bracket {
+            continue;
+        }
+        let meta: Vec<_> = attribute.stream().into_iter().collect();
+        if let [TokenTree::Ident(name), TokenTree::Group(args)] = meta.as_slice() {
+            if name.to_string() == "one_zero" && args.delimiter() == Delimiter::Parenthesis {
+                let args: Vec<_> = args.stream().into_iter().collect();
+                bounds.extend(
+                    split(&args, true)
+                        .into_iter()
+                        .map(|part| part.iter().cloned().collect::<TokenStream>().to_string()),
+                );
+            }
+        }
+    }
+    bounds
+}
+
+fn associated_types(input: TokenStream, parameters: &[&str]) -> std::collections::BTreeSet<String> {
+    let mut result = std::collections::BTreeSet::new();
+    let mut pending = vec![input];
+    while let Some(stream) = pending.pop() {
+        let tokens: Vec<_> = stream.into_iter().collect();
+        for window in tokens.windows(4) {
+            if let [TokenTree::Ident(base), TokenTree::Punct(first), TokenTree::Punct(second), TokenTree::Ident(item)] =
+                window
+            {
+                if parameters.contains(&base.to_string().as_str())
+                    && first.as_char() == ':'
+                    && second.as_char() == ':'
+                {
+                    result.insert(format!("{base}::{item}"));
+                }
+            }
+        }
+        pending.extend(tokens.into_iter().filter_map(|token| match token {
+            TokenTree::Group(group) => Some(group.stream()),
+            _ => None,
+        }));
+    }
+    result
+}
+
+fn parse(input: TokenStream, trait_name: &str, include_skipped: bool) -> Result<Item, String> {
     let tokens: Vec<TokenTree> = input.into_iter().collect();
     let mut at = 0;
     skip_attributes(&tokens, &mut at)?;
@@ -67,7 +139,7 @@ fn parse(input: TokenStream) -> Result<Item, String> {
     if matches!(tokens.get(at), Some(TokenTree::Punct(punct)) if punct.as_char() == '<') {
         let end = closing_angle(&tokens, at)
             .map_err(|_| format!("StructuralOrd cannot read the generic parameters of {name}"))?;
-        (declared, arguments) = generics(&name, &tokens[at + 1..end])?;
+        (declared, arguments) = generics(&name, &tokens[at + 1..end], trait_name)?;
         at = end + 1;
     }
     let rest = &tokens[at..];
@@ -98,11 +170,11 @@ fn parse(input: TokenStream) -> Result<Item, String> {
         clause(before_semicolon(&rest[position + 1..]))
     };
     let body = if keyword == "enum" {
-        Body::Enum(variants(&name, group.stream())?)
+        Body::Enum(variants(&name, group.stream(), include_skipped)?)
     } else if group.delimiter() == Delimiter::Brace {
-        Body::Struct(named(&name, group.stream())?)
+        Body::Struct(named(&name, group.stream(), include_skipped)?)
     } else {
-        Body::Struct(tuple(&name, group.stream())?)
+        Body::Struct(tuple(&name, group.stream(), include_skipped)?)
     };
     Ok(Item {
         name,
@@ -141,7 +213,11 @@ fn clause(tokens: &[TokenTree]) -> String {
 
 /// The impl's parameter list, each type parameter bounded by the trait, and
 /// the type's argument list.
-fn generics(owner: &str, tokens: &[TokenTree]) -> Result<(String, String), String> {
+fn generics(
+    owner: &str,
+    tokens: &[TokenTree],
+    trait_name: &str,
+) -> Result<(String, String), String> {
     let mut declared = Vec::new();
     let mut arguments = Vec::new();
     for part in split(tokens, true) {
@@ -168,9 +244,9 @@ fn generics(owner: &str, tokens: &[TokenTree]) -> Result<(String, String), Strin
             Some(TokenTree::Ident(parameter)) => {
                 arguments.push(parameter.to_string());
                 if part.len() > 1 {
-                    declared.push(format!("{text} + {TRAIT}"));
+                    declared.push(format!("{text} + {trait_name}"));
                 } else {
-                    declared.push(format!("{parameter}: {TRAIT}"));
+                    declared.push(format!("{parameter}: {trait_name}"));
                 }
             }
             _ => {
@@ -227,7 +303,7 @@ fn skip_visibility(tokens: &[TokenTree], at: &mut usize) {
     }
 }
 
-fn named(owner: &str, stream: TokenStream) -> Result<Fields, String> {
+fn named(owner: &str, stream: TokenStream, include_skipped: bool) -> Result<Fields, String> {
     let tokens: Vec<TokenTree> = stream.into_iter().collect();
     let mut found = Vec::new();
     for part in split(&tokens, true) {
@@ -241,12 +317,12 @@ fn named(owner: &str, stream: TokenStream) -> Result<Fields, String> {
         if !matches!(part.get(at + 1), Some(TokenTree::Punct(punct)) if punct.as_char() == ':') {
             return Err(format!("StructuralOrd cannot read {owner}::{name}"));
         }
-        found.push((!skipped).then_some(name));
+        found.push((include_skipped || !skipped).then_some(name));
     }
     Ok(Fields::Named(found))
 }
 
-fn tuple(owner: &str, stream: TokenStream) -> Result<Fields, String> {
+fn tuple(owner: &str, stream: TokenStream, include_skipped: bool) -> Result<Fields, String> {
     let tokens: Vec<TokenTree> = stream.into_iter().collect();
     let mut found = Vec::new();
     for part in split(&tokens, true) {
@@ -256,12 +332,16 @@ fn tuple(owner: &str, stream: TokenStream) -> Result<Fields, String> {
         if at >= part.len() {
             return Err(format!("StructuralOrd cannot read a field of {owner}"));
         }
-        found.push(!skipped);
+        found.push(include_skipped || !skipped);
     }
     Ok(Fields::Tuple(found))
 }
 
-fn variants(owner: &str, body: TokenStream) -> Result<Vec<(String, Fields)>, String> {
+fn variants(
+    owner: &str,
+    body: TokenStream,
+    include_skipped: bool,
+) -> Result<Vec<(String, Fields)>, String> {
     let tokens: Vec<TokenTree> = body.into_iter().collect();
     let mut found = Vec::new();
     for part in split(&tokens, false) {
@@ -273,10 +353,10 @@ fn variants(owner: &str, body: TokenStream) -> Result<Vec<(String, Fields)>, Str
         };
         let fields = match part.get(at + 1) {
             Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Brace => {
-                named(owner, group.stream())?
+                named(owner, group.stream(), include_skipped)?
             }
             Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis => {
-                tuple(owner, group.stream())?
+                tuple(owner, group.stream(), include_skipped)?
             }
             _ => Fields::Unit,
         };
@@ -417,4 +497,42 @@ impl{declared} {TRAIT} for {name}{arguments} {clause} {{
 }}
 "
     )
+}
+
+fn expand_one_zero(item: &Item, trait_name: &str) -> String {
+    let Item {
+        name,
+        declared,
+        arguments,
+        clause,
+        body,
+    } = item;
+    let arm = |path: &str, fields: &Fields| {
+        let (pat, bindings) = pattern(path, fields, "__value_");
+        let mut calls = String::new();
+        for binding in bindings {
+            calls.push_str(trait_name);
+            calls.push_str("::one_zero(");
+            calls.push_str(&binding);
+            calls.push_str(");");
+        }
+        format!("{pat} => {{ {calls} }},")
+    };
+    let (subject, arms) = match body {
+        Body::Struct(fields) => ("self", arm("Self", fields)),
+        Body::Enum(variants) if variants.is_empty() => ("*self", String::new()),
+        Body::Enum(variants) => (
+            "self",
+            variants
+                .iter()
+                .map(|(variant, fields)| arm(&format!("Self::{variant}"), fields))
+                .collect(),
+        ),
+    };
+    let clause = if clause.is_empty() {
+        String::new()
+    } else {
+        format!("where {clause}")
+    };
+    format!("#[automatically_derived] impl{declared} {trait_name} for {name}{arguments} {clause} {{ fn one_zero(&mut self) {{ match {subject} {{ {arms} }} }} }}")
 }

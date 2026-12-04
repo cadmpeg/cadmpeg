@@ -3,12 +3,12 @@
 
 use super::depth::ModelEvaluationDepthGuard;
 use super::{admission, decode, EvaluationFailure};
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::geometry::laws::LawExpression;
 use crate::math::portable::Portable;
 use crate::math::sum::{ExactSignedSum, ScaledValue};
 use crate::math::Vector3;
 use crate::scalar::{FiniteReal, NonZeroReal, PositiveReal};
+use crate::units::{FinitePoint3, FiniteVector3};
 
 /// A scalar law's finite value with its derivative, which states its own
 /// outcome: a value can exist where its derivative has no value, or where

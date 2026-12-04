@@ -14,7 +14,7 @@ use libfuzzer_sys::fuzz_target;
 fuzz_target!(|data: &[u8]| {
     if let Ok(s) = std::str::from_utf8(data) {
         if let Ok(ir) = CadIr::from_json(s) {
-            let _ = validate_neutral(&ir, Vec::new());
+            let _ = validate_neutral(&ir);
         }
     }
 });

@@ -671,10 +671,8 @@ fn a_read_kind_serializes_no_native_record() {
 fn admission_rejects_displaced_endpoints() {
     let mut cube = cube();
     cube.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            10.0, 10.0, 10.0,
-        ))
-        .expect("finite position"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(10.0, 10.0, 10.0))
+            .expect("finite position"),
     );
     assert!(!admitted(cube));
 }

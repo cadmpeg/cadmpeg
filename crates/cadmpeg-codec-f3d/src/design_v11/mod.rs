@@ -79,10 +79,10 @@ use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -400,6 +400,14 @@ pub(crate) fn project(
             bodies,
         } = spans.remove(&prefix).unwrap_or_default();
         joint::project(&mut projected.features, &definition, &joints, losses);
+        let transfers = place::creations(
+            &mut projected.features,
+            &projected.containers,
+            &projected.items,
+            records,
+            &component_places,
+            &spanned,
+        );
         let bodiless = bodies.is_empty();
         let (current, unproduced) = match projected.containers.first() {
             Some(Container::Ordered {
@@ -487,9 +495,12 @@ pub(crate) fn project(
             ctx,
             &mut projected.features,
             &read,
-            &in_scope,
-            scope_records,
-            &places,
+            body::Inputs {
+                parameters: &in_scope,
+                scopes: scope_records,
+                places: &places,
+                transfers: &transfers,
+            },
             losses,
         )?;
         marks.extend(body_marks);

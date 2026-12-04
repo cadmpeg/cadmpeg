@@ -44,17 +44,17 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedK
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::{CadIr, Design};
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -147,7 +147,7 @@ pub(crate) struct Projection {
     /// features.
     pub(crate) annotations: Annotations,
     /// Decoded relations represented by a shared point, not a relation record.
-    pub(crate) shared_point_relations: Vec<cadmpeg_ir::sketches::SketchConstraintId>,
+    pub(crate) shared_point_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
 }
 
 /// Build the design of a part document and its root definition. Each configuration that is

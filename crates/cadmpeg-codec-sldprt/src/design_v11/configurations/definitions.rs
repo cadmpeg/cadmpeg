@@ -17,13 +17,13 @@ use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverrid
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 
 use super::super::ops::revolve::full_turn;
 use super::super::read::objects::Objects;
