@@ -6,13 +6,13 @@ use std::collections::HashMap;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendSpec, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use cadmpeg_ir::design::units::Quantity;
@@ -202,6 +202,7 @@ pub(super) fn flat_timeline(timeline: &Timeline) -> Option<Container> {
     Some(Container::Ordered {
         id: super::container_id(cadmpeg_ir::identity_key!("flat-pattern")),
         kind: OrderedKind::Timeline,
+        name: None,
         members,
         folders: Vec::new(),
         rollback: Some(Rollback::End),

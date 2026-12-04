@@ -201,7 +201,7 @@ fn a_flat_pattern_and_template_rule_have_unique_design_identities() {
 }
 
 #[test]
-fn a_flange_input_topology_owner_is_the_design_feature_of_the_model_feature() {
+fn flanges_use_the_design_feature_identity() {
     let decoded = super::decode(sldprt_with_keyword_classes(
         br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Thickness">1.3mm</Dimension></Feature><Feature Name="Base" Type="Base-Flange" id="32"/><Feature Name="Edge" Type="Edge-Flange" id="33"/></Keywords>"#,
         &[
@@ -223,16 +223,5 @@ fn a_flange_input_topology_owner_is_the_design_feature_of_the_model_feature() {
         )
         .unwrap();
         assert_eq!(design.id, expected, "{name}");
-    }
-    // An input topology is the input of the edge flange itself (the feature
-    // evaluated from it), whose picked edge lies on the base flange's sheet.
-    let edge = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Edge"))
-        .unwrap();
-    for input in &ir.model.feature_input_topologies {
-        assert_eq!(input.input_of, edge.id);
     }
 }

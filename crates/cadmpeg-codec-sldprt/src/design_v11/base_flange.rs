@@ -12,12 +12,12 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sheet_metal::{
     NormalSide, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::sheet_metal::Inputs;

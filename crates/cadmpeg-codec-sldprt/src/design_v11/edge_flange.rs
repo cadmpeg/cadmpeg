@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendPosition, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, NormalSide, RadiusSide,
@@ -27,14 +28,9 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue as DesignValue};
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
-use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId, HistoricalVertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 pub(super) use self::sheet::Brep;
 use self::sheet::{Sheet, Vec3};
@@ -70,8 +66,6 @@ const NEUTRAL_KINDS: [&str; 5] = [
 pub(super) struct EdgeFlanges {
     /// The edge flanges left native, with the reason.
     pub(super) unprojected: Vec<(FeatureId, &'static str)>,
-    /// The input topology of each typed flange: its picked edge.
-    pub(super) inputs: Vec<FeatureInputTopology>,
 }
 
 /// The history record of each feature, by native reference, with its object
@@ -114,7 +108,6 @@ fn producer(
 /// The typed flange of one native edge flange.
 struct Built {
     flange: Flange,
-    input: FeatureInputTopology,
 }
 
 /// Name, for each native edge flange, the base flange that precedes it in
@@ -195,7 +188,6 @@ pub(super) fn project(
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
                     }));
-                out.inputs.push(built.input);
             }
             Err(reason) => out.unprojected.push((features[at].id.clone(), reason)),
         }
@@ -233,7 +225,7 @@ fn angle_of(parameters: &[DesignParameter], id: &ParameterId) -> Option<f64> {
 /// `sketch` states as its one profile loop, and the unit normal of its plane.
 fn polygon(
     inputs: &Inputs<'_>,
-    sketch: &cadmpeg_ir::sketches::SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
 ) -> Option<(Vec<Vec3>, Vec3)> {
     let record = inputs
         .stated
@@ -283,7 +275,7 @@ fn polygon(
 }
 
 /// The sketch that the wall `kind` takes as its one profile.
-fn wall_sketch(kind: &SheetMetalKind) -> Option<&cadmpeg_ir::sketches::SketchId> {
+fn wall_sketch(kind: &SheetMetalKind) -> Option<&cadmpeg_ir::design::ids::SketchId> {
     let SheetMetalKind::Wall { profile, .. } = kind else {
         return None;
     };
@@ -512,7 +504,7 @@ fn build(
     }
     .ok_or("the flange's bend radius has no parameter")?;
     let owner = &feature.id;
-    let (input, edge_pick) = input_topology(owner, picked.start, picked.end)
+    let edge_pick = edge_pick(owner, picked.start, picked.end)
         .ok_or("the picked edge has no valid input topology")?;
     let edges = selection(vec![edge_pick])?;
     Ok(Built {
@@ -531,67 +523,34 @@ fn build(
             position: Some(position),
             outline: None,
         },
-        input,
     })
 }
 
-/// The input topology of the flange `feature`, which holds the one picked
-/// edge from `start` to `end`, and the pick that names it.
-fn input_topology(
+fn edge_pick(
     feature: &FeatureId,
     start: Vec3,
     end: Vec3,
-) -> Option<(FeatureInputTopology, cadmpeg_ir::design::selection::Picked)> {
+) -> Option<cadmpeg_ir::design::selection::Picked> {
     let key = feature
         .as_str()
         .rsplit_once('#')
         .map_or(feature.as_str(), |(_, key)| key);
-    let edge = HistoricalEdgeId::mint(format!("sldprt:model:input-edge#{key}:0")).ok()?;
-    let ends = [
-        HistoricalVertexId::mint(format!("sldprt:model:input-vertex#{key}:start")).ok()?,
-        HistoricalVertexId::mint(format!("sldprt:model:input-vertex#{key}:end")).ok()?,
-    ];
+    let name = format!("sldprt:model:input-edge#{key}:0");
     let direction = sheet::unit(sheet::sub(end, start))?;
-    let sample = HistoricalEdgeGeometry {
-        edge: edge.clone(),
-        interior: point3(sheet::midpoint(start, end))?,
-        tangent: UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2])),
-        start: point3(start),
-        end: point3(end),
-        faces: DistinctMembers::default(),
-        carrier: None,
-        supports: Vec::new(),
-    };
     let mut picked = pick(PickTarget::Native {
         within: Some(NativeOwner::Feature(feature.clone())),
     });
     picked.native = Some(NativeName {
         codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(edge.as_str())?),
+        value: NativeNameValue::Text(NonBlankString::new(name)?),
     });
     picked.witness = Some(Witness {
-        point: Some(sample.interior),
-        direction: sample.tangent,
-        endpoints: sample
-            .start
-            .zip(sample.end)
-            .map(|(start, end)| [start, end]),
+        point: Some(point3(sheet::midpoint(start, end))?),
+        direction: UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2])),
+        endpoints: Some([point3(start)?, point3(end)?]),
         ..Witness::default()
     });
-    let input = FeatureInputTopology {
-        id: FeatureInputTopologyId::mint(format!("sldprt:model:feature-input#{key}")).ok()?,
-        input_of: feature.clone(),
-        bodies: DistinctMembers::default(),
-        faces: DistinctMembers::default(),
-        edges: vec![edge].try_into().ok()?,
-        vertices: Vec::from(ends).try_into().ok()?,
-        edge_geometry: vec![sample],
-        face_owners: Vec::new(),
-        face_geometry: Vec::new(),
-        body_writers: Vec::new(),
-        native_ref: None,
-    };
-    Some((input, picked))
+    Some(picked)
 }
 
 /// The note naming the edge flanges that stay native, with why.

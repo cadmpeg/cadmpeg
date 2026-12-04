@@ -1,5 +1,4 @@
 use super::*;
-use cadmpeg_ir::design::selection::Picked;
 
 const TOLERANCE: f64 = 1.0e-12;
 
@@ -7,59 +6,33 @@ fn feature() -> FeatureId {
     FeatureId::mint("sldprt:model:feature#900:7").expect("a feature id")
 }
 
-fn built() -> (FeatureInputTopology, Picked) {
-    input_topology(&feature(), [0.0, 30.0, 1.5], [40.0, 30.0, 1.5]).expect("an input topology")
-}
-
 #[test]
-fn the_input_topology_holds_the_one_picked_edge() {
-    let (input, _) = built();
-    assert_eq!(input.input_of, feature());
-    assert_eq!(input.edges.len(), 1);
-    assert_eq!(input.vertices.len(), 2);
-    assert_eq!(input.edge_geometry.len(), 1);
-    let sample = &input.edge_geometry[0];
-    assert_eq!(sample.edge, input.edges[0]);
-    let middle = sample.interior.get();
+fn the_pick_names_the_edge_and_witnesses_its_sample() {
+    let picked = edge_pick(&feature(), [0.0, 30.0, 1.5], [40.0, 30.0, 1.5]).unwrap();
+    assert_eq!(
+        picked.target,
+        PickTarget::Native {
+            within: Some(NativeOwner::Feature(feature()))
+        }
+    );
+    assert_eq!(
+        picked.native.unwrap().value,
+        NativeNameValue::Text(NonBlankString::new("sldprt:model:input-edge#900:7:0").unwrap())
+    );
+    let witness = picked.witness.unwrap();
+    let middle = witness.point.unwrap().get();
     assert_eq!([middle.x, middle.y, middle.z], [20.0, 30.0, 1.5]);
-    let start = sample.start.expect("the start vertex").get();
-    let end = sample.end.expect("the end vertex").get();
+    let [start, end] = witness.endpoints.unwrap().map(FinitePoint3::get);
     assert_eq!([start.x, start.y, start.z], [0.0, 30.0, 1.5]);
     assert_eq!([end.x, end.y, end.z], [40.0, 30.0, 1.5]);
-    let tangent = *sample.tangent.expect("a tangent").as_raw();
+    let tangent = *witness.direction.unwrap().as_raw();
     assert!((tangent.x - 1.0).abs() < TOLERANCE);
     assert!(tangent.y.abs() < TOLERANCE && tangent.z.abs() < TOLERANCE);
 }
 
 #[test]
-fn the_pick_names_the_edge_and_witnesses_its_sample() {
-    let (input, picked) = built();
-    assert_eq!(
-        picked.target,
-        PickTarget::Native {
-            within: Some(NativeOwner::Feature(feature())),
-        }
-    );
-    let native = picked.native.expect("a native name");
-    assert_eq!(
-        native.value,
-        NativeNameValue::Text(NonBlankString::new(input.edges[0].as_str()).expect("text"))
-    );
-    let witness = picked.witness.expect("a witness");
-    assert_eq!(witness.point, Some(input.edge_geometry[0].interior));
-    assert_eq!(witness.direction, input.edge_geometry[0].tangent);
-    assert_eq!(
-        witness.endpoints,
-        input.edge_geometry[0]
-            .start
-            .zip(input.edge_geometry[0].end)
-            .map(|(a, b)| [a, b])
-    );
-}
-
-#[test]
-fn a_zero_length_edge_has_no_input_topology() {
-    assert!(input_topology(&feature(), [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]).is_none());
+fn a_zero_length_edge_has_no_pick() {
+    assert!(edge_pick(&feature(), [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]).is_none());
 }
 
 #[test]
@@ -135,10 +108,10 @@ fn cube_with_bend(inner: f64, outer: f64) -> cadmpeg_ir::CadIr {
 }
 
 #[test]
-fn a_typed_flange_input_topology_names_the_flange_and_lies_on_the_base_flange_sheet() {
+fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
     use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     use cadmpeg_ir::units::FinitePoint2;
 
     use crate::design_read::sketches::{Sketch, SketchEntityUse, SketchPlacement, SketchProfiles};
@@ -334,23 +307,33 @@ fn a_typed_flange_input_topology_names_the_flange_and_lies_on_the_base_flange_sh
     let typed = project(&mut timeline.features, &brep, &inputs);
     assert!(typed.unprojected.is_empty(), "{:?}", typed.unprojected);
 
-    // (1) one input topology, (2) of the edge flange, (3) whose picked edge
-    // is an edge of the sheet that the base flange's sketch makes.
-    let [input] = typed.inputs.as_slice() else {
-        panic!("one input topology: {:?}", typed.inputs);
+    let FeatureOperation::SheetMetal(sheet) = &timeline.features[edge].definition.operation else {
+        panic!("sheet metal")
     };
-    assert_eq!(input.input_of, edge_id);
-    assert_ne!(input.input_of, base_id);
-    let owner = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.native_ref == timeline.features[edge].native_ref)
-        .expect("the design feature of the flange");
-    assert_eq!(input.input_of, owner.id);
+    let SheetMetalKind::Flange(flange) = &sheet.kind else {
+        panic!("flange")
+    };
+    let Picks::Named(picks) = &flange.edges.picks else {
+        panic!("named edge")
+    };
+    let [picked] = picks.as_slice() else {
+        panic!("one edge")
+    };
+    assert_eq!(
+        picked.target,
+        PickTarget::Native {
+            within: Some(NativeOwner::Feature(edge_id.clone()))
+        }
+    );
+    assert_ne!(edge_id, base_id);
     let (ring, _) = polygon(&inputs, &sketch).expect("the base flange's polygon");
-    let sample = &input.edge_geometry[0];
-    let (start, end) = (sample.start.unwrap().get(), sample.end.unwrap().get());
+    let [start, end] = picked
+        .witness
+        .as_ref()
+        .unwrap()
+        .endpoints
+        .unwrap()
+        .map(FinitePoint3::get);
     let (start, end) = ([start.x, start.y, start.z], [end.x, end.y, end.z]);
     let on_ring =
         (0..ring.len()).any(|index| ring[index] == start && ring[(index + 1) % ring.len()] == end);

@@ -141,7 +141,6 @@ pub(crate) struct Projection {
     /// The number of records added.
     pub(crate) added: usize,
     pub(crate) design: Design,
-    pub(crate) inputs: Vec<cadmpeg_ir::features::evaluation::FeatureInputTopology>,
     pub(crate) root: Option<ProductDefinition>,
     /// The geometry records that the evaluations of the configurations that
     /// are not active hold and no current body reaches, by id, with the
@@ -691,7 +690,6 @@ pub(crate) fn project(
     Ok(Projection {
         added,
         design,
-        inputs: flanges.inputs,
         root: Some(root),
         retired: states.retired,
         shared_point_relations: sketches.single_point,

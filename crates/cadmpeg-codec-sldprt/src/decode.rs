@@ -3292,7 +3292,6 @@ fn finish_design_projection(
         &projection.retired,
         losses,
     );
-    ir.model.feature_input_topologies.extend(projection.inputs);
     let replaced = projection
         .shared_point_relations
         .iter()

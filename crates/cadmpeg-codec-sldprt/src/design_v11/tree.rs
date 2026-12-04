@@ -18,7 +18,6 @@ use cadmpeg_ir::design::container::Folder;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::native::native_record_id;
 
 use crate::classification::TreeNodeRole;
