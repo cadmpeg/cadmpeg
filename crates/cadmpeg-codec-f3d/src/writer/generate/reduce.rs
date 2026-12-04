@@ -121,6 +121,7 @@ const DESIGN_ARENAS_WITHOUT_FORM: &[&str] = &[
     "design_loft_legacy_body_carriers",
     "design_material_assignments",
     "design_mesh_features",
+    "design_new_components",
     "design_placement_constructions",
     "design_profile_curve_selections",
     "design_sheet_metal_settings",

@@ -27,9 +27,13 @@ use crate::transform::Transform;
 use crate::units::FinitePoint3;
 use crate::units::{Tolerances, UnitVector3};
 
+mod sealed {
+    pub trait Sealed {}
+}
+
 /// The kind of element that a construction builds. Its `Value` is the
 /// construction's resolved value.
-pub trait ConstructionKind {
+pub trait ConstructionKind: sealed::Sealed {
     /// The value that a construction of this kind resolves to.
     type Value: Debug + Clone + PartialEq + Serialize + DeserializeOwned;
 }
@@ -52,6 +56,7 @@ pub mod kinds {
             pub struct $name;
             impl crate::one_zero::OneZero for $name { fn one_zero(&mut self) {} }
 
+            impl super::sealed::Sealed for $name {}
             impl ConstructionKind for $name {
                 type Value = $value;
             }

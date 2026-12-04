@@ -364,13 +364,11 @@ refusal,
         let annotations = annotations.build();
         Some(Ok(FamilyOutput {
             ir,
-            report: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true),
-                coverage: cadmpeg_ir::report::decode::Coverage::default(),
-                losses,
-                notes: Vec::new(),
-                transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
-            },
+            report: {
+let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true));
+body.losses = losses;
+body
+},
             annotations,
             unknowns,
             given_up: Vec::new(),
