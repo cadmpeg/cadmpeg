@@ -3317,6 +3317,16 @@
             "record_index": 6
           }
         ],
+        "inclusions": [
+          {
+            "guid": "0B70C0E2-6862-4FDD-AA68-D93AD1AD463C",
+            "id": "alibre:model:inclusion#0B70C0E2-6862-4FDD-AA68-D93AD1AD463C"
+          },
+          {
+            "guid": "135E2356-E575-4053-9178-DC922F68143E",
+            "id": "alibre:model:inclusion#135E2356-E575-4053-9178-DC922F68143E"
+          }
+        ],
         "mesh_surface_sentinels": [],
         "tolerant_coedge_parameters": [],
         "tolerant_edge_tails": [],
@@ -4293,7 +4303,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "13ecdb728c1644e5a61e14db5940276eda1013d7595b0b6de769c4ec746d8018",
+    "content_digest": "10b40a28cced6185c07c6fc16137e23ca69883c81bc3412f0ccebc09c17e611b",
     "decode_digest": "6b1ddf770916fe83365766e0d82a756504981247785628781b4de044f273c139",
     "file_digests": {},
     "retained_records": {},
