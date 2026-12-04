@@ -473,8 +473,8 @@ fn conversion(
 #[cfg(test)]
 mod shared_tests {
     use super::{
-        bound, conversion, extrusion_span, hem_form, rule, rule_id, BendAllowance, FiniteReal,
-        HemForm, Length, NonNegativeLength, PositiveLength, Source,
+        bound, conversion, extrusion_span, hem_form, rule, rule_id, BendAllowance, ConvertFrom,
+        FiniteReal, HemForm, Length, NonNegativeLength, PositiveLength, Source,
     };
     use crate::reader::{history::History, parameter_usage::ParameterUsage};
     use serde_json::json;
