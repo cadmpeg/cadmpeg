@@ -3191,7 +3191,7 @@ pub(crate) fn scan_bytes<'a>(
         .iter()
         .filter(|table| {
             table.ordered_extrusion_caps().is_some()
-                && table.entries[2..]
+                && (table.entries[2..]
                     .iter()
                     .filter(|side| side.source_entity_id().is_none())
                     .all(|side| {
@@ -3207,6 +3207,15 @@ pub(crate) fn scan_bytes<'a>(
                             },
                         )
                     })
+                    || (table.table_class_id == 29
+                        && table.entries[2..].iter().any(|side| {
+                            side.source_entity_id().is_some()
+                                && surface::unique_surface_row(&surface_rows, side.entity_id)
+                                    .is_some_and(|row| {
+                                        row.feature_id == table.feature_id
+                                            && row.kind == surface::SurfaceKind::Plane
+                                    })
+                        })))
         })
         .flat_map(|table| {
             table.entries[..2]

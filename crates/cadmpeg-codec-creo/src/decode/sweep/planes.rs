@@ -323,17 +323,21 @@ pub(in super::super) fn generated_cap_plane_extent(
             table.feature_id == feature_id && table.ordered_extrusion_caps().is_some()
         }))?;
         let (start, end) = table.ordered_extrusion_caps()?;
-        for side in table.entries[2..]
+        let unsupported_side = table.entries[2..]
             .iter()
             .filter(|side| side.source_entity_id().is_none())
-        {
-            let row = crate::surface::unique_surface_row(&scan.surfaces.rows, side.entity_id)?;
-            (row.feature_id == feature_id
-                && (row.kind == crate::surface::SurfaceKind::Cylinder
-                    || (table.table_class_id == 29
-                        && matches!(row.kind, crate::surface::SurfaceKind::Extrusion(_)))))
-            .then_some(())?;
-        }
+            .any(|side| {
+                !crate::surface::unique_surface_row(&scan.surfaces.rows, side.entity_id)
+                    .is_some_and(|row| {
+                        row.feature_id == feature_id
+                            && (row.kind == crate::surface::SurfaceKind::Cylinder
+                                || (table.table_class_id == 29
+                                    && matches!(
+                                        row.kind,
+                                        crate::surface::SurfaceKind::Extrusion(_)
+                                    )))
+                    })
+            });
         let cap = |id| {
             let row = exactly_one(
                 scan.surfaces
@@ -371,6 +375,7 @@ pub(in super::super) fn generated_cap_plane_extent(
         };
         let (axis, first) = cap(start.entity_id)?;
         let Some((other_axis, second)) = cap(end.entity_id) else {
+            (!unsupported_side).then_some(())?;
             // A trimmed end envelope can collapse to an edge. In this table
             // form the stored end-plane frame and the owned cylinder must
             // independently agree with the complete start cap.
@@ -476,6 +481,62 @@ pub(in super::super) fn generated_cap_plane_extent(
                     .then_some(())?;
                 }
             }
+        }
+        if unsupported_side {
+            (table.table_class_id == 29).then_some(())?;
+            let supported = table.entries[2..]
+                .iter()
+                .filter(|side| side.source_entity_id().is_some())
+                .any(|side| {
+                    let Some(row) =
+                        crate::surface::unique_surface_row(&scan.surfaces.rows, side.entity_id)
+                    else {
+                        return false;
+                    };
+                    if row.feature_id != feature_id
+                        || row.kind != crate::surface::SurfaceKind::Plane
+                    {
+                        return false;
+                    }
+                    let Some(envelope) = exactly_one(
+                        scan.planes
+                            .envelopes
+                            .iter()
+                            .filter(|e| e.surface_id == side.entity_id),
+                    ) else {
+                        return false;
+                    };
+                    let crate::surface::PlaneEnvelope::Standard { corners_3d, .. } =
+                        &envelope.envelope
+                    else {
+                        return false;
+                    };
+                    let equal = &envelope.corner_coordinate_equal;
+                    if equal[axis] != Some(false)
+                        || !(0..3).any(|i| i != axis && equal[i] == Some(true))
+                    {
+                        return false;
+                    }
+                    corners_3d.iter().all(|corner| {
+                        (0..3).all(|i| {
+                            let Some(value) = corner[i] else {
+                                return false;
+                            };
+                            let lo = first[0][i]
+                                .min(first[1][i])
+                                .min(second[0][i])
+                                .min(second[1][i]);
+                            let hi = first[0][i]
+                                .max(first[1][i])
+                                .max(second[0][i])
+                                .max(second[1][i]);
+                            let tolerance =
+                                EPS_GEOMETRY_AGREEMENT * lo.abs().max(hi.abs()).max(1.0);
+                            value >= lo - tolerance && value <= hi + tolerance
+                        })
+                    })
+                });
+            supported.then_some(())?;
         }
         let mut normal = [0.0; 3];
         normal[axis] = 1.0;

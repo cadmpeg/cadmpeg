@@ -396,6 +396,52 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
             [0.0, 0.0, 1.0]
         ))
     );
+    scan.features.entity_tables[0] = FeatureEntityTable::new(
+        7,
+        29,
+        vec![
+            entry(31, 204, None),
+            entry(32, 203, None),
+            entry(33, 200, Some(4)),
+            entry(38, 200, None),
+        ],
+        &std::collections::BTreeSet::new(),
+        0,
+    );
+    scan.surfaces.rows.push(row(33, SurfaceKind::Plane));
+    scan.planes.envelopes.push(PlaneEnvelopeRecord {
+        surface_id: 33,
+        body: Vec::new(),
+        envelope: PlaneEnvelope::Standard {
+            bounds_2d: [[None, None], [None, None]],
+            corners_3d: [
+                [Some(-1.0), Some(-0.5), Some(-5.0)],
+                [Some(-1.0), Some(0.5), Some(6.0)],
+            ],
+        },
+        corner_coordinate_equal: [Some(true), Some(false), Some(false)],
+        scalar_tokens: Vec::new(),
+        row_offset: 0,
+        offset: 0,
+    });
+    assert_eq!(
+        generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((
+            ExtrudeExtent::OneSided(NonZeroLength::new(13.0).expect("nonzero")),
+            [0.0, 0.0, 1.0]
+        ))
+    );
+    if let PlaneEnvelope::Standard { corners_3d, .. } = &mut scan.planes.envelopes[0].envelope {
+        corners_3d[1][2] = Some(8.0);
+    }
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
+    scan.planes.envelopes.clear();
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
+    scan.surfaces.rows.pop();
     scan.features.entity_tables[0] = circular;
     if let PlaneEnvelope::Standard { corners_3d, .. } =
         &mut scan.planes.nonvisible_envelopes[1].envelope
