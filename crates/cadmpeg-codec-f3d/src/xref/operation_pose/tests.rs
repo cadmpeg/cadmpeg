@@ -143,15 +143,17 @@ fn version_4_paths_project_the_final_matrix_in_the_named_frame() {
         ir.model.occurrences.truncate(1);
         let mut outer = ir.model.occurrences[0].clone();
         outer.id = "f3d:model:occurrence#outer".try_into().unwrap();
-        outer.native_ref = cadmpeg_ir::native::native_record_id("outer".to_owned());
         outer.transform = Transform::affine([
             [1.0, 0.0, 0.0, 40.0],
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ]);
-        ir.model.occurrences.push(outer);
         let mut outer_reference = reference();
         outer_reference.id = "f3d:xref:reference#1-occurrence-1".into();
+        outer_reference.ordinal = 1;
+        outer_reference.occurrence_ordinal = 1;
+        outer.native_ref = cadmpeg_ir::native::native_record_id(&outer_reference.id);
+        ir.model.occurrences.push(outer);
         outer_reference
             .placement_source
             .as_mut()
