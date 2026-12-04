@@ -662,7 +662,6 @@ fn localized_mirror_plane_keeps_both_face_recipe_forms() {
                 let mut native = f3d_native_mut(&mut fixture.0);
                 native.design_parameter_scopes[0]
                     .try_edit(|draft| {
-                        draft.source_kind = stored.map(str::to_owned);
                         draft.layout_fixture_references();
                         let name = stored.unwrap_or("Mirror");
                         draft.paired_byte_offset = draft.kind_offset
@@ -672,6 +671,7 @@ fn localized_mirror_plane_keeps_both_face_recipe_forms() {
                         draft.layout_fixture_tail();
                     })
                     .unwrap();
+                native.design_parameter_scopes[0].source_kind = stored.map(str::to_owned);
             }
             assert!(frame_findings(&fixture).is_empty(), "{kind:?} {stored:?}");
         }
