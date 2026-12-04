@@ -1005,6 +1005,7 @@ impl<'a> Entries<'a> {
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
         let mut unread_added = Vec::new();
+        let mut untyped_values = Vec::new();
         let mut unvalued = Unvalued::ALL.map(|reason| (reason, Vec::new()));
         let parameters = self
             .list
@@ -1019,6 +1020,11 @@ impl<'a> Entries<'a> {
                 }
                 if reading.decided {
                     decided.push(entry.id.as_str());
+                }
+                if matches!(&reading.kind, ValueKind::Native(kind) if kind.as_str() == UNREAD_KIND)
+                    && reading.value.is_some()
+                {
+                    untyped_values.push(entry.id.as_str());
                 }
                 if entry.added && reading.value.is_none() {
                     unread_added.push(entry.id.as_str());
@@ -1046,6 +1052,13 @@ impl<'a> Entries<'a> {
         for names in unread_added.chunks(NAMED_INSTANCES_PER_NOTE) {
             losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
                 "{} parameters have no readable source value: {}",
+                names.len(),
+                names.join(", ")
+            )));
+        }
+        for names in untyped_values.chunks(NAMED_INSTANCES_PER_NOTE) {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters retain a source number whose dimension kind is unread: {}",
                 names.len(),
                 names.join(", ")
             )));

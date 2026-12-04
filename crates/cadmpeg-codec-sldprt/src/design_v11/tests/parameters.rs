@@ -135,6 +135,56 @@ fn every_unread_added_parameter_is_named_in_a_loss() {
 }
 
 #[test]
+fn every_raw_valued_untyped_parameter_is_named_in_a_loss() {
+    use super::super::parameters::{Decoded, Entries, Readings};
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Pattern" Type="LPattern" id="7"/></Keywords>"#,
+        &[],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut enriched = native.feature_histories.clone();
+    for i in 0..19 {
+        enriched[0].features[0].parameters.insert(
+            cadmpeg_core::text::NonBlankString::new(format!("D{i}")).unwrap(),
+            String::new(),
+        );
+    }
+    let mut read = crate::history::parameters::project_parameters(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &enriched,
+    )
+    .unwrap();
+    for parameter in &mut read {
+        parameter.value = Some(crate::design_read::parameters::ParameterValue::Real(
+            cadmpeg_ir::scalar::FiniteReal::new(0.25).unwrap(),
+        ));
+    }
+    let decoded = Decoded::new(
+        &read,
+        &[],
+        &crate::resolved_features::assembly::ConfigurationMaps::new(),
+    );
+    let readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
+    let timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
+    let (parameters, notes, _) = Entries::new(&native.feature_histories, &enriched, &timeline)
+        .unwrap()
+        .parameters(&ir.design.scopes[0].definition, &readings);
+    assert_eq!(parameters.len(), 19);
+    for parameter in &parameters {
+        assert!(parameter.value.is_some());
+        assert!(notes.iter().any(|note| note.code
+            == SldprtLossCode::DesignParameterValueUnread.kind()
+            && note.message.contains("dimension kind is unread")
+            && note.message.contains(parameter.id.as_str())));
+    }
+}
+
+#[test]
 fn every_untyped_dimension_is_named_in_a_loss() {
     use super::super::parameters::{Decoded, Entries, Readings};
     use std::fmt::Write;
@@ -664,7 +714,12 @@ fn an_unread_kind_keeps_the_number_its_bound_scalar_stores() {
         assert_eq!(expression["kind"], "source", "{name}");
         assert_eq!(expression["value"]["tokens"][0]["value"], text, "{name}");
     }
-    let unvalued = note_of(&notes, SldprtLossCode::DesignParameterValueUnread)
+    let unvalued = notes
+        .iter()
+        .find(|note| {
+            note.code == SldprtLossCode::DesignParameterValueUnread.kind()
+                && note.message.contains("bare number hold no value")
+        })
         .expect("the dimension with no value is named");
     assert!(
         unvalued.message.ends_with(&format!(
