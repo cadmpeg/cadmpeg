@@ -614,6 +614,26 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((None, [0.0, 0.0, 1.0]))
     );
+    let perpendicular = scan.planes.envelopes[1].clone();
+    scan.planes.envelopes[1].corner_coordinate_equal = [Some(true), Some(false), Some(false)];
+    if let PlaneEnvelope::Standard { corners_3d, .. } = &mut scan.planes.envelopes[1].envelope {
+        *corners_3d = [
+            [Some(-0.6), Some(-0.5), Some(-5.0)],
+            [Some(-0.6), Some(0.5), Some(6.0)],
+        ];
+    }
+    assert_eq!(
+        generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((None, [0.0, 0.0, 1.0]))
+    );
+    if let PlaneEnvelope::Standard { corners_3d, .. } = &mut scan.planes.envelopes[1].envelope {
+        corners_3d[0][0] = Some(0.6);
+        corners_3d[1][0] = Some(0.6);
+    }
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
+    scan.planes.envelopes[1] = perpendicular;
     let side = scan.planes.envelopes.pop().expect("side");
     assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
         .expect("admitted")

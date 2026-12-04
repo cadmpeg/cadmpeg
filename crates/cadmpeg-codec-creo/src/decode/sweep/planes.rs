@@ -629,13 +629,16 @@ pub(in super::super) fn generated_cap_plane_extent(
                         })
                     });
                     if inside {
-                        side_spans.push((normal, a.min(b), a.max(b)));
+                        side_spans.push((normal, corners_3d[0][normal]?, a.min(b), a.max(b)));
                     }
                 }
                 let agrees = side_spans.iter().enumerate().any(|(i, a)| {
-                    side_spans[i + 1..]
-                        .iter()
-                        .any(|b| a.0 != b.0 && a.2.min(b.2) - a.1.max(b.1) > EPS_SIGNED_LENGTH)
+                    side_spans[i + 1..].iter().any(|b| {
+                        let distinct = a.0 != b.0
+                            || (a.1 - b.1).abs()
+                                > EPS_GEOMETRY_AGREEMENT * a.1.abs().max(b.1.abs()).max(1.0);
+                        distinct && a.3.min(b.3) - a.2.max(b.2) > EPS_SIGNED_LENGTH
+                    })
                 });
                 agrees.then_some(())?;
                 let distance = second[0][axis] - first[0][axis];
