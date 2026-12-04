@@ -49,6 +49,48 @@ fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
     ))
 }
 
+#[test]
+fn scene_light_classes_keep_lights_out_of_the_design_timeline() {
+    let keywords = br#"<Keywords Name="Part">
+        <Feature Name="Light A" Type="Localized light" id="34"/>
+        <Feature Name="Light B" Type="Localized light" id="36"/>
+        <Extrusion Name="Boss" Type="BossExtrude" id="38"/>
+        <Feature Name="Unknown" Type="Other operation" id="40"/>
+    </Keywords>"#;
+    let mut source = with_history(
+        sldprt_with_body(&triangle_body()),
+        keywords,
+        &[("moExtrusion_c", "Boss", 38)],
+    );
+    let name = b"moDirectionLight_c";
+    let mut scene = vec![0xff, 0xff, 0x01, 0x00];
+    scene.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+    scene.extend_from_slice(name);
+    for id in [34_u32, 36] {
+        scene.extend_from_slice(&crate::layout::display_lists_scene_source_binding::MARKER_VALUE);
+        scene.extend_from_slice(&id.to_le_bytes());
+    }
+    source.extend(make_block(0x42, "Contents/Scene", &scene));
+    let ir = decode(&source);
+    let names: Vec<_> = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|f| f.name.as_deref())
+        .collect();
+    assert!(!names.contains(&"Light A"));
+    assert!(!names.contains(&"Light B"));
+    assert!(names.contains(&"Unknown"));
+    let FeatureOperation::Extrude(extrude) = &feature_named(&ir, "Boss").definition.operation
+    else {
+        panic!("expected an extrude")
+    };
+    assert_eq!(
+        extrude.output.boolean,
+        Some(cadmpeg_ir::design::options::Boolean::NewBody)
+    );
+}
+
 fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u32)]) -> Vec<u8> {
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
