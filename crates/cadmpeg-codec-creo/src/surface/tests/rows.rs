@@ -481,6 +481,35 @@ fn plane_records_end_at_the_next_surface_family() {
 }
 
 #[test]
+fn repeated_scalar_tokens_define_a_complete_axis_normal_cap_envelope() {
+    let payload = [
+        7, 0x22, 4, 0x01, 0, 0, 0x10, 0xe4, 0x0f, 0xe4, 0x2f, 0, 0, 0x10, 0xe4, 0x2f, 0, 0, 0x0f,
+        0xe4, 0xe3,
+    ];
+    let rows = rows(&payload);
+    let envelopes = super::with_decode_ctx(&payload, |ctx| {
+        plane_envelopes_for_rows(ctx, &payload, &rows, &mut Vec::new(), |_| true)
+    });
+    let [envelope] = envelopes.as_slice() else {
+        panic!("one retained cap")
+    };
+    assert_eq!(
+        envelope.corner_coordinate_equal,
+        [Some(true), Some(false), Some(false)]
+    );
+    assert!(matches!(
+        envelope.envelope,
+        crate::surface::PlaneEnvelope::Standard {
+            corners_3d: [
+                [Some(2.0), Some(-1.0), Some(-1.0)],
+                [Some(2.0), Some(1.0), Some(1.0)]
+            ],
+            ..
+        }
+    ));
+}
+
+#[test]
 fn plane_local_system_follows_a_parameter_scalar_containing_a_named_record_header() {
     let payload = [
         7, 0x22, 4, 0x01, 0, 0, // plane row

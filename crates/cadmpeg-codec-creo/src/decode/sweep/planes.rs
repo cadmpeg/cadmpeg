@@ -317,6 +317,7 @@ pub(in super::super) fn generated_cap_plane_extent(
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
 ) -> Result<Option<(ExtrudeExtent, [f64; 3])>, CodecError> {
+    let mut plane_error = None;
     let retained_caps = (|| {
         let table = exactly_one(scan.features.entity_tables.iter().filter(|table| {
             table.feature_id == feature_id && table.ordered_extrusion_caps().is_some()
@@ -369,7 +370,101 @@ pub(in super::super) fn generated_cap_plane_extent(
             Some((axis, corners))
         };
         let (axis, first) = cap(start.entity_id)?;
-        let (other_axis, second) = cap(end.entity_id)?;
+        let Some((other_axis, second)) = cap(end.entity_id) else {
+            // A trimmed end envelope can collapse to an edge. In this table
+            // form the stored end-plane frame and the owned cylinder must
+            // independently agree with the complete start cap.
+            (table.table_class_id == 29).then_some(())?;
+            let [linked, side] = &table.entries[2..] else {
+                return None;
+            };
+            (linked.source_entity_id().is_some() && side.source_entity_id().is_none())
+                .then_some(())?;
+            let side_row = crate::surface::unique_surface_row(&scan.surfaces.rows, side.entity_id)?;
+            (side_row.feature_id == feature_id
+                && side_row.kind == crate::surface::SurfaceKind::Cylinder)
+                .then_some(())?;
+            let end_row = exactly_one(
+                scan.surfaces
+                    .rows
+                    .iter()
+                    .chain(&scan.surfaces.nonvisible_rows)
+                    .filter(|row| row.id == end.entity_id),
+            )?;
+            (end_row.feature_id == feature_id
+                && end_row.kind == crate::surface::SurfaceKind::Plane
+                && crate::surface::unique_surface_row(&scan.surfaces.rows, end.entity_id)
+                    == Some(end_row))
+            .then_some(())?;
+            let envelope = exactly_one(
+                scan.planes
+                    .envelopes
+                    .iter()
+                    .chain(&scan.planes.nonvisible_envelopes)
+                    .filter(|record| record.surface_id == end.entity_id),
+            )?;
+            let crate::surface::PlaneEnvelope::Standard { corners_3d, .. } = &envelope.envelope
+            else {
+                return None;
+            };
+            let end_corners = [
+                [corners_3d[0][0]?, corners_3d[0][1]?, corners_3d[0][2]?],
+                [corners_3d[1][0]?, corners_3d[1][1]?, corners_3d[1][2]?],
+            ];
+            let local_planes = match placed_planes(scan) {
+                Ok(planes) => planes,
+                Err(error) => {
+                    plane_error = Some(error);
+                    return None;
+                }
+            };
+            let end_plane =
+                reconciled_model_plane(&local_planes, ir, source_carriers, end.entity_id)?;
+            let mut normal = [0.0; 3];
+            normal[axis] = 1.0;
+            ((dot(end_plane.normal, normal).abs() - 1.0).abs() <= EPS_AXIS_ALIGNMENT)
+                .then_some(())?;
+            let start_station = first[0][axis];
+            let end_station = dot(end_plane.origin, normal);
+            let scale = start_station.abs().max(end_station.abs()).max(1.0);
+            let tolerance = EPS_GEOMETRY_AGREEMENT * scale;
+            end_corners
+                .iter()
+                .all(|corner| (corner[axis] - end_station).abs() <= tolerance)
+                .then_some(())?;
+            let ids = BTreeSet::from([side.entity_id]);
+            let records = unique_available_positional_cylinder_frame_records(
+                &ids,
+                &scan.surfaces.parameters,
+            )?;
+            let [(surface_id, frame)] = records.as_slice() else {
+                return None;
+            };
+            cylinder_frame_agrees_with_model(ir, *surface_id, frame, source_carriers)
+                .then_some(())?;
+            let direction = unit_length(*frame.frame().orthonormal_frame().axis());
+            let distance = end_station - start_station;
+            let length = frame.length()?.get();
+            let radius = frame.radius().get();
+            for coordinate in (0..3).filter(|&coordinate| coordinate != axis) {
+                let center = (first[0][coordinate] + first[1][coordinate]) * 0.5;
+                let half_span = (first[1][coordinate] - first[0][coordinate]).abs() * 0.5;
+                ((frame.frame().origin()[coordinate] - center).abs() <= tolerance
+                    && (half_span - radius).abs() <= tolerance)
+                    .then_some(())?;
+            }
+            ((frame.frame().origin()[axis] - start_station).abs() <= tolerance
+                && (dot(direction, normal) - distance.signum()).abs() <= EPS_AXIS_ALIGNMENT
+                && length <= distance.abs() + tolerance)
+                .then_some(())?;
+            return ordered_parallel_cap_extent(
+                PlaneEquation {
+                    origin: first[0],
+                    normal,
+                },
+                end_plane,
+            );
+        };
         (axis == other_axis).then_some(())?;
         for coordinate in 0..3 {
             if coordinate != axis {
@@ -395,6 +490,9 @@ pub(in super::super) fn generated_cap_plane_extent(
             },
         )
     })();
+    if let Some(error) = plane_error {
+        return Err(error);
+    }
     if retained_caps.is_some() {
         return Ok(retained_caps);
     }

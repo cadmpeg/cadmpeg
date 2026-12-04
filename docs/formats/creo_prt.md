@@ -5256,6 +5256,11 @@ complete standard envelopes, one common held axis, and matching transverse
 corners define the ordered direction and distance. When these retained cap
 uses are present, an unlinked visible cylinder alone does not establish the
 original sweep extent.
+When a class-`29` table has one linked side and one unlinked cylinder, the
+start envelope may also be paired with a trimmed end envelope. The end-plane
+frame and cylinder axis must agree with the start cap normal; the cylinder
+starts on that cap, fits its circular bounds, and ends no farther than the
+end plane. The ordered cap stations then determine the sweep distance.
 Once an admitted recipe establishes linear extrusion, missing placement,
 ordered cap equations, or the rectilinear section-flag witness leave its
 direction and extent unresolved. A history feature identified only by
