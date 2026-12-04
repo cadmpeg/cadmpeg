@@ -399,6 +399,14 @@ pub(crate) fn project(
             bodies,
         } = spans.remove(&prefix).unwrap_or_default();
         joint::project(&mut projected.features, &definition, &joints, losses);
+        let transfers = place::creations(
+            &mut projected.features,
+            &projected.containers,
+            &projected.items,
+            records,
+            &component_places,
+            &spanned,
+        );
         let bodiless = bodies.is_empty();
         let (current, unproduced) = match projected.containers.first() {
             Some(Container::Ordered {
@@ -486,9 +494,12 @@ pub(crate) fn project(
             ctx,
             &mut projected.features,
             &read,
-            &in_scope,
-            scope_records,
-            &places,
+            body::Inputs {
+                parameters: &in_scope,
+                scopes: scope_records,
+                places: &places,
+                transfers: &transfers,
+            },
             losses,
         )?;
         marks.extend(body_marks);

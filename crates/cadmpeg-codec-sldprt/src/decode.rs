@@ -3048,12 +3048,17 @@ fn build_ir(
         )?;
     }
     let projection = if let (Some(rollback), Some(equations)) = (rollback, equation_managers) {
+        let mut tree_histories = native.feature_histories.clone();
+        crate::history::enrich_scene_classes(
+            &mut tree_histories,
+            &design_history.scene_feature_classes,
+        );
         project_design(
             ctx,
             &mut ir,
             crate::design_v11::Part {
                 read: &read,
-                histories: &native.feature_histories,
+                histories: &tree_histories,
                 parameter_histories: &design_history.parameter_histories,
                 configuration_samples: &design_history.configuration_samples,
                 lanes: &native.feature_input_lanes,
@@ -3601,15 +3606,15 @@ fn build_geometry_report(
     append_parasolid_container_losses(scan, &mut losses);
     append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
-    Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    Ok({
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
-        ),
-        coverage: crate::archive::coverage(scan, ctx)?,
-        losses,
-        notes,
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.coverage = crate::archive::coverage(scan, ctx)?;
+        body.losses = losses;
+        body.notes = notes;
+        body
     })
 }
 
@@ -3845,6 +3850,7 @@ struct DesignHistoryInput<'a> {
 /// What the design reads of the history with the lanes.
 struct DesignHistory {
     read: DesignRead,
+    scene_feature_classes: HashMap<u32, String>,
     parameter_histories: Vec<crate::records::FeatureHistory>,
     configuration_samples: crate::history::configuration::ConfigurationSamples,
     datums: crate::resolved_features::datums::Datums,
@@ -3959,6 +3965,7 @@ fn project_design_history(
             values: projection.values,
             ..DesignRead::default()
         },
+        scene_feature_classes,
         parameter_histories: parameter_projection,
         configuration_samples: projection.observed,
         datums,
@@ -4652,15 +4659,15 @@ fn build_container_report(
     append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
 
-    Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    Ok({
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             false,
-        ),
-        coverage: crate::archive::coverage(scan, ctx)?,
-        losses,
-        notes,
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.coverage = crate::archive::coverage(scan, ctx)?;
+        body.losses = losses;
+        body.notes = notes;
+        body
     })
 }
 

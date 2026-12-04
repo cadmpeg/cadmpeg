@@ -7905,6 +7905,24 @@ Unstated regions:
 - `47..48` (1 B): One zero byte separates the ordered relation reference from the transform.
 - `176..443` (267 B): The remaining fixed scope tail ends at the paired class-261 header.
 
+## `new_component_group_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 36 B
+
+The prefix ends after the local occurrence-step reference; the group continues.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/new_component.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Fourteen zero bytes follow its eleven-byte indexed header |
+| 25 | 11 | `step_reference` | `bytes[11]` | little | spec | a marked local reference to its occurrence step starts at offset 25 |
+
+Unstated regions:
+
+- `11..25` (14 B): The bytes before the occurrence-step reference are zero.
+
 ## `derived_instance_relation_310_57`
 
 Spec §3.1 · layout: byte offsets · size: 57 B

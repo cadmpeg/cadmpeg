@@ -191,17 +191,13 @@ mod tests {
                 MeasureFailure::Refusal(limit) => panic!("unexpected refusal {limit:?}"),
             }
         }
-        let limit = cadmpeg_core::decode::ResourceLimit {
-            scope: cadmpeg_core::decode::LimitScope::for_dimension(
-                cadmpeg_core::decode::ResourceDimension::RecursionDepth,
-            ),
-            dimension: cadmpeg_core::decode::ResourceDimension::RecursionDepth,
-            reason: cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
-            limit: 1,
-            used: 1,
-            additional: 1,
-            operation: "test",
-        };
+        let limit = cadmpeg_core::decode::ResourceLimit::budget_exceeded(
+            cadmpeg_core::decode::ResourceDimension::RecursionDepth,
+            1,
+            1,
+            1,
+            "test",
+        );
         assert_eq!(
             MeasureFailure::from(EvaluationFailure::<()>::ResourceLimit(limit)),
             MeasureFailure::Refusal(limit)
