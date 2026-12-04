@@ -1121,13 +1121,12 @@ pub(in crate::families) fn try_decode_zero_entity(
     ));
     Some(Ok(FamilyOutput {
         ir,
-        report: DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true),
-            coverage,
-            losses,
-            notes: Vec::new(),
-            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
-        },
+        report: {
+let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true));
+body.coverage = coverage;
+body.losses = losses;
+body
+},
         annotations: annotations.build(),
         unknowns,
         given_up: Vec::new(),

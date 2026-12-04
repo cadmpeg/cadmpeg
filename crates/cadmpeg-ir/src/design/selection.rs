@@ -30,8 +30,17 @@ use crate::structural_order::StructuralOrd;
 use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
+mod sealed {
+    pub trait Order {}
+    pub trait Key {}
+}
+
+impl sealed::Order for Ordered {}
+impl sealed::Order for Unordered {}
+impl sealed::Key for Picked {}
+
 /// The order marker of a [`Members`] list.
-pub trait MemberOrder {
+pub trait MemberOrder: sealed::Order {
     /// Whether the list is sorted by its members' identity keys.
     const SORTED: bool;
 }
@@ -56,7 +65,7 @@ impl MemberOrder for Unordered {
 
 /// A member of a [`Members`] list, distinct from the list's other members by
 /// its identity key.
-pub trait Keyed {
+pub trait Keyed: sealed::Key {
     /// The identity key, in the order of §2.5.
     type Key<'a>: Ord
     where

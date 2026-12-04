@@ -407,7 +407,7 @@ An older reader gives up every record that holds an addition (§3.3, Reading CAD
 
 A member is omitted where the source does not state it or states what its absence always meant. A new record type that others name has a stand-in (§3.3), and one that lists others has `unstated` (§5.6).
 
-The wire version and the version of the Rust crates move independently. A crate release that adds to the wire inside version 11 raises the minor version of the crates, because the wire types are exhaustive in Rust.
+The wire version and the version of the Rust crates move independently. A crate release that adds to the wire inside version 11 raises the minor version of the crates, because the wire types are exhaustive in Rust. Report types and arena-listing types, including `EntityKind`, `ArenaName::ALL`, `ArenaDispositions`, `DesignArenaDispositions`, and `ProcessArenaDispositions`, follow the same rule as the wire types.
 
 The sidecar's root members and its `report` follow §3.1. A release may add a member or variant to `fidelity` inside version 11. An older reader gives up that fidelity (§3.1), which can prevent replay and patch.
 
