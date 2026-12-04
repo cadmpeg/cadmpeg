@@ -5,7 +5,7 @@
 
 use super::{transfer_design_features, DesignFeatureTransfer};
 use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use std::collections::HashMap;
 use std::io::Cursor;
 

@@ -13,9 +13,9 @@ use crate::design::configuration::{
 };
 use crate::design::dimension::{Dimension, ParameterRef};
 use crate::design::edit::Literal;
+use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
 use crate::design::selection::{OccurrencePath, PathStep, StepRef};
-use crate::features::{FeatureId, ParameterId};
 use crate::scalar::Length;
 use crate::CadIr;
 

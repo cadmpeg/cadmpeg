@@ -13,11 +13,11 @@ use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
 use super::{
@@ -154,8 +154,8 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
         Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
         SketchPlacement, SketchProfiles,
     };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     let revolves = &turns;
     let revolve_records = (0..revolves.len())
         .map(|index| {

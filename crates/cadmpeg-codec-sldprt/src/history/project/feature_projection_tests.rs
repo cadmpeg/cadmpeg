@@ -22,7 +22,7 @@ fn feature_ids_preserve_native_key_escaping() {
     ] {
         assert_eq!(
             neutral_feature_id(native).unwrap(),
-            cadmpeg_ir::features::FeatureId::mint(expected).unwrap()
+            cadmpeg_ir::design::ids::FeatureId::mint(expected).unwrap()
         );
     }
 }
@@ -338,6 +338,20 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
         },
     ];
 
+    let mut missing_origin = lane.clone();
+    missing_origin.native_payload[250..320].fill(0);
+    let mut conflicting = histories.clone();
+    crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+        &mut conflicting,
+        &[lane.clone(), missing_origin],
+    );
+    assert!(!conflicting[0].features[1]
+        .properties
+        .contains_key("BlockOrigin"));
+    assert!(conflicting[0].features[2]
+        .properties
+        .contains_key("BlockOrigin"));
+
     crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
         &mut histories,
         &[lane],
@@ -379,7 +393,7 @@ fn principal_plane_requires_the_reference_plane_native_class() {
     plane.input_class = Some("moRefPlane_c".into());
     assert_eq!(
         crate::classification::principal_plane(&plane),
-        Some(cadmpeg_ir::features::PrincipalPlane::Front)
+        Some(crate::classification::PrincipalPlane::Front)
     );
 }
 #[test]
@@ -422,7 +436,7 @@ fn legacy_principal_plane_requires_a_complete_matching_triplet() {
         .collect::<HashMap<_, _>>();
     assert_eq!(
         principal_plane_in_history(&front, &features, &[]),
-        Some(cadmpeg_ir::features::PrincipalPlane::Front)
+        Some(crate::classification::PrincipalPlane::Front)
     );
 
     let mut mismatched = right.clone();
@@ -444,7 +458,7 @@ fn idless_legacy_principal_planes_require_an_exact_bounded_triplet() {
 
     assert_eq!(
         principal_plane_in_history(&front, &HashMap::new(), &records),
-        Some(cadmpeg_ir::features::PrincipalPlane::Front)
+        Some(crate::classification::PrincipalPlane::Front)
     );
 
     let mut unbounded = records.clone();

@@ -13,12 +13,12 @@ use crate::codec::loss::DecodeLossCode;
 use crate::design::evaluation::{StateBase, StateDelta};
 use crate::design::refs::RecordRef;
 use crate::document::{CadIr, Topology};
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::LineCurve;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
 use crate::math::{Point3, Vector3};
 use crate::report::loss::LossNote;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+use crate::units::FinitePoint3;
 use crate::validate::design::fixture::{document, id};
 
 /// The cube's records with `:cube:` in each identity replaced by

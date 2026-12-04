@@ -17,19 +17,18 @@ use crate::loss::F3dLossCode;
 /// A report carrying the BREP-less geometry losses that `build_container_report`
 /// states before the design segment is classified.
 fn brep_less_geometry_report() -> cadmpeg_ir::codec::DecodeBody {
-    cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
-            cadmpeg_core::decode::DecodeDepth::Design,
-            false,
-        ),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: vec![
+    {
+        let mut body =
+            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                false,
+            ));
+        body.losses = vec![
             F3dLossCode::GeometryNotTransferred.note("stated before classification"),
             F3dLossCode::TopologyNotTransferred.note("stated before classification"),
             F3dLossCode::MissingGeometryStream.note("stated before classification"),
-        ],
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ];
+        body
     }
 }
 
@@ -485,7 +484,7 @@ fn empty_model_maps_beside_an_undecoded_mesh_container_keep_the_geometry_losses(
 #[test]
 fn a_bodyless_design_reports_its_body_history_tails() {
     let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep/panel.smbh/brep:entity#1").unwrap();
-    let feature = cadmpeg_ir::features::FeatureId::mint("test:model:feature#1").unwrap();
+    let feature = cadmpeg_ir::design::ids::FeatureId::mint("test:model:feature#1").unwrap();
     let mut design = crate::decode::design_intent::DesignNative::default();
     design.body_history_tails.unread = vec![(body.clone(), feature.clone())];
     let bytes =
@@ -564,7 +563,6 @@ fn bodyless_finalization_reports_the_body_history_tails() {
                 DesignState::Projected(Box::new(design)),
             )
             .unwrap();
-        assert!(decoded.ir.model.features.is_empty());
         let loss = decoded
             .body
             .losses

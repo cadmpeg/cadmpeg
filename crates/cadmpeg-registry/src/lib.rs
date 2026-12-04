@@ -13,6 +13,7 @@ mod format;
 mod identify;
 mod registry;
 mod scan;
+#[doc(hidden)]
 pub use scan::scan_design;
 mod views;
 
@@ -23,7 +24,7 @@ pub use catalog::{
     AmbiguousDetection, DetectionOutcome, ForcedInput, InputCatalog, InputDescriptor,
     ResolveSourceError, ResolvedSource, Selection,
 };
-pub use descriptors::{forced_input, input_names, FormatDescriptor, NativeDescriptor};
+pub use descriptors::{forced_input, input_names, NativeDescriptor};
 pub use disposition::{
     Disposition, LadderLevel, ReadDisposition, UnknownDisposition, WriteDisposition,
 };

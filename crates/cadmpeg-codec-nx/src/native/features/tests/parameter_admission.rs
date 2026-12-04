@@ -32,6 +32,7 @@ fn parameter_binding_input() -> (
         unit: crate::native::om::ExpressionUnit::Millimeter,
         expression: "12".into(),
         value: Some(cadmpeg_ir::scalar::FiniteReal::try_from(12.0).expect("finite expression")),
+        cached_value: None,
         source_entry: "section".into(),
         source_table: cadmpeg_core::text::NonBlankString::new("table").expect("source table"),
         source_offset: 900,

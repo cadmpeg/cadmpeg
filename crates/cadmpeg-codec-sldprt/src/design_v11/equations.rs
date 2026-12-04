@@ -33,12 +33,12 @@ use cadmpeg_ir::design::expr::{
     self as expr, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
 use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::SourceMeta;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -409,7 +409,7 @@ pub(super) fn results(
             else {
                 return None;
             };
-            let gives = millimetres / MM_PER_M;
+            let gives = millimetres.get() / MM_PER_M;
             ((gives - metres).abs() <= STORED_RELATIVE * gives.abs().max(metres.abs()))
                 .then(|| target.id.clone())
         })
@@ -1039,6 +1039,7 @@ fn stores(parameter: &DesignParameter, value: f64) -> bool {
     else {
         return false;
     };
+    let cache = cache.get();
     let cache = match quantity {
         Quantity::LENGTH => cache / MM_PER_M,
         Quantity::ANGLE | Quantity::REAL => cache,
@@ -1051,11 +1052,11 @@ fn stores(parameter: &DesignParameter, value: f64) -> bool {
 fn cached(parameter: &DesignParameter) -> Option<Value> {
     match (parameter.kind.as_ref()?, parameter.value.as_ref()?) {
         (ValueKind::Quantity(quantity), ParameterValue::Number(value)) => Some(Value::Number {
-            value: value.get(),
+            value: *value,
             quantity: *quantity,
         }),
         (ValueKind::Integer, ParameterValue::Integer(value)) => Some(Value::Number {
-            value: cadmpeg_core::convert::f64_from_i64(*value)?,
+            value: FiniteReal::new(cadmpeg_core::convert::f64_from_i64(*value)?)?,
             quantity: Quantity::REAL,
         }),
         _ => None,
@@ -1081,6 +1082,7 @@ fn agree(left: &Value, right: &Value, tolerances: &Tolerances) -> bool {
     if q != r {
         return false;
     }
+    let (a, b) = (a.get(), b.get());
     let allowed = match *q {
         Quantity::LENGTH => tolerances.linear.get(),
         Quantity::ANGLE => tolerances.angular.get(),
