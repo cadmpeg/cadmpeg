@@ -36,6 +36,8 @@ use crate::test_support::parasolid::vertex_use;
 use crate::test_support::parasolid::world_point;
 use crate::SldprtCodec;
 
+const EPS_COORD: f64 = 1.0e-12;
+
 #[test]
 fn faces_decode_nurbs_surface() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -199,7 +201,7 @@ fn faces_decode_nested_offset_surface_with_hidden_support() {
         0.0,
     )
     .expect("nested offset evaluation");
-    assert!((point.z - 5.0).abs() < 1.0e-12);
+    assert!((point.z - 5.0).abs() < EPS_COORD);
     let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);

@@ -3,6 +3,8 @@ use super::*;
 use crate::test_support::parasolid::sequence::{sequence_of, F, NULL_REAL};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 
+const EPS_SAME_POINT: f64 = 1.0e-12;
+
 fn prefix(sense: u8) -> Vec<F> {
     vec![
         F::I(1),
@@ -162,7 +164,8 @@ fn hidden_swept_offset_support_keeps_native_travel_units_and_normal_side() {
         assert_eq!(ir.geometry.curves.len(), 1);
         let actual = point(&ir, &surface, 0.25, 0.002);
         assert!(
-            actual.distance(cadmpeg_ir::math::Point3::new(1.0, -distance * 1000.0, 2.0)) < 1.0e-12
+            actual.distance(cadmpeg_ir::math::Point3::new(1.0, -distance * 1000.0, 2.0))
+                < EPS_SAME_POINT
         );
     }
 }
@@ -184,7 +187,7 @@ fn unchecked_cylinder_offset_radius_follows_the_stored_distance_sign() {
                 7.25 + distance * 1000.0,
                 0.0,
                 3.0
-            )) < 1.0e-12
+            )) < EPS_SAME_POINT
         );
     }
 }

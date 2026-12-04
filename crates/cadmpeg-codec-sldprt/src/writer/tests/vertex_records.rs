@@ -5,6 +5,8 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+const EPS_VALUE: f64 = 1.0e-12;
+
 #[test]
 fn emitted_vertex_records_keep_body_ownership_and_optional_tolerance() {
     for tolerance in [
@@ -38,7 +40,7 @@ fn emitted_vertex_records_keep_body_ownership_and_optional_tolerance() {
             match (vertex.tolerance, tolerance) {
                 (None, None) => {}
                 (Some(actual), Some(expected)) => {
-                    assert!((actual.get() - expected.get()).abs() < 1.0e-12);
+                    assert!((actual.get() - expected.get()).abs() < EPS_VALUE);
                 }
                 other => panic!("vertex tolerance changed: {other:?}"),
             }
