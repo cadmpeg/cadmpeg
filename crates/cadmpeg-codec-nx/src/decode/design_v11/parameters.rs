@@ -445,8 +445,8 @@ enum Group {
 
 /// The neutral tree of a formula with no number that translates exactly and
 /// has the declared quantity. A formula that holds a number among other
-/// terms is read under Rule H1, and NX stores no value to test it against
-/// (§5.13), so it keeps its source text.
+/// terms is read under Rule H1. NX stores a cached value, but the reading of
+/// such terms remains open (§5.13), so it keeps its source text.
 fn neutral(
     text: &str,
     kind: &ValueKind,
