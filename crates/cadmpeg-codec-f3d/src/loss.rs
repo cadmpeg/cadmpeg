@@ -3208,6 +3208,7 @@ mod tests {
                 "assembly.local-occurrence-source-unregistered",
                 "assembly.saved-free-edge-body-unowned",
                 "assembly.joint-unprojected",
+                "assembly.linked-member-unjoined",
                 "assembly.alignment-partial",
                 "assembly.joint-origin-envelope-matrix-discarded",
                 "assembly.joint-motion-undecoded",

@@ -16504,6 +16504,15 @@ Spec §Assembly operands · layout: byte offsets · size: 810 B
 | 560 | 11 | `joint_reference` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
 | 650 | 4 | `reference_count` | `u32` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
 
+Unstated regions:
+
+- `0..54` (54 B): Version-four prologue.
+- `258..276` (18 B): Connector separator.
+- `480..484` (4 B): Owner-run prefix.
+- `528..538` (10 B): Locator-run prefix.
+- `571..650` (79 B): Scope state before the reference table.
+- `654..810` (156 B): Four marked table references and version-four scope tail.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

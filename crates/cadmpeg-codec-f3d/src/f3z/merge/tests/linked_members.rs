@@ -14,7 +14,7 @@ fn external(keys: Vec<String>) -> Operand {
 
 #[test]
 fn direct_linked_member_selects_the_decoded_source_insertion() {
-    let root = OccurrenceId::mint("source-insertion").unwrap();
+    let root = OccurrenceId::mint("f3d:model:occurrence#source-insertion").unwrap();
     let assets = BTreeMap::from([(root.clone(), ASSET.to_owned())]);
     let mut operand = external(Vec::new());
     let mut losses = Vec::new();
@@ -34,8 +34,8 @@ fn direct_linked_member_selects_the_decoded_source_insertion() {
 
 #[test]
 fn depth_two_proxy_descends_by_the_source_occurrence_key() {
-    let root = OccurrenceId::mint("source-insertion").unwrap();
-    let child = OccurrenceId::mint("source-child").unwrap();
+    let root = OccurrenceId::mint("f3d:model:occurrence#source-insertion").unwrap();
+    let child = OccurrenceId::mint("f3d:model:occurrence#source-child").unwrap();
     let assets = BTreeMap::from([(root.clone(), ASSET.to_owned())]);
     let children = BTreeMap::from([((root, CHILD.to_owned()), Some(&child))]);
     let mut operand = external(vec![CHILD.to_owned()]);
@@ -79,8 +79,14 @@ fn missing_source_keeps_the_member_unjoined_with_a_named_loss() {
 #[test]
 fn repeated_source_insertions_do_not_select_an_arbitrary_member() {
     let assets = BTreeMap::from([
-        (OccurrenceId::mint("first").unwrap(), ASSET.to_owned()),
-        (OccurrenceId::mint("second").unwrap(), ASSET.to_owned()),
+        (
+            OccurrenceId::mint("f3d:model:occurrence#first").unwrap(),
+            ASSET.to_owned(),
+        ),
+        (
+            OccurrenceId::mint("f3d:model:occurrence#second").unwrap(),
+            ASSET.to_owned(),
+        ),
     ]);
     let mut operand = external(Vec::new());
     let original = operand.clone();
@@ -99,10 +105,10 @@ fn repeated_source_insertions_do_not_select_an_arbitrary_member() {
 
 #[test]
 fn repeated_proxy_members_select_insertions_by_the_first_occurrence_key() {
-    let first = OccurrenceId::mint("first-insertion").unwrap();
-    let second = OccurrenceId::mint("second-insertion").unwrap();
-    let first_child = OccurrenceId::mint("first-source-child").unwrap();
-    let second_child = OccurrenceId::mint("second-source-child").unwrap();
+    let first = OccurrenceId::mint("f3d:model:occurrence#first-insertion").unwrap();
+    let second = OccurrenceId::mint("f3d:model:occurrence#second-insertion").unwrap();
+    let first_child = OccurrenceId::mint("f3d:model:occurrence#first-source-child").unwrap();
+    let second_child = OccurrenceId::mint("f3d:model:occurrence#second-source-child").unwrap();
     let assets = BTreeMap::from([
         (first.clone(), ASSET.to_owned()),
         (second.clone(), ASSET.to_owned()),
@@ -156,7 +162,7 @@ fn repeated_proxy_members_select_insertions_by_the_first_occurrence_key() {
 
 #[test]
 fn a_recreated_local_two_key_member_is_not_rebound_as_a_source_member() {
-    let root = OccurrenceId::mint("copied-local-insertion").unwrap();
+    let root = OccurrenceId::mint("f3d:model:occurrence#copied-local-insertion").unwrap();
     let mut operand =
         Operand::occurrence(root, "local-parent-key".to_owned(), vec![CHILD.to_owned()]);
     let original = operand.clone();

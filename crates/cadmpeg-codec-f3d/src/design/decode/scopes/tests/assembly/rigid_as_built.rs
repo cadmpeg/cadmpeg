@@ -1357,6 +1357,9 @@ fn assert_ownerless_connectors(
     ] {
         let start = bytes.len();
         push_wide_operand_path(&mut bytes, index, 10, guid);
+        if index == 67 {
+            bytes[start + 57..start + 61].copy_from_slice(&901_u32.to_le_bytes());
+        }
         bytes[start + 67] = 0;
         let mut rows = cadmpeg_ir::transform::Transform::identity().rows();
         if index == 67 {

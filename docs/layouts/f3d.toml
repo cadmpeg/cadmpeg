@@ -57756,3 +57756,45 @@ offset = 560
 type = "bytes[11]"
 source = "spec"
 anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.gap]]
+offset = 0
+size = 54
+section = "Assembly operands"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+note = "Version-four prologue."
+
+[[record.gap]]
+offset = 258
+size = 18
+section = "Assembly operands"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+note = "Connector separator."
+
+[[record.gap]]
+offset = 480
+size = 4
+section = "Assembly operands"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+note = "Owner-run prefix."
+
+[[record.gap]]
+offset = 528
+size = 10
+section = "Assembly operands"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+note = "Locator-run prefix."
+
+[[record.gap]]
+offset = 571
+size = 79
+section = "Assembly operands"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+note = "Scope state before the reference table."
+
+[[record.gap]]
+offset = 654
+size = 156
+section = "Assembly operands"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+note = "Four marked table references and version-four scope tail."
