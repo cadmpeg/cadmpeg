@@ -238,7 +238,13 @@ pub(crate) fn decode_assembly<'a>(
         expansion.occurrences += 1;
         ctx.charge_entities(1, "place Alibre occurrence")?;
         let prototype = component(ctx, anchor, inclusion, &mut build, expansion)?;
-        owned.push(place(ctx, &mut build, &model, inclusion, prototype.clone())?);
+        owned.push(place(
+            ctx,
+            &mut build,
+            &model,
+            inclusion,
+            prototype.clone(),
+        )?);
         prototypes.push(prototype);
     }
     if !build.unplaced.is_empty() {
