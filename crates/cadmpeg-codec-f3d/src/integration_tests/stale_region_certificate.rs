@@ -586,7 +586,7 @@ fn counted_named_ring_uses_the_certified_atomic_region() {
 }
 
 #[test]
-fn counted_named_ring_without_certificate_ignores_the_unnamed_split() {
+fn counted_named_ring_without_certificate_selects_the_atomic_region_union() {
     let (profile, losses, entities) = bind_cut_selection(
         false,
         &[(1, false), (2, false), (3, false), (4, false)],
@@ -596,25 +596,30 @@ fn counted_named_ring_without_certificate_ignores_the_unnamed_split() {
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
         panic!("named rectangle");
     };
-    assert_eq!(regions.len(), 1);
-    let SketchProfileRegion::Trimmed {
-        outer_boundary,
-        hole_boundaries,
-    } = &regions[0]
-    else {
-        panic!("trimmed rectangle");
-    };
-    assert!(hole_boundaries.is_empty());
-    assert_eq!(outer_boundary.len(), 4);
-    for entity in &entities[..4] {
-        assert!(outer_boundary
-            .iter()
-            .any(|use_| &use_.entity == entity.id()));
+    assert_eq!(regions.len(), 2);
+    for expected in [[0, 2, 3, 4], [0, 1, 2, 4]] {
+        assert_eq!(
+            regions
+                .iter()
+                .filter(|region| {
+                    let SketchProfileRegion::Trimmed {
+                        outer_boundary,
+                        hole_boundaries,
+                    } = region
+                    else {
+                        return false;
+                    };
+                    hole_boundaries.is_empty()
+                        && outer_boundary.len() == 4
+                        && expected.iter().all(|&index| {
+                            outer_boundary
+                                .iter()
+                                .any(|use_| &use_.entity == entities[index].id())
+                        })
+                })
+                .count(),
+            1
+        );
     }
-    assert!(outer_boundary
-        .iter()
-        .all(|use_| &use_.entity != entities[4].id()));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureProfileUnnamedSplitIgnored.kind()));
+    assert!(losses.is_empty());
 }

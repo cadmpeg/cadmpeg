@@ -63,21 +63,19 @@ const MAX_CROSSING_RUN_MATCH_WORK: usize = 50_000_000;
 // resource-cap: MAX_SUBDIVISIONS = 4
 const MAX_SUBDIVISIONS: f64 = 100_000.0;
 
+type MemberFaceCacheKey = (
+    crate::design::sketches::Sketch,
+    Vec<crate::design::sketches::SketchEntity>,
+    u64,
+);
+type MemberFaceCache = (MemberFaceCacheKey, std::rc::Rc<Vec<SketchArrangementFace>>);
+
 /// Local work caps of the sketch-profile geometry that binds extrude profile
 /// selections, and the selections that skipped a search at each cap.
 pub(crate) struct ProfileGeometryWork {
     join_envelope_limit: Cell<Option<usize>>,
     arrangement: WorkBudget,
-    member_faces: std::cell::RefCell<
-        Option<(
-            (
-                crate::design::sketches::Sketch,
-                Vec<crate::design::sketches::SketchEntity>,
-                u64,
-            ),
-            std::rc::Rc<Vec<SketchArrangementFace>>,
-        )>,
-    >,
+    member_faces: std::cell::RefCell<Option<MemberFaceCache>>,
     crossing_run_matches: WorkBudget,
     crossing_run_skipped: Cell<bool>,
     crossing_run_skipped_selections: Cell<usize>,
