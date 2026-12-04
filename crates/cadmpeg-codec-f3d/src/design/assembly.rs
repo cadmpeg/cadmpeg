@@ -153,7 +153,7 @@ impl AssemblyScopeGeneration {
         if let Some(layout) = RigidGroupLayout::for_scope(scope) {
             Self {
                 operand_frame: None,
-                alignment: AssemblyAlignmentLanes::Fixed(Some((count, 0, 0))),
+                alignment: AssemblyAlignmentLanes::Fixed(Some((0, 0, 0))),
                 locator_offsets: Some([
                     layout.first_reference,
                     layout.first_reference + layout.stride,
@@ -163,7 +163,7 @@ impl AssemblyScopeGeneration {
             use crate::layout::assembly_ownerless_as_built_scope as layout;
             Self {
                 operand_frame: None,
-                alignment: AssemblyAlignmentLanes::Fixed(Some((0, 0, 0))),
+                alignment: AssemblyAlignmentLanes::Fixed(Some((count, 0, 0))),
                 locator_offsets: Some([
                     layout::FIRST_LOCATOR_REFERENCE + 11 * count,
                     layout::SECOND_LOCATOR_REFERENCE + 11 * count,
