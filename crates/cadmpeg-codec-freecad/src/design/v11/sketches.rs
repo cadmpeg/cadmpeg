@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use crate::design::sketch_curve::SketchLocus;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
@@ -22,6 +23,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, LinkState, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, Derivation, DerivationMode, DistanceAxis,
@@ -35,14 +38,12 @@ use cadmpeg_ir::design::selection::{
     Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId, SketchLocus};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
@@ -73,8 +74,6 @@ pub(crate) struct StoredSketch {
     pub(crate) id: SketchId,
     /// The feature of the sketch object.
     pub(crate) feature: FeatureId,
-    /// The object's name. A sketch feature owns this name (§6.1).
-    pub(crate) name: String,
     /// The sketch object's id.
     pub(crate) native_ref: Option<String>,
     /// The frame the placement stores, where its axes normalize.
@@ -95,8 +94,6 @@ pub(crate) struct StoredConstraint {
     pub(crate) code: Option<i64>,
     /// `Type` was present and not an integer.
     pub(crate) type_malformed: bool,
-    /// `IsDriving`, as the constraint stores it.
-    pub(crate) driving: Option<bool>,
     /// The set operands, in stored order.
     pub(crate) operands: Vec<StoredOperand>,
     /// The parameter that holds the constraint's `Value`.
@@ -111,8 +108,8 @@ pub(crate) struct StoredConstraint {
     pub(crate) orientation: Option<u32>,
     /// The stored metadata text.
     pub(crate) metadata: Option<String>,
-    /// The text that the metadata of a text constraint states.
-    pub(crate) text: Option<StoredText>,
+    /// Whether the metadata states text.
+    pub(crate) has_text: bool,
     /// Whether the constraint is shown.
     pub(crate) visible: Option<bool>,
     /// Whether the constraint is in virtual space.
@@ -125,17 +122,6 @@ pub(crate) struct StoredConstraint {
     pub(crate) native_ref: Option<String>,
     /// An internal alignment of a helper to its parent.
     pub(crate) alignment: Option<StoredAlignment>,
-}
-
-/// The text of a text constraint.
-#[derive(Debug)]
-pub(crate) struct StoredText {
-    /// The text.
-    pub(crate) text: String,
-    /// The font, where the metadata names one.
-    pub(crate) font: Option<String>,
-    /// Whether the constraint sets the height of the text.
-    pub(crate) is_height: bool,
 }
 
 /// An internal alignment, as the role it gives its helper or as the
@@ -181,6 +167,8 @@ pub(crate) struct StoredExternal {
     pub(crate) flags: Option<u64>,
     /// The linked object and its subelements.
     pub(crate) link: Option<(String, Vec<String>)>,
+    /// The property that stores the link, when distinct from the geometry record.
+    pub(crate) link_property: Option<String>,
 }
 
 /// The design records of the document's sketches.
@@ -408,6 +396,20 @@ fn sketch(
     let unlinked = unlinked(targets, &feature.id);
     for entity in &entities {
         let (definition, construction) = definition(scope, entity, &unlinked, &sources, losses);
+        let mut source_settings = NativeOptions::new();
+        if let Some(property) = scope
+            .stored
+            .externals
+            .get(&entity.id)
+            .and_then(|external| external.link_property.as_ref())
+            .and_then(|property| NonBlankString::new(property.clone()))
+        {
+            option(
+                &mut source_settings,
+                "external_link_property",
+                NativeOption::Text(Dimension::Literal(property)),
+            );
+        }
         out.entities.push(SketchEntity {
             id: entity.id.clone(),
             sketch: record.id.clone(),
@@ -417,7 +419,7 @@ fn sketch(
             centerline: None,
             native: None,
             native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            source_settings,
             native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
@@ -541,7 +543,6 @@ fn sketch(
             reversed: None,
         });
     }
-    own_sketch_name(feature, &record.name, &mut source_settings);
     out.sketches.push(Sketch {
         id: record.id.clone(),
         owner: feature.id.clone(),
@@ -579,23 +580,6 @@ fn builtin(id: &SketchEntityId) -> bool {
     ]
     .iter()
     .any(|suffix| id.as_str().ends_with(suffix))
-}
-
-/// The name of a sketch that its sketch feature owns (§6.1). A name that
-/// differs from the feature's is the source setting `fcstd:sketch_name`.
-fn own_sketch_name(feature: &mut Feature, sketch_name: &str, settings: &mut NativeOptions) {
-    let Some(name) = NonBlankString::new(sketch_name.to_owned()) else {
-        return;
-    };
-    match feature.name.as_deref() {
-        Some(owner) if owner == name.as_str() => {}
-        None => feature.name = Some(name.as_str().to_owned()),
-        Some(_) => option(
-            settings,
-            "sketch_name",
-            NativeOption::Text(Dimension::Literal(name)),
-        ),
-    }
 }
 
 /// The roles that the active, unnamed internal alignments of a sketch give
@@ -823,9 +807,7 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
             angle_at_point,
         };
     }
-    let kind = stored
-        .code
-        .map_or("missing_type", crate::design::constraint_kind);
+    let kind = crate::design::constraint_kind_name(stored);
     let mut values = Vec::new();
     match value {
         Some((quantity, parameter)) => values.push(bound_scalar(quantity, parameter)),
@@ -1052,11 +1034,22 @@ fn typed(
             a: at(0)?,
             b: at(1)?,
         },
-        (14, [_, _, _]) => SketchRelation::Symmetric {
-            a: at(0)?,
-            b: at(1)?,
-            about: at(2)?,
-        },
+        (14, [_, _, _]) => {
+            let about = at(2)?;
+            let supported = match &about {
+                Operand::Entity(id) => view.is_line(id) || view.is_point(id),
+                Operand::Frame(_) => true,
+                Operand::Model(_) => false,
+            };
+            if !supported {
+                return None;
+            }
+            SketchRelation::Symmetric {
+                a: at(0)?,
+                b: at(1)?,
+                about,
+            }
+        }
         (17, [_]) => SketchRelation::Fixed { of: at(0)? },
         (19, [0]) => {
             let pole = entity(0)?;

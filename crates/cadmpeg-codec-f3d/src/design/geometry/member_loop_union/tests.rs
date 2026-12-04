@@ -3,7 +3,7 @@
 use super::*;
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 const LOOP_UNION_TOLERANCE: f64 = 1.0e-7;
 

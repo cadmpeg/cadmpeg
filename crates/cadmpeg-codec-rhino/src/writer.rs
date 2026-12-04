@@ -789,7 +789,7 @@ fn placed_brep(
     let rigid = transform.is_proper_rigid();
     let unplaceable =
         || CodecError::NotImplemented("the placed body leaves the finite range".into());
-    let point = |point: cadmpeg_ir::features::geometry::FinitePoint3| {
+    let point = |point: cadmpeg_ir::units::FinitePoint3| {
         transform.apply_point(point.get()).ok_or_else(unplaceable)
     };
     let direction = |direction: cadmpeg_ir::units::UnitVector3| {
@@ -843,13 +843,11 @@ fn placed_brep(
             let along = *line.direction().as_raw();
             let at = |parameter: f64| {
                 point(
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(
-                        cadmpeg_ir::math::Point3::new(
-                            origin.x + along.x * parameter,
-                            origin.y + along.y * parameter,
-                            origin.z + along.z * parameter,
-                        ),
-                    )
+                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        origin.x + along.x * parameter,
+                        origin.y + along.y * parameter,
+                        origin.z + along.z * parameter,
+                    ))
                     .ok_or_else(unplaceable)?,
                 )
             };
@@ -2302,7 +2300,7 @@ fn generated_projected_brep_c2_curve(
                     let mut point = point.get();
                     let uv = plane_uv(point, origin, normal, u_axis);
                     point = cadmpeg_ir::math::Point3::new(uv[0], uv[1], 0.0);
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+                    cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                         cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                             "control_points contains a non-finite point".into(),
                         )
@@ -3609,9 +3607,9 @@ struct MeshPayload {
 /// (a triangle repeats its third), its vertex normals, and the bytes of its
 /// texture, curvature, colour, and surface-parameter channels.
 struct MeshRows<'a> {
-    vertices: Vec<cadmpeg_ir::features::geometry::FinitePoint3>,
+    vertices: Vec<cadmpeg_ir::units::FinitePoint3>,
     faces: Vec<[u32; 4]>,
-    normals: Vec<cadmpeg_ir::features::geometry::FiniteVector3>,
+    normals: Vec<cadmpeg_ir::units::FiniteVector3>,
     channels: [&'a [u8]; 4],
 }
 
@@ -3638,7 +3636,7 @@ impl<'a> MeshRows<'a> {
 }
 
 /// Whether a 3DM `f32` vertex changes a coordinate of `vertices`.
-fn quantizes(vertices: &[cadmpeg_ir::features::geometry::FinitePoint3]) -> bool {
+fn quantizes(vertices: &[cadmpeg_ir::units::FinitePoint3]) -> bool {
     vertices.iter().any(|point| {
         [point.x, point.y, point.z]
             .into_iter()

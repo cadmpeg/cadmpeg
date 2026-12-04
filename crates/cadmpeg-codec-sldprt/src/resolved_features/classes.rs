@@ -588,9 +588,9 @@ fn cosmetic_thread_parameter_shape(feature: &crate::records::Feature) -> bool {
 
 #[cfg(test)]
 mod idless_history_binding_tests {
+    use super::super::component_paths::adjacent_extrusion_profiles;
     use super::super::component_paths::is_profile_feature_object;
     use super::super::component_paths::profile_owns_intervening_sketch_blocks;
-    use super::super::component_paths::project_adjacent_extrusion_profiles;
     use super::super::datums::PlaneFaceIdentity;
     use super::super::reference_geometry::reference_planes;
     use super::super::terminations::is_extrusion_end_spec_owner;
@@ -604,10 +604,6 @@ mod idless_history_binding_tests {
     use crate::records::ObjectId;
     use crate::records::{Feature, FeatureContent, FeatureHistory, FeatureInputName};
     use cadmpeg_core::decode::u64_from_index;
-    use cadmpeg_ir::features::extents::LinearTermination;
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::FeatureDefinition;
-    use cadmpeg_ir::features::FeatureOperation;
     use std::collections::{BTreeMap, HashMap, HashSet};
 
     fn feature(ordinal: u32, kind: &str) -> Feature {
@@ -744,12 +740,7 @@ mod idless_history_binding_tests {
     fn extrusion_profile_pair(
         dissectable: bool,
         extrusion_offset: u64,
-    ) -> (
-        FeatureHistory,
-        FeatureInputLane,
-        Vec<cadmpeg_ir::features::Feature>,
-        cadmpeg_ir::features::FeatureId,
-    ) {
+    ) -> (FeatureHistory, FeatureInputLane) {
         let mut profile = feature(1, "sketch");
         profile.id = "profile-native".into();
         profile.xml_tag = "Sketch".into();
@@ -818,111 +809,23 @@ mod idless_history_binding_tests {
             references: Vec::new(),
             sketch_entities: Vec::new(),
         };
-        let profile_id = cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#profile")
-            .expect("identity grammar");
-        let features = vec![
-            cadmpeg_ir::features::Feature {
-                product_definition: None,
-                id: profile_id.clone(),
-                ordinal: 0,
-                name: None,
-                suppressed: Some(false),
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                source_properties: BTreeMap::new(),
-                source_tag: None,
-                source_text: None,
-                source_content: cadmpeg_ir::features::FeatureContent::default(),
-                evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::Sketch {
-                        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                    }),
-                ),
-                native_ref: Some("profile-native".into()),
-            },
-            cadmpeg_ir::features::Feature {
-                product_definition: None,
-                id: cadmpeg_ir::features::FeatureId::mint("synthetic:test:id#extrusion")
-                    .expect("identity grammar"),
-                ordinal: 1,
-                name: None,
-                suppressed: Some(false),
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                source_properties: BTreeMap::new(),
-                source_tag: None,
-                source_text: None,
-                source_content: cadmpeg_ir::features::FeatureContent::default(),
-                evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::Extrude {
-                        profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                            cadmpeg_ir::features::profiles::PlanarProfileRef::Unresolved(
-                                "extrusion-native".into(),
-                            ),
-                        ),
-                        direction: cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-                        start: cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {},
-                        extent: cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-                            side: cadmpeg_ir::features::extents::ExtrudeSide {
-                                termination: LinearTermination::Blind {
-                                    length: cadmpeg_ir::scalar::NonZeroLength::new(1.0).unwrap(),
-                                },
-                                draft: None,
-                            },
-                        },
-                        op: BooleanOp::Join,
-                        solid: Some(true),
-                        face_maker: None,
-                        inner_wire_taper: None,
-                        length_along_profile_normal: None,
-                        allow_multi_profile_faces: None,
-                    }),
-                ),
-                native_ref: Some("extrusion-native".into()),
-            },
-        ];
-        (history, lane, features, profile_id)
-    }
-
-    fn assert_extrusion_uses_profile(
-        features: &[cadmpeg_ir::features::Feature],
-        profile_id: &cadmpeg_ir::features::FeatureId,
-    ) {
-        assert!(matches!(
-            features[1].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Feature(actual)),
-                ..
-            }) if actual == profile_id
-        ));
-        assert_eq!(
-            features[1].dependencies.as_slice(),
-            std::slice::from_ref(profile_id)
-        );
+        (history, lane)
     }
 
     #[test]
     fn history_metadata_does_not_interrupt_an_extrusion_profile_pair() {
-        let (history, lane, mut features, profile_id) = extrusion_profile_pair(true, 200);
-
-        project_adjacent_extrusion_profiles(
-            &mut features,
-            std::slice::from_ref(&history),
-            std::slice::from_ref(&lane),
-        );
-
-        assert_extrusion_uses_profile(&features, &profile_id);
+        let (history, lane) = extrusion_profile_pair(true, 200);
+        let histories = [history];
+        let profiles = adjacent_extrusion_profiles(&histories, &[lane]);
+        assert_eq!(profiles.get("extrusion-native"), Some(&"profile-native"));
     }
 
     #[test]
     fn tied_object_names_pair_the_profile_with_the_later_history_extrusion() {
-        let (history, lane, mut features, profile_id) = extrusion_profile_pair(false, 100);
-
-        project_adjacent_extrusion_profiles(
-            &mut features,
-            std::slice::from_ref(&history),
-            std::slice::from_ref(&lane),
-        );
-
-        assert_extrusion_uses_profile(&features, &profile_id);
+        let (history, lane) = extrusion_profile_pair(false, 100);
+        let histories = [history];
+        let profiles = adjacent_extrusion_profiles(&histories, &[lane]);
+        assert_eq!(profiles.get("extrusion-native"), Some(&"profile-native"));
     }
 
     #[test]

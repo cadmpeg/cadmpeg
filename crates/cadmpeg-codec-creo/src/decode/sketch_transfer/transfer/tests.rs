@@ -6,7 +6,7 @@ use crate::decode::section::{SectionEntity, SectionGeometry};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 
 fn empty_section_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
@@ -169,7 +169,7 @@ fn equation_annotation_uses_definition_source_base() {
     assert_eq!(equations.len(), 1);
     assert_eq!(
         equations[0].offset,
-        cadmpeg_core::decode::u64_from_index(1000 + row_start)
+        Some(cadmpeg_core::decode::u64_from_index(1000 + row_start))
     );
 }
 

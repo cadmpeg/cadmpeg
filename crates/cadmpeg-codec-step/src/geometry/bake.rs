@@ -8,7 +8,6 @@
 //! point, and a proper rigid motion keeps that of every analytic carrier. Any
 //! other placement is not made here, and the writer keeps the replica.
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{
     analytic::{
         CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
@@ -19,6 +18,7 @@ use cadmpeg_ir::geometry::{
     SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector3};
 
 /// Tolerance of the two-dimensional proper rigid test, the one
