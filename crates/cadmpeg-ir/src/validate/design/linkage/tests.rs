@@ -11,10 +11,10 @@ use crate::design::feature::{Feature, FeatureOperation, Link, OperationFamily};
 use crate::design::ops::datum::{Datum, DatumElement};
 use crate::design::refs::Member;
 use crate::document::{ArenaName, CadIr, ScopeViolation};
-use crate::features::geometry::FinitePoint3;
 use crate::ids::Identity;
 use crate::math::Point3;
 use crate::report::Severity;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use crate::validate::design::fixture::{
     assert_finding, assert_no_design_finding, configuration, design_findings, document, feature,
@@ -277,7 +277,8 @@ fn a_design_native_ref_with_no_held_namespace_is_reported() {
 fn design_ids_have_a_known_scope_qualifier() {
     let mut ir = document();
     let mut record = unresolved("qualified", OperationFamily::Datum);
-    record.id = crate::FeatureId::mint("test:missing@design:feature#qualified").unwrap();
+    record.id =
+        crate::design::ids::FeatureId::mint("test:missing@design:feature#qualified").unwrap();
     ir.design.features.push(record);
     let findings = crate::validate::validate_neutral(&ir, Vec::new())
         .unwrap()
@@ -316,7 +317,7 @@ fn design_ids_have_a_known_scope_qualifier() {
         .product_definitions
         .sort_by(|left, right| left.id.cmp(&right.id));
     let mut held = unresolved("held", OperationFamily::Datum);
-    held.id = crate::FeatureId::mint("test:pin@design:feature#held").unwrap();
+    held.id = crate::design::ids::FeatureId::mint("test:pin@design:feature#held").unwrap();
     ir.design.features.push(held);
     let findings = crate::validate::validate_neutral(&ir, Vec::new())
         .unwrap()

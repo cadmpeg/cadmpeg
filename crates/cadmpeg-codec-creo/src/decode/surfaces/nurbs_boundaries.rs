@@ -2,12 +2,12 @@
 //! NURBS surface boundaries and extrusion-plane generator curves.
 
 use crate::vecmath::normalize;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
     CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::quadratic::{real_roots, Coefficient};

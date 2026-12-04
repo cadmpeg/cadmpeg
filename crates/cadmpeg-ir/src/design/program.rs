@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::dimension::ParameterRef;
 use super::expr::{ExpressionDialect, ExpressionToken, Neutral};
 use super::ids::ParameterProgramId;
-use crate::features::FeatureId;
+use crate::design::ids::FeatureId;
 use crate::ids::ProductDefinitionId;
 
 /// An ordered list of statements that sets parameters.

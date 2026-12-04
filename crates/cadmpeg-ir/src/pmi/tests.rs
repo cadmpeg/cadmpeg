@@ -12,10 +12,10 @@ use super::{
     PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 use crate::design::dimension::Dimension;
+use crate::design::ids::ParameterId;
 use crate::design::names::NativeName;
 use crate::design::parameter::{Deviations, FitDeviations, LimitSide, Tolerance};
 use crate::document::CadIr;
-use crate::features::ParameterId;
 use crate::ids::PmiId;
 use crate::report::check::Check;
 use crate::scalar::{FiniteReal, Length, PositiveLength};
@@ -810,7 +810,7 @@ fn placement_and_view_elements_round_trip() {
     let point = plane_point(3.0, 4.0);
     let rotation = crate::scalar::Angle::new(0.25).expect("finite angle");
     for placement in [
-        Placement::Point(crate::features::geometry::FinitePoint3::ZERO),
+        Placement::Point(crate::units::FinitePoint3::ZERO),
         Placement::plane(crate::transform::Transform::identity()),
         Placement::Plane {
             plane: crate::transform::Transform::identity(),

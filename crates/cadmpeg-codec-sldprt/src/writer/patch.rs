@@ -19,15 +19,15 @@ use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{ArenaName, CadIr};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_ir::sketches::{SketchEntityId, SpatialSketchEntityId};
 
 use super::RetainedImage;
 use crate::design_read::DesignRead;
@@ -112,8 +112,7 @@ pub(crate) fn patch(
     let stored = source.comparison(ctx)?.ir();
     let source = source.read.clone();
     let native = native_records(ctx, ir)?;
-    let mut written = ir.clone();
-    written.model.adopt_omitted_arenas(&CadIr::empty().model);
+    let written = ir.clone();
     if ir.design == stored.design {
         return Ok(Patch {
             ir: written,
@@ -128,8 +127,7 @@ pub(crate) fn patch(
         });
     }
     let held = native.is_some();
-    let mut replayed = stored.clone();
-    replayed.model.adopt_omitted_arenas(&CadIr::empty().model);
+    let replayed = stored.clone();
     let mut patcher = Patcher {
         ctx,
         read: ir,
@@ -157,15 +155,13 @@ pub(crate) fn patch(
 }
 
 /// The document written without a decode of its source: with its native
-/// records, or with none where it is `synthesized`. It keeps no arena the
-/// CADIR wire omits, so that a document and its CADIR make one part.
+/// records, or with none where it is `synthesized`.
 pub(crate) fn unpatched(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     synthesized: bool,
 ) -> Result<Patch, CodecError> {
     let mut written = ir.clone();
-    written.model.adopt_omitted_arenas(&CadIr::empty().model);
     if synthesized {
         written.native.0.remove("sldprt");
     }

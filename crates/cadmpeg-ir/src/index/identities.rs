@@ -102,10 +102,6 @@ impl<T> Slots<T> {
     fn last_mut(&mut self) -> &mut T {
         self.later.last_mut().unwrap_or(&mut self.first)
     }
-
-    fn iter(&self) -> impl Iterator<Item = &T> {
-        std::iter::once(&self.first).chain(&self.later)
-    }
 }
 
 impl<'ir, T> BorrowedIdentities<'ir, T> {
@@ -195,11 +191,6 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
         self.len
     }
 
-    /// Yield one value per slot in unspecified iteration order.
-    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
-        self.slots.values().flat_map(Slots::iter)
-    }
-
     /// Yield one identity per slot, including duplicates, in unspecified iteration order.
     pub(crate) fn identities(&self) -> impl Iterator<Item = &'ir str> + '_ {
         self.slots
@@ -256,7 +247,6 @@ mod tests {
         assert_eq!(index.insert(id, 3), Some(2));
         *index.get_mut(id).unwrap() = 4;
         assert_eq!(index.get(id), Some(&4));
-        assert_eq!(index.values().copied().collect::<Vec<_>>(), [1, 4]);
         assert_eq!(index.len(), 2);
         assert_eq!(index.insert("test:model:point#new", 5), None);
         assert_eq!(index.match_count("test:model:point#new"), 1);
@@ -326,7 +316,6 @@ mod tests {
             }
         });
         assert_eq!(index.len(), COUNT + 6);
-        assert_eq!(index.values().count(), COUNT + 6);
         assert_eq!(index.identities().count(), COUNT + 6);
         assert_eq!(index.get_unique(&ids[1]), Some(&1));
         for value in duplicates {

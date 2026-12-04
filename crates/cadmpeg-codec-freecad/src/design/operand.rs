@@ -6,9 +6,9 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
-use cadmpeg_ir::sketches::SketchId;
 
 use super::shape_copy::ReadMirror;
 use super::PropertyRecord;
