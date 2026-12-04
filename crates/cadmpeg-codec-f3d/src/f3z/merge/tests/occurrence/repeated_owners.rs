@@ -147,6 +147,7 @@ fn check_repeated_owners(placements: usize) {
         operation_poses: std::collections::BTreeMap::new(),
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
+        linked_assets: std::collections::BTreeMap::new(),
         instance_scopes: &mut instance_scopes,
         joints: Vec::new(),
         linear_tolerances: std::collections::HashMap::new(),

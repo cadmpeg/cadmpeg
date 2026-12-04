@@ -158,7 +158,7 @@ pub(super) struct MemberMetadata {
 pub(super) enum ClassifiedMember {
     Scanned {
         asset: Option<String>,
-        checkpoint: DecodeCheckpoint,
+        checkpoint: Box<DecodeCheckpoint>,
         working_bytes: Option<u64>,
         metadata: Option<Box<MemberMetadata>>,
     },
@@ -168,7 +168,7 @@ pub(super) enum ClassifiedMember {
 impl ArchiveSession {
     pub(super) fn member_checkpoint(&self, path: &str) -> Result<&DecodeCheckpoint, CodecError> {
         match self.members.get(path) {
-            Some(ClassifiedMember::Scanned { checkpoint, .. }) => Ok(checkpoint),
+            Some(ClassifiedMember::Scanned { checkpoint, .. }) => Ok(checkpoint.as_ref()),
             Some(ClassifiedMember::Unreadable(message)) => Err(CodecError::malformed(
                 format_args!("f3z document member {path} could not be scanned: {message}"),
             )),
@@ -377,7 +377,7 @@ pub(super) fn classify_members<'a>(
                 member_path.to_owned(),
                 ClassifiedMember::Scanned {
                     asset,
-                    checkpoint,
+                    checkpoint: Box::new(checkpoint),
                     working_bytes,
                     metadata,
                 },
