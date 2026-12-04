@@ -58,10 +58,11 @@ use cadmpeg_ir::design::evaluation::{
 };
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::EvaluationId;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -251,9 +252,10 @@ fn role(operation: &FeatureOperation) -> Role {
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
             Some("Ground" | "MotionLink" | "Canvas") => Role::Inert,
-            Some("NewComponent" | "Paste" | "CopyPaste" | "BodyToComponent" | "Position") => {
-                Role::Assembly
-            }
+            Some(
+                "NewComponent" | "Paste" | "CopyPaste" | "CutPaste" | "BodyToComponent"
+                | "Position",
+            ) => Role::Assembly,
             _ => Role::Geometry,
         },
         _ => Role::Geometry,
@@ -1771,9 +1773,11 @@ impl<'r> Reader<'r, '_> {
                     delta,
                 }),
                 native_ref: match entry.kind {
-                    Kind::Bound { history, state, .. } => {
-                        chain.histories[history].states.get(&state).cloned()
-                    }
+                    Kind::Bound { history, state, .. } => chain.histories[history]
+                        .states
+                        .get(&state)
+                        .cloned()
+                        .and_then(native_record_id),
                     Kind::NoState
                     | Kind::Tailless
                     | Kind::Unresolved(_)

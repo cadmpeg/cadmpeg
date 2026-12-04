@@ -33,8 +33,9 @@ use crate::decode::surfaces::fc05_model_frame;
 use crate::decode::sweep::surfaces::{
     extruded_section_line, revolved_section_circle, revolved_section_surface,
 };
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -43,7 +44,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::SketchEntityId;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn service_feature_plane_equations(
@@ -1361,12 +1361,10 @@ fn full_turn_section_carriers_classify_analytic_revolution_surfaces() {
     )
     .expect("valid section frame");
     let axis = RevolutionAxis {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
             .expect("finite point fixture"),
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-            0.0, 1.0, 0.0,
-        ))
-        .expect("valid direction fixture"),
+        direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
+            .expect("valid direction fixture"),
     };
     let line = |start: [f64; 2], end: [f64; 2]| {
         SectionGeometry::line(

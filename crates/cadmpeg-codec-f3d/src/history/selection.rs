@@ -291,13 +291,13 @@ pub(super) fn incident_loop_counts_satisfy_sides(counts: &[i64], required: &[Opt
 }
 
 pub(super) fn bind_face_selection(
-    selection: &mut cadmpeg_ir::features::selections::FaceSelection,
+    selection: &mut crate::design::face_resolve::FaceSelection,
     scope: &crate::records::feature::scope::DesignParameterScope,
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
     operands: &[crate::records::topology::face::DesignFaceOperand],
     updated_face_slots: &[i64],
 ) {
-    let cadmpeg_ir::features::selections::FaceSelection::Native(native) = selection else {
+    let crate::design::face_resolve::FaceSelection::Native(native) = selection else {
         return;
     };
     if native == &scope.id {
@@ -385,13 +385,13 @@ pub(super) fn bind_face_selection(
                 }),
                 _ => true,
             };
-        if let Some(resolved) = crate::design::feature_project::direct_face_selection(
+        if let Some(resolved) = crate::design::face_resolve::direct_face_selection(
             scope,
             operands.iter().filter(selected),
         ) {
             if !matches!(
                 resolved,
-                cadmpeg_ir::features::selections::FaceSelection::Native(_)
+                crate::design::face_resolve::FaceSelection::Native(_)
             ) {
                 *selection = resolved;
             }
@@ -495,80 +495,10 @@ pub(super) fn bind_face_selection(
         faces.push(candidate.clone());
     }
     if !faces.is_empty() {
-        *selection = cadmpeg_ir::features::selections::FaceSelection::Resolved {
+        *selection = crate::design::face_resolve::FaceSelection::Resolved {
             faces,
             native: native.to_owned(),
         };
-    }
-}
-
-pub(super) fn bind_body_recipe_face_selection(
-    selection: &mut cadmpeg_ir::features::selections::FaceSelection,
-    feature_id: &cadmpeg_ir::features::FeatureId,
-    previous_state_id: i64,
-    scope: &crate::records::feature::scope::DesignParameterScope,
-    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-    operands: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand],
-) {
-    use cadmpeg_ir::features::selections::FaceSelection;
-
-    let FaceSelection::Native(native) = selection else {
-        return;
-    };
-    let mut matching_groups = groups.iter().filter(|group| {
-        group.id == *native
-            && group.scope_record_index == scope.record_index
-            && group.role() == DesignOperandRole::ROLE_0X5
-            && crate::ids::native_stream(&group.id) == crate::ids::native_stream(&scope.id)
-    });
-    let Some(group) = matching_groups.next() else {
-        return;
-    };
-    if matching_groups.next().is_some() || group.members().is_empty() {
-        return;
-    }
-    let stream = crate::ids::native_stream(&scope.id);
-    let mut slots = Vec::new();
-    for (ordinal, record_index) in group
-        .members()
-        .iter()
-        .map(|member| &member.value)
-        .enumerate()
-    {
-        let Ok(ordinal) = u32::try_from(ordinal) else {
-            return;
-        };
-        let mut matching_operands = operands.iter().filter(|operand| {
-            operand.owner.group() == Some((group.record_index, ordinal))
-                && operand.record_index() == *record_index
-                && crate::ids::native_stream(&operand.id) == stream
-        });
-        let Some(operand) = matching_operands.next() else {
-            return;
-        };
-        if matching_operands.next().is_some() {
-            return;
-        }
-        let Some(slot) = operand.resolved_face_slot else {
-            return;
-        };
-        if !slots.contains(&slot) {
-            slots.push(slot);
-        }
-    }
-    let prefix = crate::ids::feature_input_prefix(feature_id, previous_state_id);
-    let state = crate::ids::history_input_state_id(&prefix);
-    let mut faces = Vec::new();
-    for slot in slots {
-        let face = crate::ids::history_input_face_id(&prefix, slot);
-
-        faces.push(face);
-    }
-    let native = native.to_owned();
-    if let Ok(historical) =
-        cadmpeg_ir::features::selections::FaceSelection::historical(state, faces, native)
-    {
-        *selection = historical;
     }
 }
 
@@ -1513,8 +1443,8 @@ pub(crate) fn bind_mirror_selection_planes(
             continue;
         }
         let (Some(origin), Some(normal)) = (
-            cadmpeg_ir::features::geometry::FinitePoint3::new(plane.origin),
-            cadmpeg_ir::features::geometry::FiniteVector3::new(plane.normal),
+            cadmpeg_ir::units::FinitePoint3::new(plane.origin),
+            cadmpeg_ir::units::FiniteVector3::new(plane.normal),
         ) else {
             continue;
         };
@@ -1743,25 +1673,6 @@ pub(crate) fn design_geometry_origin_plane(ordinal: usize) -> Option<HistoricalM
         origin: cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
         normal,
     })
-}
-
-/// Model-space frame of a Design Geometry origin plane: the XY, XZ, and YZ
-/// planes take u axes `+x`, `+z`, and `+y`.
-pub(crate) fn design_geometry_origin_plane_frame(
-    ordinal: usize,
-) -> Option<cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame> {
-    let u_axis = match ordinal {
-        0 => cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-        1 => cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-        2 => cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-        _ => return None,
-    };
-    let plane = design_geometry_origin_plane(ordinal)?;
-    cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-        plane.origin,
-        plane.normal,
-        u_axis,
-    )
 }
 
 pub(super) fn historical_mirror_plane(
@@ -2841,95 +2752,4 @@ fn historical_identity_faces(
         faces.insert(face);
     }
     faces
-}
-
-pub(super) fn feature_selected_input_state_id(
-    feature: &cadmpeg_ir::features::Feature,
-) -> Option<i64> {
-    use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let parse_state = |state: &cadmpeg_ir::ids::FeatureInputTopologyId| {
-        state
-            .as_str()
-            .rsplit_once(':')
-            .and_then(|(_, s)| s.parse::<i64>().ok())
-    };
-    let op = match feature.evaluation.definition() {
-        FeatureDefinition::Operation(op) => op,
-        FeatureDefinition::PostProcess { operation, .. } => operation,
-    };
-    match op {
-        FeatureOperation::BaseFeature {
-            bodies: BodySelection::Historical { state, .. },
-        } => {
-            return parse_state(state);
-        }
-        FeatureOperation::Fillet { groups } => {
-            for g in groups {
-                if let EdgeSelection::Historical { state, .. }
-                | EdgeSelection::HistoricalPartial { state, .. } = &g.edges
-                {
-                    if let Some(id) = parse_state(state) {
-                        return Some(id);
-                    }
-                }
-            }
-        }
-        FeatureOperation::Chamfer { groups, .. } => {
-            for g in groups {
-                if let EdgeSelection::Historical { state, .. }
-                | EdgeSelection::HistoricalPartial { state, .. } = &g.edges
-                {
-                    if let Some(id) = parse_state(state) {
-                        return Some(id);
-                    }
-                }
-            }
-        }
-        FeatureOperation::SplitBody {
-            targets:
-                BodySelection::Historical { state, .. } | BodySelection::HistoricalSet { state, .. },
-            ..
-        } => {
-            if let Some(id) = parse_state(state) {
-                return Some(id);
-            }
-        }
-        FeatureOperation::SplitFace { targets, tool, .. } => {
-            for selection in std::iter::once(targets).chain(match tool {
-                cadmpeg_ir::features::direct_edit::SplitFaceTool::Faces(faces) => Some(faces),
-                _ => None,
-            }) {
-                if let FaceSelection::Historical { state, .. }
-                | FaceSelection::HistoricalPartial { state, .. } = selection
-                {
-                    if let Some(id) = parse_state(state) {
-                        return Some(id);
-                    }
-                }
-            }
-        }
-        FeatureOperation::Shell {
-            removed_faces,
-            bodies,
-            ..
-        } => {
-            if let FaceSelection::Historical { state, .. } = removed_faces {
-                if let Some(id) = parse_state(state) {
-                    return Some(id);
-                }
-            }
-            if let Some(
-                BodySelection::Historical { state, .. }
-                | BodySelection::HistoricalSet { state, .. },
-            ) = bodies
-            {
-                if let Some(id) = parse_state(state) {
-                    return Some(id);
-                }
-            }
-        }
-        _ => {}
-    }
-    None
 }

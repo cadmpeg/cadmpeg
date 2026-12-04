@@ -142,8 +142,8 @@ fn assert_tolerance(name: &str, tolerance: Option<f64>, expected: f64) {
     );
 }
 
-fn assert_valid(ir: &CadIr, losses: Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let validation = cadmpeg_ir::validate_neutral(ir, losses).expect("validate the neutral model");
+fn assert_valid(ir: &CadIr) {
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -256,7 +256,7 @@ fn each_part_carries_its_own_context_uncertainty() {
         );
     }
     assert_no_ambiguity(&result.report().losses);
-    assert_valid(ir, result.report().losses.clone());
+    assert_valid(ir);
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn a_single_context_sets_the_document_tolerance_only() {
         .iter()
         .all(|vertex| vertex.tolerance.is_none()));
     assert_no_ambiguity(&result.report().losses);
-    assert_valid(ir, result.report().losses.clone());
+    assert_valid(ir);
 }
 
 #[test]
@@ -415,7 +415,7 @@ fn a_context_of_two_uncertainties_reports_the_value_its_body_does_not_carry() {
         )),
         "{message}"
     );
-    assert_valid(ir, losses.clone());
+    assert_valid(ir);
 }
 
 /// One solid box listed by one `ADVANCED_BREP_SHAPE_REPRESENTATION` per
@@ -502,7 +502,7 @@ fn kept_and_ambiguity(records: &str, kept: f64) -> String {
         .filter(|loss| loss.code == StepLossCode::UncertaintyLengthAmbiguous.kind())
         .collect::<Vec<_>>();
     assert_eq!(ambiguous.len(), 1, "{losses:#?}");
-    assert_valid(ir, losses.clone());
+    assert_valid(ir);
     ambiguous[0].message.clone()
 }
 

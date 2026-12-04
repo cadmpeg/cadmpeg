@@ -13,13 +13,11 @@ use crate::native::attach::feature_projection::simple_hole_operations;
 use crate::native::attach::feature_projection::HolePackageSources;
 use crate::native::attach::feature_projection::HoleProjection;
 use crate::native::attach::feature_projection::{label_definition, LabelSources};
-use crate::native::attach::native_result_body_identity;
 use crate::native::attach::resolve_rm_source_color_bindings;
 use crate::native::attach::sketch_id;
 use crate::native::attach::AnnotationBuilder;
 use crate::native::attach::BodyId;
 use crate::native::attach::CadIr;
-use crate::native::attach::FeatureId;
 use crate::native::attach::RmSourceColorBinding;
 use crate::native::attach::SketchSources;
 use crate::native::history::BodyWriterHistory;
@@ -608,6 +606,7 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
         unit: crate::native::om::ExpressionUnit::Millimeter,
         expression: text.to_string(),
         value: None,
+        cached_value: None,
         source_entry: "entry".to_string(),
         source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
             .unwrap(),
@@ -706,6 +705,7 @@ fn nx_native_feature_parameters_match_the_backward_expression_scan() {
         unit: crate::native::om::ExpressionUnit::Millimeter,
         expression: format!("{text}"),
         value: None,
+        cached_value: None,
         source_entry: "entry".to_string(),
         source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
             .unwrap(),
@@ -754,46 +754,6 @@ fn nx_multi_instance_output_projects_as_an_unresolved_pattern() {
 }
 
 #[test]
-fn boolean_target_is_an_independent_intermediate_result_writer() {
-    use crate::native::features::{
-        FeatureBodyReference, FeatureBooleanKind, FeatureBooleanOperation,
-    };
-
-    let boolean = FeatureBooleanOperation {
-        id: "nx:test:boolean#0".into(),
-        operation_label: "nx:test:operation#0".into(),
-        kind: FeatureBooleanKind::Unite,
-        target: crate::test_support::native_references::boolean_reference(7, 1),
-        tools: vec![crate::test_support::native_references::boolean_reference(
-            8, 2,
-        )],
-        source_offset: 0,
-    };
-    assert_eq!(
-        native_result_body_identity(None, Some(&boolean)),
-        Some((
-            cadmpeg_core::nonblank_literal!("nx:test:boolean#0:target"),
-            "nx:test:boolean#0".into(),
-        ))
-    );
-
-    let primary = FeatureBodyReference {
-        ordinal: None,
-        id: "nx:test:primary#0".into(),
-        operation_label: boolean.operation_label.clone(),
-        body: crate::om::reference_index::FeatureReferenceToken::from_wire(7, &[7]).unwrap(),
-        source_offset: 3,
-    };
-    assert_eq!(
-        native_result_body_identity(Some(&primary), Some(&boolean)),
-        Some((
-            cadmpeg_core::nonblank_literal!("nx:test:primary#0"),
-            "nx:test:primary#0".into(),
-        ))
-    );
-}
-
-#[test]
 fn boolean_target_output_requires_one_resolved_segment_body() {
     use cadmpeg_ir::ids::BodyId;
 
@@ -813,12 +773,12 @@ fn boolean_target_output_requires_one_resolved_segment_body() {
 
 #[test]
 fn topology_inferred_hole_axis_is_not_an_authored_direction() {
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
     let position = HolePosition::Axis {
         origin: FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
-        axis: FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        axis: NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
     };
     for label in ["SIMPLE HOLE", "HOLE PACKAGE"] {
         let sources = LabelSources {
@@ -910,8 +870,7 @@ fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
         ));
         assert!(!extrude_makes_new_body(&history, Some(7), None, &[]));
 
-        let prior =
-            FeatureId::mint("synthetic:test:id#prior-offset-writer").expect("identity grammar");
+        let prior = cadmpeg_ir::design::ids::FeatureId::mint("nx:test:feature#prior").unwrap();
         let offset_body = "store:block#7";
         let mut offset_history = BodyWriterHistory::default();
         offset_history.record_writer(None, Some(offset_body), &[], &prior);
@@ -933,5 +892,3 @@ fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
 mod colors;
 
 mod body_selection;
-
-mod parameter_projection;

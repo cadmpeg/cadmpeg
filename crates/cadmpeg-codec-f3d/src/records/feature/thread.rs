@@ -395,12 +395,6 @@ impl DesignThreadNominalSize {
     pub(crate) fn value(&self) -> Option<f64> {
         nominal_size_value(&self.0)
     }
-
-    /// Whether the size is a decimal: a fraction names a size in the units
-    /// of its profile.
-    pub(crate) fn is_decimal(&self) -> bool {
-        !self.0.contains('/')
-    }
 }
 
 /// Thread profile angle between the flanks, in degrees.
@@ -419,10 +413,6 @@ impl DesignThreadAngle {
     /// The angle in degrees.
     pub(crate) fn degrees(self) -> f64 {
         self.0
-    }
-
-    pub(crate) fn is_sixty(self) -> bool {
-        self.0.to_bits() == Self::SIXTY.0.to_bits()
     }
 }
 

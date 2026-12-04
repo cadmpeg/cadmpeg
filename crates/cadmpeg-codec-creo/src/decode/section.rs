@@ -7,13 +7,13 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::uniqueness::exactly_one;
 
@@ -246,8 +246,6 @@ pub(super) struct SectionEntity {
     pub(super) construction: bool,
     /// The point records of the curve's start and end, or of a point itself.
     pub(super) endpoint_refs: Vec<String>,
-    /// The solved curve record of a saved curve.
-    pub(super) geometry_ref: Option<String>,
     pub(super) native_ref: Option<String>,
 }
 
@@ -342,7 +340,7 @@ impl Section {
 pub(super) mod test_support {
     use super::{Section, SectionCurve, SectionEntity, SectionGeometry, SectionUse};
     use crate::decode::source_carriers::SourceUnitCarriers;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
     pub(in crate::decode) fn entity(
         id: &SketchEntityId,
@@ -353,7 +351,6 @@ pub(super) mod test_support {
             geometry,
             construction: false,
             endpoint_refs: Vec::new(),
-            geometry_ref: None,
             native_ref: None,
         }
     }
@@ -396,10 +393,10 @@ pub(super) mod test_support {
 mod tests {
     use super::{SectionCurve, SectionEntity, SectionFrame, SectionGeometry};
     use cadmpeg_core::CodecError;
+    use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, Length, PositiveReal};
-    use cadmpeg_ir::sketches::SketchEntityId;
 
     const INCH: f64 = 25.4;
     const EPS: f64 = 1.0e-12;
@@ -419,7 +416,6 @@ mod tests {
                 geometry,
                 construction: false,
                 endpoint_refs: Vec::new(),
-                geometry_ref: None,
                 native_ref: None,
             },
             PositiveReal::new(INCH),

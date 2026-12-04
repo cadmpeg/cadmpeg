@@ -384,8 +384,8 @@ fn decode_retains_outer_object_graph_order_and_references() {
             && loss.message.contains("1 design object(s)")
             && loss.message.contains("2 object-graph field record(s)")
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation
         .findings
         .iter()
@@ -484,7 +484,7 @@ fn decode_retains_catalog_schema_names_without_promoting_features() {
     assert_eq!(native.catalogs[0].entries[6].value, "GSMLoft");
     assert_eq!(native.catalogs[0].entries[7].value, "GSMPointBetweenValues");
     assert_eq!(native.catalogs[0].entries[8].value, "GSMPlaneAngle");
-    assert!(decoded.ir().model.features.is_empty());
+    assert!(decoded.ir().design.features.is_empty());
 }
 
 #[test]

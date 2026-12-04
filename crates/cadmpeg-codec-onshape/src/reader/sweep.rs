@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -158,12 +158,9 @@ pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Ope
             ));
         }
     }
-    let (profile, path) = operands(feature, "profiles", inputs)?;
-    Ok(Operation::Sweep {
-        profile,
-        path,
-        op: features::operation(feature)?,
-    })
+    operands(feature, "profiles", inputs)?;
+    features::operation(feature)?;
+    Ok(Operation::Sweep)
 }
 
 pub(super) fn operands(

@@ -22,10 +22,10 @@ use cadmpeg_ir::design::evaluation::{
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::MainLine;
@@ -108,10 +108,6 @@ pub(in crate::design_v11) struct Joins<'a> {
 }
 
 impl Joins<'_> {
-    pub(in crate::design_v11) fn native_ref(&self) -> Option<String> {
-        native_ref(self.active.as_ref()?.stored)
-    }
-
     pub(in crate::design_v11) fn earlier(&self, feature: &FeatureId) -> bool {
         self.active
             .as_ref()
@@ -255,7 +251,6 @@ pub(in crate::design_v11) fn states(
         let Some(stored) = sources.marks.get(&key) else {
             continue;
         };
-        evaluation.native_ref = native_ref(stored);
         let configuration_index = index(Some(&configuration.id))?;
         let Some(mut joined) = joined(&configuration_index, stored, sources.lanes) else {
             if has_earlier_marks(stored) {
@@ -320,13 +315,6 @@ pub(in crate::design_v11) fn states(
     Ok(between)
 }
 
-fn native_ref(stored: &StoredSite<'_>) -> Option<String> {
-    stored
-        .chain
-        .as_ref()
-        .map(|chain| format!("PMARK {}", chain.current))
-}
-
 fn configuration_site<'a>(
     sources: &Sources<'a>,
     configuration: &DesignConfiguration,
@@ -336,7 +324,9 @@ fn configuration_site<'a>(
         .histories
         .iter()
         .flat_map(|history| &history.configurations)
-        .find(|record| Some(&record.id) == configuration.native_ref.as_ref())
+        .find(|record| {
+            Some(record.id.as_str()) == configuration.native_ref.as_ref().map(Identity::as_str)
+        })
         .and_then(crate::records::Configuration::partition_index)
         .and_then(|index| usize::try_from(index).ok());
     let partitions = || {
@@ -679,7 +669,7 @@ impl Reader<'_, '_> {
                 of: Evaluated::State(Position::After(Member::Feature(feature))),
                 status: end.status,
                 content: Some(content),
-                native_ref: Some(format!("PMARK {mark}")),
+                native_ref: None,
             });
             depth += 1;
         }

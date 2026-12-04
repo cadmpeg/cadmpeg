@@ -2,7 +2,6 @@
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed, Sheet, SheetSize, View};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{
@@ -10,6 +9,7 @@ use cadmpeg_ir::pmi::{
     PresentationForm, TextAnchor, VerticalAnchor,
 };
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::Exactness;
 
@@ -655,6 +655,7 @@ fn a_dot_on_a_page_is_a_note_on_its_sheet() {
     );
     assert!(shown
         .native_ref
-        .as_deref()
+        .as_ref()
+        .map(Identity::as_str)
         .is_some_and(|record| record.starts_with("rhino:document:text_dot#")));
 }

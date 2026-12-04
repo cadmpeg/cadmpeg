@@ -1717,7 +1717,7 @@
         },
         "native_ref": {
           "description": "The native record this binding was projected from.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -2112,7 +2112,7 @@
         },
         "native_ref": {
           "description": "The arrangement's native record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -2360,9 +2360,9 @@
           "$ref": "#/$defs/AssetContent"
         },
         "native_ref": {
-          "description": "Full-fidelity source record or container-entry identity.",
-          "type": "string",
-          "default": null
+          "description": "Native record the asset projects.",
+          "default": null,
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -7786,6 +7786,10 @@
                   "description": "The container's identity.",
                   "$ref": "#/$defs/ContainerId"
                 },
+                "name": {
+                  "description": "The user-visible name the source stores, `None` where the source\nstores none or the decoder reads none.",
+                  "type": "string"
+                },
                 "kind": {
                   "description": "What the ordered container is.",
                   "$ref": "#/$defs/OrderedKind"
@@ -7842,6 +7846,10 @@
                 "id": {
                   "description": "The container's identity.",
                   "$ref": "#/$defs/ContainerId"
+                },
+                "name": {
+                  "description": "The user-visible name the source stores, `None` where the source\nstores none or the decoder reads none.",
+                  "type": "string"
                 },
                 "kind": {
                   "description": "What the unordered container is.",
@@ -8931,7 +8939,7 @@
         },
         "native_ref": {
           "description": "The source's record of the state.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -11195,7 +11203,7 @@
         },
         "native_ref": {
           "description": "Format-native record supplying the quantity.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -12841,7 +12849,7 @@
       ]
     },
     "Design": {
-      "description": "The design class's arenas: scopes, containers, features, sketches,\nparameters, spreadsheets, programs, configurations, arrangements,\npublications, and evaluations, and the names of the current\ngeometry.\n\nA record here keeps the id of the `model` record it restates, so\nthe design arenas are a namespace of their own.",
+      "description": "The design class's arenas: scopes, containers, features, sketches,\nparameters, spreadsheets, programs, configurations, arrangements,\npublications, and evaluations, and the names of the current\ngeometry.\n\nA scope shares the id of its product definition; the design arenas\nare a namespace of their own.",
       "type": "object",
       "properties": {
         "scopes": {
@@ -13045,7 +13053,7 @@
         },
         "native_ref": {
           "description": "The configuration's native record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -13140,7 +13148,7 @@
         },
         "native_ref": {
           "description": "The record that gives the parameter its identity.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -16783,8 +16791,8 @@
           "$ref": "#/$defs/StateContent"
         },
         "native_ref": {
-          "description": "The source's record of the state, so a writer to the same codec\nre-emits the chain from it.",
-          "type": "string"
+          "description": "The source's record of the state.",
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -18063,7 +18071,7 @@
         },
         "native_ref": {
           "description": "The feature's native record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -18099,7 +18107,7 @@
       ]
     },
     "FeatureId": {
-      "description": "Identifies a neutral construction feature.",
+      "description": "Identifies a design feature.",
       "$ref": "#/$defs/Identity"
     },
     "FeatureOperation": {
@@ -21023,7 +21031,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -28985,7 +28993,7 @@
         },
         "native_ref": {
           "description": "The native record that holds the link.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false
@@ -31752,7 +31760,7 @@
       ]
     },
     "Model": {
-      "description": "Product structure, presentation, physics, assets, drawings, PMI, and the design records that build the model, connected by typed IDs.",
+      "description": "Product structure, presentation, physics, assets, drawings, and PMI, connected by typed IDs.",
       "type": "object",
       "properties": {
         "assets": {
@@ -34203,7 +34211,7 @@
         },
         "native_ref": {
           "description": "Format-native object supplying this occurrence.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -34718,7 +34726,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -39294,7 +39302,7 @@
         },
         "native_ref": {
           "description": "The native record of the constraint.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -39363,7 +39371,7 @@
         },
         "native_ref": {
           "description": "The native record of the entity.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -41183,7 +41191,7 @@
         },
         "native_ref": {
           "description": "The native record that supplies the annotation.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         },
         "native_options": {
           "description": "Source facts whose meaning is not established, and typed facts whose\ncarrier is unread.",
@@ -42298,10 +42306,6 @@
           "items": {
             "$ref": "#/$defs/PointChannel"
           }
-        },
-        "native_ref": {
-          "description": "Identifier of the full-fidelity source record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -43286,7 +43290,7 @@
         },
         "native_ref": {
           "description": "Identifier of the full-fidelity source record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -43326,7 +43330,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -46870,7 +46874,7 @@
         },
         "native_ref": {
           "description": "Format-native object supplying this definition.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -47069,7 +47073,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -52745,7 +52749,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -53529,7 +53533,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to the rule record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -53834,7 +53838,7 @@
         },
         "native_ref": {
           "description": "The native record of the sketch.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -55930,7 +55934,7 @@
         },
         "native_ref": {
           "description": "The native record of the sketch.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -55988,7 +55992,7 @@
         },
         "native_ref": {
           "description": "The native record of the constraint.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -56061,7 +56065,7 @@
         },
         "native_ref": {
           "description": "The native record of the entity.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -58288,7 +58292,7 @@
         },
         "native_ref": {
           "description": "The sheet's native record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,
@@ -59854,7 +59858,7 @@
             },
             "native_ref": {
               "description": "The native record that holds the link.",
-              "type": "string"
+              "$ref": "#/$defs/Identity"
             }
           },
           "additionalProperties": false,
@@ -65060,7 +65064,7 @@
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
-          "type": "string"
+          "$ref": "#/$defs/Identity"
         }
       },
       "additionalProperties": false,

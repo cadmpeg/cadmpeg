@@ -12,6 +12,7 @@ use cadmpeg_ir::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateDelta,
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
@@ -20,8 +21,6 @@ use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, PointId, ProductDefinitionId, SurfaceId, UnknownId};
@@ -29,6 +28,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, BodyKind, Point};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
@@ -118,6 +118,11 @@ fn operation(name: &str) -> FeatureOperation {
         _ if name.starts_with("joint") => family(OperationFamily::Joint),
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
         _ if name.starts_with("group") => family(OperationFamily::RigidGroup),
+        _ if name.starts_with("cut") => FeatureOperation::Native {
+            kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "CutPaste").expect("a codec name"),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        },
         _ if name.starts_with("component") => FeatureOperation::Native {
             kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "NewComponent")
                 .expect("a codec name"),
@@ -228,6 +233,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let sources = super::super::Sources {
         records: &super::super::records::Records::default(),
         sketches: &crate::design::sketches::Sketches::default(),
+        parameters: &[],
         scan: &scan,
         scope_histories: &scope_histories,
         history_owners: &history_owners,
@@ -663,8 +669,14 @@ fn a_later_feature_that_changes_an_earlier_body_gives_each_earlier_state_its_own
     };
     assert_eq!(b.of, after("b"));
     assert_eq!(a.of, after("a"));
-    assert_eq!(b.native_ref.as_deref(), Some("f3d:asm:state#2"));
-    assert_eq!(a.native_ref.as_deref(), Some("f3d:asm:state#1"));
+    assert_eq!(
+        b.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#2")
+    );
+    assert_eq!(
+        a.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#1")
+    );
     let (base, delta) = content(b);
     assert_eq!(*base, StateBase::Current(design.scope.at.clone()));
     assert!(delta.records.bodies.is_empty());
@@ -924,6 +936,33 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
 }
 
 #[test]
+fn the_state_before_a_cut_paste_names_the_unread_occurrence_membership() {
+    let design = design(&["a", "cut", "c"], "c", Vec::new());
+    let outcome = run(
+        &design,
+        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
+        &[Stored {
+            name: "BREP.x",
+            states: &[1, 2],
+        }],
+        &[Ok(read(
+            2,
+            points(vec![point("p", 2.0)]),
+            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
+        ))],
+        &[Consumed::default()],
+        &no_fidelity(),
+    );
+    let loss = outcome
+        .losses
+        .iter()
+        .find(|loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind())
+        .expect("unread occurrence membership");
+    assert!(loss.message.contains(feature_id("cut").as_str()));
+    assert!(loss.message.contains(feature_id("a").as_str()));
+}
+
+#[test]
 fn the_states_before_a_joint_whose_state_is_not_read_take_the_current_poses_with_a_loss() {
     let design = design(&["a", "joint", "c"], "c", Vec::new());
     let outcome = run(
@@ -1080,7 +1119,13 @@ fn the_one_item_with_no_scope_tail_between_two_items_whose_states_do_not_meet_ta
         panic!("two evaluations: {:#?}", outcome.evaluations);
     };
     assert_eq!([&holes.of, &a.of], [&after("holes"), &after("a")]);
-    assert_eq!(holes.native_ref.as_deref(), Some("f3d:asm:state#2"));
+    assert_eq!(
+        holes
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#2")
+    );
     assert_eq!(content(holes).1.records.points, [point("p", 2.0)]);
     assert_eq!(content(a).1.records.points, [point("p", 1.0)]);
     let [loss] = outcome.losses.as_slice() else {
@@ -1457,7 +1502,10 @@ fn the_walk_of_a_history_starts_at_the_state_after_its_last_item() {
         [&d.of, &c.of, &b.of, &a.of],
         [&after("d"), &after("c"), &after("b"), &after("a")]
     );
-    assert_eq!(d.native_ref.as_deref(), Some("f3d:asm:state#6"));
+    assert_eq!(
+        d.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
+        Some("f3d:asm:state#6")
+    );
     let (base, delta) = content(d);
     assert_eq!(*base, StateBase::Current(design.scope.at.clone()));
     assert_eq!(delta.records.points, [point("p", 6.0)]);

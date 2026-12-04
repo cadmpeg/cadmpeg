@@ -11,13 +11,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{record_residual_unavailable, value_unwritable};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::DesignConfiguration as Configuration;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::configuration_table::Written;
 use super::presentation::{GeneratedDesignRegistry, TypeRow};
 use super::records::{encode_configuration_root, EncodedDesignBulkStream};
-use crate::design::configurations::root_document;
+use crate::design::configurations::{root_document, Configuration};
 use crate::records::configuration::table::{rename_ids, ConfigurationTable};
 use crate::records::configuration::{DesignConfiguration, ID_WIDTH};
 

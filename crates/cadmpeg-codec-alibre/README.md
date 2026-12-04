@@ -8,11 +8,17 @@ body as a Spatial ACIS binary stream, which the codec decodes through
 
 <!-- generated: capability alibre -->
 
-Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-adprt)).
+Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-ad_prt)).
 
 <!-- /generated: capability alibre -->
 
 The format specification is `docs/formats/alibre.md` in the cadmpeg repository.
+
+## Install
+
+```sh
+cargo add cadmpeg-codec-alibre cadmpeg-ir cadmpeg-core
+```
 
 ```no_run
 use std::fs::File;

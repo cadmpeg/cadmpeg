@@ -8,9 +8,7 @@
 //! re-monomorphized inside unoptimized downstream crates.
 
 use std::cell::{Cell, RefCell};
-use std::collections::hash_map::DefaultHasher;
 use std::fmt::Display;
-use std::hash::Hasher;
 
 use serde::ser::{
     Serialize, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple,
@@ -21,46 +19,6 @@ use sha2::{Digest as _, Sha256};
 use crate::decode::{DecodeContext, DepthGuard, ResourceLimit};
 use crate::serde_erase::{serialize_with, SerAdapter, SerError};
 use crate::CodecError;
-
-/// Non-generic `DefaultHasher` wrapper compiled inside `cadmpeg-core` so
-/// unoptimized downstream crates hash record content without unoptimized
-/// `SipHash` instantiations.
-#[derive(Default)]
-pub struct ContentHasher(DefaultHasher);
-
-impl ContentHasher {
-    /// Creates a new hasher initialized with the default `SipHash` keys.
-    #[must_use]
-    pub fn new() -> Self {
-        Self(DefaultHasher::new())
-    }
-}
-
-impl Hasher for ContentHasher {
-    fn finish(&self) -> u64 {
-        self.0.finish()
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        self.0.write(bytes);
-    }
-
-    fn write_u8(&mut self, i: u8) {
-        self.0.write_u8(i);
-    }
-
-    fn write_u64(&mut self, i: u64) {
-        self.0.write_u64(i);
-    }
-
-    fn write_i64(&mut self, i: i64) {
-        self.0.write_i64(i);
-    }
-
-    fn write_usize(&mut self, i: usize) {
-        self.0.write_usize(i);
-    }
-}
 
 /// How a pretty-JSON walk writes floating-point numbers.
 #[derive(Clone, Copy)]

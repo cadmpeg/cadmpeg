@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{FeatureId as IrFeatureId, ParameterId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId as IrFeatureId, ParameterId};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
@@ -15,7 +15,6 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
-use crate::decode::arenas::ArenaCopy;
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{CoordinateFrame, Helix, HelixAxis, Operation};
 use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
@@ -148,8 +147,8 @@ fn curve_expression_helix_operation(
     Some(Operation::Helix(Helix {
         axis: HelixAxis::Placed {
             origin: *helix_payload.center(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(axis.get())?,
-            reference: cadmpeg_ir::features::geometry::FeatureDirection3::new(reference)?,
+            direction: cadmpeg_ir::units::NonzeroVector3::new(axis.get())?,
+            reference: cadmpeg_ir::units::NonzeroVector3::new(reference)?,
             radius: helix.radius,
             pitch: cadmpeg_ir::scalar::NonZeroLength::new(axial_pitch)?,
         },
@@ -367,54 +366,27 @@ fn curve_expression_emitted_ordinals(
     Ok(emitted)
 }
 
-fn curve_expression_source_text(lines: &[crate::curve::CurveExpressionLine]) -> String {
-    let mut text = String::new();
-    for (index, line) in lines.iter().enumerate() {
-        if index > 0 {
-            text.push('\n');
-        }
-        text.push_str(&line.text);
-    }
-    text
-}
-
-/// The names an assignment reads that name no parameter of the model, more
-/// than one assignment, and an assignment that closes a cycle.
-fn curve_expression_unresolved_names(
+/// The names an assignment reads whose assignment closes a cycle.
+fn curve_expression_cyclic_names(
     assignment: &crate::curve::CurveExpressionAssignment,
     assignment_ordinal: usize,
     indices: &AssignmentIndices,
-    dimension_parameters: &BTreeMap<String, ParameterId>,
     cyclic_edges: &HashSet<(usize, usize)>,
-) -> [Vec<String>; 3] {
-    let names = |include: &dyn Fn(&str) -> bool| {
-        assignment
-            .dependencies
-            .iter()
-            .filter(|name| include(&name.to_ascii_lowercase()))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let external = names(&|key| {
-        key != "t" && !indices.by_name.contains_key(key) && !dimension_parameters.contains_key(key)
-    });
-    let ambiguous = names(&|key| matches!(indices.by_name.get(key), Some(None)));
-    let mut cyclic = names(&|key| {
-        indices
-            .unique
-            .get(key)
-            .is_some_and(|dependency| cyclic_edges.contains(&(assignment_ordinal, *dependency)))
-    });
+) -> Vec<String> {
+    let mut cyclic = assignment
+        .dependencies
+        .iter()
+        .filter(|name| {
+            indices
+                .unique
+                .get(&name.to_ascii_lowercase())
+                .is_some_and(|dependency| cyclic_edges.contains(&(assignment_ordinal, *dependency)))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
     cyclic.sort_unstable();
     cyclic.dedup();
-    [external, ambiguous, cyclic]
-}
-
-fn curve_expression_feature_labels(entity_id: u32) -> (String, String) {
-    (
-        format!("Curve Equation {entity_id}"),
-        "crv_fr_eqn".to_owned(),
-    )
+    cyclic
 }
 
 fn curve_expression_parameter_dependencies(
@@ -473,22 +445,14 @@ pub(super) fn transfer_curve_expression_features(
     dimension_parameters: &BTreeMap<String, ParameterId>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let ordinal_base = source_carriers
-        .features()
-        .iter()
-        .map(|feature| feature.copy.ordinal)
-        .max()
-        .map_or(0, |value| value + 1);
     let mut transferred_parameter_count = 0;
-    for (expression_ordinal, record) in scan
+    for record in scan
         .curves
         .expressions
         .iter()
         .filter(|record| !record.backup)
-        .enumerate()
     {
         let source_section = source_section(scan, record.offset);
-        let ordinal = ordinal_base + cadmpeg_core::decode::u64_from_index(expression_ordinal);
         let feature_id = crate::identity::compose_checked::<IrFeatureId>(
             &crate::identity::DEPDB_CURVE_EXPRESSION_FEATURE,
             format_args!("{}-{}", record.entity_id, record.offset),
@@ -503,7 +467,6 @@ pub(super) fn transfer_curve_expression_features(
         };
         let parameter_names = curve_expression_parameter_names(&record.assignments)?;
         let emitted_ordinals = curve_expression_emitted_ordinals(record, &parameter_ordinals)?;
-        let mut source_parameters = Vec::new();
         for (assignment_ordinal, assignment) in record.assignments.iter().enumerate() {
             let Some((_assignment_name, _declared_unit)) = assignment.parameter_target() else {
                 continue;
@@ -563,11 +526,10 @@ pub(super) fn transfer_curve_expression_features(
                 }
                 None => None,
             };
-            let [external, ambiguous, cyclic] = curve_expression_unresolved_names(
+            let cyclic = curve_expression_cyclic_names(
                 assignment,
                 assignment_ordinal,
                 &indices,
-                dimension_parameters,
                 &cyclic_edges,
             );
             source_carriers.admit_parameter(Parameter {
@@ -577,17 +539,13 @@ pub(super) fn transfer_curve_expression_features(
                 name: parameter_name.to_owned(),
                 reading,
                 source: ParameterSource::Assignment {
-                    ordinal: assignment_ordinal,
                     assignment: assignment.clone(),
-                    external,
-                    ambiguous,
                     cyclic,
                 },
                 dependencies,
                 native_ref: curve_expression_record_id(record),
             })?;
             transferred_parameter_count += 1;
-            source_parameters.push(crate::identity::copy_checked_id(parameter_id.as_str())?);
         }
         let helix = crate::curve::expression_helix(ctx, record)?;
         let frame = curve_expression_frame(record);
@@ -647,14 +605,11 @@ pub(super) fn transfer_curve_expression_features(
         let axis_operation = if let Some(operation) = neutral_helix {
             Some(operation)
         } else if let Some(helix) = helix {
-            let axis_id = curve_expression_record_id(record);
             (|| {
                 Some(Operation::Helix(Helix {
                     axis: HelixAxis::Native {
-                        record: cadmpeg_core::text::NonBlankString::new(axis_id)?,
                         radius: helix.radius,
                         rise: Length::new(helix.height.get())?,
-                        pitch: Length::new(helix.height.get() / helix.revolutions.get())?,
                     },
                     revolutions: helix.revolutions,
                     start_angle: helix.start_angle,
@@ -668,8 +623,6 @@ pub(super) fn transfer_curve_expression_features(
             frame: frame.and_then(|([x_axis, y_axis, z_axis], origin)| {
                 CoordinateFrame::new(origin, x_axis, y_axis, z_axis)
             }),
-            entity_id: record.entity_id,
-            assignments: record.assignments.len(),
         });
         annotate(
             annotations,
@@ -680,17 +633,8 @@ pub(super) fn transfer_curve_expression_features(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model features")?;
-        let (label, source_tag) = curve_expression_feature_labels(record.entity_id);
         source_carriers.admit_feature(FeatureRecord {
             native_ref: Some(curve_expression_record_id(record)),
-            copy: ArenaCopy {
-                label: Some(label),
-                ordinal,
-                source_tag: Some(source_tag),
-                source_text: Some(curve_expression_source_text(&record.lines)),
-                source_parameters,
-                ..ArenaCopy::default()
-            },
             ..FeatureRecord::new(feature_id, operation)
         })?;
     }

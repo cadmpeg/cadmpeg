@@ -1082,7 +1082,7 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Question.** Which field of a `moFavoriteHandle_c` decides the length of the bytes after its last `CString`?
 
-**Known.** The tail is a u32 flag word and 50 bytes in most handles; 85 bytes after the flag when bit 16 is set, with u32 `0` and a `CString` more when bit 0 is also set; 52 bytes and a `CString` and 18 bytes more when bit 7 is set. It is absent after a pattern-count dimension's handle and when an object follows at once, and can be 28 bytes before a reference object. Before an extrusion's 76-byte block it is zero bytes: usually 54, 50 at `swVersion` 14000, and 52 in some handles of `swVersion` 16000 and 19000. At `swVersion` 15000 and above, no byte of the handle's first 382 bytes separates the 52 from the 54, so a reader finds the 76-byte block after a run of zero bytes. The 122 or 194 bytes of f64 values seen after handles with flag bits 11 and 15 set are the handle's own view block (resolved 2026-10-21; §2.3). Before a sketch's in-context block the tail can be 52 bytes, told by the list that follows: a chain list, or a group header whose group data a reader would otherwise take for a chain count.
+**Known.** The tail is a u32 flag word and 50 bytes in most handles; 85 bytes after the flag when bit 16 is set, with u32 `0` and a `CString` more when bit 0 is also set; 52 bytes and a `CString` and 18 bytes more when bit 7 is set (14 below `swVersion` 16000, 12 at `swVersion` 13000). It is absent after a pattern-count dimension's handle and when an object follows at once, and can be 28 bytes before a reference object. Before an extrusion's 76-byte block it is zero bytes: usually 54, 50 at `swVersion` 14000, and 52 in some handles of `swVersion` 16000 and 19000. At `swVersion` 15000 and above, no byte of the handle's first 382 bytes separates the 52 from the 54, so a reader finds the 76-byte block after a run of zero bytes. The 122 or 194 bytes of f64 values seen after handles with flag bits 11 and 15 set are the handle's own view block (resolved 2026-10-21; §2.3). Before a sketch's in-context block the tail can be 52 bytes, told by the list that follows: a chain list, or a group header whose group data a reader would otherwise take for a chain count.
 
 **Need.** A writer has to write the tail a handle's reader expects; a wrong length shifts the object index count for the rest of the stream.
 
@@ -1112,13 +1112,13 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 ## 7. Assembly documents
 
-### AS-01. Mate-list record layout
+### AS-01. Mate operand geometry
 
-**Question.** What is the layout of the `moMate*` records in `Contents/Config-N-MatesList` (`sldprt.md` §11.3), and how does each operand bind to its component instance and face?
+**Question.** How does each mate operand (`sldprt.md` §11.3) bind to the face, edge, vertex or reference feature of its component, and where does a mate record store a reference to geometry of the assembly itself?
 
-**Known.** The section holds mate class tokens, mate feature names, instance names `<instance name>@<assembly name>`, the referenced documents' paths, and `SurfIdRep` face references. No field offsets are known.
+**Known.** An operand wrapper class states the kind of geometry: `moPlaneRef_w`, `moCylinderRef_w`, `moLineRef_w`, `moPointRef_w`. A component operand holds an instance name and `SurfIdRep` references. A line operand and a point operand on a body can hold one `SurfIdRep` string, that of one face, and the string can be equal for two different edges of that face. An origin operand is a `moPointRef_w` over a `moCompSketchEntHandle_c`. A reference to a plane of the assembly is not in the operand list. `Contents/3DExperienceExchange2` can hold a MessagePack map for a mate, with `Ref0`, `Ref1` and per-reference entries `target` and `uda0`; it holds no such map for some symmetric and width mates. No offsets of the operand records are known.
 
-**Need.** We must know the layout to transfer a mate as an assembly joint. Without it, the mates transfer only as occurrence placements.
+**Need.** We must know the operand records to transfer a mate as an assembly joint. Without them, the mates stay in native records.
 
 ### AS-02. Component placements of a compound-file assembly
 
@@ -1143,6 +1143,30 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 **Known.** The part decode of such a document gives no body. The streams are not in embedded documents (`sldprt.md` §11.4). Assembly features (cuts, holes) and the cached geometry of mate faces are the candidates.
 
 **Need.** We must know their content to transfer it or to state that it is not model geometry. Without it, the document keeps the part losses that report an untransferred Parasolid model.
+
+### AS-06. Repeated mate class after two or more later classes
+
+**Question.** Which class does a mate record state with a class reference when its list declared two or more mate classes after the first one?
+
+**Known.** The reference is the class-map index (`sldprt.md` §11.3). The header states the index of the first class. The index of a later class depends on every object and class between the two declarations.
+
+**Need.** We must know the records between two mates, to count the class map. Save a list with a coincident, a concentric and a parallel mate and then a second concentric mate, and compare the last class reference with the declarations.
+
+### AS-07. Further mate record fields
+
+**Question.** Where does a mate record store the second limit of a limit mate and the options of the other mate types, and what do the other bytes of the name tail and the u32 at the end of a `moMateCoordinate` record mean?
+
+**Known.** The name tail is 163 bytes (`sldprt.md` §11.3). Its byte at +1 is `0` or `1` and is not the suppression. A `moMateCoordinate` record whose axes are aligned ends with two empty framed strings and u32 `1`.
+
+**Need.** Save pairs of one assembly that differ in one of these controls, and compare the mate records. Without the fields, these options do not transfer.
+
+### AS-08. Dimension flip word
+
+**Question.** Is the flip word at the end of a distance or angle mate record (`sldprt.md` §11.3) the dimension flip of the mate, or a state of the dimension display that follows it?
+
+**Known.** The word is in the bytes after the dimension display object. It is `1` where `FlipDim` of the exchange map is `0`, and `0` where `FlipDim` is `1`. The decoder reads it as the flip and charges `assembly.mate-flip-assumed`.
+
+**Need.** Save one flipped distance mate and change only its dimension display, for example move the dimension text and reverse its arrows. Compare the word.
 
 ### EV-25. Turn sense of a partial revolution
 
@@ -1253,9 +1277,9 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** How does a `moCirPattern_c` whose angle is less than a full turn place its instances, and what does the byte after its axis tail select?
 
-**Known.** The byte follows the circular pattern's axis tail (`sldprt.md` §2.3) and takes the values `0` and `1`. With a full turn the instances lie evenly around the axis for both values. A pattern whose listed angle dimension is `D3` holds the full turn. A pattern whose listed angle dimension is `D2`, with value 90° and 4 instances, places its copies 90° apart, so its angle is the step between neighbours. The decoder reads `D2` below a full turn as that step and leaves `D3` below a full turn unread.
+**Known.** The byte follows the circular pattern's axis tail (`sldprt.md` §2.3) and takes the values `0` and `1`. With a full turn the instances lie evenly around the axis for both values, and the decoder states `Spacing::Fit`. A pattern whose listed angle dimension is `D3` holds the full turn. In one design, a pattern whose listed angle dimension is `D2`, with value 90° and 4 instances, places its copies 90° apart. One design does not establish that a `D2` angle below a full turn is the step between neighbours (Rule H1 of `cadir-v11.md` §3.1 needs three distinct designs), and no stored file holds a `D3` angle below a full turn. Not established: whether an angle below a full turn is the step between neighbours or the angle from the first instance to the last, for either dimension name, and what the byte selects below a full turn. The decoder does not compare the copies in the stored solid with the angle. Below a full turn, and where the angle is not read, it states `Spacing::Native("sldprt:circular_angle")` and keeps the count and the angle as native options under their dimension names (`sldprt:D1`, `sldprt:D2`).
 
-**Need.** Save one profile cut patterned circularly 4 times over 90°, once with equal spacing and once with the instance spacing, each with the pattern direction reversed and not reversed. Compare the angle parameter's name and value, the byte after the axis tail, and the angles of the copies in the stored solid.
+**Need.** Save one profile cut patterned circularly 4 times over 90°, once with equal spacing and once with the instance spacing, each with the pattern direction reversed and not reversed. Compare the angle parameter's name and value, the byte after the axis tail, and the angles of the copies in the stored solid. A reading stated without a check of the stored solid needs agreement in at least three distinct designs.
 
 ### EV-40. The word of a cut-list folder tail
 
@@ -1513,6 +1537,6 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** When the patch of an edited part and its synthesis without the SolidWorks history both refuse the document, which of its edits can the writer write into the stored part, and which edits must it keep as stored?
 
-**Known.** The decoder stamps one codec digest over each kind of record: the neutral features (`sldprt_neutral_feature_local_sha256`), the neutral parameters (`sldprt_neutral_parameter_local_sha256`), the neutral configurations (`sldprt_neutral_configuration_local_sha256`), the native feature-history records (`sldprt_native_history_sha256`) and the native parameter entries (`sldprt_native_parameter_sha256`). A moved digest isolates the kind of record that the edit changes. The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
+**Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
