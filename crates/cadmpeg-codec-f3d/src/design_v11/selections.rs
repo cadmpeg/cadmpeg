@@ -37,8 +37,8 @@ pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
 /// A sketch outside the timeline is selected from the current scope.
 pub(super) fn profile_anchor(
     mut selection: cadmpeg_ir::design::selection::OrderedSelection,
-    unordered: &std::collections::BTreeSet<cadmpeg_ir::sketches::SketchId>,
-    entities: &std::collections::BTreeSet<cadmpeg_ir::sketches::SketchEntityId>,
+    unordered: &std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+    entities: &std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchEntityId>,
 ) -> cadmpeg_ir::design::selection::OrderedSelection {
     if let Picks::Named(picks) = &selection.picks {
         if picks.as_slice().iter().any(|pick| match &pick.target {
@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn profiles_of_unordered_sketches_use_current_scope() {
-        let sketch = cadmpeg_ir::sketches::SketchId::mint("f3d:model:sketch#1").unwrap();
+        let sketch = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#1").unwrap();
         let selection = selection(vec![picked(PickTarget::Sketch(sketch.clone()))]).unwrap();
         assert_eq!(
             profile_anchor(
@@ -85,9 +85,9 @@ mod tests {
     }
     #[test]
     fn unordered_profile_entities_and_native_parts_keep_their_targets() {
-        let sketch = cadmpeg_ir::sketches::SketchId::mint("f3d:model:sketch#1").unwrap();
+        let sketch = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#1").unwrap();
         let entity =
-            cadmpeg_ir::sketches::SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap();
+            cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap();
         for target in [
             PickTarget::SketchEntity(entity.clone()),
             PickTarget::Native {
