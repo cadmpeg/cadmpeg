@@ -1055,18 +1055,20 @@ fn resolves_generated_sketch_datum_from_unique_parent_relation() {
         &[other_class_table]
     )
     .is_empty());
-    let datum_table = FeatureEntityTable::new(
-        11,
-        29,
-        vec![datum_entry],
-        &std::collections::BTreeSet::new(),
-        50,
-    );
-    let transforms = resolve(&[definition], &sources, &[datum_table]);
-    assert_eq!(transforms.len(), 1);
-    assert_eq!(transforms[0].normal(), [0.0, -1.0, 0.0]);
-    assert_eq!(transforms[0].u_axis(), [1.0, 0.0, 0.0]);
-    assert_eq!(transforms[0].v_axis(), [0.0, 0.0, 1.0]);
+    for class in [29, 64] {
+        let datum_table = FeatureEntityTable::new(
+            11,
+            class,
+            vec![datum_entry.clone()],
+            &std::collections::BTreeSet::new(),
+            50,
+        );
+        let transforms = resolve(std::slice::from_ref(&definition), &sources, &[datum_table]);
+        assert_eq!(transforms.len(), 1);
+        assert_eq!(transforms[0].normal(), [0.0, -1.0, 0.0]);
+        assert_eq!(transforms[0].u_axis(), [1.0, 0.0, 0.0]);
+        assert_eq!(transforms[0].v_axis(), [0.0, 0.0, 1.0]);
+    }
 }
 
 #[test]

@@ -2539,9 +2539,13 @@ fn feature_geometry_tables(
     Ok(tables)
 }
 
-fn feature_affected_ids(rows: &[FeatureRow], depdb_rows: &[FeatureRow]) -> Vec<FeatureAffectedIds> {
-    let mut records = feature::rows::affected_ids(rows);
-    let depdb_records = feature::rows::affected_ids(depdb_rows);
+fn feature_affected_ids(
+    rows: &[FeatureRow],
+    depdb_rows: &[FeatureRow],
+    entity_tables: &[FeatureEntityTable],
+) -> Vec<FeatureAffectedIds> {
+    let mut records = feature::rows::affected_ids(rows, entity_tables);
+    let depdb_records = feature::rows::affected_ids(depdb_rows, entity_tables);
     records.extend(depdb_records);
     records.as_mut_slice().sort_by_key(|left| left.offset);
     records
@@ -3176,12 +3180,13 @@ pub(crate) fn scan_bytes<'a>(
     let feature_geometry_tables = feature_geometry_tables(&feature_rows, &depdb_recipe_rows)?;
     let feature_loop_history_entries =
         feature::rows::loop_history_entries(&feature_rows, &feature_geometry_tables)?;
-    let feature_affected_ids = feature_affected_ids(&feature_rows, &depdb_recipe_rows);
+    let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows)?;
+    let feature_affected_ids =
+        feature_affected_ids(&feature_rows, &depdb_recipe_rows, &feature_entity_tables);
     let feature_replay_affected_ids = feature::rows::replay_affected_ids(&feature_rows)?;
     let surface_merge_replay_affected_ids =
         feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids)?;
     let feature_loop_restore_directions = feature::rows::loop_restore_directions(&feature_rows);
-    let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows)?;
     let cap_ids = feature_entity_tables
         .iter()
         .filter(|table| {

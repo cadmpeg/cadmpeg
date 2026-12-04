@@ -791,11 +791,7 @@ fn generated_datum_plane_equation(
                     && record.ids.contains(&reference_feature)
                     && exactly_one(entity_tables.iter().filter(|table| {
                         table.feature_id == record.feature_id
-                            && table.table_class_id == 29
-                            && table.entries.len() == 1
-                            && table.entries[0].entity_id == sketch_id
-                            && table.entries[0].class_id() == 0
-                            && table.contains_non_surface_entity_id(sketch_id)
+                            && table.single_generated_datum() == Some(sketch_id)
                     }))
                     .is_some()
             })

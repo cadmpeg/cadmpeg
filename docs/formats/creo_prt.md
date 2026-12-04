@@ -5606,12 +5606,17 @@ containment.
 regeneration-parent table. Its compact integers are modeling feature
 identifiers. Both `parent_table` and `strong_parents` contribute dependency
 edges; neither establishes feature-tree containment.
+An unlabelled two-parent datum replay is admitted only when a named
+two-parent prototype in the same stream establishes its preceding structural
+prefix. Both prototype and replay must name the datum in a unique owned
+single-entry class-zero table. The replay's complete array and terminator must
+identify one unambiguous pair of distinct parent features.
 
 A generated sketch-plane datum is identified by its unique `DatumIds` entry.
 Its section plane is the parent datum other than the `gsec3d` orientation
 reference in the unique `Parents` row containing that orientation-reference
-feature. Its owning feature has a unique single-entry table naming that
-non-surface datum as a class-zero entity.
+feature. Its owning feature has a unique single-entry class-29 or class-64
+table naming that non-surface datum as a class-zero entity.
 An unrelated feature's parent row does not select the section plane.
 
 `dtm_id_tab [f1|f2] f8 <count> f7 <class> fb e2` is followed by exactly

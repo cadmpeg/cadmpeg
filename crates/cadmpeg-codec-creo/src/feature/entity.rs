@@ -25,6 +25,17 @@ pub(crate) struct FeatureEntityTable {
 }
 
 impl FeatureEntityTable {
+    /// A uniquely associated non-surface datum in a supported table class.
+    pub(crate) fn single_generated_datum(&self) -> Option<u32> {
+        let [entry] = self.entries.as_slice() else {
+            return None;
+        };
+        (matches!(self.table_class_id, 29 | 64)
+            && entry.class_id() == 0
+            && self.contains_non_surface_entity_id(entry.entity_id))
+        .then_some(entry.entity_id)
+    }
+
     /// Ordered source-less cap uses of a bounded linear-sweep table.
     pub(crate) fn ordered_extrusion_caps(
         &self,
