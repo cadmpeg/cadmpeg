@@ -10,11 +10,87 @@ use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::history_states::PlacedState;
-use crate::history_records::{AsmDeltaState, AsmHistory};
+use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
 
+/// Reserve work for state chains and cached body lookups.
 // resource-cap: MAX_HISTORY_TAIL_WORK = 4
 const MAX_HISTORY_TAIL_WORK: usize = 1 << 21;
+/// Bound total closure construction and interval proofs in one pass.
+// resource-cap: MAX_HISTORY_TAIL_TOTAL_WORK = 4
+const MAX_HISTORY_TAIL_TOTAL_WORK: usize = 1 << 28;
+
+/// Allow both touch modes to build their cache entries within a fixed ceiling.
+fn tail_work_limit(slots: usize, ceiling: usize) -> usize {
+    slots
+        .checked_mul(2)
+        .and_then(|allowance| MAX_HISTORY_TAIL_WORK.checked_add(allowance))
+        .unwrap_or(ceiling)
+        .min(ceiling)
+}
+
+fn topology_slots(topology: &AsmHistoricalTopology) -> Option<usize> {
+    [
+        &topology.bodies,
+        &topology.regions,
+        &topology.shells,
+        &topology.faces,
+        &topology.loops,
+        &topology.coedges,
+        &topology.edges,
+        &topology.vertices,
+        &topology.points,
+        &topology.surfaces,
+        &topology.curves,
+        &topology.pcurves,
+    ]
+    .iter()
+    .try_fold(0usize, |count, family| count.checked_add(family.len()))
+}
+
+/// Size the allowance from deltas without materializing state topologies.
+fn tail_work(histories: &[AsmHistory]) -> WorkBudget {
+    let slots = histories.iter().try_fold(0usize, |total, history| {
+        let Some(order) = history.states_oldest_first() else {
+            return Some(total);
+        };
+        let mut slots = 0usize;
+        order.iter().try_fold(total, |total, &index| {
+            let Some(transition) = &history.states()[index].transition else {
+                return Some(total);
+            };
+            let delta = &transition.topology;
+            let families = [
+                &delta.bodies,
+                &delta.regions,
+                &delta.shells,
+                &delta.faces,
+                &delta.loops,
+                &delta.coedges,
+                &delta.edges,
+                &delta.vertices,
+                &delta.points,
+                &delta.surfaces,
+                &delta.curves,
+                &delta.pcurves,
+            ];
+            let (inserted, deleted) =
+                families
+                    .iter()
+                    .try_fold((0usize, 0usize), |(inserted, deleted), family| {
+                        Some((
+                            inserted.checked_add(family.inserted.len())?,
+                            deleted.checked_add(family.deleted.len())?,
+                        ))
+                    })?;
+            slots = slots.checked_sub(deleted)?.checked_add(inserted)?;
+            total.checked_add(slots)
+        })
+    });
+    WorkBudget::new(slots.map_or(0, |slots| {
+        tail_work_limit(slots, MAX_HISTORY_TAIL_TOTAL_WORK)
+    }))
+}
 
 #[derive(Debug)]
 pub(crate) struct BodyHistoryTail {
@@ -53,6 +129,16 @@ pub(crate) fn collect(
     changes: &[Change<'_>],
     histories: &[AsmHistory],
     primary_brep: Option<&str>,
+) -> BodyHistoryTails {
+    let work = tail_work(histories);
+    collect_with_work(changes, histories, primary_brep, &work)
+}
+
+fn collect_with_work(
+    changes: &[Change<'_>],
+    histories: &[AsmHistory],
+    primary_brep: Option<&str>,
+    work: &WorkBudget,
 ) -> BodyHistoryTails {
     let mut latest = BTreeMap::<&BodyId, &Change<'_>>::new();
     for change in changes {
@@ -125,11 +211,10 @@ pub(crate) fn collect(
             // states before it: another body's feature can change this body
             // between two of its own features.
             if let Some(slot) = super::body_closures::stable_ref(body.as_str()) {
-                let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
                 if let Some((start, end, previous)) = interior_gap(
                     changes,
                     (history_index, history),
-                    (body, slot, &work),
+                    (body, slot, work),
                     (histories, &*states, &mut touch_cache),
                 ) {
                     tails.push(BodyHistoryTail {
@@ -151,14 +236,13 @@ pub(crate) fn collect(
             ));
             continue;
         };
-        let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
         if changed_after_with_cache(
             history,
             histories,
             states,
             (current, head.state_id),
             slot,
-            &work,
+            work,
             &mut touch_cache,
         ) {
             tails.push(unproved(
@@ -235,6 +319,7 @@ fn interior_gap(
 enum CachedStateTouch {
     NoChange,
     MissingTopology,
+    Bounded,
     Touched(Option<BTreeSet<i64>>),
 }
 
@@ -294,6 +379,9 @@ fn changed_after_with_cache(
             return true;
         };
         for (target_state, deleted) in [(state, false), (before, true)] {
+            if !work.charge_by(1) {
+                return true;
+            }
             let cached = touch_cache
                 .entry((std::ptr::from_ref(state), deleted))
                 .or_insert_with(|| {
@@ -307,17 +395,21 @@ fn changed_after_with_cache(
                     let Some(topology) = history.topology(target_state) else {
                         return CachedStateTouch::MissingTopology;
                     };
+                    let Some(slots) = topology_slots(topology) else {
+                        work.exhaust();
+                        return CachedStateTouch::Bounded;
+                    };
+                    if !work.charge_by(work_units(slots)) {
+                        return CachedStateTouch::Bounded;
+                    }
                     let bodies = super::body_closures::bodies_touching(topology, &[&changed])
                         .and_then(|touched| touched.into_iter().next());
                     CachedStateTouch::Touched(bodies)
                 });
             match cached {
                 CachedStateTouch::NoChange => {}
-                CachedStateTouch::MissingTopology => return true,
+                CachedStateTouch::MissingTopology | CachedStateTouch::Bounded => return true,
                 CachedStateTouch::Touched(bodies) => {
-                    if !work.charge_by(1) {
-                        return true;
-                    }
                     let Some(bodies) = bodies else {
                         return true;
                     };

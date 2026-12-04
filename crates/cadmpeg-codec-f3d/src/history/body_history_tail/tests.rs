@@ -671,7 +671,7 @@ fn large_body_history() -> AsmHistory {
 fn a_large_untouched_body_has_a_complete_interval() {
     let history = large_body_history();
     let histories = std::slice::from_ref(&history);
-    let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
+    let work = tail_work(histories);
     assert!(!changed_after(&history, histories, 0, 139, 2, &work));
     assert!(!work.exhausted());
 
@@ -757,4 +757,94 @@ fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
         1,
         &WorkBudget::new(MAX_HISTORY_TAIL_WORK),
     ));
+}
+
+#[test]
+fn the_shared_ceiling_bounds_remaining_body_proofs() {
+    assert_eq!(
+        tail_work_limit(usize::MAX, MAX_HISTORY_TAIL_TOTAL_WORK),
+        MAX_HISTORY_TAIL_TOTAL_WORK
+    );
+    let history = history();
+    let histories = std::slice::from_ref(&history);
+    let feature = FeatureId::mint("test:model:feature#base").unwrap();
+    let bodies = [body(1), body(2)];
+    let work = WorkBudget::new(tail_work_limit(usize::MAX, 3));
+    let found = collect_with_work(
+        &[Change {
+            feature: &feature,
+            ordinal: 0,
+            bodies: &bodies,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 59,
+            }),
+        }],
+        histories,
+        None,
+        &work,
+    );
+    assert!(work.exhausted());
+    assert_eq!(found.tails.len(), 2);
+    assert!(found.tails.iter().all(|tail| tail.bounded));
+    assert_eq!(
+        losses(&found, &[])
+            .iter()
+            .filter(|loss| {
+                loss.code == F3dLossCode::FeatureBodyHistoryIncomplete.kind()
+                    && loss.message.contains("MAX_HISTORY_TAIL_WORK bounds")
+            })
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
+    let history = history();
+    let histories = std::slice::from_ref(&history);
+    let states = super::super::history_states::history_state_index(&history);
+    let mut cache = TouchCache::new();
+    let work = tail_work(histories);
+    let initial = work.remaining();
+    assert!(!changed_after_with_cache(
+        &history,
+        histories,
+        &states,
+        (59, 64),
+        2,
+        &work,
+        &mut cache,
+    ));
+    let miss = initial - work.remaining();
+    let cached = work.remaining();
+    assert!(!changed_after_with_cache(
+        &history,
+        histories,
+        &states,
+        (59, 64),
+        2,
+        &work,
+        &mut cache,
+    ));
+    let hit = cached - work.remaining();
+    assert_eq!(hit, history.states().len() + 2);
+    assert_eq!(
+        miss - hit,
+        topology_slots(history.topology(&history.states()[0]).unwrap()).unwrap()
+    );
+}
+
+#[test]
+fn delta_slot_counts_size_the_shared_allowance() {
+    let history = three_state_history(false);
+    let slots = history
+        .states()
+        .iter()
+        .map(|state| topology_slots(history.topology(state).unwrap()).unwrap())
+        .sum();
+    assert_eq!(
+        tail_work(std::slice::from_ref(&history)).remaining(),
+        tail_work_limit(slots, MAX_HISTORY_TAIL_TOTAL_WORK)
+    );
 }
