@@ -36,6 +36,7 @@ use self::native::{
     NativeAssembly, NativeDefinition, NativePlacement, NativePrototype, TreeSection,
 };
 
+mod joints;
 mod mates;
 mod native;
 
@@ -140,6 +141,14 @@ impl AssemblyProjection {
                 .native
                 .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
                 .set_arena(ctx, mates::ARENA, &self.mates)?;
+        }
+        let stated = joints::project(ctx, &mut decoded.ir, &self.mates)?;
+        if stated > 0 {
+            self.losses
+                .push(SldprtLossCode::AssemblyJointFacesUnresolved.note(format!(
+                "{stated} joint(s) pick each face by the surface string that its mate stores, in the \
+                 occurrence of its component. No face of a decoded body is resolved."
+            )));
         }
         decoded.body.losses.extend(self.losses);
         for part in self.given_up {
@@ -299,9 +308,10 @@ pub(crate) fn read(
     let mates = read_mates(ctx, mate_sections, &native.root_instance_names())?;
     if !mate_lists.is_empty() {
         native.push_loss(SldprtLossCode::AssemblyMatesNotTransferred.note(format!(
-            "{} configuration mate list(s) hold mate records that are not transferred as \
-             assembly joints: {}. The {} record(s) read are kept as native records, without \
-             their reference geometry or a reference to geometry of the assembly itself.",
+            "{} configuration mate list(s) hold mate records: {}. Only a mate between one face \
+             of each of two components, of a class that has a joint kind, is transferred as a \
+             joint. The {} record(s) read are kept as native records, without their reference \
+             geometry or a reference to geometry of the assembly itself.",
             mate_lists.len(),
             named(&mate_lists),
             mates.records.len()

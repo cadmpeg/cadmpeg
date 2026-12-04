@@ -1114,11 +1114,11 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 ### AS-01. Mate operand geometry
 
-**Question.** How does each mate operand (`sldprt.md` §11.3) bind to the face, edge, vertex or reference feature of its component, and where does a mate record store a reference to geometry of the assembly itself?
+**Question.** How does each mate side (`sldprt.md` §11.3) bind to the face, edge, vertex or reference feature of its component, and where does a mate record store a reference to geometry of the assembly itself?
 
-**Known.** An operand wrapper class states the kind of geometry: `moPlaneRef_w`, `moCylinderRef_w`, `moLineRef_w`, `moPointRef_w`. A component operand holds an instance name and `SurfIdRep` references. A line operand and a point operand on a body can hold one `SurfIdRep` string, that of one face, and the string can be equal for two different edges of that face. An origin operand is a `moPointRef_w` over a `moCompSketchEntHandle_c`. A reference to a plane of the assembly is not in the operand list. `Contents/3DExperienceExchange2` can hold a MessagePack map for a mate, with `Ref0`, `Ref1` and per-reference entries `target` and `uda0`; it holds no such map for some symmetric and width mates. No offsets of the operand records are known.
+**Known.** The side mark, the wrapper classes and the component, face and feature strings of a side are read (§11.3). A face side holds one `SurfIdRep` string and no feature string. A line side and a point side on a body can hold the `SurfIdRep` string of one face, and the string can be equal for two different edges of that face. A side after the listed ones holds geometry of the assembly itself, and the record of the plane that it names is not known. No side of an axis or of a sketch line is known. It is not known whether two faces of one part can share a `SurfIdRep` string. `Contents/3DExperienceExchange2` can hold a MessagePack map for a mate, with `Ref0`, `Ref1` and per-reference entries `target` and `uda0`; it holds no such map for some symmetric and width mates.
 
-**Need.** We must know the operand records to transfer a mate as an assembly joint. Without them, the mates stay in native records.
+**Need.** We must know how the string selects a face, and the records of the other sides, to transfer a joint that picks an edge, a vertex, an axis, a plane or a reference feature, and to resolve a picked face to a face of a decoded body. Without them, such mates stay in native records.
 
 ### AS-02. Component placements of a compound-file assembly
 
@@ -1167,6 +1167,14 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 **Known.** The word is in the bytes after the dimension display object. It is `1` where `FlipDim` of the exchange map is `0`, and `0` where `FlipDim` is `1`. The decoder reads it as the flip and charges `assembly.mate-flip-assumed`.
 
 **Need.** Save one flipped distance mate and change only its dimension display, for example move the dimension text and reverse its arrows. Compare the word.
+
+### AS-10. Flag byte of the mate operand-list head
+
+**Question.** What does the flag byte of the operand-list head of a mate record (`sldprt.md` §11.3) state?
+
+**Known.** The byte is at +2 of the head. It is `1` in most records and `0` in some. The alignment, the operand count and the sides of a record with `0` read as they do for a record with `1`.
+
+**Need.** Save pairs of one assembly that differ in one mate control, for example a concentric mate made first and the same mate made after other mates, and compare the byte.
 
 ### EV-25. Turn sense of a partial revolution
 

@@ -12552,13 +12552,20 @@ source = "spec"
 anchor = "the u16 alignment"
 
 [[record.field]]
-name = "marker"
+name = "flag"
 offset = 2
-type = "bytes[3]"
+type = "u8"
 source = "spec"
-anchor = "the bytes `01 00 00`"
+anchor = "the u8 flag, `1` or `0`"
+
+[[record.field]]
+name = "zero_pair"
+offset = 3
+type = "bytes[2]"
+source = "spec"
+anchor = "two zero bytes"
 endianness = "n/a"
-value = [1, 0, 0]
+value = [0, 0]
 
 [[record.field]]
 name = "count"
@@ -12596,6 +12603,41 @@ anchor = "its f64 value is at +22 from the end of the name"
 offset = 0
 size = 22
 note = "The name tail head, as in mate_name_tail, and bytes with no stated field."
+
+[[record]]
+name = "mate_side_mark"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates/sides.rs"
+kind = "byte"
+section = "11.3"
+anchor = "A side is a wrapper class tag, an inner class tag and the 20-byte side mark"
+size = 20
+endianness = "little"
+note = "Offsets are from the marker."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "a 2-byte marker"
+endianness = "n/a"
+
+[[record.field]]
+name = "two"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "the bytes `02 00`"
+value = 2
+
+[[record.field]]
+name = "zero"
+offset = 4
+type = "bytes[16]"
+source = "spec"
+anchor = "16 zero bytes"
+endianness = "n/a"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record]]
 name = "mate_concentric_tail"
