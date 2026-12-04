@@ -1291,13 +1291,25 @@ fn assert_ownerless_connectors(
     empty_properties: bool,
     locator_version: u32,
 ) {
-    let alignment_count = if alignment_owners { 4 } else { 0 };
-    let shift = usize::from(empty_properties) * 4;
     use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
     use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
     use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
     use crate::design::decode::sketch::IndexedRecordOffsets;
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+    use crate::records::feature::assembly_features::{
+        DesignComponentOccurrence, DesignComponentOccurrenceDraft,
+        DesignComponentOccurrencePlacement,
+    };
+    use crate::records::feature::joint_motion::DesignJointMotion;
+    use crate::records::feature::scope::DesignScopePayloadMut;
+    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
+    use crate::records::identity::Located;
+    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+
+    let alignment_count = if alignment_owners { 4 } else { 0 };
+    let shift = usize::from(empty_properties) * 4;
+    let count_len = usize::try_from(count).unwrap();
+    let alignment_len = usize::try_from(alignment_count).unwrap();
 
     let mut bytes = Vec::new();
     push_header(&mut bytes, b"405", 10);
@@ -1318,7 +1330,7 @@ fn assert_ownerless_connectors(
     push_marked(&mut bytes, 9);
     push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
     bytes.extend([0; 3]);
-    assert_eq!(bytes.len(), 163 + 11 * count as usize + shift);
+    assert_eq!(bytes.len(), 163 + 11 * count_len + shift);
     bytes.extend((5 + count + alignment_count).to_le_bytes());
     for member in [70, 72, 73, 75, 76] {
         push_marked(&mut bytes, member);
@@ -1330,12 +1342,12 @@ fn assert_ownerless_connectors(
     push_lp_utf16(&mut bytes, "As-built");
     assert_eq!(
         bytes.len(),
-        246 + 22 * count as usize + 11 * alignment_count as usize + shift
+        246 + 22 * count_len + 11 * alignment_len + shift
     );
     push_ordinary_tail(&mut bytes, true, true);
     assert_eq!(
         bytes.len(),
-        334 + 22 * count as usize + 11 * alignment_count as usize + shift
+        334 + 22 * count_len + 11 * alignment_len + shift
     );
     push_header(&mut bytes, b"262", 10);
     bytes.extend([0; 19]);
@@ -1389,7 +1401,6 @@ fn assert_ownerless_connectors(
         (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
         (68, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
     ]);
-    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
     let owners: Vec<_> = (0..count + alignment_count)
         .map(|ordinal| {
             let at = 5000 + u64::from(ordinal) * 200;
@@ -1401,12 +1412,10 @@ fn assert_ownerless_connectors(
                 record_index: 90 + 3 * ordinal,
                 scope_record_index: 10,
                 local_ordinal: ordinal,
-                evaluated_value: if ordinal < alignment_count {
-                    0.0
-                } else if ordinal == alignment_count {
-                    -0.4
-                } else {
-                    1.1
+                evaluated_value: match ordinal.cmp(&alignment_count) {
+                    std::cmp::Ordering::Less => 0.0,
+                    std::cmp::Ordering::Equal => -0.4,
+                    std::cmp::Ordering::Greater => 1.1,
                 },
                 evaluated_value_offset: at + 40,
                 parameter_record_index: 91 + 3 * ordinal,
@@ -1444,7 +1453,7 @@ fn assert_ownerless_connectors(
     if count != 0 {
         let run = alignment.additional_owner_run.as_ref().unwrap();
         assert_eq!(run.count.value, count);
-        assert_eq!(run.count.offset, 43 + shift as u64);
+        assert_eq!(run.count.offset, 43 + u64::try_from(shift).unwrap());
         assert_eq!(
             run.references.iter().map(|r| r.value).collect::<Vec<_>>(),
             vec![90 + 3 * alignment_count, 93 + 3 * alignment_count]
@@ -1470,25 +1479,17 @@ fn assert_ownerless_connectors(
     wrong_owner_count[43 + shift..47 + shift].copy_from_slice(&(count + 1).to_le_bytes());
     assert!(read(&wrong_owner_count, &types).is_none());
     let mut wrong_joint = bytes.clone();
-    wrong_joint[74 + 11 * count as usize + shift..78 + 11 * count as usize + shift]
+    wrong_joint[74 + 11 * count_len + shift..78 + 11 * count_len + shift]
         .copy_from_slice(&8_u32.to_le_bytes());
     assert!(read(&wrong_joint, &types).is_none());
 
-    use crate::records::feature::assembly_features::{
-        DesignComponentOccurrence, DesignComponentOccurrenceDraft,
-        DesignComponentOccurrencePlacement,
-    };
-    use crate::records::feature::joint_motion::DesignJointMotion;
-    use crate::records::feature::scope::DesignScopePayloadMut;
-    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
-    use crate::records::identity::Located;
     let occurrences: Vec<_> = alignment
         .operand_path_refs()
         .unwrap()
         .into_iter()
         .enumerate()
         .map(|(ordinal, path)| {
-            let index = 100 + ordinal as u32;
+            let index = 100 + u32::try_from(ordinal).unwrap();
             DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
                 id: format!("f3d:Design/BulkStream.dat:design-component-occurrence#{index}"),
                 class_tag: "271".to_owned().try_into().unwrap(),
@@ -1589,7 +1590,10 @@ fn expanded_rigid_groups_read_null_construction_member_frames() {
         bytes.extend(u32::MAX.to_le_bytes());
         push_lp_utf16(&mut bytes, "As-built");
         push_ordinary_tail(&mut bytes, true, true);
-        assert_eq!(bytes.len(), 273 + 11 * (member_count as usize - 2));
+        assert_eq!(
+            bytes.len(),
+            273 + 11 * (usize::try_from(member_count).unwrap() - 2)
+        );
         push_header(&mut bytes, b"262", 10);
         bytes.extend([0; 19]);
         let mut types = std::collections::HashMap::new();
@@ -1604,7 +1608,7 @@ fn expanded_rigid_groups_read_null_construction_member_frames() {
                     "11111111-1111-1111-1111-111111111111",
                     "66666666-6666-6666-6666-666666666666",
                     "77777777-7777-7777-7777-777777777777",
-                ][ordinal as usize],
+                ][usize::try_from(ordinal).unwrap()],
             );
             bytes[start + 67] = 0;
             let rows = cadmpeg_ir::transform::Transform::identity().rows();
@@ -1640,7 +1644,7 @@ fn expanded_rigid_groups_read_null_construction_member_frames() {
         assert!(alignment.operand_frames().is_some());
         assert_eq!(
             alignment.additional_members.len(),
-            member_count as usize - 2
+            usize::try_from(member_count).unwrap() - 2
         );
     }
 }
