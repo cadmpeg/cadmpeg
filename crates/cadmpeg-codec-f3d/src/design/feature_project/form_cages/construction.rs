@@ -1,0 +1,1094 @@
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_derive::DeserializeName;
+use cadmpeg_ir::ids::{NativeId, SubdId};
+use cadmpeg_ir::members::NonEmptyMembers;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "Native inputs and evidence for a Form construction."]
+pub(crate) struct FormInputs {
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    #[doc = "Native parameter expressions indexed by parameter name."]
+    pub(crate) parameters: BTreeMap<NonBlankString, String>,
+    #[doc = "Ordered direct native references, including repetitions."]
+    pub(crate) references: Vec<NativeId>,
+    #[doc = "Alternative direct-reference runs whose order is unresolved."]
+    pub(crate) reference_runs: Vec<Vec<NativeId>>,
+    #[doc = "Native lists with their source paths, roles, declared counts, and readable members."]
+    pub(crate) lists: Vec<FormNativeList>,
+    #[doc = "Native reference slots with their roles and target evidence."]
+    pub(crate) reference_evidence: Vec<FormNativeReference>,
+    #[doc = "Evidence that places an observation at a source ordinal."]
+    pub(crate) position_evidence: Vec<FormPositionEvidence>,
+    #[doc = "Evidence for relative order among observations."]
+    pub(crate) order_evidence: Vec<FormOrderEvidence>,
+    #[doc = "Independent claims about the number of members."]
+    pub(crate) cardinality_evidence: Vec<u32>,
+    #[doc = "Earlier complete membership claims retained as evidence."]
+    pub(crate) closure_evidence: Vec<FormClosureEvidence>,
+    #[doc = "Native serializer resource identities."]
+    pub(crate) resource_evidence: Vec<FormResource>,
+    #[doc = "Additional associations between decoded cages and resources."]
+    pub(crate) resource_associations: Vec<FormResourceAssociation>,
+    #[doc = "Claims about the availability of serializer resources."]
+    pub(crate) resource_state_evidence: Vec<FormResourceStateEvidence>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "A source claim that places an observation at an ordinal."]
+pub(crate) struct FormPositionEvidence {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_position_source"
+    )]
+    #[doc = "Source path for the position claim, when available."]
+    pub(crate) source: Option<FormInputPath>,
+    #[doc = "Index of the observation in the canonical observation vector."]
+    pub(crate) observation: FormObservationIndex,
+    #[doc = "Zero-based position claimed for the observation."]
+    pub(crate) ordinal: u32,
+}
+cadmpeg_core::named_optional_field!(deserialize_position_source, FormInputPath, "source");
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "A source or assumed relative order of observations."]
+pub(crate) struct FormOrderEvidence {
+    #[doc = "Origin of the order claim."]
+    pub(crate) order: FormKnownOrder,
+    #[doc = "Observation indices in the claimed relative order."]
+    pub(crate) members: Vec<FormObservationIndex>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "An earlier complete membership claim retained as evidence."]
+pub(crate) struct FormClosureEvidence {
+    #[doc = "Observation indices in the claimed membership."]
+    pub(crate) members: Vec<FormObservationIndex>,
+    #[doc = "Origin of the sequence order."]
+    pub(crate) order: FormKnownOrder,
+    #[doc = "Origin of the membership claim."]
+    pub(crate) certainty: FormKnownOrder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "A native reference slot and its retained target evidence."]
+pub(crate) struct FormNativeReference {
+    #[doc = "Native record that contains the reference."]
+    pub(crate) source: NativeId,
+    #[doc = "Role of the reference in its source record."]
+    pub(crate) role: FormReferenceRole,
+    #[doc = "Zero-based source slot for the reference."]
+    pub(crate) ordinal: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_reference_group"
+    )]
+    #[doc = "Label that groups alternative references with the same source and role."]
+    pub(crate) group: Option<FormReferenceGroup>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_inline_type_guid"
+    )]
+    #[doc = "Type GUID encoded inline with the reference, when present."]
+    pub(crate) inline_type_guid: Option<String>,
+    #[doc = "Target identity or the state of an unreadable slot."]
+    pub(crate) target: FormNativeReferenceTarget,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_resource"
+    )]
+    #[doc = "Serializer resource associated with the reference, when present."]
+    pub(crate) resource: Option<FormResource>,
+}
+impl FormNativeReference {
+    #[doc = "Create a reference with its source, role, ordinal, and target."]
+    pub(crate) fn new(
+        source: NativeId,
+        role: FormReferenceRole,
+        ordinal: u32,
+        target: FormNativeReferenceTarget,
+    ) -> Self {
+        Self {
+            source,
+            role,
+            ordinal,
+            group: None,
+            inline_type_guid: None,
+            target,
+            resource: None,
+        }
+    }
+
+    #[doc = "Attach an alternative group label to the reference."]
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_group(mut self, group: FormReferenceGroup) -> Self {
+        self.group = Some(group);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+#[doc = "Label that distinguishes reference alternatives within a source and role."]
+pub(crate) struct FormReferenceGroup(u64);
+
+impl FormReferenceGroup {
+    #[doc = "Create a group label from its stored value."]
+    pub(crate) const fn from_label(label: u64) -> Self {
+        Self(label)
+    }
+
+    #[doc = "The stored value of the group label."]
+    pub(crate) const fn label(self) -> u64 {
+        self.0
+    }
+}
+
+cadmpeg_core::named_optional_field!(deserialize_inline_type_guid, String, "inline_type_guid");
+cadmpeg_core::named_optional_field!(deserialize_reference_group, FormReferenceGroup, "group");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, DeserializeName)]
+#[serde(rename_all = "snake_case")]
+#[doc = "Role of a native Form reference slot."]
+pub(crate) enum FormReferenceRole {
+    #[doc = "A body reference whose ordinal identifies its position in the body chain."]
+    Body,
+    #[doc = "The owner of a tracking selection."]
+    TrackingOwner,
+    #[doc = "A member of a tracking selection."]
+    TrackingMember,
+    #[doc = "A tracking member under the assumed fixed-slot reading."]
+    TrackingMemberFixedAssumed,
+    #[doc = "A serializer surface reference at ordinal zero."]
+    SerializerSurface,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[doc = "Target or read state of a native reference slot."]
+pub(crate) enum FormNativeReferenceTarget {
+    #[doc = "An explicit absent reference."]
+    Null {},
+    #[doc = "A slot that could not be read."]
+    Unreadable {},
+    #[doc = "A slot whose boundary could not be established."]
+    Unvisited {},
+    #[doc = "A reference to a typed local native record."]
+    Local {
+        #[doc = "Typed native identity of the target."]
+        target: NativeId,
+    },
+    #[doc = "A reference to an entity in a segment of the document."]
+    Segment {
+        #[doc = "Native entity number in the segment."]
+        target: u64,
+        #[doc = "Segment number containing the target."]
+        segment: u32,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_asset_guid"
+        )]
+        #[doc = "Asset GUID from a qualified same-document reference, when present."]
+        asset_guid: Option<String>,
+    },
+    #[doc = "A reference to an entity in another document."]
+    Document {
+        #[doc = "Native entity number in the target segment."]
+        target: u64,
+        #[doc = "Segment number containing the target."]
+        segment: u32,
+        #[doc = "Literal asset GUID of the target document."]
+        asset_guid: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_type_guid"
+        )]
+        #[doc = "Separately encoded target type GUID, when present."]
+        target_type_guid: Option<String>,
+        #[doc = "Literal link name for the target document."]
+        link_name: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_form_external_version"
+        )]
+        #[doc = "External version identifiers, when present."]
+        version: Option<FormExternalVersion>,
+    },
+}
+cadmpeg_core::named_optional_field!(deserialize_asset_guid, String, "asset_guid");
+cadmpeg_core::named_optional_field!(deserialize_target_type_guid, String, "target_type_guid");
+cadmpeg_core::named_optional_field!(
+    deserialize_form_external_version,
+    FormExternalVersion,
+    "version"
+);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "Literal version identifiers for an external document reference."]
+pub(crate) struct FormExternalVersion {
+    #[doc = "Version key from the reference."]
+    pub(crate) key: String,
+    #[doc = "Version URN from the reference."]
+    pub(crate) urn: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "A native list with its declared count and readable members."]
+pub(crate) struct FormNativeList {
+    #[doc = "Native reference path to the list."]
+    pub(crate) source: FormInputPath,
+    #[doc = "Role of the list in the Form input."]
+    pub(crate) role: FormListRole,
+    #[doc = "Number of slots declared by the source list."]
+    pub(crate) declared_count: u32,
+    #[doc = "Readable members with their source positions."]
+    pub(crate) members: Vec<FormNativeMember>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[serde(rename_all = "snake_case")]
+#[doc = "Role of a native Form input list."]
+pub(crate) enum FormListRole {
+    #[doc = "The list of cage objects."]
+    CageObjects,
+    #[doc = "The tracking selection list."]
+    TrackingSelection,
+    #[doc = "The assumed fixed-slot reading of a sparse tracking selection."]
+    TrackingSelectionFixedAssumed,
+    #[doc = "The cage catalog lane."]
+    CageCatalog,
+    #[doc = "The companion lane of the cage catalog."]
+    CageCatalogCompanions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "A readable native list member and its source slot."]
+pub(crate) struct FormNativeMember {
+    #[doc = "Zero-based source slot of the member."]
+    pub(crate) ordinal: u32,
+    #[doc = "Native record identity referenced by the member."]
+    pub(crate) reference: NativeId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "A nonempty native reference path."]
+pub(crate) struct FormInputPath {
+    #[doc = "Native identities in path order."]
+    pub(crate) references: NonEmptyMembers<NativeId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "Paths and binding evidence for one canonical cage observation."]
+pub(crate) struct FormCageObservation {
+    #[doc = "Independently established native paths to the observation."]
+    pub(crate) paths: Vec<FormInputPath>,
+    #[doc = "Binding of the observation to a cage or resource."]
+    pub(crate) binding: FormCageBinding,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[doc = "Binding state of a Form cage observation."]
+pub(crate) enum FormCageBinding {
+    #[doc = "A decoded neutral cage and its optional source resource."]
+    Decoded {
+        #[doc = "Identity of the decoded subdivision cage."]
+        cage: SubdId,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_resource"
+        )]
+        #[doc = "Source resource of the decoded cage, when known."]
+        resource: Option<FormResource>,
+    },
+    #[doc = "A resource retained without a decoded cage."]
+    Undecoded {
+        #[doc = "Identity of the retained resource."]
+        resource: FormResource,
+        #[doc = "Availability of the retained resource."]
+        availability: FormResourceAvailability,
+    },
+    #[doc = "An observation with an unresolved cage and resource binding."]
+    Unresolved {},
+}
+cadmpeg_core::named_optional_field!(deserialize_resource, FormResource, "resource");
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "A serializer resource identified by its source and archive entry."]
+pub(crate) struct FormResource {
+    #[doc = "Native source identity associated with the resource."]
+    pub(crate) source: NativeId,
+    #[doc = "Literal archive entry name."]
+    pub(crate) entry: NonBlankString,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "An additional association between a decoded cage and a resource."]
+pub(crate) struct FormResourceAssociation {
+    #[doc = "Identity of the decoded cage."]
+    pub(crate) cage: SubdId,
+    #[doc = "Resource associated with the cage."]
+    pub(crate) resource: FormResource,
+}
+
+impl FormInputs {
+    fn cage_resources<'a>(
+        &'a self,
+        observations: &'a [FormCageObservation],
+        cage: &'a SubdId,
+    ) -> impl Iterator<Item = &'a FormResource> {
+        observations
+            .iter()
+            .filter_map(move |observation| match &observation.binding {
+                FormCageBinding::Decoded {
+                    cage: bound,
+                    resource: Some(resource),
+                } if bound == cage => Some(resource),
+                _ => None,
+            })
+            .chain(
+                self.resource_associations
+                    .iter()
+                    .filter(move |association| &association.cage == cage)
+                    .map(|association| &association.resource),
+            )
+    }
+
+    #[doc = "Report whether the cage has incompatible resource states or associations."]
+    pub(crate) fn cage_resource_conflicts(
+        &self,
+        observations: &[FormCageObservation],
+        cage: &SubdId,
+    ) -> bool {
+        self.cage_resources(observations, cage).any(|resource| {
+            self.resource_state_evidence.iter().any(|state| {
+                state.resource.entry == resource.entry
+                    && matches!(
+                        state.availability,
+                        FormResourceAvailability::Inactive | FormResourceAvailability::Ambiguous
+                    )
+            }) || observations.iter().any(|observation| match &observation.binding {
+                FormCageBinding::Undecoded {
+                    resource: candidate,
+                    availability: FormResourceAvailability::Inactive | FormResourceAvailability::Ambiguous,
+                } => candidate.entry == resource.entry,
+                FormCageBinding::Decoded { cage: other, .. } if other != cage => self
+                    .cage_resources(observations, other)
+                    .any(|candidate| candidate.entry == resource.entry),
+                _ => false,
+            })
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
+#[serde(rename_all = "snake_case")]
+#[doc = "Availability state of a serializer resource."]
+pub(crate) enum FormResourceAvailability {
+    #[doc = "The active entry is present and its cage is undecoded."]
+    ActiveUndecoded,
+    #[doc = "The entry is absent from the known active folder."]
+    Inactive,
+    #[doc = "The active folder is unavailable."]
+    Unknown,
+    #[doc = "The evidence supports conflicting resource states or associations."]
+    Ambiguous,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "A resource and an availability claim retained as evidence."]
+pub(crate) struct FormResourceStateEvidence {
+    #[doc = "Resource to which the availability claim applies."]
+    pub(crate) resource: FormResource,
+    #[doc = "Claimed availability of the resource."]
+    pub(crate) availability: FormResourceAvailability,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+#[doc = "Index into the canonical cage observation vector."]
+pub(crate) struct FormObservationIndex(#[doc = "Zero-based observation index."] pub(crate) usize);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[doc = "A selected observation with an optional source position."]
+pub(crate) struct FormMember {
+    #[doc = "Index of the selected observation."]
+    pub(crate) observation: FormObservationIndex,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_ordinal"
+    )]
+    #[doc = "Zero-based position of the member, when known."]
+    pub(crate) ordinal: Option<u32>,
+}
+cadmpeg_core::named_optional_field!(deserialize_ordinal, u32, "ordinal");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[serde(rename_all = "snake_case")]
+#[doc = "Origin of an established order or membership claim."]
+pub(crate) enum FormKnownOrder {
+    #[doc = "The claim comes from source data."]
+    Source,
+    #[doc = "The claim rests on an assumption."]
+    Assumed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[serde(rename_all = "snake_case")]
+#[doc = "Origin of an order claim, including unknown order."]
+pub(crate) enum FormOrder {
+    #[doc = "The order comes from source data."]
+    Source,
+    #[doc = "The order rests on an assumption."]
+    Assumed,
+    #[doc = "The order is unknown."]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[doc = "Current complete or partial selection of cage observations."]
+pub(crate) enum FormMembership {
+    #[doc = "An ordered selection of distinct decoded observations."]
+    Complete {
+        #[doc = "Observation indices in the selected order."]
+        members: Vec<FormObservationIndex>,
+        #[doc = "Origin of the selected order."]
+        order: FormKnownOrder,
+        #[doc = "Origin of the complete membership claim."]
+        certainty: FormKnownOrder,
+    },
+    #[doc = "A partial selection with optional cardinality and positions."]
+    Partial {
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_cardinality"
+        )]
+        #[doc = "Claimed member count, when known."]
+        cardinality: Option<u32>,
+        #[doc = "Origin of the order claim, or unknown order."]
+        order: FormOrder,
+        #[doc = "Confirmed members and their known positions."]
+        members: Vec<FormMember>,
+    },
+}
+cadmpeg_core::named_optional_field!(deserialize_cardinality, u32, "cardinality");
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[doc = "Form inputs, canonical cage observations, and current membership."]
+pub(crate) struct FormConstruction {
+    inputs: FormInputs,
+    observations: Vec<FormCageObservation>,
+    membership: FormMembership,
+}
+
+impl Serialize for FormConstruction {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        FormWire::from(self.clone()).serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for FormConstruction {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::try_from(FormWire::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+impl Default for FormConstruction {
+    fn default() -> Self {
+        Self {
+            inputs: FormInputs::default(),
+            observations: Vec::new(),
+            membership: FormMembership::Partial {
+                cardinality: None,
+                order: FormOrder::Unknown,
+                members: Vec::new(),
+            },
+        }
+    }
+}
+
+impl FormConstruction {
+    #[doc = "Validate and construct a Form from its inputs, observations, and membership."]
+    pub(crate) fn try_new(
+        inputs: FormInputs,
+        observations: Vec<FormCageObservation>,
+        membership: FormMembership,
+    ) -> Result<Self, &'static str> {
+        if has_duplicates(&inputs.lists)
+            || has_duplicates(&inputs.reference_evidence)
+            || has_duplicates(&inputs.closure_evidence)
+        {
+            return Err("duplicate Form source evidence");
+        }
+        for reference in &inputs.reference_evidence {
+            if (reference.inline_type_guid.is_some()
+                && matches!(
+                    &reference.target,
+                    FormNativeReferenceTarget::Null {}
+                        | FormNativeReferenceTarget::Unreadable {}
+                        | FormNativeReferenceTarget::Unvisited {}
+                ))
+                || reference
+                    .inline_type_guid
+                    .as_deref()
+                    .is_some_and(|guid| !form_guid(guid))
+                || matches!(&reference.target, FormNativeReferenceTarget::Document { target_type_guid, .. } if target_type_guid.as_deref().is_some_and(|guid| !form_guid(guid)) || (target_type_guid.is_none() && reference.inline_type_guid.is_none()))
+            {
+                return Err("invalid Form reference type GUID");
+            }
+        }
+        for list in &inputs.lists {
+            let mut ordinals = HashSet::new();
+            if list.members.iter().any(|member| {
+                member.ordinal >= list.declared_count || !ordinals.insert(member.ordinal)
+            }) {
+                return Err("invalid native Form list position");
+            }
+        }
+        for (index, evidence) in inputs.position_evidence.iter().enumerate() {
+            if evidence.observation.0 >= observations.len()
+                || inputs.position_evidence[..index].contains(evidence)
+            {
+                return Err("invalid Form position evidence");
+            }
+        }
+        for (index, evidence) in inputs.order_evidence.iter().enumerate() {
+            if evidence.members.len() < 2
+                || evidence
+                    .members
+                    .iter()
+                    .any(|member| member.0 >= observations.len())
+                || inputs.order_evidence[..index].contains(evidence)
+            {
+                return Err("invalid Form order evidence");
+            }
+        }
+        if inputs.closure_evidence.iter().any(|claim| {
+            claim
+                .members
+                .iter()
+                .any(|member| member.0 >= observations.len())
+        }) {
+            return Err("invalid Form closure evidence");
+        }
+        let mut counts = HashSet::new();
+        if inputs
+            .cardinality_evidence
+            .iter()
+            .any(|count| !counts.insert(count))
+        {
+            return Err("duplicate Form cardinality evidence");
+        }
+        for (index, resource) in inputs.resource_evidence.iter().enumerate() {
+            if inputs.resource_evidence[..index].contains(resource) {
+                return Err("duplicate Form resource evidence");
+            }
+        }
+        for (index, state) in inputs.resource_state_evidence.iter().enumerate() {
+            if inputs.resource_state_evidence[..index].contains(state) {
+                return Err("duplicate Form resource state evidence");
+            }
+        }
+        for (index, run) in inputs.reference_runs.iter().enumerate() {
+            if !inputs.references.is_empty()
+                || inputs.reference_runs.len() < 2
+                || run.is_empty()
+                || inputs.reference_runs[..index]
+                    .iter()
+                    .any(|other| other.starts_with(run) || run.starts_with(other))
+            {
+                return Err("invalid Form reference runs");
+            }
+        }
+        if observations
+            .iter()
+            .any(|observation| has_duplicates(&observation.paths))
+        {
+            return Err("duplicate Form observation path");
+        }
+        let mut cages = HashSet::new();
+        if observations
+            .iter()
+            .any(|observation| match &observation.binding {
+                FormCageBinding::Decoded { cage, .. } => !cages.insert(cage),
+                _ => false,
+            })
+        {
+            return Err("duplicate Form cage observation");
+        }
+        for (index, association) in inputs.resource_associations.iter().enumerate() {
+            if inputs.resource_associations[..index].contains(association)
+                || !cages.contains(&association.cage)
+                || observations.iter().any(|observation| {
+                    matches!(&observation.binding,
+                        FormCageBinding::Decoded { cage, resource: Some(resource) }
+                        if cage == &association.cage && resource == &association.resource)
+                })
+            {
+                return Err("invalid Form resource association");
+            }
+        }
+        let mut decoded_resources = HashSet::new();
+        let mut ambiguous_resource = false;
+        for observation in &observations {
+            if let FormCageBinding::Decoded {
+                resource: Some(resource),
+                ..
+            } = &observation.binding
+            {
+                ambiguous_resource |= !decoded_resources.insert(resource.entry.as_str());
+            }
+        }
+        if observations
+            .iter()
+            .any(|observation| match &observation.binding {
+                FormCageBinding::Undecoded { resource, .. } => {
+                    decoded_resources.contains(resource.entry.as_str())
+                }
+                _ => false,
+            })
+        {
+            return Err("contradictory Form resource availability");
+        }
+        if ambiguous_resource {
+            return Err("ambiguous Form resource association");
+        }
+        let mut undecoded_resources = HashSet::new();
+        for observation in &observations {
+            if let FormCageBinding::Undecoded {
+                resource,
+                availability,
+            } = &observation.binding
+            {
+                if !undecoded_resources.insert(resource.entry.as_str()) {
+                    return Err("duplicate Form resource observation");
+                }
+                if inputs.resource_state_evidence.iter().any(|claim| {
+                    claim.resource.entry == resource.entry
+                        && match availability {
+                            FormResourceAvailability::ActiveUndecoded => matches!(
+                                claim.availability,
+                                FormResourceAvailability::Inactive
+                                    | FormResourceAvailability::Ambiguous
+                            ),
+                            FormResourceAvailability::Inactive => matches!(
+                                claim.availability,
+                                FormResourceAvailability::ActiveUndecoded
+                                    | FormResourceAvailability::Ambiguous
+                            ),
+                            FormResourceAvailability::Unknown
+                            | FormResourceAvailability::Ambiguous => false,
+                        }
+                }) {
+                    return Err("contradictory Form resource state evidence");
+                }
+            }
+        }
+        let mut selected = HashSet::new();
+        let mut positions = HashSet::new();
+        let mut admit = |index: FormObservationIndex,
+                         ordinal: Option<u32>,
+                         cardinality: Option<u32>,
+                         complete: bool| {
+            let Some(observation) = observations.get(index.0) else {
+                return false;
+            };
+            selected.insert(index)
+                && ordinal.is_none_or(|ordinal| {
+                    cardinality.is_none_or(|count| ordinal < count) && positions.insert(ordinal)
+                })
+                && (!complete || matches!(observation.binding, FormCageBinding::Decoded { .. }))
+                && !matches!(
+                    observation.binding,
+                    FormCageBinding::Undecoded {
+                        availability: FormResourceAvailability::Inactive,
+                        ..
+                    }
+                )
+                && !matches!(&observation.binding, FormCageBinding::Undecoded { resource, availability: FormResourceAvailability::Unknown } if inputs.resource_state_evidence.iter().any(|claim| claim.resource.entry == resource.entry && matches!(claim.availability, FormResourceAvailability::Inactive | FormResourceAvailability::Ambiguous)))
+        };
+        let valid = match &membership {
+            FormMembership::Complete { members, .. } => {
+                members.iter().all(|&index| admit(index, None, None, true))
+            }
+            FormMembership::Partial {
+                cardinality,
+                members,
+                ..
+            } => {
+                cardinality.is_none_or(|count| {
+                    members.len() <= cadmpeg_core::decode::index_from_u32(count)
+                }) && members
+                    .iter()
+                    .all(|member| admit(member.observation, member.ordinal, *cardinality, false))
+            }
+        };
+        let selected_positions_match = match &membership {
+            FormMembership::Complete { .. } => true,
+            FormMembership::Partial { members, .. } => members.iter().all(|member| {
+                member.ordinal.is_none_or(|ordinal| {
+                    inputs.position_evidence.iter().all(|claim| {
+                        (claim.observation != member.observation || claim.ordinal == ordinal)
+                            && (claim.ordinal != ordinal || claim.observation == member.observation)
+                    })
+                })
+            }),
+        };
+        let selected_count_matches = match &membership {
+            FormMembership::Complete { .. } => true,
+            FormMembership::Partial {
+                cardinality,
+                members,
+                ..
+            } => cardinality.is_none_or(|count| {
+                inputs
+                    .cardinality_evidence
+                    .iter()
+                    .all(|claim| *claim == count)
+                    && inputs.closure_evidence.iter().all(|claim| {
+                        u32::try_from(claim.members.len()).ok() == Some(count)
+                            && members
+                                .iter()
+                                .all(|member| claim.members.contains(&member.observation))
+                    })
+            }),
+        };
+        let claims_match = match &membership {
+            FormMembership::Complete {
+                members,
+                order,
+                certainty,
+            } => {
+                inputs
+                    .cardinality_evidence
+                    .iter()
+                    .all(|&count| u32::try_from(members.len()).ok() == Some(count))
+                    && inputs.closure_evidence.iter().all(|claim| {
+                        claim.members == *members
+                            && (*order == FormKnownOrder::Source
+                                || claim.order == FormKnownOrder::Assumed)
+                            && (*certainty == FormKnownOrder::Source
+                                || claim.certainty == FormKnownOrder::Assumed)
+                    })
+                    && inputs.position_evidence.iter().all(|evidence| {
+                        usize::try_from(evidence.ordinal)
+                            .ok()
+                            .and_then(|ordinal| members.get(ordinal))
+                            == Some(&evidence.observation)
+                    })
+                    && inputs
+                        .order_evidence
+                        .iter()
+                        .all(|evidence| is_subsequence(&evidence.members, members))
+                    && members.iter().all(|index| {
+                        match observations
+                            .get(index.0)
+                            .map(|observation| &observation.binding)
+                        {
+                            Some(FormCageBinding::Decoded { cage, .. }) => {
+                                !inputs.cage_resource_conflicts(&observations, cage)
+                            }
+                            _ => true,
+                        }
+                    })
+            }
+            FormMembership::Partial {
+                order: FormOrder::Unknown,
+                ..
+            } => true,
+            FormMembership::Partial { members, .. } => {
+                let selected = members
+                    .iter()
+                    .map(|member| member.observation)
+                    .collect::<Vec<_>>();
+                let mut last = None;
+                let positions_in_order =
+                    members
+                        .iter()
+                        .filter_map(|member| member.ordinal)
+                        .all(|ordinal| {
+                            let valid = last.is_none_or(|previous| previous < ordinal);
+                            last = Some(ordinal);
+                            valid
+                        });
+                let selected_positions = members
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(index, member)| {
+                        member
+                            .ordinal
+                            .into_iter()
+                            .chain(inputs.position_evidence.iter().filter_map(move |claim| {
+                                (claim.observation == member.observation).then_some(claim.ordinal)
+                            }))
+                            .map(move |ordinal| (index, ordinal))
+                    })
+                    .collect::<Vec<_>>();
+                let evidence_positions_in_order = selected_positions.iter().all(|&(left, a)| {
+                    selected_positions
+                        .iter()
+                        .all(|&(right, b)| match left.cmp(&right) {
+                            std::cmp::Ordering::Less => a < b,
+                            std::cmp::Ordering::Equal => a == b,
+                            std::cmp::Ordering::Greater => a > b,
+                        })
+                });
+                positions_in_order
+                    && evidence_positions_in_order
+                    && inputs
+                        .order_evidence
+                        .iter()
+                        .map(|evidence| evidence.members.as_slice())
+                        .chain(
+                            inputs
+                                .closure_evidence
+                                .iter()
+                                .map(|claim| claim.members.as_slice()),
+                        )
+                        .all(|sequence| {
+                            let relevant = sequence
+                                .iter()
+                                .copied()
+                                .filter(|member| selected.contains(member))
+                                .collect::<Vec<_>>();
+                            is_subsequence(&relevant, &selected)
+                        })
+            }
+        };
+        if !valid || !selected_positions_match || !selected_count_matches || !claims_match {
+            return Err("invalid Form membership");
+        }
+        Ok(Self {
+            inputs,
+            observations,
+            membership,
+        })
+    }
+    #[doc = "Construct complete membership from an ordered list of distinct cages."]
+    #[cfg(test)]
+    pub(crate) fn complete(cages: Vec<SubdId>) -> Result<Self, &'static str> {
+        Self::from_cages(FormInputs::default(), cages)
+    }
+    fn from_cages(inputs: FormInputs, cages: Vec<SubdId>) -> Result<Self, &'static str> {
+        let members = (0..cages.len()).map(FormObservationIndex).collect();
+        Self::try_new(
+            inputs,
+            cages
+                .into_iter()
+                .map(|cage| FormCageObservation {
+                    paths: Vec::new(),
+                    binding: FormCageBinding::Decoded {
+                        cage,
+                        resource: None,
+                    },
+                })
+                .collect(),
+            FormMembership::Complete {
+                members,
+                order: FormKnownOrder::Source,
+                certainty: FormKnownOrder::Source,
+            },
+        )
+    }
+    #[doc = "Return the retained native inputs and evidence."]
+    pub(crate) fn inputs(&self) -> &FormInputs {
+        &self.inputs
+    }
+    #[doc = "Return the canonical cage observations."]
+    pub(crate) fn observations(&self) -> &[FormCageObservation] {
+        &self.observations
+    }
+    #[doc = "Return the current membership."]
+    pub(crate) fn membership(&self) -> &FormMembership {
+        &self.membership
+    }
+    #[doc = "Report whether the current membership is complete."]
+    pub(crate) fn membership_is_complete(&self) -> bool {
+        matches!(self.membership, FormMembership::Complete { .. })
+    }
+    #[doc = "Iterate over all decoded cages, including unselected candidates."]
+    #[cfg(test)]
+    pub(crate) fn referenced_cages(&self) -> impl Iterator<Item = &SubdId> {
+        self.observations
+            .iter()
+            .filter_map(|observation| match &observation.binding {
+                FormCageBinding::Decoded { cage, .. } => Some(cage),
+                _ => None,
+            })
+    }
+    #[doc = "Iterate over decoded cages selected by the current membership."]
+    pub(crate) fn committed_cages(&self) -> impl Iterator<Item = &SubdId> {
+        let count = match &self.membership {
+            FormMembership::Complete { members, .. } => members.len(),
+            FormMembership::Partial { members, .. } => members.len(),
+        };
+        (0..count).filter_map(|ordinal| {
+            let index = match &self.membership {
+                FormMembership::Complete { members, .. } => members[ordinal].0,
+                FormMembership::Partial { members, .. } => members[ordinal].observation.0,
+            };
+            match &self.observations[index].binding {
+                FormCageBinding::Decoded { cage, .. } => Some(cage),
+                _ => None,
+            }
+        })
+    }
+}
+
+fn form_guid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn is_subsequence<T: PartialEq>(sequence: &[T], values: &[T]) -> bool {
+    let mut remaining = values.iter();
+    sequence
+        .iter()
+        .all(|item| remaining.any(|value| value == item))
+}
+
+fn has_duplicates<T: PartialEq>(values: &[T]) -> bool {
+    values
+        .iter()
+        .enumerate()
+        .any(|(index, value)| values[..index].contains(value))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FormEvidence {
+    observations: Vec<FormCageObservation>,
+    membership: FormMembership,
+}
+
+#[derive(Debug, Clone, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum FormCagesWire {
+    Complete(Vec<SubdId>),
+    Retained(FormEvidence),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FormWire {
+    cages: FormCagesWire,
+    inputs: FormInputs,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cage_inputs"
+    )]
+    cage_inputs: Option<FormEvidence>,
+}
+cadmpeg_core::named_optional_field!(deserialize_cage_inputs, FormEvidence, "cage_inputs");
+
+impl TryFrom<FormWire> for FormConstruction {
+    type Error = &'static str;
+    fn try_from(wire: FormWire) -> Result<Self, Self::Error> {
+        match wire.cages {
+            FormCagesWire::Complete(cages) => {
+                let Some(evidence) = wire.cage_inputs else {
+                    return Self::from_cages(wire.inputs, cages);
+                };
+                let construction =
+                    Self::try_new(wire.inputs, evidence.observations, evidence.membership)?;
+                if !construction.membership_is_complete()
+                    || !construction.committed_cages().eq(cages.iter())
+                {
+                    return Err("Form cages contradict cage_inputs");
+                }
+                Ok(construction)
+            }
+            FormCagesWire::Retained(evidence) => {
+                if wire.cage_inputs.is_some()
+                    || matches!(evidence.membership, FormMembership::Complete { .. })
+                {
+                    return Err("partial Form requires partial membership");
+                }
+                Self::try_new(wire.inputs, evidence.observations, evidence.membership)
+            }
+        }
+    }
+}
+
+impl From<FormConstruction> for FormWire {
+    fn from(value: FormConstruction) -> Self {
+        let complete = value.membership_is_complete();
+        let cages = if complete {
+            value.committed_cages().cloned().collect()
+        } else {
+            Vec::new()
+        };
+        let minimal = matches!(
+            value.membership,
+            FormMembership::Complete {
+                order: FormKnownOrder::Source,
+                certainty: FormKnownOrder::Source,
+                ..
+            }
+        ) && value.observations.iter().all(|observation| {
+            observation.paths.is_empty()
+                && matches!(
+                    observation.binding,
+                    FormCageBinding::Decoded { resource: None, .. }
+                )
+        }) && value.observations.len() == value.committed_cages().count()
+            && matches!(&value.membership, FormMembership::Complete { members, .. } if members.iter().enumerate().all(|(index, member)| index == member.0));
+        let evidence = FormEvidence {
+            observations: value.observations,
+            membership: value.membership,
+        };
+        let (cages, cage_inputs) = if complete {
+            (
+                FormCagesWire::Complete(cages),
+                (!minimal).then_some(evidence),
+            )
+        } else {
+            (FormCagesWire::Retained(evidence), None)
+        };
+        Self {
+            inputs: value.inputs,
+            cages,
+            cage_inputs,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

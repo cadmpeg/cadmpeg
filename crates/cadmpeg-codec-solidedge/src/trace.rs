@@ -80,7 +80,7 @@ fn project(
                 cadmpeg_ir::eval::finite_or_refusal(
                     cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, nurbs, uv.u, uv.v),
                 )?
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+                .map(cadmpeg_ir::units::FinitePoint3::get),
             )
         }
         SolvedSurfaceGeometry::Cylinder(_)
@@ -95,7 +95,7 @@ fn project(
             Ok(cadmpeg_ir::eval::finite_or_refusal(
                 cadmpeg_ir::eval::decode::surface_point_solved(ctx, surface, uv.u, uv.v),
             )?
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get))
+            .map(cadmpeg_ir::units::FinitePoint3::get))
         }
         _ => Ok(None),
     }
@@ -140,7 +140,7 @@ fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> 
     let points: Vec<Point3> = curve
         .control_points()
         .into_iter()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+        .map(cadmpeg_ir::units::FinitePoint3::get)
         .collect();
     let knots = curve.knots().as_slice();
     let parameters = knots.get(1..=points.len())?.to_vec();
