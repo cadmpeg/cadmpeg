@@ -75,8 +75,6 @@ pub(crate) enum Unchecked {
     CurveKind,
     /// A curve states no solved form, or an arc has no sweep.
     Unplaced,
-    /// A block instance's curves cannot be placed by this check.
-    BlockInstance,
     /// The sketch holds more curves than the check tests.
     Budget,
 }
@@ -88,7 +86,6 @@ impl Unchecked {
             Self::NoStoredLoop => "no stored profile loop",
             Self::CurveKind => "a curve other than a line, an arc or a circle",
             Self::Unplaced => "a curve the check cannot place",
-            Self::BlockInstance => "a block instance the check cannot place",
             Self::Budget => "more curves than the check compares",
         }
     }
@@ -110,7 +107,7 @@ pub(crate) fn curves<'a>(
             EntityDefinition::Defined { form, .. }
                 if matches!(form.as_ref(), EntityForm::BlockInstance(_)) =>
             {
-                return Err(Unchecked::BlockInstance);
+                continue;
             }
             EntityDefinition::Defined { solved, .. } => {
                 solved.as_ref().ok_or(Unchecked::Unplaced)?

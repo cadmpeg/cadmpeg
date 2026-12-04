@@ -203,7 +203,7 @@ fn a_sketch_of_points_only_or_a_zero_sweep_arc_is_not_compared() {
 }
 
 #[test]
-fn a_block_instance_is_reported_as_a_block_rather_than_a_curve() {
+fn a_block_instance_is_skipped() {
     use cadmpeg_ir::design::ops::sketch::{
         BlockInstance, EntityDefinition, EntityForm, SketchEntity,
     };
@@ -227,10 +227,30 @@ fn a_block_instance_is_reported_as_a_block_rather_than_a_curve() {
         source_settings: NativeOptions::new(),
         native_ref: None,
     };
-    assert_eq!(
-        super::curves(&sketch(), &[entity]),
-        Err(Unchecked::BlockInstance)
-    );
+    let mut entities = vec![entity];
+    for (key, curve) in rectangle() {
+        entities.push(SketchEntity {
+            id: id(key),
+            sketch: sketch(),
+            definition: EntityDefinition::Defined {
+                form: Box::new(EntityForm::Instanced {
+                    instance: id("instance"),
+                    of: id(key),
+                }),
+                solved: Some(curve),
+            },
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        });
+    }
+    let curves = super::curves(&sketch(), &entities).unwrap();
+    let stored = vec![RECTANGLE.iter().map(|key| id(key)).collect()];
+    assert_eq!(compare(&sketch(), &stored, &curves), Ok(vec![]));
 }
 
 #[test]
