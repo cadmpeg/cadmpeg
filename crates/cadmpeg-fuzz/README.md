@@ -90,7 +90,7 @@ Native writing and replay:
 - `f3d_roundtrip` decodes an archive, replays it through the native writer, and
   decodes the result.
 - `iges_writer` selects IGES 5.1, 5.2, or 5.3 from its control byte; exercises
-  source-less planning, topology synthesis, unsupported-native rejection,
+  source-less planning, topology synthesis, unknown-stub omission,
   inspection, semantic re-decode, validation, and byte-exact replay.
 - `usd_roundtrip` decodes a USDA layer, writes it as USDA 1.0, and decodes the
   result.
@@ -200,7 +200,7 @@ Running the sequence again writes the same bytes. `generate_fcstd_seeds`
 rewrites those seven directories from the donated fixture and writes nothing
 else.
 
-The focused STEP, IGES, SAT, Creo View, `f3d_writer`, `fcstd_write` and
+The focused STEP, IGES, SAT, Creo View, `fcstd_write` and
 `decode_pipeline_mutated` seeds are hand-authored: they were written or reduced
 by hand and committed, and no generator writes them. The Creo View seeds are
 the bytes of packages, members, and exact streams that the

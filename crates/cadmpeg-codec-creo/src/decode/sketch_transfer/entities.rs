@@ -995,6 +995,37 @@ pub(super) fn transfer_section_entities(
                 },
             )?;
         }
+    } else if definition.section_3d.is_some()
+        && (resolved_segment_geometries.values().any(|geometry| {
+            matches!(
+                geometry,
+                Some(
+                    SectionGeometry::Line { .. }
+                        | SectionGeometry::ReferenceLine { .. }
+                        | SectionGeometry::Arc { .. }
+                        | SectionGeometry::Circle { .. }
+                )
+            )
+        }) || segment_geometries
+            .values()
+            .any(|geometry| matches!(geometry, Some(SectionGeometry::ReferenceLine { .. })))
+            || !circle_geometries.is_empty()
+            || !centered_line_geometries.is_empty()
+            || saved_section_geometries
+                .iter()
+                .any(|(_, _, geometry, _, _)| {
+                    matches!(
+                        geometry,
+                        SectionGeometry::Line { .. }
+                            | SectionGeometry::ReferenceLine { .. }
+                            | SectionGeometry::Arc { .. }
+                            | SectionGeometry::Circle { .. }
+                    )
+                }))
+    {
+        losses.push(crate::loss::CreoLossCode::SectionSegmentGeometryUnresolved.note(format!(
+            "Sketch {sketch_id} has no resolved section placement; its local geometry remains in the sketch and its model-space section curves are unresolved"
+        )));
     }
     Ok((entities, profiles))
 }

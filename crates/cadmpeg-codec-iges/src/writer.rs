@@ -167,20 +167,20 @@ fn body(
     note: &str,
     counts: BTreeMap<String, usize>,
 ) -> ExportBody {
-    ExportBody {
-        bytes,
-        synthesis_cause: None,
-        census: EntityCensus {
-            basis: CensusBasis::TargetRecords,
-            counts: cadmpeg_ir::CensusKey::count_map(counts),
-        },
-        write_path,
-        coverage,
-        native,
-        losses,
-        notes: vec![note.into()],
-        written_row: None,
-        annotations: None,
+    {
+        let mut body = ExportBody::new(
+            bytes,
+            EntityCensus {
+                basis: CensusBasis::TargetRecords,
+                counts: cadmpeg_ir::CensusKey::count_map(counts),
+            },
+            write_path,
+            coverage,
+            native,
+        );
+        body.losses = losses;
+        body.notes = vec![note.into()];
+        body
     }
 }
 

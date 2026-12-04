@@ -81,7 +81,7 @@ impl TargetSelection {
         let extension_dialect = inferred
             .zip(extension(out))
             .and_then(|(format, extension)| format.dialect_for_extension(extension))
-            .map(str::to_owned);
+            .map(|id| id.as_str().to_owned());
         Ok(match to {
             None => Self::new(
                 inferred.ok_or_else(|| {

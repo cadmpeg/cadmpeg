@@ -1017,9 +1017,9 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
     let package = Some(Path::new("assembly.usdz"));
     let inferred = TargetSelection::resolve(None, package).expect("format from the extension");
     assert_eq!(inferred.format, Format::Usd);
-    assert_eq!(inferred.request(), TargetRequest::Explicit("usdz"));
+    assert_eq!(inferred.request(), TargetRequest::Explicit("usd:usdz"));
     let format_only = TargetSelection::resolve(Some("usd"), package).expect("format resolves");
-    assert_eq!(format_only.request(), TargetRequest::Explicit("usdz"));
+    assert_eq!(format_only.request(), TargetRequest::Explicit("usd:usdz"));
     let explicit =
         TargetSelection::resolve(Some("usd:usda-1.0"), package).expect("dialect resolves");
     assert_eq!(explicit.request(), TargetRequest::Explicit("usda-1.0"));
@@ -1028,7 +1028,7 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
     assert_eq!(layer.request(), TargetRequest::Unnamed);
     let binary = TargetSelection::resolve(None, Some(Path::new("assembly.usdc")))
         .expect("format from the extension");
-    assert_eq!(binary.request(), TargetRequest::Explicit("usdc"));
+    assert_eq!(binary.request(), TargetRequest::Explicit("usd:usdc-0.8.0"));
 }
 
 /// A decode report that states nothing, for a sidecar.

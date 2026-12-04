@@ -3,7 +3,8 @@
   "fragment": false,
   "scope": {
     "model": true,
-    "design": true
+    "design": true,
+    "process": true
   },
   "units": {
     "length": "millimeter",
@@ -79,8 +80,8 @@
       {
         "id": "synthetic:v2:curve#u",
         "geometry": {
-     ÿÿÿÿ "kind": "solved",
-          "value": {
+          "kind": "solved",
+       ÿÿÿÿvalue": {
             "kind": "line",
             "origin": {
               "x": 0.0,
@@ -257,9 +258,6 @@
     "product_definitions": [],
     "occurrences": [],
     "drawings": [],
-    "semantic_annotations": [],
-    "presentation_documents": [],
-    "view_presentations": [],
     "tessellations": [],
     "appearances": [],
     "appearance_bindings": [],
@@ -289,10 +287,25 @@
     "parameters": [],
     "spreadsheets": [],
     "sheet_metal_rules": [],
+    "programs": [],
     "configurations": [],
     "arrangements": [],
+    "publications": [],
     "evaluations": [],
     "names": []
+  },
+  "process": {
+    "setups": [],
+    "operations": [],
+    "features": [],
+    "groups": [],
+    "tools": [],
+    "presets": [],
+    "machines": [],
+    "programs": [],
+    "parameters": [],
+    "toolpaths": [],
+    "states": []
   },
   "native": {}
 }
