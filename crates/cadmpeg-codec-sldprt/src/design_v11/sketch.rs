@@ -56,8 +56,9 @@ use cadmpeg_ir::design::feature::{
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    BlockInstance, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure,
-    Sketch, SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
+    BlockInstance, DefiningRole, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
+    PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchPlane,
+    SketchRelation, SketchSolve,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay};
@@ -68,6 +69,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::units::FinitePoint2;
 
 use super::parameters::Entries;
 use super::profile_check;
@@ -336,6 +338,8 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
         let Role::Instance {
             block: Some((_, block)),
             host: Some(host),
+            origin,
+            placement,
             ..
         } = &instance.role
         else {
@@ -356,14 +360,63 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
         let Ok(id) = SketchEntityId::mint(format!("sldprt:model:sketch-entity#block:{key}")) else {
             continue;
         };
+        let frame = records
+            .planar(host_sketch)
+            .and_then(|record| record.record)
+            .and_then(sketches::Sketch::resolved_placement);
+        let point = origin.and_then(|origin| {
+            let (base, normal, u_axis) = frame?;
+            let normal = normal.get().unit()?;
+            let u_axis = u_axis.get().unit()?;
+            let delta = origin.get().vector_from(base.get());
+            if delta.dot(normal).abs() > 1.0e-8 * (1.0 + delta.norm()) {
+                return None;
+            }
+            FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                delta.dot(u_axis),
+                delta.dot(normal.cross(u_axis)),
+            ))
+        });
+        let orientation = point.and_then(|_| {
+            let (_, normal, u_axis) = frame?;
+            let normal = normal.get().unit()?;
+            let u_axis = u_axis.get().unit()?;
+            let transform = (*placement)?;
+            if !transform.is_proper_rigid() {
+                return None;
+            }
+            let x = transform
+                .apply_vector(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))?
+                .unit()?;
+            let y = transform
+                .apply_vector(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))?
+                .unit()?;
+            if x.dot(normal).abs() > 1.0e-9
+                || y.dot(normal).abs() > 1.0e-9
+                || x.cross(y).dot(normal) < 1.0 - 1.0e-9
+            {
+                return None;
+            }
+            let angle = x.dot(normal.cross(u_axis)).atan2(x.dot(u_axis));
+            Some((
+                cadmpeg_ir::scalar::Angle::new(angle)?,
+                cadmpeg_ir::scalar::FiniteReal::new(1.0)?,
+            ))
+        });
+        let (angle, scale) = orientation.map_or((None, None), |(angle, scale)| {
+            (
+                Some(Dimension::Literal(angle)),
+                Some(Dimension::Literal(scale)),
+            )
+        });
         out.entities.push(SketchEntity {
-            id,
+            id: id.clone(),
             sketch: host_sketch.clone(),
             definition: EntityDefinition::Defined {
                 form: Box::new(EntityForm::BlockInstance(BlockInstance {
                     block: block_sketch.clone(),
-                    angle: None,
-                    scale: None,
+                    angle,
+                    scale,
                 })),
                 solved: None,
             },
@@ -375,6 +428,26 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
             source_settings: NativeOptions::new(),
             native_ref: native_record_id(instance.native_ref.clone()),
         });
+        if let (Some(point), Ok(point_id)) = (
+            point,
+            SketchEntityId::mint(format!("sldprt:model:sketch-entity#block-insertion:{key}")),
+        ) {
+            out.entities.push(SketchEntity {
+                id: point_id,
+                sketch: host_sketch.clone(),
+                definition: EntityDefinition::Free(PlanarCurve::Point(point)),
+                roles: vec![EntityRole {
+                    of: id,
+                    role: DefiningRole::Insertion,
+                }],
+                construction: None,
+                centerline: None,
+                native: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+                native_ref: native_record_id(instance.native_ref.clone()),
+            });
+        }
     }
 }
 
@@ -1359,7 +1432,7 @@ mod tests {
     use cadmpeg_ir::math::Point2;
 
     #[test]
-    fn owned_block_instance_states_its_definition_without_inventing_placement() {
+    fn owned_block_instance_states_its_definition_and_insertion_without_inventing_rotation() {
         use cadmpeg_ir::design::evaluation::EvaluationStatus;
         use cadmpeg_ir::design::ids::FeatureId;
         use cadmpeg_ir::design::options::NativeOptions;
@@ -1378,7 +1451,7 @@ mod tests {
             references: Vec::new(),
             repeats: None,
         };
-        let read = crate::design_read::DesignRead {
+        let mut read = crate::design_read::DesignRead {
             nodes: vec![
                 node(host.clone(), Role::Sketch(Some(host_sketch.clone()))),
                 node(block.clone(), Role::Block(Some(block_sketch.clone()))),
@@ -1387,10 +1460,26 @@ mod tests {
                     Role::Instance {
                         block: Some((23, block.clone())),
                         host: Some(host.clone()),
+                        origin: cadmpeg_ir::units::FinitePoint3::new(
+                            cadmpeg_ir::math::Point3::new(12.0, 5.0, 0.0),
+                        ),
                         placement: None,
                     },
                 ),
             ],
+            sketches: vec![crate::design_read::sketches::Sketch {
+                id: host_sketch.clone(),
+                name: None,
+                configuration: None,
+                placement: crate::design_read::sketches::SketchPlacement::try_resolved(
+                    cadmpeg_ir::math::Point3::new(2.0, 3.0, 0.0),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+                profiles: crate::design_read::sketches::SketchProfiles::default(),
+                native_ref: None,
+            }],
             ..Default::default()
         };
         let record = |id, owner| Sketch {
@@ -1414,8 +1503,8 @@ mod tests {
             ..Default::default()
         };
         block_instances(&Records::of(&read), &mut out);
-        let [entity] = out.entities.as_slice() else {
-            panic!("one block instance")
+        let [entity, insertion] = out.entities.as_slice() else {
+            panic!("a block instance and its insertion point")
         };
         assert_eq!(entity.sketch, host_sketch);
         let EntityDefinition::Defined { form, solved: None } = &entity.definition else {
@@ -1426,6 +1515,42 @@ mod tests {
         };
         assert_eq!(placed.block, block_sketch);
         assert!(placed.angle.is_none() && placed.scale.is_none());
+        assert!(
+            matches!(&insertion.definition, EntityDefinition::Free(super::PlanarCurve::Point(point)) if point.get() == Point2::new(10.0, 2.0))
+        );
+        assert!(
+            matches!(&insertion.roles[..], [role] if role.of == entity.id && role.role == super::DefiningRole::Insertion)
+        );
+        let Role::Instance { placement, .. } = &mut read.nodes[2].role else {
+            panic!("instance")
+        };
+        *placement = cadmpeg_ir::transform::Transform::affine([
+            [0.0, -1.0, 0.0, 12.0],
+            [1.0, 0.0, 0.0, 5.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]);
+        out.entities.clear();
+        block_instances(&Records::of(&read), &mut out);
+        let EntityDefinition::Defined { form, .. } = &out.entities[0].definition else {
+            panic!("block")
+        };
+        let EntityForm::BlockInstance(placed) = form.as_ref() else {
+            panic!("block instance")
+        };
+        assert!(
+            matches!(&placed.angle, Some(super::Dimension::Literal(angle)) if (angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12)
+        );
+        assert!(
+            matches!(&placed.scale, Some(super::Dimension::Literal(scale)) if scale.get() == 1.0)
+        );
+        let Role::Instance { origin, .. } = &mut read.nodes[2].role else {
+            panic!("instance")
+        };
+        *origin =
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(12.0, 5.0, 1.0));
+        out.entities.clear();
+        block_instances(&Records::of(&read), &mut out);
+        assert_eq!(out.entities.len(), 1);
         out.records.pop();
         out.entities.clear();
         block_instances(&Records::of(&read), &mut out);

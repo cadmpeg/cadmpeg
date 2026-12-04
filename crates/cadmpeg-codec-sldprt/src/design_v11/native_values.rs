@@ -24,6 +24,7 @@ pub(super) fn project(
     histories: &[FeatureHistory],
     entries: &Entries<'_>,
     stated_instances: &HashSet<&str>,
+    complete_instances: &HashSet<&str>,
     losses: &mut Vec<LossNote>,
 ) {
     let mut records = BTreeMap::new();
@@ -69,9 +70,14 @@ pub(super) fn project(
         let missing = match classify(record) {
             Some(FeatureClass::SketchBlockDefinition) => Some("the block definition operands"),
             Some(FeatureClass::SketchBlockInstance)
+                if complete_instances.contains(record.id.as_str()) =>
+            {
+                None
+            }
+            Some(FeatureClass::SketchBlockInstance)
                 if stated_instances.contains(record.id.as_str()) =>
             {
-                Some("the instance placement")
+                Some("the full instance placement")
             }
             Some(FeatureClass::SketchBlockInstance) => {
                 Some("the block definition reference or instance placement")

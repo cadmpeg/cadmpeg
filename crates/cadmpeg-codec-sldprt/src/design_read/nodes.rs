@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame};
+use cadmpeg_ir::units::{FeatureDatumPlaneFrame, FeatureSupportPlaneFrame, FinitePoint3};
 
 use crate::classification::{classify, FeatureClass};
 use crate::history::classify::{
@@ -63,6 +63,8 @@ pub(crate) enum Role {
         block: Option<(u32, FeatureId)>,
         /// The profile feature that owns the instance.
         host: Option<FeatureId>,
+        /// The stored insertion origin in model coordinates.
+        origin: Option<FinitePoint3>,
         placement: Option<Transform>,
     },
     Plane(Plane),
@@ -264,6 +266,10 @@ impl Lookup<'_> {
                             Some((source.parse().ok()?, self.ids.get(source)?.clone()))
                         }),
                     host: None,
+                    origin: feature
+                        .properties
+                        .get("BlockOrigin")
+                        .and_then(|value| crate::history::literals::parse_point3_mm(value)),
                     placement: sketch_block_placement(feature, self.history, self.lanes),
                 });
             }

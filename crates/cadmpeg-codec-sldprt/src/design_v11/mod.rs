@@ -584,12 +584,30 @@ pub(crate) fn project(
         .filter(|entity| matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. } if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(_))))
         .filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str))
         .collect();
+    let insertions = sketches
+        .entities
+        .iter()
+        .flat_map(|entity| &entity.roles)
+        .filter(|role| {
+            matches!(
+                role.role,
+                cadmpeg_ir::design::ops::sketch::DefiningRole::Insertion
+            )
+        })
+        .map(|role| &role.of)
+        .collect::<HashSet<_>>();
+    let complete_instances = sketches.entities.iter().filter(|entity| {
+        insertions.contains(&entity.id)
+            && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
+                if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.angle.is_some() && block.scale.is_some()))
+    }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
     native_values::project(
         &mut features,
         &parameters,
         histories,
         &entries,
         &stated_instances,
+        &complete_instances,
         losses,
     );
     let roots = containers
