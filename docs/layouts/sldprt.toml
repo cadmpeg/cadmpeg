@@ -19329,3 +19329,34 @@ type = "f64"
 source = "spec"
 anchor = "a point on the edge"
 note = "Metres."
+
+[[record]]
+name = "extrusion_drafted_compact_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the compact drafted tail has 32 bytes"
+size = 32
+endianness = "little"
+
+[[record.field]]
+name = "leading_zeros"
+offset = 0
+type = "bytes[20]"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes"
+value = 1
+
+[[record.field]]
+name = "trailing_zeros"
+offset = 24
+type = "bytes[8]"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes"
