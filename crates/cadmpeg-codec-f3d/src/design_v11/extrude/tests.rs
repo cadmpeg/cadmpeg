@@ -732,7 +732,7 @@ fn body(stated: &Stated) -> Option<&BodyForm> {
 }
 
 #[test]
-fn a_thin_extrusion_states_its_wall_and_keeps_the_side_of_an_open_profile() {
+fn a_thin_extrusion_states_its_wall_and_keeps_the_side_of_a_native_profile() {
     use DesignExtrudeWallLocation::{Center, Side1, Side2};
     let one = length(
         walled(DISTANCE, true, [(Side1, Some(20)), (Side1, None)]),

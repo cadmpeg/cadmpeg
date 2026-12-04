@@ -5100,7 +5100,7 @@ pub(crate) mod current_extrude_shape_target_extent_prefix {
 /// Spec §3.1. Record length 9 B.
 ///
 /// ```text
-/// Offsets are relative to the u32 measurement word of a current reference-aware Extrude whose first side is not a target. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot.
+/// Offsets are relative to the u32 measurement word of a current reference-aware Extrude. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot.
 /// ```
 pub(crate) mod current_extrude_wall_block {
     /// Offset of `measurement` (`u32`, little-endian). Spec §3.1.

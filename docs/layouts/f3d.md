@@ -5444,7 +5444,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 9 B
 
-Offsets are relative to the u32 measurement word of a current reference-aware Extrude whose first side is not a target. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot.
+Offsets are relative to the u32 measurement word of a current reference-aware Extrude. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/walls.rs`

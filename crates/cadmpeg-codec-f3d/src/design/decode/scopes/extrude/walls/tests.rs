@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::layout::current_extrude_face_target_payload as payload;
 use crate::layout::current_extrude_non_target_extent_pair as pair;
 use crate::layout::current_extrude_wall_block as block;
 use crate::records::feature::extrude::{
@@ -124,4 +125,87 @@ fn a_block_with_an_unknown_value_or_a_foreign_owner_is_not_read() {
     let (mut gap, _) = frame(1, 0, [(0, None), (0, None)]);
     gap[SECOND + 6] = 1;
     assert_eq!(parse(&gap, &[]), None);
+}
+
+const OFFSET: u32 = 250;
+
+/// A current reference-aware one-sided face-target prologue whose payload
+/// names `OFFSET`, followed by a thin-wall block that names `FIRST_WALL`.
+fn target_frame() -> (Vec<u8>, usize) {
+    let mut bytes = vec![0; 240];
+    bytes[28..32].copy_from_slice(&4u32.to_le_bytes());
+    bytes[32..36].copy_from_slice(&1u32.to_le_bytes());
+    bytes[36..40].copy_from_slice(&1u32.to_le_bytes());
+    bytes[46..54].copy_from_slice(&1f64.to_le_bytes());
+    bytes[FIRST..FIRST + 4].copy_from_slice(&2u32.to_le_bytes());
+    reference(
+        &mut bytes,
+        FIRST + payload::FIRST_SIDE_OFFSET_REFERENCE,
+        OFFSET,
+    );
+    let measurement = FIRST + payload::SECOND_SIDE_EXTENT + 12;
+    bytes[measurement + block::THIN] = 1;
+    let first = measurement + block::FIRST_LOCATION;
+    reference(&mut bytes, first + 4, FIRST_WALL);
+    (bytes, measurement)
+}
+
+#[test]
+fn a_face_target_thin_extrude_names_its_wall_owner() {
+    let (bytes, measurement) = target_frame();
+    let first = measurement + block::FIRST_LOCATION;
+    assert_eq!(
+        parse(&bytes, &[OFFSET, FIRST_WALL]),
+        Some(DesignExtrudeWalls {
+            thin: true,
+            thin_offset: u64::try_from(measurement + block::THIN).unwrap(),
+            sides: [
+                wall(DesignExtrudeWallLocation::Side1, first, Some(FIRST_WALL)),
+                wall(DesignExtrudeWallLocation::Side1, first + 15, None),
+            ],
+        })
+    );
+    let (mut second_target, _) = target_frame();
+    second_target[FIRST + payload::SECOND_SIDE_EXTENT] = 2;
+    assert_eq!(parse(&second_target, &[OFFSET, FIRST_WALL]), None);
+}
+
+/// A two-sided face-target prologue with target option `0` and a distance
+/// second side stores the side-two taper slot after its payload's second-side
+/// extent, then the thin-wall block with a wall owner for each side.
+#[test]
+fn a_face_target_and_distance_thin_extrude_names_a_wall_owner_for_each_side() {
+    let mut bytes = vec![0; 240];
+    bytes[28..32].copy_from_slice(&4u32.to_le_bytes());
+    bytes[32..36].copy_from_slice(&2u32.to_le_bytes());
+    bytes[36..40].copy_from_slice(&1u32.to_le_bytes());
+    bytes[46..54].copy_from_slice(&1f64.to_le_bytes());
+    bytes[FIRST..FIRST + 4].copy_from_slice(&2u32.to_le_bytes());
+    reference(
+        &mut bytes,
+        FIRST + payload::FIRST_SIDE_OFFSET_REFERENCE,
+        OFFSET,
+    );
+    let second = FIRST + payload::SECOND_SIDE_EXTENT;
+    bytes[second..second + 4].copy_from_slice(&1u32.to_le_bytes());
+    let separator = reference(&mut bytes, second + 10, TAPER);
+    let measurement = separator + 1;
+    bytes[measurement + block::THIN] = 1;
+    let first = measurement + block::FIRST_LOCATION;
+    let second_location = reference(&mut bytes, first + 4, FIRST_WALL);
+    bytes[second_location..second_location + 4].copy_from_slice(&2u32.to_le_bytes());
+    reference(&mut bytes, second_location + 4, SECOND_WALL);
+    let parsed = parse(&bytes, &[OFFSET, TAPER, FIRST_WALL, SECOND_WALL]).unwrap();
+    assert!(parsed.thin);
+    assert_eq!(
+        parsed.sides,
+        [
+            wall(DesignExtrudeWallLocation::Side1, first, Some(FIRST_WALL)),
+            wall(
+                DesignExtrudeWallLocation::Side2,
+                second_location,
+                Some(SECOND_WALL)
+            ),
+        ]
+    );
 }

@@ -17107,7 +17107,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The thin-wall block follows the measurement word"
 size = 9
-note = "Offsets are relative to the u32 measurement word of a current reference-aware Extrude whose first side is not a target. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot."
+note = "Offsets are relative to the u32 measurement word of a current reference-aware Extrude. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot."
 
 [[record.field]]
 name = "measurement"

@@ -23,6 +23,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::body::{construction, input, output, Source, MM_PER_CM};
 use super::pattern::has_role;
+use super::read::Read;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
@@ -289,7 +290,7 @@ pub(super) fn extrude(
         prologue,
         stored.extrude_walls.as_ref(),
         sides,
-        regions(&profile),
+        profile_kind(&profile, source.read),
         &mut native_options,
         source,
     );
@@ -318,7 +319,7 @@ fn walled_body(
     prologue: DesignExtrudePrologue,
     walls: Option<&DesignExtrudeWalls>,
     sides: Sides,
-    closed: bool,
+    kind: ProfileKind,
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> Option<BodyForm> {
@@ -329,7 +330,7 @@ fn walled_body(
     }
     let wall = walls
         .filter(|walls| solid && walls.thin)
-        .and_then(|walls| thin_wall(walls, sides, closed, native_options, source));
+        .and_then(|walls| thin_wall(walls, sides, kind, native_options, source));
     if let Some(wall) = wall {
         return Some(BodyForm::Thin(wall));
     }
@@ -359,7 +360,7 @@ fn walled_body(
 fn thin_wall(
     walls: &DesignExtrudeWalls,
     sides: Sides,
-    closed: bool,
+    kind: ProfileKind,
     native_options: &mut NativeOptions,
     source: &Source<'_>,
 ) -> Option<ThinWall> {
@@ -378,11 +379,13 @@ fn thin_wall(
     let mut wall = |index: usize| {
         let stored = walls.sides[index];
         let value = Dimension::Parameter(bound(index)?.id.clone());
-        let side = match (stored.location, closed) {
+        let side = match (stored.location, kind) {
             (DesignExtrudeWallLocation::Center, _) => return Some(Thickness::Symmetric(value)),
-            (DesignExtrudeWallLocation::Side1, true) => WallSide::Inside,
-            (DesignExtrudeWallLocation::Side2, true) => WallSide::Outside,
-            (location, false) => {
+            (DesignExtrudeWallLocation::Side1, ProfileKind::Regions) => WallSide::Inside,
+            (DesignExtrudeWallLocation::Side2, ProfileKind::Regions) => WallSide::Outside,
+            (DesignExtrudeWallLocation::Side1, ProfileKind::Curves) => WallSide::Left,
+            (DesignExtrudeWallLocation::Side2, ProfileKind::Curves) => WallSide::Right,
+            (location, ProfileKind::Other) => {
                 let (key, name) = if index == 0 {
                     (
                         cadmpeg_ir::codec_name!("f3d:side1_wall_location"),
@@ -419,17 +422,41 @@ fn thin_wall(
     }
 }
 
-/// Whether every pick of `profile` is a sketch region, which a closed
-/// profile bounds.
-fn regions(profile: &OrderedSelection) -> bool {
-    matches!(
-        &profile.picks,
-        Picks::Named(picks) if !picks.as_slice().is_empty()
-            && picks
-                .as_slice()
-                .iter()
-                .all(|pick| matches!(pick.target, PickTarget::SketchRegion { .. }))
-    )
+/// What the picks of a profile are.
+#[derive(Clone, Copy)]
+enum ProfileKind {
+    /// Sketch regions, which closed loops bound.
+    Regions,
+    /// Sketch line segments that form one open chain in pick order, each
+    /// starting where the previous one ends.
+    Curves,
+    /// Picks of another kind or of mixed kinds.
+    Other,
+}
+
+fn profile_kind(profile: &OrderedSelection, read: &Read<'_>) -> ProfileKind {
+    let Picks::Named(picks) = &profile.picks else {
+        return ProfileKind::Other;
+    };
+    let picks = picks.as_slice();
+    if !picks.is_empty()
+        && picks
+            .iter()
+            .all(|pick| matches!(pick.target, PickTarget::SketchRegion { .. }))
+    {
+        return ProfileKind::Regions;
+    }
+    let lines: Option<Vec<_>> = picks
+        .iter()
+        .map(|pick| match &pick.target {
+            PickTarget::SketchEntity(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    match lines {
+        Some(lines) if read.open_line_chain(&lines) => ProfileKind::Curves,
+        _ => ProfileKind::Other,
+    }
 }
 
 /// The profile of an extrusion or a revolution.

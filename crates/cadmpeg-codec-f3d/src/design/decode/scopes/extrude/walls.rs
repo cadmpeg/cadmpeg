@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
 use super::super::shared_frames::marked_record_reference;
+use crate::layout::current_extrude_face_target_payload as target_payload;
 use crate::layout::current_extrude_non_target_extent_pair as extrude_extent_pair;
 use crate::layout::current_extrude_wall_block as wall_block;
 use crate::records::feature::extrude::{
@@ -43,10 +44,34 @@ fn wall_at(bytes: &[u8], at: usize, members: &[u32]) -> Option<(DesignExtrudeWal
     ))
 }
 
-/// The thin-wall block of a current reference-aware Extrude whose first side
-/// is not a target: six zero bytes after the second-side value, the nullable
-/// side-two taper slot, a zero byte, the measurement word, the thin flag, and
-/// for each side a wall location and a nullable wall slot.
+/// The offset of the second-side extent that the thin-wall block follows: the
+/// second-side value of a non-target extent pair, or the second-side extent
+/// `0` or `1` of a face-target payload whose first-side offset reference
+/// names a scope member.
+fn second_side_extent(
+    bytes: &[u8],
+    first_side: u32,
+    first_at: usize,
+    second_at: usize,
+    members: &[u32],
+) -> Option<usize> {
+    if first_side == 2 {
+        let offset = first_at.checked_add(target_payload::FIRST_SIDE_OFFSET_REFERENCE)?;
+        let (Some(_), _) = nullable_slot(bytes, offset, members)? else {
+            return None;
+        };
+        let at = first_at.checked_add(target_payload::SECOND_SIDE_EXTENT)?;
+        matches!(View::u32_le_at(bytes, at)?, 0 | 1).then_some(at)
+    } else {
+        (first_at.checked_add(extrude_extent_pair::SECOND_SIDE_EXTENT)? == second_at)
+            .then_some(second_at)
+    }
+}
+
+/// The thin-wall block of a current reference-aware Extrude: six zero bytes
+/// after the second-side extent, the nullable side-two taper slot, a zero
+/// byte, the measurement word, the thin flag, and for each side a wall
+/// location and a nullable wall slot.
 pub(crate) fn exact_extrude_walls(
     bytes: &[u8],
     prologue: &DesignExtrudePrologue,
@@ -63,13 +88,13 @@ pub(crate) fn exact_extrude_walls(
     else {
         return None;
     };
-    let second_at = index_from_u64(*second_at)?;
-    if *first_side == 2
-        || index_from_u64(*first_at)?.checked_add(extrude_extent_pair::SECOND_SIDE_EXTENT)?
-            != second_at
-    {
-        return None;
-    }
+    let second_at = second_side_extent(
+        bytes,
+        *first_side,
+        index_from_u64(*first_at)?,
+        index_from_u64(*second_at)?,
+        members,
+    )?;
     let gap = second_at.checked_add(4)?;
     let taper_slot = gap.checked_add(TAPER_SLOT_GAP)?;
     if bytes.get(gap..taper_slot)? != [0; TAPER_SLOT_GAP] {
