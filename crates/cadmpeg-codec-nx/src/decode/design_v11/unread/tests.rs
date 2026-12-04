@@ -39,7 +39,18 @@ fn a_label_with_no_construction_is_charged_by_its_count() {
             ],
             NxLossCode::FeatureNativeKindRetained,
         ),
-        ["The label of these NX feature operations assigns no construction: SWP104 (1), TUBE (2)."]
+        ["The construction of these NX feature operations is not stated; their labels are retained as native: SWP104 (1), TUBE (2)."]
+    );
+}
+
+#[test]
+fn a_topology_optimization_is_reported_as_a_native_construction() {
+    assert_eq!(
+        of(
+            vec![operation("a", "TOPOLOGY_OPTIMIZATION", Definition::TopologyOptimization)],
+            NxLossCode::FeatureNativeKindRetained,
+        ),
+        ["The construction of these NX feature operations is not stated; their labels are retained as native: TOPOLOGY_OPTIMIZATION (1)."]
     );
 }
 

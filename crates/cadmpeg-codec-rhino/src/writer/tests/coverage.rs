@@ -119,8 +119,7 @@ fn placed_point_product() -> CadIr {
 #[test]
 fn unrepresented_product_structure_is_an_export_loss() {
     let ir = placed_point_product();
-    let validation =
-        cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 
     let plan = RhinoCodec

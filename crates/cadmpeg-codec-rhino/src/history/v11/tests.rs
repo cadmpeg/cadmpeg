@@ -157,7 +157,7 @@ fn bodies_of(ir: &CadIr, object: Uuid) -> Vec<BodyId> {
 }
 
 fn design_errors(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
+    cadmpeg_ir::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()

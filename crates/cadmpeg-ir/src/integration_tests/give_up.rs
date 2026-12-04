@@ -23,7 +23,7 @@ use crate::{CadIr, DecodeResult};
 
 /// Each Error finding of `ir`, by rule and record.
 fn errors(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()

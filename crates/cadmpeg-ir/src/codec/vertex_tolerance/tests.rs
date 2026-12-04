@@ -346,7 +346,7 @@ fn a_session_refusal_widens_nothing_and_is_charged() {
 
 /// The vertex-gap findings validation reports on `holder`.
 fn gaps_on(ir: &CadIr, holder: &str) -> usize {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .unwrap()
         .findings
         .iter()
@@ -684,7 +684,7 @@ fn a_state_measured_after_its_base_restates_no_vertex_its_base_widens() {
 
 /// The vertex-gap findings validation reports on any record.
 fn gaps(ir: &CadIr) -> usize {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .unwrap()
         .findings
         .iter()

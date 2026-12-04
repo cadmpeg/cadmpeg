@@ -76,6 +76,42 @@ pub(super) fn project(
     sketches::project(ctx, carriers.sections(), &timeline, &owners, &names, ir)?;
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names)?;
+    let unread_directions = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Extrude(extrude) if extrude.direction.is_none() => {
+                Some(feature.id.to_string())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for ids in unread_directions.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
+        losses.push(
+            crate::loss::CreoLossCode::ExtrudeDirectionUnresolved.note(format!(
+                "Extrusion travel directions are unread; source feature records remain native: {}",
+                ids.join(", ")
+            )),
+        );
+    }
+    let unread_starts = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Extrude(extrude) if extrude.origin.is_none() => {
+                Some(feature.id.to_string())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for ids in unread_starts.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
+        losses.push(crate::loss::CreoLossCode::ExtrudeStartUnresolved.note(format!(
+            "Extrusion start relative to the profile is unread; source feature records remain native: {}",
+            ids.join(", ")
+        )));
+    }
     ir.design.names = names.table(ctx, ir)?;
     Ok(())
 }

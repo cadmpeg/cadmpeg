@@ -150,8 +150,7 @@ fn decoded(bytes: Vec<u8>) -> CadIr {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok());
     result.ir().clone()
 }
