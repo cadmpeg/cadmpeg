@@ -180,37 +180,6 @@ pub(crate) fn derived_base_group<'a>(
     derived_base_groups(scopes).remove(&(stream, owner))
 }
 
-/// Source property of a feature projected at a derive owner's timeline
-/// position: the record indices of its derived base scopes, in record-index
-/// order, separated by commas.
-pub(crate) fn derived_base_scopes_property() -> cadmpeg_core::text::NonBlankString {
-    cadmpeg_core::nonblank_literal!("derived_base_scopes")
-}
-
-/// The derived base scopes of `feature` when it is projected at a derive
-/// owner's timeline position, in record-index order.
-pub(crate) fn feature_derived_base_scopes<'a>(
-    feature: &cadmpeg_ir::features::Feature,
-    scopes: &'a [super::scope::DesignParameterScope],
-) -> Option<Vec<&'a super::scope::DesignParameterScope>> {
-    let records = feature
-        .source_properties
-        .get(&derived_base_scopes_property())?;
-    let stream = feature
-        .native_ref
-        .as_deref()
-        .and_then(crate::ids::native_stream)?;
-    records
-        .split(',')
-        .map(|record| {
-            let record = record.parse::<u32>().ok()?;
-            scopes.iter().find(|scope| {
-                scope.record_index == record && crate::ids::native_stream(&scope.id) == Some(stream)
-            })
-        })
-        .collect()
-}
-
 /// Gives the first scope of each derived base group of one stream the
 /// timeline position of the group's owner in `ordinals`. A group takes the
 /// position when its owner is a timeline item that forms no scope, the
@@ -288,38 +257,6 @@ pub(crate) fn timeline_items(
                 .map(move |item| (stream, item.value))
         })
         .collect()
-}
-
-/// Lists the scopes of each derived base group on the feature projected at
-/// the position of the group's owner, under [`derived_base_scopes_property`].
-pub(crate) fn mark_group_features(
-    features: &mut [cadmpeg_ir::features::Feature],
-    scopes: &[super::scope::DesignParameterScope],
-    timelines: &[crate::records::entity_header::DesignFeatureTimeline],
-    ordinals: &std::collections::HashMap<(&str, u32), u64>,
-) {
-    let timeline_items = timeline_items(timelines);
-    for feature in features {
-        let Some(group) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| scopes.iter().find(|scope| scope.id == id))
-            .and_then(|scope| {
-                projected_derived_base_group(scope, scopes, ordinals, &timeline_items)
-            })
-        else {
-            continue;
-        };
-        // discarded-value: the projection sets this property only here.
-        let _ = feature.source_properties.insert(
-            derived_base_scopes_property(),
-            group
-                .iter()
-                .map(|member| member.record_index.to_string())
-                .collect::<Vec<_>>()
-                .join(","),
-        );
-    }
 }
 
 /// `outputs` in the order of the scopes of a derived base group, each scope

@@ -5,12 +5,12 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::design::selection::{NativeOwner, Picked};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::process::setup::WorkpieceSetup;
 use cadmpeg_ir::process::stock::{BoxAlignment, BoxOffsets, StockPlacement, StockRule, StockShape};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::parameter::{Fields, Parameters};
 use super::selection::{object_pick, set_selection};

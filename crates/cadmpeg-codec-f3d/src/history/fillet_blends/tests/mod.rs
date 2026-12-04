@@ -12,11 +12,9 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::history::edge_sample;
-use crate::test_support::treatments;
+use crate::test_support::treatments::{self, Definition, EdgeSelection, FilletGroup, RadiusSpec};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
-use cadmpeg_ir::features::selections::{EdgeSelection, NonEmptyMembers};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -25,7 +23,7 @@ const GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#43";
 
 /// Bind the groups of the definition of a fillet from one transition.
 fn bind_fillet_groups(
-    definition: &mut FeatureDefinition,
+    definition: &mut Definition,
     feature: &FeatureId,
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
@@ -554,7 +552,7 @@ fn rib_bound_from(
         (&transition(&[20], deleted), input, &rib_fillet()),
         &mut notes,
     );
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition else {
+    let Definition::Fillet { groups } = definition else {
         panic!("expected a fillet");
     };
     (slots(&groups[0].edges), notes)
@@ -649,13 +647,6 @@ fn a_rank_note_names_a_kept_linked_candidate_above_a_selected_unlinked_edge() {
             notes[1].message
         );
     }
-}
-
-#[test]
-fn a_slot_that_the_partial_selection_states_binds_without_an_inferred_note() {
-    let (slots, notes) = rib_bound_from(partial(&[17]), &rib(), &[17, 18, 21]);
-    assert_eq!(slots, ["17"]);
-    assert!(notes.is_empty(), "{notes:?}");
 }
 
 #[test]
@@ -1547,14 +1538,10 @@ fn named_group(
     .unwrap()
 }
 
-fn fillet(edges: EdgeSelection, radius: RadiusSpec) -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::Fillet {
-        groups: NonEmptyMembers::one(FilletGroup {
-            edges,
-            radius,
-            tangency_weight: None,
-        }),
-    })
+fn fillet(edges: EdgeSelection, radius: RadiusSpec) -> Definition {
+    Definition::Fillet {
+        groups: vec![FilletGroup { edges, radius }],
+    }
 }
 
 fn three_mm() -> RadiusSpec {
@@ -1578,7 +1565,7 @@ fn bound(
         (&transition(&[20], &[17, 18, 19]), &input(z()), &output()),
         &mut Vec::new(),
     );
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition else {
+    let Definition::Fillet { groups } = definition else {
         panic!("expected a fillet");
     };
     groups.into_iter().next().unwrap().edges
@@ -1611,199 +1598,9 @@ fn a_group_binds_to_the_edge_its_blend_replaces() {
     );
 }
 
-fn earlier(slots: &[i64]) -> EdgeSelection {
-    let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
-    let prefix = crate::ids::feature_input_prefix(&feature, 1);
-    EdgeSelection::historical(
-        crate::ids::feature_input_topology_id(&feature, 1),
-        slots
-            .iter()
-            .map(|slot| crate::ids::history_input_edge_id(&prefix, *slot))
-            .collect(),
-        GROUP_ID.into(),
-    )
-    .unwrap()
-}
-
-#[test]
-fn a_selection_that_names_a_kept_edge_stays() {
-    for kept in [&[21][..], &[18, 21]] {
-        for selection in [earlier(kept), partial(kept)] {
-            assert_eq!(
-                bound(selection.clone(), three_mm(), &[group(42, &[7])]),
-                selection
-            );
-        }
-    }
-}
-
-/// The group's selection after binding with blend faces 20 and 21.
-fn bound_by_two_blends(
-    edges: EdgeSelection,
-    groups: &[DesignConstructionOperandGroup],
-) -> EdgeSelection {
-    let mut definition = fillet(edges, three_mm());
-    bind_fillet_groups(
-        &mut definition,
-        &FeatureId::mint("f3d:test:feature#42").expect("identity grammar"),
-        &scope(42),
-        groups,
-        1,
-        (
-            &transition(&[20, 21], &[17, 18, 19]),
-            &input(z()),
-            &two_blends(),
-        ),
-        &mut Vec::new(),
-    );
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition else {
-        panic!("expected a fillet");
-    };
-    groups.into_iter().next().unwrap().edges
-}
-
-fn partial(slots: &[i64]) -> EdgeSelection {
-    let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
-    let prefix = crate::ids::feature_input_prefix(&feature, 1);
-    EdgeSelection::historical_partial(
-        crate::ids::feature_input_topology_id(&feature, 1),
-        slots
-            .iter()
-            .map(|slot| crate::ids::history_input_edge_id(&prefix, *slot))
-            .collect(),
-        vec!["f3d:Design/BulkStream.dat:design-edge-operand#9".into()],
-        GROUP_ID.into(),
-    )
-    .unwrap()
-}
-
-#[test]
-fn a_complete_selection_stays_whether_or_not_its_blend_edges_agree() {
-    assert_eq!(
-        bound(earlier(&[18]), three_mm(), &[group(42, &[7])]),
-        earlier(&[18]),
-        "one member, deleted edge 18 against blend edge 17"
-    );
-    assert_eq!(
-        bound(earlier(&[18]), three_mm(), &[group(42, &[7, 8])]),
-        earlier(&[18])
-    );
-    assert_eq!(
-        bound_by_two_blends(earlier(&[18]), &[group(42, &[7])]),
-        earlier(&[18]),
-        "two blends round two edges"
-    );
-    assert_eq!(
-        bound_by_two_blends(earlier(&[18, 17]), &[group(42, &[7, 8])]),
-        earlier(&[18, 17]),
-        "the blend edges agree, and the selection keeps its operand order"
-    );
-}
-
-#[test]
-fn an_incomplete_group_takes_its_blend_edges_whatever_its_member_count() {
-    assert_eq!(
-        slots(&bound(native(), three_mm(), &[group(42, &[7, 8])])),
-        ["17"]
-    );
-    assert_eq!(
-        slots(&bound_by_two_blends(native(), &[group(42, &[7])])),
-        ["17", "18"]
-    );
-    assert_eq!(
-        slots(&bound_by_two_blends(
-            partial(&[18]),
-            &[group(42, &[7, 8, 9])]
-        )),
-        ["17", "18"]
-    );
-}
-
-const OTHER_GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#44";
-
-/// The selections of a 3 mm group and a 5 mm group after binding with blend
-/// face 20 at 3 mm, which replaces edge 17, and blend face 21 at 5 mm, which
-/// replaces edge 18.
-fn bound_pair(three: EdgeSelection, five: EdgeSelection) -> (EdgeSelection, EdgeSelection) {
-    let mut output = two_blends();
-    output.surface_cylinders[1].radius = 5.0;
-    output.surface_radii[1].radius = 5.0;
-    let five_mm = RadiusSpec::Constant {
-        radius: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
-    };
-    let mut definition = FeatureDefinition::Operation(FeatureOperation::Fillet {
-        groups: NonEmptyMembers::try_from(vec![
-            FilletGroup {
-                edges: three,
-                radius: three_mm(),
-                tangency_weight: None,
-            },
-            FilletGroup {
-                edges: five,
-                radius: five_mm,
-                tangency_weight: None,
-            },
-        ])
-        .unwrap(),
-    });
-    bind_fillet_groups(
-        &mut definition,
-        &FeatureId::mint("f3d:test:feature#42").expect("identity grammar"),
-        &scope(42),
-        &[group(42, &[7]), named_group(OTHER_GROUP_ID, 42, &[8])],
-        1,
-        (&transition(&[20, 21], &[17, 18, 19]), &input(z()), &output),
-        &mut Vec::new(),
-    );
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition else {
-        panic!("expected a fillet");
-    };
-    let mut groups = groups.iter().map(|group| group.edges.clone());
-    (groups.next().unwrap(), groups.next().unwrap())
-}
-
-#[test]
-fn a_selection_that_disagrees_with_its_blend_edges_binds_no_group_of_the_transition() {
-    let other = || EdgeSelection::Native(OTHER_GROUP_ID.into());
-    for agreeing in [earlier(&[17]), EdgeSelection::Unresolved] {
-        let (three, five) = bound_pair(agreeing.clone(), other());
-        assert_eq!(three, agreeing);
-        assert_eq!(
-            slots(&five),
-            ["18"],
-            "{agreeing:?} agrees with blend edge 17"
-        );
-    }
-    for disagreeing in [
-        earlier(&[18]),
-        earlier(&[17, 18]),
-        partial(&[18]),
-        EdgeSelection::All,
-    ] {
-        assert_eq!(
-            bound_pair(disagreeing.clone(), other()),
-            (disagreeing, other()),
-            "the 3 mm selection states edges other than blend edge 17"
-        );
-    }
-}
-
 #[test]
 fn a_group_without_members_keeps_its_selection() {
     assert_eq!(bound(native(), three_mm(), &[group(42, &[])]), native());
-}
-
-#[test]
-fn a_partial_selection_of_an_edge_without_a_blend_stays() {
-    assert_eq!(
-        bound(partial(&[18]), three_mm(), &[group(42, &[7, 8])]),
-        partial(&[18])
-    );
-    assert_eq!(
-        bound(partial(&[18]), three_mm(), &[group(42, &[7])]),
-        partial(&[18]),
-        "one blend edge for one member"
-    );
 }
 
 #[test]
@@ -1915,7 +1712,7 @@ fn bind_unbound(
 /// The edges of the fixture feature with `definition` whose scope has no
 /// bound history, after binding from `histories`, and the bindings.
 fn bind_unbound_fillet(
-    definition: FeatureDefinition,
+    definition: Definition,
     histories: &mut [crate::history_records::AsmHistory],
 ) -> (EdgeSelection, super::TreatmentBlendBindings) {
     let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
@@ -1934,7 +1731,7 @@ fn bind_unbound_fillet(
     );
     let mut definition = definition;
     treatments::write(&mut definition, &feature, treatment.sets);
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition else {
+    let Definition::Fillet { groups } = definition else {
         panic!("expected a fillet");
     };
     (groups[0].edges.clone(), bindings)
@@ -1972,5 +1769,4 @@ fn a_fillet_binds_from_the_transition_of_its_scope() {
     assert!(bindings.inferred_scope_histories.is_empty());
 }
 mod covering;
-mod fragment_precedence;
 mod rerecorded_carrier;

@@ -500,8 +500,8 @@ pub(crate) enum SldprtLossCode {
     /// User datums state neither what they follow nor their geometry: the
     /// decoder reads neither from their records.
     DesignDatumUnresolved,
-    /// A feature folder whose members regeneration order does not keep in
-    /// one run is not stated.
+    /// A feature folder has no readable member run or its members do not
+    /// remain in one run in regeneration order.
     DesignFolderDropped,
     /// A stored producer falls outside the shared CADIR timeline position.
     DesignStateNameNative,

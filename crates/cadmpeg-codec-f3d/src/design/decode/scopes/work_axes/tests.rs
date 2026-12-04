@@ -1,7 +1,6 @@
 use super::*;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::test_support::{indexed_header, lp_ascii, push_marked_reference};
-use cadmpeg_ir::features::{FeatureOperation, UnresolvedFamily};
 
 /// CADIR §3.3: each give-up states its own cause. A nonfinite scalar breaks
 /// the frame, and the adjacent form without a reading conforms to it.
@@ -232,36 +231,14 @@ fn work_axis_legacy_discovery_retains_registered_siblings_and_actual_unsupported
                 panic!("axis payload")
             };
             *slot = Some(evidence);
-            let scopes = std::slice::from_ref(&scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            let projected =
-                crate::design::feature_project::project_parameter_design_with_edge_identities(
-                    &ctx,
-                    &crate::design::feature_project::ProjectInputs {
-                        scopes,
-                        timelines: &timelines,
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            let operation = projected.features[0].evaluation.definition().operation();
+            let axis = crate::design::datum::axis::read(&ctx, &scope, &mut Vec::new()).unwrap();
             if sibling {
-                assert!(matches!(
-                    operation,
-                    FeatureOperation::Unresolved {
-                        family: UnresolvedFamily::DatumAxis
-                    }
-                ));
+                assert!(axis.line.is_none());
             } else {
-                assert!(
-                    matches!(operation, FeatureOperation::DatumAxis { axis } if axis.geometry().is_some())
-                );
+                assert!(axis.line.is_some());
                 if unsupported {
-                    let FeatureOperation::DatumAxis { axis } = operation else {
-                        panic!("axis")
-                    };
                     assert!(axis
-                        .inputs()
+                        .inputs
                         .iter()
                         .all(|input| input.role.is_none() && input.reference.is_some()));
                 }

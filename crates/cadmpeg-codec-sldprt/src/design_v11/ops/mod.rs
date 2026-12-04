@@ -15,8 +15,8 @@ mod swept;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::swept::{makes_body, Context};
@@ -98,6 +98,7 @@ pub(super) struct Reader<'a> {
     feature: &'a Feature,
     record: &'a records::Feature,
     context: &'a Context<'a>,
+    geometry_hole_profiles: &'a std::collections::HashMap<String, &'a records::Feature>,
     /// Whether an earlier unsuppressed member makes or changes a body.
     body: bool,
     out: &'a mut Out,
@@ -133,6 +134,32 @@ impl Reader<'_> {
 /// reads, and mark the feature where an operand stays unread.
 pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut out = Out::default();
+    let claimed = context
+        .read
+        .objects
+        .hole_profiles
+        .values()
+        .map(|profile| profile.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let geometry_hole_profiles = context
+        .read
+        .histories
+        .iter()
+        .flat_map(|history| {
+            crate::resolved_features::holes::serialized_hole_profiles(
+                history,
+                context.read.lanes,
+                &|profile| {
+                    matches!(
+                        hole::hole_profile(context, profile),
+                        Some(hole::ProfileEvidence::Geometry(_))
+                    )
+                },
+            )
+        })
+        .filter(|(_, profile)| !claimed.contains(profile.id.as_str()))
+        .map(|(hole, profile)| (hole.id.clone(), profile))
+        .collect();
     let mut body = false;
     for feature in features {
         let before = body;
@@ -159,6 +186,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
                 feature,
                 record,
                 context,
+                geometry_hole_profiles: &geometry_hole_profiles,
                 body: before,
                 out: &mut out,
             },

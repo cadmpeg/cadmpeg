@@ -558,7 +558,7 @@ fn a_reference_framed_flange_keeps_its_boundaries_as_options() {
 
 fn hem_of(owners: DesignHemParameterOwners, gap_form: Option<DesignHemGapForm>) -> Stated {
     let mut document = flange_document(DesignScopePayload::Hem(Some(DesignHemOperation {
-        bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent,
+        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
         flipped: true,
         edge_wrapper_record_index: 90,
         edge_group_record_index: 100.try_into().unwrap(),

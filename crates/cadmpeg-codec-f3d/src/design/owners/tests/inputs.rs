@@ -447,7 +447,7 @@ fn combine(document: &mut Document, scope: u32, form: DesignCombineForm, creator
     if let DesignScopePayloadMut::Combine(slot) = document.scope(scope).payload_mut() {
         slot.operation = Some(DesignCombineOperation {
             form,
-            operation: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
+            operation: crate::records::feature::combine::BooleanKind::Join,
             operation_offset: 0,
             keep_tools: false,
             keep_tools_offset: 0,

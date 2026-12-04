@@ -13,7 +13,7 @@ fn parameter_readings(
     .unwrap()
 }
 
-fn owner(native: &crate::native::SldprtNative, name: &str) -> cadmpeg_ir::features::FeatureId {
+fn owner(native: &crate::native::SldprtNative, name: &str) -> cadmpeg_ir::design::ids::FeatureId {
     let record = native
         .feature_histories
         .iter()
@@ -206,35 +206,6 @@ fn a_dimension_is_placed_by_its_feature_list() {
     );
     assert_eq!(parameter_named(&ir, "D2").position, Some(0));
     assert_eq!(parameter_named(&ir, "D1").position, Some(1));
-    assert_no_design_findings(&ir);
-}
-
-#[test]
-fn a_bare_display_is_no_cache() {
-    use cadmpeg_ir::design::units::{Quantity, ValueKind};
-
-    let ir = part_with_history(
-        br#"<Keywords Name="Bracket">
-            <Extrusion Name="Boss" Type="BossExtrude" id="7">
-                <Dimension Name="D1">25</Dimension>
-            </Extrusion>
-        </Keywords>"#,
-        &[],
-    );
-    let native = crate::test_support::native::sldprt_native(&ir);
-    let readings = parameter_readings(&native);
-    let read = readings
-        .iter()
-        .find(|parameter| parameter.name == "D1")
-        .unwrap();
-    assert!(
-        matches!(read.value, Some(crate::design_read::parameters::ParameterValue::Length(length)) if length.get() == 25.0)
-    );
-    let d1 = parameter_named(&ir, "D1");
-    assert_eq!(d1.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert_eq!(d1.value, None);
-    assert_eq!(expression_json(d1)["kind"], "source");
-    assert_eq!(expression_json(d1)["value"]["tokens"][0]["value"], "25");
     assert_no_design_findings(&ir);
 }
 
@@ -533,7 +504,12 @@ fn an_unread_kind_keeps_the_number_its_bound_scalar_stores() {
         assert_eq!(expression["kind"], "source", "{name}");
         assert_eq!(expression["value"]["tokens"][0]["value"], text, "{name}");
     }
-    let unvalued = note_of(&notes, SldprtLossCode::DesignParameterValueUnread)
+    let unvalued = notes
+        .iter()
+        .find(|note| {
+            note.code == SldprtLossCode::DesignParameterValueUnread.kind()
+                && note.message.contains("bare number hold no value")
+        })
         .expect("the dimension with no value is named");
     assert!(
         unvalued.message.ends_with(&format!(
@@ -1150,7 +1126,7 @@ fn a_bound_scalar_shows_a_bare_length_display_at_the_part_length_precision() {
 /// The neutral expression `text` over `targets`, as a parameter definition.
 fn neutral_definition(
     text: &str,
-    targets: &[&cadmpeg_ir::features::ParameterId],
+    targets: &[&cadmpeg_ir::design::ids::ParameterId],
 ) -> cadmpeg_ir::design::parameter::ParameterDefinition {
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
@@ -1880,6 +1856,8 @@ fn the_manager_length_decides_a_dimension_whose_classes_disagree() {
 mod display_rounded;
 mod enriched;
 mod outside_timeline;
+mod text;
+mod unread;
 
 /// An angle dimension whose text is a literal in degrees and whose bound
 /// scalar stores the angle caches the stored value, which differs from the
