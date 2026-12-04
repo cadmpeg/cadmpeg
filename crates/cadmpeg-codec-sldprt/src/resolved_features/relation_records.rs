@@ -1381,6 +1381,7 @@ pub(super) fn bind_detached_relation_drivers(
     let mut drivers = HashMap::<(&str, &str), Vec<&FeatureInputScalar>>::new();
     for scalar in lane.scalars.iter().filter(|scalar| {
         scalar.role == FeatureInputScalarRole::Driving
+            && scalar.value.is_some()
             && scalar.operands.is_empty()
             && !claimed.contains(scalar.id.as_str())
     }) {

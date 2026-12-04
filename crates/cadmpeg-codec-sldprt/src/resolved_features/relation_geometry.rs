@@ -3532,7 +3532,7 @@ mod relation_geometry_tests {
                 feature_ref: Some("feature-native".into()),
                 ordinal: 0,
                 offset,
-                object_id: 0,
+                object_id: Some(0),
                 name: "distance".into(),
                 value: Some(
                     cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite test scalar"),
@@ -3784,7 +3784,7 @@ mod relation_geometry_tests {
                 feature_ref: Some(FEATURE.into()),
                 ordinal: 0,
                 offset: 30,
-                object_id: 0,
+                object_id: Some(0),
                 name: "distance".into(),
                 value: Some(
                     cadmpeg_ir::scalar::FiniteReal::new(0.005).expect("finite test scalar"),
@@ -4082,7 +4082,7 @@ mod relation_geometry_tests {
             feature_ref: Some(FEATURE.into()),
             ordinal: 0,
             offset: 600,
-            object_id: 0,
+            object_id: Some(0),
             name: "distance".into(),
             value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.0065).expect("finite test scalar")),
             role: FeatureInputScalarRole::Driving,

@@ -4772,7 +4772,7 @@ mod detached_legacy_sketch_tests {
                     feature_ref: None,
                     ordinal: u32::try_from(ordinal).unwrap(),
                     offset: ordinal,
-                    object_id: 0,
+                    object_id: Some(0),
                     name: "name".into(),
                     value: Some(
                         cadmpeg_ir::scalar::FiniteReal::new(

@@ -273,7 +273,7 @@ pub(crate) fn enrich_parameters<'a>(
         {
             continue;
         }
-        if unit == ScalarUnit::Native
+        if matches!(unit, ScalarUnit::Native | ScalarUnit::Count)
             && feature
                 .parameters
                 .get(name.as_str())

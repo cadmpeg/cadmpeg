@@ -1178,8 +1178,10 @@ pub(crate) struct FeatureInputScalar {
     pub(crate) ordinal: u32,
     /// Byte offset of the value cell or its compact-header anchor.
     pub(crate) offset: u64,
-    /// Native object identifier carried by the scalar record.
-    pub(crate) object_id: u32,
+    /// Native object identifier carried by the scalar record, where its
+    /// trailer is unambiguous.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) object_id: Option<u32>,
     /// Name record attached to this scalar.
     pub(crate) name: String,
     /// Scalar value in native SI units, where the cell is an f64.

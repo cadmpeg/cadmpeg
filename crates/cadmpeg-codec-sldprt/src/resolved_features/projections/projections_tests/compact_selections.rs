@@ -93,7 +93,7 @@ fn parameter_scalar_binding_fixture() -> (
             feature_ref: Some("native-feature".into()),
             ordinal: 0,
             offset: 20,
-            object_id: 0,
+            object_id: Some(0),
             name: "parameter-name".into(),
             value: Some(cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap()),
             role: FeatureInputScalarRole::Native,

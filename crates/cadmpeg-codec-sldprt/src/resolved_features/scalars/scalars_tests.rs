@@ -38,7 +38,7 @@ fn named_scalar_identity_decodes_record_fields() {
             feature_ref: None,
             ordinal: 0,
             offset: 32,
-            object_id: 42,
+            object_id: Some(42),
             name: names[0].id.clone(),
             value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.025).unwrap()),
             role: crate::records::FeatureInputScalarRole::Native,
@@ -74,7 +74,7 @@ fn scalar_trailer_is_relative_to_variable_length_name() {
     let [scalar] = scalars.as_slice() else {
         panic!("expected one scalar");
     };
-    assert_eq!(scalar.object_id, 42);
+    assert_eq!(scalar.object_id, Some(42));
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Driving);
     assert_eq!(scalar.entity_indices(), [7, 9]);
 }
@@ -107,7 +107,7 @@ fn compact_scalar_header_ends_at_the_value() {
         panic!("expected one scalar");
     };
     assert_eq!(scalar.value.unwrap().get(), 0.0);
-    assert_eq!(scalar.object_id, 115);
+    assert_eq!(scalar.object_id, Some(115));
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Driving);
     assert!(scalar.entity_indices().is_empty());
     assert_eq!(
@@ -151,7 +151,7 @@ fn an_unclassified_zero_cell_is_not_assumed_to_be_an_f64() {
         panic!("expected one scalar");
     };
     assert_eq!(scalar.value, None);
-    assert_eq!(scalar.object_id, 132);
+    assert_eq!(scalar.object_id, Some(132));
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Native);
     assert!(scalar.operands.is_empty());
 }
@@ -175,7 +175,7 @@ fn a_count_framed_cell_does_not_state_an_f64() {
         panic!("expected one scalar")
     };
     assert_eq!(scalar.value, None);
-    assert_eq!(scalar.object_id, 106);
+    assert_eq!(scalar.object_id, Some(106));
 }
 
 /// A value-only scalar named `D1` whose f64 `value` follows four zero bytes
@@ -212,7 +212,7 @@ fn padded_value_only_scalar_value_follows_its_four_zero_bytes() {
             scalar.offset,
             cadmpeg_core::decode::u64_from_index(value_offset)
         );
-        assert_eq!(scalar.object_id, 0x465);
+        assert_eq!(scalar.object_id, Some(0x465));
         assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Native);
         let [name] = names.as_slice() else {
             panic!("expected one name");
@@ -317,7 +317,7 @@ fn shifted_value_only_scalar_carries_standard_operand_cells() {
         scalar.offset,
         cadmpeg_core::decode::u64_from_index(value_offset)
     );
-    assert_eq!(scalar.object_id, 70);
+    assert_eq!(scalar.object_id, Some(70));
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Driving);
     assert!(scalar.entity_indices().is_empty());
     assert_eq!(

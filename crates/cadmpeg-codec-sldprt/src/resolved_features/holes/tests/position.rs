@@ -319,7 +319,7 @@ fn source_intervals_supply_legacy_hole_profiles() {
         feature_ref: Some("native-profile-sketch".into()),
         ordinal: 0,
         offset: 150,
-        object_id: 1,
+        object_id: Some(1),
         name: "depth-name".into(),
         value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.0068).expect("finite test scalar")),
         role: FeatureInputScalarRole::Native,
@@ -602,7 +602,7 @@ fn parameter_class_supplies_an_operandless_scalar_unit() {
         feature_ref: Some("native-hole".into()),
         ordinal: 0,
         offset: 150,
-        object_id: 1,
+        object_id: Some(1),
         name: "angle-name".into(),
         value: Some(
             cadmpeg_ir::scalar::FiniteReal::new(std::f64::consts::TAU).expect("finite test scalar"),

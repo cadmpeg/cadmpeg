@@ -303,7 +303,7 @@ fn cosmetic_thread_cylinder_reference_follows_its_owned_diameter_child() {
         feature_ref: Some("other-feature".into()),
         ordinal: 0,
         offset: 150,
-        object_id: 52,
+        object_id: Some(52),
         name: "diameter-name".into(),
         value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.008).expect("finite test scalar")),
         role: FeatureInputScalarRole::Native,
@@ -351,7 +351,7 @@ fn cosmetic_thread_cylinder_reference_follows_its_owned_diameter_child() {
     let mut unrelated = lane.clone();
     for i in 0..3 {
         let mut scalar = lane.scalars[0].clone();
-        scalar.object_id = 1000 + i;
+        scalar.object_id = Some(1000 + i);
         scalar.offset = 0;
         unrelated.scalars.push(scalar);
         let mut name = lane.names[0].clone();
@@ -386,7 +386,7 @@ fn cosmetic_thread_cylinder_reference_follows_its_owned_diameter_child() {
         feature_ref: None,
         ordinal: 1,
         offset: 200,
-        object_id: 54,
+        object_id: Some(54),
         name: "next-feature".into(),
         value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
         role: FeatureInputScalarRole::Native,

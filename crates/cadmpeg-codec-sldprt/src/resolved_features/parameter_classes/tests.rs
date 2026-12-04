@@ -334,6 +334,22 @@ fn a_length_class_does_not_turn_a_count_framed_cell_into_an_f64() {
 }
 
 #[test]
+fn competing_count_trailers_leave_the_count_and_object_id_unread() {
+    let mut stream = Stream::compound();
+    stream.declare("moIntegerParameter_c").name_record("D1");
+    stream.0.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+    stream.0.extend_from_slice(&[0; 8]);
+    stream.0.extend_from_slice(&2_i32.to_le_bytes());
+    stream.0.extend_from_slice(&[0, 0, 0]);
+    stream.0.extend_from_slice(&217_u32.to_le_bytes());
+    stream.0.resize(stream.0.len() + 40, 0);
+    let lane = stream.lane();
+    assert_eq!(lane.scalars[0].value, None);
+    assert_eq!(lane.scalars[0].object_id, None);
+    assert_eq!(stated_by_name(&lane), vec![("D1".into(), None)]);
+}
+
+#[test]
 fn a_proven_count_is_added_to_the_feature_without_an_f64() {
     use crate::records::{Feature, FeatureHistory, FeatureInputName, FeatureSource, ObjectId};
     let mut stream = Stream::compound();
@@ -418,6 +434,12 @@ fn a_proven_count_is_added_to_the_feature_without_an_f64() {
         parameters[0].native_ref.as_deref(),
         Some(lane.scalars[0].id.as_str())
     );
+
+    histories[0].features[0]
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("D2"), "2".into());
+    super::super::parameters::enrich_history_parameters(&mut histories, [&lane], true);
+    assert_eq!(histories[0].features[0].parameters["D2"], "2");
 
     let mut unread_lane = lane.clone();
     unread_lane.classes.clear();

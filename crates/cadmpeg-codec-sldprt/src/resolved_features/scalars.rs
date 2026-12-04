@@ -1,6 +1,6 @@
 //! Named scalar records, operands and feature object names.
 
-use super::parameter_classes::{count_cell, count_trailer};
+use super::parameter_classes::{ambiguous_count_cell, count_cell, count_trailer};
 use super::relation_records::{
     compact_scalar_layout, legacy_scalar_layout, scalar_role, shifted_value_only_scalar_trailer,
 };
@@ -37,6 +37,7 @@ pub(crate) fn named_scalars(
             continue;
         };
         let count = count_cell(payload, value_offset);
+        let ambiguous = count.is_some() && ambiguous_count_cell(payload, value_offset);
         let value = if count.is_some() {
             None
         } else {
@@ -66,11 +67,19 @@ pub(crate) fn named_scalars(
             feature_ref: None,
             ordinal,
             offset: u64_from_index(value_offset),
-            object_id,
+            object_id: (!ambiguous).then_some(object_id),
             name: name.id.clone(),
             value,
-            role: scalar_role(payload, trailer_offset),
-            operands: scalar_operands(payload, trailer_offset, parent),
+            role: if ambiguous {
+                crate::records::FeatureInputScalarRole::Native
+            } else {
+                scalar_role(payload, trailer_offset)
+            },
+            operands: if ambiguous {
+                Vec::new()
+            } else {
+                scalar_operands(payload, trailer_offset, parent)
+            },
             archive_class: None,
             archive_object_id: None,
         });

@@ -559,10 +559,13 @@ fn stated(
         ArchiveParameterClass::Length => StatedParameter::Length(real()?),
         ArchiveParameterClass::Angle => StatedParameter::Angle(real()?),
         ArchiveParameterClass::Scaler => StatedParameter::Scaler(real()?),
-        ArchiveParameterClass::Integer => StatedParameter::Count(View::i32_le_at(
-            payload,
-            count_cell(payload, usize::try_from(scalar.offset).ok()?)?,
-        )?),
+        ArchiveParameterClass::Integer => {
+            let offset = usize::try_from(scalar.offset).ok()?;
+            if ambiguous_count_cell(payload, offset) {
+                return None;
+            }
+            StatedParameter::Count(View::i32_le_at(payload, count_cell(payload, offset)?)?)
+        }
     })
 }
 
@@ -587,6 +590,20 @@ pub(super) fn count_cell(payload: &[u8], value: usize) -> Option<usize> {
     (count_trailer(payload, cell.checked_add(COUNT_LEN)?)
         && !count_trailer(payload, cell.checked_add(size_of::<f64>())?))
     .then_some(cell)
+}
+
+/// A zero prefix can frame a short count and also a later count and trailer.
+/// Neither candidate owns the scalar without further evidence.
+pub(super) fn ambiguous_count_cell(payload: &[u8], value: usize) -> bool {
+    let Some(later) = value.checked_add(8) else {
+        return false;
+    };
+    payload.get(value..later) == Some(&[0; 8])
+        && View::i32_le_at(payload, later).is_some_and(|count| count != 0)
+        && later
+            .checked_add(COUNT_LEN)
+            .is_some_and(|trailer| count_trailer(payload, trailer))
+        && count_cell(payload, value).is_some()
 }
 
 /// Whether a count's trailer begins at `at`: three zero bytes, then the
