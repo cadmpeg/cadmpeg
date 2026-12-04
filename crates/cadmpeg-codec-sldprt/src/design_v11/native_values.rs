@@ -65,13 +65,17 @@ pub(super) fn project(
                 ))),
             }
         }
-        if matches!(
-            classify(record),
-            Some(FeatureClass::SketchBlockDefinition | FeatureClass::SketchBlockInstance)
-        ) {
+        let missing = match classify(record) {
+            Some(FeatureClass::SketchBlockDefinition) => Some("the block definition operands"),
+            Some(FeatureClass::SketchBlockInstance) => {
+                Some("the block definition reference or instance placement")
+            }
+            _ => None,
+        };
+        if let Some(missing) = missing {
             losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
-                "feature {}: the native design operation does not state its operands.",
-                feature.id
+                "feature {}: the native design operation does not state {missing}.",
+                feature.id,
             )));
         }
         for (name, value) in &record.properties {
