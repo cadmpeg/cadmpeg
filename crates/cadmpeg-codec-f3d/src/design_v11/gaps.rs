@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::document::Design;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::records::Records;

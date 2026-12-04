@@ -14,7 +14,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::Context;
@@ -62,7 +62,7 @@ pub(in crate::reader::design) fn support(
         .into_iter()
         .map(|native| {
             let feature =
-                cadmpeg_ir::features::FeatureId::mint(crate::reader::id("feature", native))
+                cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", native))
                     .map_err(|_| "invalid support feature")?;
             Ok(ConstructionInput {
                 role: None,
@@ -222,7 +222,7 @@ pub(super) fn bodies<O: MemberOrder>(values: &[BooleanBody<'_>]) -> Mapping<Sele
         values
             .iter()
             .map(|body| {
-                let feature = cadmpeg_ir::features::FeatureId::mint(&body.producer)
+                let feature = cadmpeg_ir::design::ids::FeatureId::mint(&body.producer)
                     .map_err(|_| "a selected body has an invalid producer identity")?;
                 native(body.native, Some(NativeOwner::Feature(feature)))
             })

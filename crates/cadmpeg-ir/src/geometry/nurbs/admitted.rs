@@ -5,7 +5,7 @@ use super::{
     NurbsCurve, NurbsError, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
     NurbsSurfaceLanes, PoleValue,
 };
-use crate::features::geometry::FinitePoint3;
+use crate::units::FinitePoint3;
 
 impl NurbsCurve {
     /// Pair raw pole and weight lanes, then build the curve.
@@ -20,15 +20,6 @@ impl NurbsCurve {
             super::admit_weight("poles", index, weight)
         })?;
         Self::new(degree, knots, poles, periodic)
-    }
-}
-
-impl super::BsplineSurface {
-    pub(crate) fn scale_points(
-        &mut self,
-        scale: crate::scalar::PositiveReal,
-    ) -> Result<(), NurbsError> {
-        scale_points(self.control_points.iter_mut().flatten(), scale)
     }
 }
 

@@ -16,9 +16,9 @@ use crate::records::topology::fillet::DesignFilletRadiusLaw;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks, Propagation};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;

@@ -3,9 +3,9 @@
 use super::{saved_section_arc, saved_section_arc_carrier, section_arc_geometry, BTreeMap};
 use crate::decode::section::SectionGeometry;
 use crate::feature::definitions::{FeatureSegment, FeatureSegmentKind};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::SketchId;
 
 mod missing_line;
 
