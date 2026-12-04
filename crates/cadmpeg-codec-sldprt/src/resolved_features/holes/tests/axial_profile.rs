@@ -5,8 +5,8 @@ use cadmpeg_test_support::edit;
 use super::{native_history, profile_line};
 
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::resolved_features::hole_profile::{HoleHead, HoleTip};
 use crate::resolved_features::holes::{axial_hole_profile, ProfileGeometry};

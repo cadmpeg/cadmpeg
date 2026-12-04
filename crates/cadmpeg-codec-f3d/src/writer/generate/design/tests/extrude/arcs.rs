@@ -8,7 +8,6 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry as ModelCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -25,6 +24,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, Point, Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::super::extrude::profile::{LoopEntry, ProfileLoop};
 use super::super::super::sketch::{CurveGeometry, PlannedCurve, PlannedSketch};
@@ -58,8 +58,8 @@ fn at(center: [f64; 2], radius: f64, angle: f64) -> [f64; 2] {
 
 /// A planned sketch on `XY` of `curves` in order.
 fn drawn<'a>(
-    id: &'a cadmpeg_ir::features::FeatureId,
-    sketch: &'a cadmpeg_ir::sketches::SketchId,
+    id: &'a cadmpeg_ir::design::ids::FeatureId,
+    sketch: &'a cadmpeg_ir::design::ids::SketchId,
     curves: &[Draw],
 ) -> PlannedSketch<'a> {
     let mut planned = planned(id, sketch, &[]);

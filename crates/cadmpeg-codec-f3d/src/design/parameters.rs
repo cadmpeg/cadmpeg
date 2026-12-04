@@ -9,8 +9,8 @@ mod tests;
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 

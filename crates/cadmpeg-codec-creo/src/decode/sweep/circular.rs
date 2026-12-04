@@ -15,6 +15,7 @@ use crate::container::ContainerScan;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::recipe::feature_is_first_material_operation;
 use crate::vecmath::dot;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::{
@@ -25,7 +26,6 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
@@ -264,7 +264,7 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                     source_object: None,
                 },
             )?;
-            let finite_position = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+            let finite_position = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                 seam[0] + offset * transform.normal()[0],
                 seam[1] + offset * transform.normal()[1],
                 seam[2] + offset * transform.normal()[2],
@@ -506,10 +506,10 @@ pub(in super::super) fn circular_section_profile_from_cylinder(
 mod tests {
     use crate::decode::section::test_support::{carriers, entity, forward, section};
     use crate::decode::section::{SectionCurve, SectionGeometry};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     #[test]
     fn circular_extrusion_identity_composes_feature_role() {

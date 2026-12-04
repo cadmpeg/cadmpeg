@@ -13,13 +13,13 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{Operand, Planar, SketchPlane, SketchRelation};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::outside_history::project_read;
@@ -53,15 +53,15 @@ fn bind_diameter(read: &mut DesignRead, parameter: &str) {
     };
     constraint.definition = Kind::Diameter {
         entity: entity.clone(),
-        parameter: cadmpeg_ir::features::ParameterId::mint(parameter).unwrap(),
+        parameter: cadmpeg_ir::design::ids::ParameterId::mint(parameter).unwrap(),
     }
     .try_into()
     .unwrap();
     constraint.driving = Some(false);
 }
 
-fn entity_id(key: &str) -> cadmpeg_ir::sketches::SketchEntityId {
-    cadmpeg_ir::sketches::SketchEntityId::mint(format!("sldprt:model:sketch-entity#test:{key}"))
+fn entity_id(key: &str) -> cadmpeg_ir::design::ids::SketchEntityId {
+    cadmpeg_ir::design::ids::SketchEntityId::mint(format!("sldprt:model:sketch-entity#test:{key}"))
         .unwrap()
 }
 
@@ -72,8 +72,8 @@ fn add_constraint(
 ) {
     read.sketch_constraints
         .push(crate::design_read::relations::SketchConstraint {
-            id: cadmpeg_ir::sketches::SketchConstraintId::mint(id).unwrap(),
-            sketch: cadmpeg_ir::sketches::SketchId::mint(SKETCH).unwrap(),
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(id).unwrap(),
+            sketch: cadmpeg_ir::design::ids::SketchId::mint(SKETCH).unwrap(),
             definition: kind.try_into().unwrap(),
             driving: None,
             native_ref: None,
@@ -88,7 +88,7 @@ fn add_center_points(read: &mut DesignRead) {
         read.sketch_entities.push(
             SketchEntity::new(
                 entity_id(key),
-                cadmpeg_ir::sketches::SketchId::mint(SKETCH).unwrap(),
+                cadmpeg_ir::design::ids::SketchId::mint(SKETCH).unwrap(),
                 SketchGeometry::try_from(Geometry::Point {
                     position: cadmpeg_ir::math::Point2::new(25.0, 15.0),
                 })
@@ -161,7 +161,7 @@ fn a_block_definition_is_a_sketch_without_a_plane_that_its_timeline_feature_owns
 fn a_sketch_of_one_configuration_lane_is_the_sketch_of_its_timeline_feature() {
     const LANE: &str = "sldprt:model:sketch#markers:2:8";
     let (mut ir, native, mut read) = reading();
-    let id = cadmpeg_ir::sketches::SketchId::mint(LANE).unwrap();
+    let id = cadmpeg_ir::design::ids::SketchId::mint(LANE).unwrap();
     read.sketches[0].id = id.clone();
     read.sketches[0].configuration = Some("Other".into());
     for entity in &mut read.sketch_entities {
@@ -202,8 +202,8 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
         SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition as Geometry,
     };
     use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
     let ir = part_with_history(
         br#"<Keywords Name="Block"><Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/><Sketch Name="Origin" Type="OriginProfileFeature" id="106"/><Sketch Name="Sketch1" Type="3DSketch" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#,
         &[("moRefPlane_c", "Front", 2), ("moRefPlane_c", "Top", 3), ("moRefPlane_c", "Right", 4), ("moOriginProfileFeature_c", "Origin", 106), ("mo3DProfileFeature_c", "Sketch1", 8), ("moExtrusion_c", "Boss", 7)],
@@ -355,7 +355,7 @@ fn a_reference_dimension_of_a_parameter_the_tree_omits_binds_a_driven_parameter(
     const REFERENCE: &str = "sldprt:model:parameter#reference";
     let (mut ir, native, mut read) = reading();
     let mut reference = read.parameters[0].clone();
-    reference.id = cadmpeg_ir::features::ParameterId::mint(REFERENCE).unwrap();
+    reference.id = cadmpeg_ir::design::ids::ParameterId::mint(REFERENCE).unwrap();
     reference.name = "RD1".into();
     reference.owner = None;
     reference.value = Some(crate::design_read::parameters::ParameterValue::Length(
@@ -420,7 +420,7 @@ fn a_reference_dimension_parameter_no_sketch_dimension_binds_is_driven() {
         (ORPHAN, "D3@reference", absent.as_str()),
     ] {
         let mut reference = template.clone();
-        reference.id = cadmpeg_ir::features::ParameterId::mint(id).unwrap();
+        reference.id = cadmpeg_ir::design::ids::ParameterId::mint(id).unwrap();
         reference.owner = Some(FeatureId::mint(feature).unwrap());
         reference.name = name.into();
         reference.value = Some(crate::design_read::parameters::ParameterValue::Length(
@@ -595,8 +595,10 @@ fn a_circle_that_names_its_center_record_gives_the_center_to_that_point() {
     assert_eq!(
         roles(":center1"),
         vec![cadmpeg_ir::design::ops::sketch::EntityRole {
-            of: cadmpeg_ir::sketches::SketchEntityId::mint("sldprt:model:sketch-entity#test:hole")
-                .unwrap(),
+            of: cadmpeg_ir::design::ids::SketchEntityId::mint(
+                "sldprt:model:sketch-entity#test:hole"
+            )
+            .unwrap(),
             role: cadmpeg_ir::design::ops::sketch::DefiningRole::Center,
         }]
     );
@@ -677,7 +679,7 @@ fn a_native_relation_states_each_operand_of_its_record() {
     assert_eq!(
         a,
         &Operand::Entity(
-            cadmpeg_ir::sketches::SketchEntityId::mint("sldprt:model:sketch-entity#test:a")
+            cadmpeg_ir::design::ids::SketchEntityId::mint("sldprt:model:sketch-entity#test:a")
                 .unwrap()
         )
     );
@@ -724,7 +726,7 @@ fn an_arc_angle_a_coradial_pair_and_a_repeated_diameter_state_their_operands_and
     use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle};
     let entity = |key: &str| format!("sldprt:model:sketch-entity#test:{key}");
     let (mut ir, native, mut read) = reading();
-    let sketch = cadmpeg_ir::sketches::SketchId::mint(SKETCH).unwrap();
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint(SKETCH).unwrap();
     for (key, geometry) in [
         (
             "other",

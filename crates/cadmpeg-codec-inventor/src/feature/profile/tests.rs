@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use crate::feature::maps::{BoundaryPiece, ProfileRead, RegionRead};
 use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
 use cadmpeg_ir::attributes::AttributeValue;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::{
@@ -166,7 +166,7 @@ fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
     .expect("placement");
     let sketch = ReadSketch {
         id: sketch_id(),
-        owner: cadmpeg_ir::features::FeatureId::mint("inventor:design:feature#sketch-owner")
+        owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
             .expect("owner"),
         name: None,
         frame: frame_value(axes.origin, axes.normal, axes.u_axis),
@@ -898,7 +898,7 @@ fn a_closed_spline_profile_requires_the_full_named_carrier() {
     changed
         .try_map_control_points(|i, p| {
             let p = *p.as_raw();
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                 p.x + if i == 1 { 1. } else { 0. },
                 p.y,
                 p.z,

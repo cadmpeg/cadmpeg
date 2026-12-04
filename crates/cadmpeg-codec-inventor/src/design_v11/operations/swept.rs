@@ -7,10 +7,10 @@ use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, InputReference, InputRole, PlaneValue,
     Relation, Subject,
 };
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FeatureDirection3, FinitePoint3};
 
 use crate::feature::operation::{BodyBoolean, PlaneSource};
 

@@ -1364,7 +1364,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     let sketch = ir.design.sketches[0].id.clone();
     let feature = ir.design.sketches[0].owner.clone();
     let record = ConstraintRecord {
-        id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+        id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
             "catia:outer:sketch-constraint#0000000000-0000000009".to_owned(),
         )
         .unwrap(),
@@ -1496,9 +1496,9 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
 #[test]
 fn an_operand_with_neither_record_nor_index_is_unread() {
     use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ids::SketchConstraintId;
     use cadmpeg_ir::design::ops::sketch::Operand;
     use cadmpeg_ir::design::options::NativeOption;
-    use cadmpeg_ir::sketches::SketchConstraintId;
 
     use crate::sketch::record::{ConstraintOperand, ConstraintRecord};
 
@@ -1507,7 +1507,7 @@ fn an_operand_with_neither_record_nor_index_is_unread() {
             "catia:outer:sketch-constraint#0000000000-0000000009".to_owned(),
         )
         .unwrap(),
-        sketch: cadmpeg_ir::sketches::SketchId::mint(
+        sketch: cadmpeg_ir::design::ids::SketchId::mint(
             "catia:outer:sketch#0000000000-0000000001".to_owned(),
         )
         .unwrap(),

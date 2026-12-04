@@ -121,7 +121,7 @@ fn generated_edge_outputs_follow_producer_history_before_ir_feature_insertion() 
 
 /// A feature whose operand is a face of the result of feature 50.
 fn thickened_feature() -> SourceUnitCarriers {
-    let id = |id| cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar");
+    let id = |id| cadmpeg_ir::design::ids::FeatureId::mint(id).expect("identity grammar");
     let mut carriers = SourceUnitCarriers::default();
     carriers
         .admit_feature(FeatureRecord::new(

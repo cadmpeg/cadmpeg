@@ -300,75 +300,12 @@ impl Holder {
         })
     }
 
-    /// The holder `entity`, a record of `arena`, is: for a record of an
-    /// arena the CADIR wire omits, whose records the CADIR schema does not
-    /// type, in a walk that reads no native record
-    /// ([`NativeLinks::Unread`]), where its typed references or its
-    /// `native_ref` values name an id that `lookup` finds; otherwise by
-    /// [`Self::named`]. A typed reference names at the path `references`,
-    /// and a `native_ref` value at the path `native_ref`.
-    pub(crate) fn named_record<'k, T: EntitySchema>(
-        native_links: NativeLinks,
-        arena: &Arena,
-        id: &str,
-        entity: &T,
-        lookup: impl Fn(&str) -> Option<&'k str>,
-    ) -> Option<Self> {
-        let Arena::Home { home, field } = arena else {
-            return Self::named(native_links, arena, id, entity, lookup);
-        };
-        if native_links == NativeLinks::Read || !wire_omitted(home, field) {
-            return Self::named(native_links, arena, id, entity, lookup);
-        }
-        let policy = DecodePolicy::default();
-        let session = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &session, &policy).ok()?;
-        let mut native = BTreeSet::new();
-        native_refs::visit(entity, &mut |target: &str| {
-            if target != entity.identity() {
-                native.insert(target.to_owned());
-            }
-        })
-        .ok()?;
-        let mut names = Vec::new();
-        entity
-            .visit_references(&ctx, &mut |target| {
-                if !native.contains(target) {
-                    if let Some(target) = lookup(target) {
-                        names.push(("references".to_owned(), target.to_owned()));
-                    }
-                }
-                Ok(())
-            })
-            .ok()?;
-        names.extend(
-            native
-                .iter()
-                .filter_map(|target| lookup(target))
-                .map(|target| ("native_ref".to_owned(), target.to_owned())),
-        );
-        (!names.is_empty()).then(|| Self {
-            arena: arena.clone(),
-            id: id.to_owned(),
-            names,
-        })
-    }
-
     /// Whether every name lies under one of `prefixes`.
     fn names_only_under(&self, prefixes: &[&str]) -> bool {
         self.names
             .iter()
             .all(|(path, _)| prefixes.iter().any(|prefix| under(path, prefix)))
     }
-}
-
-/// Whether the CADIR wire omits the arena `field` of `home`
-/// ([`ArenaName::WIRE_OMITTED`]), so that the CADIR schema types none of its
-/// records.
-fn wire_omitted(home: &str, field: &str) -> bool {
-    ArenaName::WIRE_OMITTED
-        .iter()
-        .any(|arena| arena.home().as_str() == home && arena.key() == field)
 }
 
 /// Whether `path` is `prefix` or lies under it.
@@ -498,14 +435,7 @@ impl References {
         records: &[T],
     ) {
         let walk = match arena {
-            Arena::Home { home, field } => match Walk::of(home, field) {
-                Walk::Typed
-                    if self.native_links == NativeLinks::Read && wire_omitted(home, field) =>
-                {
-                    Walk::Json
-                }
-                walk => walk,
-            },
+            Arena::Home { home, field } => Walk::of(home, field),
             Arena::Native { .. } => Walk::Json,
         };
         #[cfg(test)]
@@ -644,10 +574,7 @@ impl Walk {
     /// The walk of the arena `field` of `home`.
     /// The typed walk of a topology leaves the ids local to it, which the
     /// schema types as ids, so an arena whose records can hold a topology
-    /// is read through the JSON of its records. The schema types no record
-    /// of an arena the wire omits, so such an arena is read by its types;
-    /// a walk that reads native records ([`NativeLinks::Read`]) reads it
-    /// through the JSON of its records instead ([`References::add_records`]).
+    /// is read through the JSON of its records.
     fn of(home: &'static str, field: &'static str) -> Self {
         static WALKS: OnceLock<HashMap<(&'static str, &'static str), Walk>> = OnceLock::new();
         WALKS
@@ -656,9 +583,6 @@ impl Walk {
                     .iter()
                     .map(|arena| {
                         let (home, field) = (arena.home().as_str(), arena.key());
-                        if ArenaName::WIRE_OMITTED.contains(arena) {
-                            return ((home, field), Self::Typed);
-                        }
                         let topology = Schema::cadir()
                             .and_then(|schema| schema.reaches(home, field, restate::TOPOLOGY));
                         let walk = match topology {
@@ -727,19 +651,6 @@ macro_rules! add_references {
     };
 }
 pub(crate) use add_references;
-
-/// The holder the record `$entity` of the arena `$arena` of the home `$home`
-/// is, by [`Holder::named_record`] for a home whose records have typed
-/// references, and by [`Holder::named`] otherwise.
-macro_rules! named_holder {
-    (model, $links:expr, $arena:expr, $id:expr, $entity:expr, $lookup:expr) => {
-        $crate::give_up::Holder::named_record($links, $arena, $id, $entity, $lookup)
-    };
-    ($home:ident, $links:expr, $arena:expr, $id:expr, $entity:expr, $lookup:expr) => {
-        $crate::give_up::Holder::named($links, $arena, $id, $entity, $lookup)
-    };
-}
-pub(crate) use named_holder;
 
 /// The compact canonical JSON text of the copies of one record: the
 /// record's own where there is one copy, and the array of the copies

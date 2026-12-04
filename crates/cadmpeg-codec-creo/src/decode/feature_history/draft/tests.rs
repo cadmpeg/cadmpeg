@@ -51,7 +51,7 @@ fn hole_generated_face_keeps_its_native_reference() {
     let scan = thicken_scan();
     let result_surface_ids = std::collections::BTreeMap::from([(3, vec![11])]);
     let available_features =
-        std::collections::BTreeSet::from([cadmpeg_ir::features::FeatureId::mint(
+        std::collections::BTreeSet::from([cadmpeg_ir::design::ids::FeatureId::mint(
             "creo:model:feature#3",
         )
         .expect("identity grammar")]);

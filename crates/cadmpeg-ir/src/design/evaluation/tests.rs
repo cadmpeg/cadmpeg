@@ -11,12 +11,12 @@ use crate::design::ids::{ContainerId, EvaluationId};
 use crate::design::names::{NameEntry, NativeName, NativeNameValue};
 use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::document::Topology;
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{CurveGeometry, ProceduralCurve, ProceduralSurface};
 use crate::ids::{FaceId, ProceduralCurveId, ProceduralSurfaceId};
 use crate::math::Point3;
+use crate::units::FinitePoint3;
 
 fn cube() -> Topology {
     crate::examples::unit_cube().unwrap().geometry
