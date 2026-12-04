@@ -50,6 +50,7 @@ pub mod kinds {
             #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
             #[cfg_attr(feature = "schema", derive(JsonSchema))]
             pub struct $name;
+            impl crate::one_zero::OneZero for $name { fn one_zero(&mut self) {} }
 
             impl ConstructionKind for $name {
                 type Value = $value;
@@ -267,6 +268,7 @@ pub struct InputRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Subject {
     /// The result itself; for a frame, the frame's XY plane.
     Whole,
@@ -289,6 +291,7 @@ pub enum Subject {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Relation {
     /// Incidence: the lower-dimensional of subject and reference lies in the
     /// other.
