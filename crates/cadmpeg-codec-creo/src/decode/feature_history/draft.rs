@@ -219,9 +219,6 @@ pub(super) fn linear_extrusion_extent_and_direction(
         }
     }
     let cap = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
-    if let Some((None, direction)) = cap {
-        return Ok(Some((None, direction)));
-    }
     let mut extent = cap.and_then(|(extent, direction)| extent.map(|extent| (extent, direction)));
     if extent.is_none() {
         if let Some(transform) = unique_transform {
@@ -249,7 +246,16 @@ pub(super) fn linear_extrusion_extent_and_direction(
         extent =
             generated_rectilinear_plane_extent(scan, ir, source_carriers, feature_id, section)?;
     }
-    Ok(extent.map(|(extent, direction)| (Some(extent), direction)))
+    match (cap, extent) {
+        (Some((None, cap_direction)), Some((extent, direction)))
+            if dot(cap_direction, direction) >= 1.0 - 1.0e-9 =>
+        {
+            Ok(Some((Some(extent), direction)))
+        }
+        (Some((None, direction)), _) => Ok(Some((None, direction))),
+        (_, Some((extent, direction))) => Ok(Some((Some(extent), direction))),
+        _ => Ok(None),
+    }
 }
 
 fn section_datum_frame(
