@@ -763,15 +763,14 @@ fn generated_datum_plane_equation(
     sources: &PlacementSources<'_>,
     entity_tables: &[FeatureEntityTable],
 ) -> Option<SignedPlaneEquation> {
-    let owner = exactly_one(sources.geometry_tables.iter().flat_map(|table| {
-        table
-            .kind
-            .datum_ids()
-            .into_iter()
-            .flatten()
-            .filter(move |id| **id == sketch_id)
-            .map(move |_| table.feature_id)
-    }))?;
+    let datum_ids = sources
+        .geometry_tables
+        .iter()
+        .filter_map(|table| table.kind.datum_ids())
+        .flatten()
+        .filter(|id| **id == sketch_id)
+        .count();
+    (datum_ids == 1).then_some(())?;
     let mut datums = sources
         .datums
         .iter()
@@ -790,14 +789,15 @@ fn generated_datum_plane_equation(
             .filter(|record| {
                 record.kind == AffectedIdKind::Parents
                     && record.ids.contains(&reference_feature)
-                    && (record.feature_id == owner
-                        || exactly_one(entity_tables.iter().filter(|table| {
-                            table.feature_id == record.feature_id
-                                && table.table_class_id == 29
-                                && table.entries.len() == 1
-                                && table.entries[0].entity_id == sketch_id
-                        }))
-                        .is_some())
+                    && exactly_one(entity_tables.iter().filter(|table| {
+                        table.feature_id == record.feature_id
+                            && table.table_class_id == 29
+                            && table.entries.len() == 1
+                            && table.entries[0].entity_id == sketch_id
+                            && table.entries[0].class_id() == 0
+                            && table.contains_non_surface_entity_id(sketch_id)
+                    }))
+                    .is_some()
             })
             .filter_map(|parents| {
                 let other = exactly_one(

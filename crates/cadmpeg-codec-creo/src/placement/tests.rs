@@ -1026,6 +1026,35 @@ fn resolves_generated_sketch_datum_from_unique_parent_relation() {
         &[unrelated_table]
     )
     .is_empty());
+    let surface_table = FeatureEntityTable::new(
+        11,
+        29,
+        vec![datum_entry.clone()],
+        &std::collections::BTreeSet::from([42]),
+        50,
+    );
+    assert!(resolve(
+        std::slice::from_ref(&definition),
+        &sources,
+        &[surface_table]
+    )
+    .is_empty());
+    let other_class_table = FeatureEntityTable::new(
+        11,
+        29,
+        vec![FeatureEntityTableEntry {
+            payload: crate::feature::entity::entry_payload(200, None, None, None),
+            ..datum_entry.clone()
+        }],
+        &std::collections::BTreeSet::new(),
+        50,
+    );
+    assert!(resolve(
+        std::slice::from_ref(&definition),
+        &sources,
+        &[other_class_table]
+    )
+    .is_empty());
     let datum_table = FeatureEntityTable::new(
         11,
         29,
@@ -1107,20 +1136,31 @@ fn resolves_generated_plane_from_contextually_unambiguous_envelope_axis() {
         offset: 60,
     };
 
-    let transforms = resolve(
-        &[definition],
-        &PlacementSources {
-            datums: &[datum(2, crate::axis::Axis::X, 0.0)],
-            surface_rows: &[row],
-            model_planes: &[],
-            outline_planes: &[],
-            plane_envelopes: &[envelope],
-            surface_parameters: &[],
-            geometry_tables: &[geometry_table],
-            affected_ids: &[parents],
-        },
-        &[],
+    let datum_table = FeatureEntityTable::new(
+        40,
+        29,
+        vec![FeatureEntityTableEntry {
+            payload: crate::feature::entity::entry_payload(0, None, None, None),
+            entity_id: 42,
+            prefixed: false,
+            offset: 70,
+            end_offset: 71,
+        }],
+        &std::collections::BTreeSet::new(),
+        70,
     );
+    let sources = PlacementSources {
+        datums: &[datum(2, crate::axis::Axis::X, 0.0)],
+        surface_rows: &[row],
+        model_planes: &[],
+        outline_planes: &[],
+        plane_envelopes: &[envelope],
+        surface_parameters: &[],
+        geometry_tables: &[geometry_table],
+        affected_ids: &[parents],
+    };
+    assert!(resolve(std::slice::from_ref(&definition), &sources, &[]).is_empty());
+    let transforms = resolve(&[definition], &sources, &[datum_table]);
     assert_eq!(transforms.len(), 1);
     assert_eq!(transforms[0].origin(), [0.0, 0.0, 3.0]);
     assert_eq!(transforms[0].normal(), [0.0, 0.0, 1.0]);
