@@ -20,6 +20,7 @@ use crate::layout::cut_list_folder_tail as cut_tail;
 use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::detail_cabinet_link_tail as cabinet_link;
 use crate::layout::display_object_lead as display_lead;
+use crate::layout::extrusion_drafted_compact_tail as compact_drafted_tail;
 use crate::layout::extrusion_drafted_short_tail as drafted_tail;
 use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
@@ -2511,6 +2512,25 @@ const SHORT_BLOCK_LEAD: usize = 4;
 const SHORT_BLOCK_LEADS: [usize; 2] = [SHORT_BLOCK_LEAD, 0];
 
 fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
+    if ver_or(reader, 99999) == 10000
+        && reader.zeros(
+            reader.p + compact_drafted_tail::LEADING_ZEROS,
+            compact_drafted_tail::FLAG,
+        )
+        && reader.pu32(reader.p + compact_drafted_tail::FLAG)? == compact_drafted_tail::FLAG_VALUE
+        && reader.zeros(
+            reader.p + compact_drafted_tail::TRAILING_ZEROS,
+            compact_drafted_tail::LEN - compact_drafted_tail::TRAILING_ZEROS,
+        )
+        && objat(reader, reader.p + compact_drafted_tail::LEN)
+        && isclass(
+            reader,
+            reader.p + compact_drafted_tail::LEN,
+            &["moFromEndSpec_c"],
+        )?
+    {
+        return Ok(Some(compact_drafted_tail::LEN));
+    }
     let t = reader.slice(reader.p, 34);
     let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
     let head = sub(drafted_tail::LEADING_ZEROS, drafted_tail::FLAG) == [0; 22]
@@ -2531,6 +2551,9 @@ fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
 fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
     reader.skip(40);
     reader.ptr(None)?;
+    if isclass(reader, reader.p, DISPLAY)? {
+        reader.ptr(Some(DISPLAY))?;
+    }
     let Some(tail) = drafted_tail_len(reader)? else {
         return Err(bad("drafted extrusion block tail"));
     };

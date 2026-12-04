@@ -124,3 +124,62 @@ fn the_long_drafted_tail_keeps_both_flag_values() {
         }
     }
 }
+
+fn angular_display(bytes: &mut Vec<u8>, version: u32) {
+    bytes.extend(0x8001_u16.to_le_bytes());
+    bytes.resize(bytes.len() + 151, 0);
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.resize(bytes.len() + if version < 11000 { 105 } else { 261 }, 0);
+    bytes.extend([0xff, 0xfe, 0xff, 0]);
+    bytes.resize(bytes.len() + 132 + 4, 0);
+}
+
+#[test]
+fn drafted_blocks_read_one_or_two_angular_displays_before_the_tail() {
+    for (version, leading_zeros) in [(10000, 20), (16000, 22)] {
+        for count in [1, 2, 3] {
+            let mut bytes = vec![0; 40];
+            for _ in 0..count {
+                angular_display(&mut bytes, version);
+            }
+            let mut ending = vec![0; leading_zeros];
+            ending.extend(1_u32.to_le_bytes());
+            ending.extend([0; 8]);
+            ending.extend(declaration("moFromEndSpec_c"));
+            bytes.extend(ending);
+            let end = bytes.len() - declaration("moFromEndSpec_c").len();
+            let arena = DecodeArena::new();
+            let (ctx, _root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+            let known = HashMap::from([(1, Arc::<str>::from("moDisplayAngularDim_c"))]);
+            let mut reader = Reader::new(&ctx, &bytes, 0, known, 2, Some(version));
+            reader.depth = 1;
+            let result = super::super::drafted_block(&mut reader);
+            if count <= 2 {
+                result.expect("drafted block");
+                assert_eq!(reader.p, end);
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_compact_drafted_tail_requires_its_version_and_start_specification() {
+    let mut bytes = vec![0; 20];
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 8]);
+    bytes.extend(declaration("moFromEndSpec_c"));
+    assert_eq!(tail_len(&bytes, 10000), Ok(Some(32)));
+    for version in [9000, 11000, 16000] {
+        assert_eq!(tail_len(&bytes, version), Ok(None));
+    }
+    for at in [0, 20, 24] {
+        let mut invalid = bytes.clone();
+        invalid[at] = 2;
+        assert_eq!(tail_len(&invalid, 10000), Ok(None));
+    }
+    bytes.truncate(32);
+    assert_eq!(tail_len(&bytes, 10000), Ok(None));
+}

@@ -4843,3 +4843,19 @@ pub(crate) mod favourite_view_string_tail {
     /// Record length in bytes. Spec §Dimension display objects.
     pub(crate) const LEN: usize = 12;
 }
+
+/// Byte offsets for the `extrusion_drafted_compact_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 32 B.
+pub(crate) mod extrusion_drafted_compact_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 32;
+    /// Offset of `leading_zeros` (`bytes[20]`). Spec §Extrusion feature objects.
+    pub(crate) const LEADING_ZEROS: usize = 0;
+    /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FLAG: usize = 20;
+    /// Stated value of `flag` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const FLAG_VALUE: u32 = 0x0000_0001;
+    /// Offset of `trailing_zeros` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const TRAILING_ZEROS: usize = 24;
+}
