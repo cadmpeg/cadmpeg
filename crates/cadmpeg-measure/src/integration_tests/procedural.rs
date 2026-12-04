@@ -55,6 +55,10 @@ fn ruled_cube() -> cadmpeg_ir::CadIr {
             cache: None,
         };
     }
+    for face in &mut ir.geometry.faces {
+        let outer = face.loops.stated().next().unwrap().clone();
+        face.loops = cadmpeg_ir::topology::FaceLoops::classified(outer, Vec::new());
+    }
     ir.finalize();
     ir
 }
