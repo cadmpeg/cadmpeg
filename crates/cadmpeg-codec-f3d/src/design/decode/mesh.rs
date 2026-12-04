@@ -3672,7 +3672,9 @@ mod tests {
         .expect("flagged empty mesh registry");
         assert!(design.is_empty());
 
-        let graph = synthetic_mesh_graph_with_collection(false, 1, CollectionForm::Flagged(1));
+        let mut graph = synthetic_mesh_graph_with_collection(false, 1, CollectionForm::Flagged(1));
+        graph.bytes[mesh_collection::BODY_COUNT..mesh_collection::BODY_COUNT + 4]
+            .copy_from_slice(&1_u32.to_le_bytes());
         let mut no_asset = no_texture_asset;
         assert!(parse_mesh_design_records(
             &graph.bytes,
