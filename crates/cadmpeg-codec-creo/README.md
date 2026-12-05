@@ -1,13 +1,8 @@
 # cadmpeg-codec-creo
 
-`cadmpeg-codec-creo` reads PTC Creo Parametric and Pro/ENGINEER `.prt` files
-with the `#UGC:2` PSB container signature. It identifies the container layout,
-lists named sections, reports geometry namespace counts and JPEG preview
-presence, and decodes placed geometry, topology, sketches, and design
-records into [`CadIr`].
+Read-only decoder for PTC Creo Parametric and Pro/ENGINEER `.prt` files stored in the PSB container (`#UGC:1` and `#UGC:2`) into [`cadmpeg-ir`][ir].
 
-The `.prt` extension is also used by Siemens NX. Format detection uses the
-`#UGC:2` signature.
+Detects the PSB signature to distinguish Creo `.prt` files from Siemens NX `.prt` files, enumerates named sections, reports geometry namespace counts and preview presence, and decodes supported geometry, topology, sketches, and design records.
 
 <!-- generated: capability creo -->
 
@@ -21,13 +16,14 @@ Support: L1 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-s
 cargo add cadmpeg-codec-creo cadmpeg-ir cadmpeg-core
 ```
 
-## Inspect
+## Inspect and decode
 
 ```rust,no_run
-use cadmpeg_core::decode::InspectOptions;
-use cadmpeg_codec_creo::CreoCodec;
-use cadmpeg_ir::Codec;
 use std::fs::File;
+
+use cadmpeg_codec_creo::CreoCodec;
+use cadmpeg_core::decode::InspectOptions;
+use cadmpeg_ir::Codec;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = File::open("part.prt")?;
@@ -41,55 +37,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Call `CreoCodec.decode` for a `CadIr` document and a structured loss report.
-Decode keeps recognized PSB geometry sections as unknown records and transfers
-carriers and design records that are complete in the source bytes. The crate is
-read-only; it does not encode.
+Call `CreoCodec.decode` with `DecodeOptions` to produce a `CadIr` document and a [`DecodeReport`]. Inspect `report().losses` before consuming geometry.
 
-## Data model
+## Format and transfer
 
-PSB files use an ASCII header and table of contents followed by named binary
-sections. The crate recognizes the ND and DEPDB layout families and reads
-surface and curve namespace rows, prototype parameters, native half-edge links,
-active units, feature identifiers, and datum outlines.
+A PSB file begins with an ASCII `#UGC:1` or `#UGC:2` header. Legacy files use a `P_OBJECT` body with optional named sections; newer files use a table of contents followed by named binary sections (ND and DEPDB layout families).
 
-Complete model-space planes and selected cylinders transfer with connected
-topology. Placed cones, tori, and spheres transfer when positional construction
-or feature evaluation establishes model space. Interpolation and NURBS-related
-carriers transfer when frame and control-point bodies are complete. Finite
-reference lines, circles, and ellipses transfer as model-space carriers.
-Complete named `SolidPrimdata` triangle-strip position arrays transfer as
-display tessellation. A unique native model-name header defines one part
-product and one root identity occurrence that owns every transferred body.
-Typed features, parameters, and expressions transfer as design records when
-their construction inputs are complete.
+Transferred content:
 
-Surface prototype parameters are family templates until a positional or feature
-placement establishes instances. Other per-instance coordinates, curve families,
-face bindings, and feature evaluation remain incomplete. Losses land in
-[`DecodeReport`].
+- **Geometry and topology:** complete model-space planes and selected cylinders with connected topology; cones, tori, and spheres when positional or feature construction establishes placement; interpolation and NURBS carriers with complete control bodies; finite reference lines, circles, and ellipses.
+- **Tessellation and product structure:** complete named `SolidPrimdata` triangle-strip position arrays as display meshes, plus a root part product and identity occurrence when a unique model-name header is present.
+- **Design intent:** placed section sketches and typed features, parameters, and expressions when construction inputs are complete.
+- **Retained data:** recognized PSB geometry sections stay attached as unknown records.
 
-## References
+Surface prototype parameters describe family templates until placement resolves an instance. Remaining curve families, face bindings, per-instance placements, and feature evaluations report losses in [`DecodeReport`].
 
-- [API reference][docs]
-- [Format support][support]
+## Documentation
+
+- [API documentation][docs]
+- [Format support profile][support]
 - [Format specification][spec]
 - [Coverage contract][coverage]
+- [Open items][open-items]
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
 Requires Rust 1.88 or later. Licensed under Apache-2.0.
 
-PTC Creo Parametric and Pro/ENGINEER and other product names are trademarks of
-their respective owners. cadmpeg uses them only to identify the file formats
-this codec targets and is not affiliated with, endorsed by, or sponsored by any
-CAD vendor. See the [clean-room and legal policy][legal].
+PTC Creo Parametric, Pro/ENGINEER, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 
-[docs]: https://docs.rs/cadmpeg-codec-creo
+[coverage]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt-coverage.md
 [DecodeReport]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/report/struct.DecodeReport.html
-[CadIr]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/document/struct.CadIr.html
+[docs]: https://docs.rs/cadmpeg-codec-creo
+[ir]: https://docs.rs/cadmpeg-ir
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
+[open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt-open-items.md
 [repo]: https://github.com/cadmpeg/cadmpeg
 [spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md
-[coverage]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt-coverage.md
 [support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#creo-parametric-prt
