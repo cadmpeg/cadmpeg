@@ -9,6 +9,49 @@ const NEAREST_ITERATIONS: usize = 80;
 /// against the original.
 const REMOVAL_CHECKS: usize = 8;
 
+/// Points of a curve at evenly spaced parameters, from the start of its
+/// domain.
+pub(crate) struct Seeds<const N: usize> {
+    domain: [f64; 2],
+    step: f64,
+    points: Vec<(f64, [f64; N])>,
+}
+
+impl<const N: usize> Seeds<N> {
+    /// The parameter of the domain of `curve`, whose seeds these are, whose
+    /// point is nearest `target`.
+    pub(crate) fn nearest(&self, curve: &Nurbs<N>, target: [f64; N]) -> Option<f64> {
+        let squared = |point: [f64; N]| {
+            point
+                .iter()
+                .zip(target)
+                .map(|(a, b)| (a - b) * (a - b))
+                .sum::<f64>()
+        };
+        let distance = |t: f64| curve.point_at(t).map(squared);
+        let [low, high] = self.domain;
+        let step = self.step;
+        let mut best = (low, f64::INFINITY);
+        for (at, (t, point)) in self.points.iter().enumerate() {
+            let value = squared(*point);
+            if at == 0 || value < best.1 {
+                best = (*t, value);
+            }
+        }
+        let (mut left, mut right) = ((best.0 - step).max(low), (best.0 + step).min(high));
+        for _ in 0..NEAREST_ITERATIONS {
+            let first = left + (right - left) / 3.0;
+            let second = right - (right - left) / 3.0;
+            if distance(first)? <= distance(second)? {
+                right = second;
+            } else {
+                left = first;
+            }
+        }
+        Some(f64::midpoint(left, right))
+    }
+}
+
 /// The distance between two homogeneous rows.
 fn row_distance(a: &[f64], b: &[f64]) -> f64 {
     a.iter()
@@ -384,37 +427,26 @@ impl<const N: usize> Nurbs<N> {
 
     /// The parameter of the domain whose point is nearest `target`.
     pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
+        self.seeds()?.nearest(self, target)
+    }
+
+    /// The evenly spaced points that seed each nearest-point search on this
+    /// curve.
+    pub(crate) fn seeds(&self) -> Option<Seeds<N>> {
         let [low, high] = self.domain()?;
-        let distance = |t: f64| {
-            self.point_at(t).map(|point| {
-                point
-                    .iter()
-                    .zip(target)
-                    .map(|(a, b)| (a - b) * (a - b))
-                    .sum::<f64>()
-            })
-        };
         let samples = 4 * (self.points.len() + 1) * (self.degree + 1);
         let step = (high - low) / cadmpeg_core::convert::f64_from_index(samples)?;
-        let mut best = (low, distance(low)?);
+        let mut points = Vec::with_capacity(samples + 1);
+        points.push((low, self.point_at(low)?));
         for sample in 1..=samples {
             let t = low + step * cadmpeg_core::convert::f64_from_index(sample)?;
-            let value = distance(t)?;
-            if value < best.1 {
-                best = (t, value);
-            }
+            points.push((t, self.point_at(t)?));
         }
-        let (mut left, mut right) = ((best.0 - step).max(low), (best.0 + step).min(high));
-        for _ in 0..NEAREST_ITERATIONS {
-            let first = left + (right - left) / 3.0;
-            let second = right - (right - left) / 3.0;
-            if distance(first)? <= distance(second)? {
-                right = second;
-            } else {
-                left = first;
-            }
-        }
-        Some(f64::midpoint(left, right))
+        Some(Seeds {
+            domain: [low, high],
+            step,
+            points,
+        })
     }
 
     /// Maps each control point; weights and knots are unchanged.
