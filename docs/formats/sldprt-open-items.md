@@ -1540,3 +1540,75 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-80. CAM member record dispatch
+
+**Question.** Which record schemas delimit the machine, stock, setup, tool, operation, and motion fields of the CAM members?
+
+**Known.** The member names are `ThirdPty/GSSLMachineWorks` and `ThirdPty/GSSLCAMWorksPDM`.
+
+**Need.** Save a part with a box stock and one setup. Change one stock face offset, then one setup origin component. Compare the containing records.
+
+### EV-81. Setup placement and direction
+
+**Question.** Which setup records own the evaluated placement and its frame axes?
+
+**Known.** `MWOpSetupOrigin` schema 6 and `MWOpSetupAxis` schema 4 occur in the setup archive. `MWOpSetupAxis` carries the direction (0, 0, -1). Class declarations do not select the evaluated instance. A single direction leaves rotation about that direction unresolved. Both classes remain native with `cam.setup-frame-native`.
+
+**Need.** Save a setup at the stock centre, then move each origin component and rotate each frame axis independently. Compare the placement records and their object references.
+
+### EV-82. Tool stations and crib membership
+
+**Question.** Which references bind crib tools to tool stations and NC numbers?
+
+**Known.** The archive declares `MWActiveToolSet` schema 3, `MWToolStation` schema 18, `MWTool` schema 13, and `CToolCribStruct` schema 4. A crib starts with a numeric identity and a counted name. Class declarations do not count tool instances or establish station assignments; the reader retains `cam.tools-native`.
+
+**Need.** Save a crib with one tool, add a second tool, then change one station number and one cutter diameter. Compare list counts, references, and tools.
+
+### EV-83. Operation order and tool references
+
+**Question.** Which list orders operations and binds each operation to its tool?
+
+**Known.** `MWFaceMillOp`, `MWMillRoughOp`, `MWMillFinishOp`, `MWCenterDrillOp`, and `MWDrillOp` are archive classes. `MWBaseOperation` has schema 15. Declaration order does not specify instance order; operation references remain unread with `cam.operations-native`.
+
+**Need.** Save one operation, add another, reorder the pair, then change the second operation's tool. Compare list references and operation records.
+
+### EV-84. Stored toolpath record extents
+
+**Question.** Which counts and extents delimit the generated toolpath records?
+
+**Known.** `MWToolPath` has schema 11. `MWToolpathLength`, `MWToolpathAnalysis`, and `MWTPBoundBox` are separate archive classes. Their declarations do not delimit motion payloads; record counts and sizes remain unread with `cam.toolpaths-native`.
+
+**Need.** Save one generated linear toolpath, add one motion, then clear the generated path. Compare the referenced path records and their byte extents.
+
+### EV-85. Relative-stock side-face order
+
+**Question.** Which of the first four face offsets belongs to each x and y side?
+
+**Known.** `MWWorkpieceOffset` schema 1 stores a reference word and six f64 offsets. The last two offsets are top and bottom. The decoder applies the first four as +x, -x, +y, -y and charges `cam.stock-side-order-assumed`.
+
+**Need.** Save relative box stock with four distinct side offsets. Increase each side independently and compare the offset record and stock bounds.
+
+### EV-86. Machine selection and configuration labels
+
+**Question.** Which reference selects the machine of a configuration?
+
+**Known.** `MWConfiguration` schema 3 carries a counted Unicode label and `MWMachine` schema 5 carries machine data. `MWBaseMachine` schema 8 carries the machine name. The decoder selects the first declared machine for the setup, uses a configuration label when the machine name is unread, and charges `cam.machine-selection-assumed`.
+
+**Need.** Save two configurations with different machines. Switch the active configuration and change one machine selection. Compare the configuration labels, machine references, and active-configuration state.
+
+### EV-87. Post selection
+
+**Question.** Which identifier selects the post, and which reference binds it to the machine or program?
+
+**Known.** `MWPost` schema 5 is serialized with the machine data. Its selector fields and reference targets remain unread with `cam.post-native`. A post class declaration does not identify the selected post.
+
+**Need.** Save one setup with two different post selections. Keep the machine, tools, and operations unchanged. Compare the post records and the machine references to them.
+
+### EV-155. Tool membership record extents
+
+**Question.** Which record extents delimit tool counts, station assignments, and cutter parameters?
+
+**Known.** `MWActiveToolSet` schema 3, `MWToolStation` schema 18, and `MWTool` schema 13 select native tool losses independently of cutter class declarations. A declaration identifies a schema. It does not delimit a tool instance or establish the count of crib members. Operation tool links remain unread. `CMillcStruct` schema 15 has a u32 selector, a counted label, and three positive f64 values. The partial reader retains these values in a native note. The continuation has a u32 selector, a counted string, two u32 selectors, one f64 scalar, a counted string, and three f64 scalars. Native notes retain the selectors and finite scalars in stream order. The diameter, flute-length, and overall-length interpretation and the corner-radius location remain unresolved.
+
+**Need.** Save a crib with two tools of different types. Change one pocket assignment, then one diameter, flute length, overall length, and corner radius independently. Compare the membership references and record extents. Change one operation to use the second tool and compare its reference.

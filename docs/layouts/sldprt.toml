@@ -16670,3 +16670,124 @@ type = "bytes[14]"
 source = "spec"
 anchor = "which end with fourteen zero bytes after the version"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "cam_box_geometry"
+kind = "byte"
+section = "13"
+anchor = "six little-endian f64 bounds"
+size = 48
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/cam/records.rs"
+
+[[record.field]]
+name = "x_min"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record.field]]
+name = "x_max"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record.field]]
+name = "y_min"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record.field]]
+name = "y_max"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record.field]]
+name = "z_min"
+offset = 32
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record.field]]
+name = "z_max"
+offset = 40
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record]]
+name = "cam_workpiece_offset"
+note = "The fixed prefix of the offset object."
+kind = "byte"
+section = "13"
+anchor = "six little-endian f64 face offsets"
+size = 50
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/cam/records.rs"
+
+[[record.field]]
+name = "reference"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "archive reference word"
+
+[[record.field]]
+name = "offsets"
+offset = 2
+type = "f64[6]"
+source = "spec"
+anchor = "six little-endian f64 face offsets"
+
+[[record]]
+name = "cam_class_declaration"
+kind = "byte"
+section = "13"
+anchor = "6-byte declaration prefix"
+size = 6
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/cam/records.rs"
+
+[[record.field]]
+name = "tag"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "6-byte declaration prefix"
+
+[[record.field]]
+name = "schema"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "6-byte declaration prefix"
+
+[[record.field]]
+name = "name_length"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "6-byte declaration prefix"
+
+[[record]]
+name = "cam_tool_crib_prefix"
+kind = "byte"
+section = "13"
+anchor = "counted name follows that prefix"
+size = 4
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/cam/records.rs"
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "counted name follows that prefix"
