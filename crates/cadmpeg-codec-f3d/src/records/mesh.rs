@@ -1028,21 +1028,6 @@ impl DesignMeshPlacement {
             variable_layout: Some(layout),
         })
     }
-    pub(crate) fn identity_assumed(&self) -> bool {
-        self.variable_layout
-            .as_ref()
-            .zip(self.native_frame.as_ref())
-            .is_some_and(|(layout, frame)| {
-                layout.presence_offsets.iter().any(|offset| {
-                    let mut view = cadmpeg_core::decode::View::over_retained(frame.as_ref());
-                    usize::try_from(*offset)
-                        .ok()
-                        .and_then(|at| view.seek(at))
-                        .and_then(|()| view.u8())
-                        == Some(1)
-                })
-            })
-    }
     pub(crate) fn native_frame(&self) -> Option<&NativeBytes> {
         self.native_frame.as_ref()
     }

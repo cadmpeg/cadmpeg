@@ -874,7 +874,6 @@ pub(crate) enum F3dLossCode {
     MeshBodyWordsNative,
     MeshCollectionWordsNative,
     MeshBodyBytesUninterpreted,
-    MeshBodyIdentityAssumed,
     MeshWrapperBytesUninterpreted,
     MeshOwnerBytesUninterpreted,
     MeshScopePrefixUninterpreted,
@@ -1779,7 +1778,6 @@ impl F3dLossCode {
             Self::MeshBodyWordsNative => "mesh.body-words-native",
             Self::MeshCollectionWordsNative => "mesh.collection-words-native",
             Self::MeshBodyBytesUninterpreted => "mesh.body-bytes-uninterpreted",
-            Self::MeshBodyIdentityAssumed => "mesh.body-identity-assumed",
             Self::MeshWrapperBytesUninterpreted => "mesh.wrapper-bytes-uninterpreted",
             Self::MeshOwnerBytesUninterpreted => "mesh.owner-bytes-uninterpreted",
             Self::MeshScopePrefixUninterpreted => "mesh.scope-prefix-uninterpreted",
@@ -2428,7 +2426,6 @@ impl F3dLossCode {
             | Self::XrefOwnerUnresolved
             | Self::JointPlacedOccurrenceUnsolved
             | Self::MeshVertexPrecisionReduced
-            | Self::MeshBodyIdentityAssumed
             | Self::SurfaceShapeNotDecoded
             | Self::ProceduralCurveUndecoded
             | Self::ProceduralSupportChartUnresolved
@@ -2992,7 +2989,6 @@ impl F3dLossCode {
                 LossTaxonomy::AssetNotTransferred
             }
             Self::MeshContainerUndecoded
-            | Self::MeshBodyIdentityAssumed
             | Self::DialectLayerCollision
             | Self::FlaggedBaseFeatureBodySelected
             | Self::DesignSketchLocusUnplaced
@@ -3564,7 +3560,6 @@ mod tests {
                 "mesh.body-words-native",
                 "mesh.collection-words-native",
                 "mesh.body-bytes-uninterpreted",
-                "mesh.body-identity-assumed",
                 "mesh.wrapper-bytes-uninterpreted",
                 "mesh.owner-bytes-uninterpreted",
                 "mesh.scope-prefix-uninterpreted",
