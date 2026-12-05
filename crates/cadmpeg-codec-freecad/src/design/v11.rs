@@ -24,6 +24,7 @@ use cadmpeg_ir::design::feature::{
     Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, OperationFamily, StoredOrigin,
 };
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::assembly::{Place, PlaceSet, PlacementBase};
 use cadmpeg_ir::design::ops::body::ScaleFactors;
@@ -31,8 +32,6 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
@@ -40,6 +39,7 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::curve::ReadCurve;
@@ -209,6 +209,48 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    let bodies = objects
+        .iter()
+        .filter(|object| super::is_body(&object.type_name))
+        .map(|object| object.id().as_str())
+        .collect::<BTreeSet<_>>();
+    let bindings = properties
+        .iter()
+        .filter(|property| {
+            bodies.contains(property.owner.as_str()) && property.name == "ExpressionEngine"
+        })
+        .flat_map(|engine| {
+            engine.values().iter().filter_map(move |value| {
+                if value.tag != "Expression" || !value.attributes.contains_key("expression") {
+                    return None;
+                }
+                let path = value.attributes.get("path")?;
+                let name = path
+                    .strip_prefix('.')
+                    .unwrap_or(path)
+                    .strip_suffix(".Enum")?;
+                Some((engine.owner.as_str(), name))
+            })
+        })
+        .collect::<BTreeSet<_>>();
+    for property in properties.iter().filter(|property| {
+        property.type_name == "App::PropertyEnumeration"
+            && matches!(
+                property.body,
+                crate::native::PropertyBody::Persisted {
+                    dynamic: Some(_),
+                    ..
+                }
+            )
+            && bindings.contains(&(property.owner.as_str(), property.name.as_str()))
+    }) {
+        losses.push(
+            FreecadLossCode::ParameterConfigurationTableNotTransferred.note(format!(
+                "{}: configuration table is not stated as configurations",
+                property.id
+            )),
+        );
+    }
     if features.is_empty() && parameters.is_empty() {
         return Ok(());
     }

@@ -178,7 +178,7 @@ fn parameter_identity_distinguishes_repeated_source_ordinals() {
 
 #[test]
 fn sketch_geometry_identity_uses_owner_and_native_persistent_ids() {
-    use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
+    use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 
     let sketch = SketchId::mint("f3d:model:sketch#Design/A@10").unwrap();
     let other_sketch = SketchId::mint("f3d:model:sketch#Design/A@11").unwrap();
@@ -208,13 +208,13 @@ fn sketch_geometry_identity_uses_owner_and_native_persistent_ids() {
 
 #[test]
 fn governing_dimension_identity_uses_parameter_identity() {
-    let parameter = cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#Design/A:12")
+    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#Design/A:12")
         .expect("identity grammar");
     let relocated = neutral_dimension_constraint_id(&parameter, "pair");
     let same = neutral_dimension_constraint_id(&parameter, "pair");
     let other_form = neutral_dimension_constraint_id(&parameter, "null-pair");
     let other_parameter = neutral_dimension_constraint_id(
-        &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter:Design/A")
+        &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:Design/A")
             .expect("identity grammar"),
         "12:pair",
     );

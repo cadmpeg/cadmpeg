@@ -11,7 +11,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -29,6 +28,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, NonzeroVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The first body, region, shell and face of each owner-qualified identity.
@@ -1711,7 +1711,7 @@ pub(super) fn counterbore_axis_placements_for_operations(
         };
         let (Some(point), Some(direction)) = (
             FinitePoint3::new(witness.line_origin),
-            FeatureDirection3::new(witness.axis),
+            NonzeroVector3::new(witness.axis),
         ) else {
             return Ok(BTreeMap::new());
         };
@@ -1755,7 +1755,7 @@ pub(super) fn blind_hole_axis_placements_for_operations(
         };
         let (Some(point), Some(direction)) = (
             FinitePoint3::new(witness.position),
-            FeatureDirection3::new(witness.direction),
+            NonzeroVector3::new(witness.direction),
         ) else {
             return BTreeMap::new();
         };
@@ -1805,7 +1805,7 @@ pub(super) fn hole_axis_placements_for_body(
             origin.y - axial_offset * axis.y,
             origin.z - axial_offset * axis.z,
         );
-        let (Some(origin), Some(axis)) = (FinitePoint3::new(origin), FeatureDirection3::new(axis))
+        let (Some(origin), Some(axis)) = (FinitePoint3::new(origin), NonzeroVector3::new(axis))
         else {
             return Vec::new();
         };

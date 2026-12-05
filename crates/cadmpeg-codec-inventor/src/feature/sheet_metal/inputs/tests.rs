@@ -61,7 +61,7 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
     .expect("operands");
     let selection = EdgeRead::Generated {
         edges: vec![GeneratedEdge {
-            feature: cadmpeg_ir::features::FeatureId::mint("test:design:feature#base")
+            feature: cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#base")
                 .expect("producer"),
             local_id: cadmpeg_core::text::NonBlankString::new("cap").expect("name"),
         }],
@@ -91,15 +91,11 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
         ),
     ]);
     let sample = crate::feature::edge_selection::geometry::EdgeGeometry {
-        start: cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            0.0, 0.0, 0.0,
-        ))
-        .expect("start"),
-        end: cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            8.0, 0.0, 0.0,
-        ))
-        .expect("end"),
-        interior: cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+            .expect("start"),
+        end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(8.0, 0.0, 0.0))
+            .expect("end"),
+        interior: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             4.0, 0.0, 0.0,
         ))
         .expect("middle"),
