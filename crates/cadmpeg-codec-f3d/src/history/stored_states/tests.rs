@@ -102,12 +102,28 @@ fn read_head(
     super::read(
         ctx,
         &blob(bytes),
-        &BTreeSet::new(),
-        &BTreeSet::new(),
+        &super::HeadBodies {
+            prefix: "",
+            current: &BTreeSet::new(),
+            keys: &BTreeSet::new(),
+        },
         &BTreeSet::new(),
         &Tolerances::default(),
         budget,
+        &mut Collected::default(),
     )
+}
+
+/// The wanted states that a read gives, in order.
+#[derive(Default)]
+struct Collected(Vec<(Want, Result<super::StateRecords, String>)>);
+
+impl super::Sink for Collected {
+    fn head(&mut self, _: cadmpeg_ir::document::Topology) {}
+
+    fn state(&mut self, want: &Want, records: Result<super::StateRecords, String>) {
+        self.0.push((want.clone(), records));
+    }
 }
 
 /// The retained bytes that `work` charges under the desktop policy.
@@ -190,18 +206,23 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
     };
     crate::test_support::with_decode_context(|ctx| {
         let budget = Budget::new(MAX_STATE_WORK);
+        let mut states = Collected::default();
         let read = super::read(
             ctx,
             &blob,
-            &BTreeSet::new(),
-            &BTreeSet::new(),
+            &super::HeadBodies {
+                prefix: "",
+                current: &BTreeSet::new(),
+                keys: &BTreeSet::new(),
+            },
             &BTreeSet::from([want.clone()]),
             &Tolerances::default(),
             &budget,
+            &mut states,
         )
         .expect("no ceiling")
         .expect("history read");
         assert_eq!(read.head, head);
-        assert!(matches!(read.states.as_slice(), [(found, Ok(_))] if *found == want));
+        assert!(matches!(states.0.as_slice(), [(found, Ok(_))] if *found == want));
     });
 }

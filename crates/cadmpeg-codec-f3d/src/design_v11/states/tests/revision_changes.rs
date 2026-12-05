@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::{step_with_revisions, RevisionDiff};
+use super::super::steps::{step_with_revisions, RevisionDiff, Versions};
 use cadmpeg_core::decode::{ResourceLimits, WorkBudget};
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -53,7 +53,16 @@ fn archived_revision_switch_restores_edge_without_a_local_bulletin() {
     )
     .unwrap();
     let mut delta = StateDelta::default();
-    step_with_revisions(&target, &target, &target, &current, &diff, &mut delta).unwrap();
+    step_with_revisions(
+        &target,
+        &target,
+        &target,
+        &current,
+        &Versions::new(&target, &current),
+        &diff,
+        &mut delta,
+    )
+    .unwrap();
     assert_eq!(delta.records.edges, target.edges);
     assert!(delta.removed.is_empty());
 
@@ -100,7 +109,16 @@ fn changed_edge_uses_archived_value_instead_of_equal_head_value() {
     )
     .unwrap();
     let mut delta = StateDelta::default();
-    step_with_revisions(&before, &after, &after, &before, &diff, &mut delta).unwrap();
+    step_with_revisions(
+        &before,
+        &after,
+        &after,
+        &before,
+        &Versions::new(&after, &before),
+        &diff,
+        &mut delta,
+    )
+    .unwrap();
     assert_eq!(delta.records.edges, after.edges);
 }
 
@@ -116,7 +134,16 @@ fn equal_active_revisions_leave_the_delta_empty() {
     )
     .unwrap();
     let mut delta = StateDelta::default();
-    step_with_revisions(&state, &state, &state, &state, &diff, &mut delta).unwrap();
+    step_with_revisions(
+        &state,
+        &state,
+        &state,
+        &state,
+        &Versions::new(&state, &state),
+        &diff,
+        &mut delta,
+    )
+    .unwrap();
     assert_eq!(delta, StateDelta::default());
 }
 

@@ -41,8 +41,7 @@ mod native_refs;
 mod restate;
 pub(crate) mod stand_in;
 
-pub(crate) use restate::names;
-use restate::{Restate, Schema};
+use restate::{names, Restate, Schema};
 
 /// The arena that holds a record.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -875,6 +874,9 @@ struct Cascade {
 struct Lazy {
     /// The stored states whose delta names each id, by id.
     stated: OnceCell<HashMap<String, BTreeSet<String>>>,
+    /// The entries of the name table whose entity or name holds each id, by
+    /// id.
+    names: OnceCell<HashMap<String, BTreeSet<EntityRef>>>,
 }
 
 impl Cascade {
@@ -1595,7 +1597,7 @@ fn release(
         all_gone.extend(next.iter().cloned());
         gone = next;
     }
-    ir.release_keyed(&all_gone);
+    release_names(ir, lazy, &all_gone);
     release_stub_links(ctx, ir, &all_gone)?;
     released
         .marked
@@ -1891,6 +1893,61 @@ fn states_naming(ir: &CadIr) -> HashMap<String, BTreeSet<String>> {
         named(&delta, &mut ids);
         for id in ids {
             naming.entry(id).or_default().insert(state.to_owned());
+        }
+    }
+    naming
+}
+
+/// Removes each id of `gone`, which no record of the document holds, from
+/// the collections keyed by their members' own ids: the current name table
+/// (§3.3). An entry of the name table whose name names an id of `gone` keeps
+/// its native name alone, and is released with its key where it has none
+/// (§5.7).
+fn release_names(ir: &mut CadIr, lazy: &Lazy, gone: &BTreeSet<String>) {
+    let naming = lazy.names.get_or_init(|| names_naming(ir));
+    let entities: BTreeSet<&EntityRef> = gone
+        .iter()
+        .filter_map(|id| naming.get(id))
+        .flatten()
+        .collect();
+    let entries = ir.design.names.entries_mut();
+    for entity in entities {
+        if gone.contains(entity.id()) {
+            entries.remove(entity);
+            continue;
+        }
+        let Some(entry) = entries.get_mut(entity) else {
+            continue;
+        };
+        let lost = entry.name.as_ref().is_some_and(|name| {
+            crate::hash::finite_json::to_json_value(name).is_ok_and(|name| names(&name, gone))
+        });
+        if !lost {
+            continue;
+        }
+        if entry.native.is_some() {
+            entry.name = None;
+        } else {
+            entries.remove(entity);
+        }
+    }
+}
+
+/// The entries of the name table of `ir` by each id that their entity or
+/// their name holds.
+fn names_naming(ir: &CadIr) -> HashMap<String, BTreeSet<EntityRef>> {
+    let mut naming: HashMap<String, BTreeSet<EntityRef>> = HashMap::new();
+    for (entity, entry) in ir.design.names.entries() {
+        let mut ids = BTreeSet::from([entity.id().to_owned()]);
+        if let Some(Ok(name)) = entry
+            .name
+            .as_ref()
+            .map(crate::hash::finite_json::to_json_value)
+        {
+            named(&name, &mut ids);
+        }
+        for id in ids {
+            naming.entry(id).or_default().insert(entity.clone());
         }
     }
     naming

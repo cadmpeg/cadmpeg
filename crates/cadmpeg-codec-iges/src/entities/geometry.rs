@@ -5,7 +5,7 @@ use super::curve_conversion::angularly_equal;
 use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
-use crate::parameter::{ParameterRecord, TrailingPointerAnalysis};
+use crate::parameter::{ParameterRecord, TrailingPointers};
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -1482,11 +1482,12 @@ pub(crate) fn project_geometry(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
     parameters: &[ParameterRecord],
-    trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
+    trailing: &TrailingPointers,
     global: &ProjectedGlobal,
     limits: ProjectionLimits,
     ctx: &DecodeContext<'_>,
 ) -> Result<Projection, CodecError> {
+    let trailing_pointer_analysis = &trailing.analysis;
     let mut sequences = SourceSequences::default();
     let global_table = global.global_table();
     let admitted = |entry: &DirectoryEntry| {
@@ -2824,6 +2825,7 @@ pub(crate) fn project_geometry(
             directory,
             parameters,
             trailing_pointer_analysis,
+            property_owners: &trailing.property_owners,
             global,
             limits,
         },

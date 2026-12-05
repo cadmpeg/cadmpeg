@@ -21,6 +21,7 @@ changes in one line and leaves the layout to rustfmt.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from collections import Counter
@@ -442,13 +443,12 @@ def census(text: str, roots: tuple[str, ...]) -> Counter[str]:
 
 
 def sources(root: Path) -> list[Path]:
-    """Every Rust source of the workspace and of the fuzz crate."""
+    """Rust sources under root, excluding build and hidden directories."""
     found = []
-    for path in sorted((root / "crates").rglob("*.rs")):
-        if "target" in path.relative_to(root).parts[2:3]:
-            continue
-        found.append(path)
-    return found
+    for directory, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d != "target" and not d.startswith("."))
+        found.extend(Path(directory) / name for name in files if name.endswith(".rs"))
+    return sorted(found)
 
 
 def main(argv: list[str]) -> int:

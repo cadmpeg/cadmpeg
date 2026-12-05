@@ -1,6 +1,6 @@
 # cadmpeg architecture
 
-cadmpeg routes native CAD through format codecs into `CadIr` version 11. Source fidelity rides beside the product document as a sidecar. Codecs may validate and encode afterward. [cad-ir.md](cad-ir.md) defines the IR. Crate docs and `cadmpeg --help` define APIs and CLI options. [dialects.toml](dialects.toml) owns dialect identity, [dialect-support.toml](../crates/cadmpeg-registry/docs/dialect-support.toml) owns per-dialect capability, and [format-support.md](format-support.md) renders aggregate format capability.
+cadmpeg routes native CAD through format codecs into `CadIr` version 11. Source fidelity rides beside the product document as a sidecar. Codecs may validate and encode afterward. [cad-ir.md](cad-ir.md) defines the IR. Crate docs and `cadmpeg --help` define APIs and CLI options. [dialects.toml](../crates/cadmpeg-registry/docs/dialects.toml) owns dialect identity, [dialect-support.toml](../crates/cadmpeg-registry/docs/dialect-support.toml) owns per-dialect capability, and [format-support.md](format-support.md) renders aggregate format capability.
 
 ## Pipeline
 
@@ -125,6 +125,9 @@ These hold across every codec, every dialect, and every release. A change that b
 | `cadmpeg-core`           | Shared decode budgets, arenas, views, container entries, checked text, serialization helpers, and I/O helpers.                      |
 | `cadmpeg-derive`         | The `DeserializeName` derive, which reads a data-free wire enum from its variant's name alone, and the `DeserializeTagged` derive, which reads a tagged wire enum's payload from JSON text. |
 | `cadmpeg-container`      | Shared archive and compression helpers for container codecs.                                                                           |
+| `cadmpeg-asm`            | Shared ASM and ACIS header and SAB record framing. |
+| `cadmpeg-layout-tables`  | Typed access to generated format layout tables. |
+| `cadmpeg-test-support`   | Shared fixtures and golden-test helpers. |
 | `cadmpeg-parasolid`      | Shared Parasolid schema-token grammar, embedded-layer identity, native pointers, schema field lists, and node-sequence and Deltas reading. |
 | `cadmpeg-protein`        | Shared schema and paged instance-property decoding for Protein asset packages.                                                         |
 | `cadmpeg-codec-freecad`  | FreeCAD `.FCStd` inspection, decode, retained-document patching, and repacking.                                                         |
@@ -138,9 +141,12 @@ These hold across every codec, every dialect, and every release. A change that b
 | `cadmpeg-codec-sat`      | Bare ASM/ACIS `.sat`/`.smt`/`.smb`/`.sab` stream inspection and B-rep transfer outside any container.                                  |
 | `cadmpeg-codec-pvz`      | Creo View `.pvz` package inspection, product structure, exact B-rep, tessellation, and appearance decode.                              |
 | `cadmpeg-codec-iges`     | IGES Fixed ASCII, Compressed ASCII, and Binary decode; retained replay; and bounded Fixed ASCII semantic writing.                       |
-| `cadmpeg-codec-usd`      | `OpenUSD` USDA layer parsing, single-layer composition, mesh, curve, and NURBS patch decode, and USDA semantic writing.               |
+| `cadmpeg-codec-usd`      | `OpenUSD` USDA and USDC layer parsing, layer-stack composition, mesh, curve, and NURBS patch decode, and USDA, USDC, and USDZ semantic writing.               |
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` package inspection, HOOPS model stream decode, faceted B-rep from display meshes, product structure, and display states.                  |
 | `cadmpeg-codec-alibre`   | Alibre Design `.AD_PRT` compound-file inspection and ACIS body decode through `cadmpeg-asm`.                                          |
+| `cadmpeg-codec-onshape`  | Onshape document decode. |
+| `cadmpeg-codec-solidedge` | Solid Edge document decode. |
+| `cadmpeg-codec-ironcad` | IronCAD scene decode. |
 | `cadmpeg-codec-step`     | STEP Part 21 inspection, decode, semantic writing, and export loss accounting.                                                         |
 | `cadmpeg-fuzz`           | Nightly `cargo-fuzz` targets outside the default workspace.                                                                            |
 

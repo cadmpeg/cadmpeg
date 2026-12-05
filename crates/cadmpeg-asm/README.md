@@ -8,7 +8,7 @@ and construction history, and reports byte locations for payload fields.
 ## Install
 
 ```sh
-cargo add cadmpeg-asm
+cargo add cadmpeg-asm cadmpeg-core
 ```
 
 ## Parse kernel headers
@@ -27,7 +27,7 @@ with `RefWidth::Four` and the same `KernelHeader` metadata. Every ACIS save
 format uses this parser. Majors 217 and 218 are the bands the record decoders are verified against, which `dialect`
 states: a stream outside them is framed and decoded the same way, and the host
 labels the result `Admission::Unverified` and charges its
-`source.dialect-unverified` loss.
+`source.kernel-dialect-unverified` loss.
 
 `BinaryFile4` stores the save-format version, record count, entity count, and
 flags as little-endian `u32` words at offsets 15, 19, 23, and 27. Its string
@@ -56,15 +56,14 @@ declares `HISTORY_PARTITION_FLAG`. It recognizes the
 
 ## Frame SAB records
 
-`sab::frame(bytes, start, limit, ref_width)` returns a `Vec<Record>` for the
+`sab::frame(ctx, bytes, start, limit, ref_width, declared_entities)` returns a `Vec<Record>` for the
 requested byte range. `ref_width` is `RefWidth::Four` or `RefWidth::Eight`.
 A `0x11` tag terminates a record at subtype depth zero. `frame` stops at the
 supplied limit or at the `delta_state` history boundary. An inverted range, a
 limit beyond the available bytes, or an incomplete record at the limit fails.
 `sab::frame_history` accepts a final history record that ends at the supplied limit without a `0x11` terminator.
 
-An unknown tag or truncated payload returns [`StreamError`][stream-error], which
-stores the stream format, byte offset, and reason string. Framing preserves
+An unknown tag or truncated payload returns `StreamFailure`. Framing preserves
 recognized payload tokens, record names, and record extents. A [`Record`][record] contains
 the zero-based `index`, hyphen-joined `name`, retained `tokens` in an
 `Arc<[Token]>`, starting `offset`, and byte `len` including the record terminator
@@ -111,6 +110,7 @@ Frame a synthetic SAB record:
 ```rust,no_run
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{frame, Token};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
 fn main() {
     let mut bytes = vec![0x0d, 4];
@@ -119,7 +119,9 @@ fn main() {
     bytes.extend_from_slice(&1_i64.to_le_bytes());
     bytes.push(0x11);
 
-    let records = frame(&bytes, 0, bytes.len(), RefWidth::Eight).expect("valid SAB record");
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let records = frame(&ctx, &bytes, 0, bytes.len(), RefWidth::Eight, None).expect("valid SAB record");
     let record = &records[0];
 
     assert_eq!(record.name, "body");

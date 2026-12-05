@@ -338,6 +338,37 @@ class Render(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertNotIn("## Breaking", text)
 
+    def test_oversized_changes_keep_all_compatibility_notes(self) -> None:
+        changes = [notes.Change("1" * 40, "f3d: " + "x" * 130_000, number=1,
+                                body="## Breaking change\n- PR note.\n")]
+        text = notes.render("v1.1.0", "v1.0.0", "o/r", changes, 0,
+                            "IR line.", [], ["See the list below."])
+        self.assertLessEqual(len(text), notes.RELEASE_BODY_LIMIT)
+        self.assertIn("See the list below.", text)
+        self.assertIn("PR note. (#1)", text)
+        self.assertNotIn("<b>Fusion</b>", text)
+        self.assertIn("[All changes since v1.0.0](https://github.com/o/r/compare/v1.0.0...v1.1.0)", text)
+
+    def test_oversized_breaking_list_keeps_prefix_and_compare_link(self) -> None:
+        changes = [notes.Change("1" * 40, "f3d: a", number=1,
+                                body="## Breaking change\n" + "".join(
+                                    f"- Note {i}: {'x' * 1000}\n" for i in range(200)
+                                ))]
+        text = notes.render("v1.1.0", "v1.0.0", "o/r", changes, 0,
+                            "IR line.", [], ["See the list below."])
+        self.assertLessEqual(len(text), notes.RELEASE_BODY_LIMIT)
+        self.assertIn("See the list below.", text)
+        self.assertIn("Note 0:", text)
+        self.assertNotIn("Note 199:", text)
+        self.assertIn("[More breaking changes](https://github.com/o/r/compare/v1.0.0...v1.1.0)", text)
+        self.assertIn("</details>", text)
+
+    def test_fixed_sections_alone_cannot_exceed_the_limit(self) -> None:
+        text = notes.render("v1.1.0", "v1.0.0", "o/r", [], 0,
+                            "x" * 130_000, [])
+        self.assertLessEqual(len(text), notes.RELEASE_BODY_LIMIT)
+        self.assertIn("[All changes since v1.0.0]", text)
+
     def test_empty_release_has_only_the_footer(self) -> None:
         text = self.render([])
         self.assertTrue(text.startswith("[Install instructions](https://github.com/o/r#install)"))
