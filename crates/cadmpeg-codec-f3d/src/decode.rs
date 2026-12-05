@@ -87,7 +87,7 @@ fn join_text_brep_names(scan: &ContainerScan<'_>) -> String {
 
 fn container_only_dimension_parameters(
     native: &F3dNative,
-) -> std::collections::HashSet<cadmpeg_ir::features::ParameterId> {
+) -> std::collections::HashSet<cadmpeg_ir::design::ids::ParameterId> {
     let container_only = crate::design::dimensions::container_only_dimension_companions(
         &native.design_dimension_locus_pairs,
         &native.design_dimension_null_locus_pairs,
@@ -2637,6 +2637,7 @@ pub(crate) fn decode_scanned(
                 ctx,
                 &mut decoded.ir,
                 &mut decoded.joints,
+                &mut decoded.records.design_parameter_scopes,
                 &std::collections::BTreeMap::new(),
             )?;
             decoded.body.losses.extend(owned);
@@ -3350,7 +3351,7 @@ fn project_mesh_bodies(
             Some(normals) => {
                 let mut converted = Vec::new();
                 for normal in normals {
-                    converted.push(cadmpeg_ir::features::geometry::FiniteVector3::from(normal));
+                    converted.push(cadmpeg_ir::units::FiniteVector3::from(normal));
                 }
                 Some(converted)
             }

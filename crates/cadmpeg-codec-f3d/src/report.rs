@@ -48,19 +48,18 @@ pub(crate) fn build_decode_report(
     mut losses: Vec<LossNote>,
 ) -> Result<DecodeBody, cadmpeg_core::CodecError> {
     header_losses(scan, &mut losses)?;
-    Ok(DecodeBody {
-        transfer,
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses,
-        notes: crate::container::summary_notes(
+    Ok({
+        let mut body = DecodeBody::new(transfer);
+        body.losses = losses;
+        body.notes = crate::container::summary_notes(
             scan,
             if transfer.container_only() {
                 crate::container::SummaryScope::ContainerOnly
             } else {
                 crate::container::SummaryScope::FullDecode
             },
-        ),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        );
+        body
     })
 }
 

@@ -102,11 +102,9 @@ fn every_unselected_deltas_family_preserves_its_paired_primary_model() {
             json::to_value((&paired.ir().geometry, &paired.ir().model)).unwrap(),
             json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
         );
-        assert!(
-            cadmpeg_ir::validate::validate_neutral(paired.ir(), Vec::new())
-                .unwrap()
-                .is_ok()
-        );
+        assert!(cadmpeg_ir::validate::validate_neutral(paired.ir())
+            .unwrap()
+            .is_ok());
     }
 }
 

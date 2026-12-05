@@ -27,9 +27,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::{
-    DecodeContext, LimitScope, ResourceDimension, ResourceFailure, ResourceLimit,
-};
+use cadmpeg_core::decode::{DecodeContext, LimitScope, ResourceDimension, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -37,13 +35,13 @@ use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::body::PatternInstances;
 use cadmpeg_ir::design::ops::surface::MeshKind;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{EntityKind, EntitySchema};
@@ -248,15 +246,14 @@ fn admit_state(ctx: &DecodeContext<'_>, base_depth: u64) -> Result<(), CodecErro
     if base_depth < limit {
         return Ok(());
     }
-    Err(ResourceLimit {
-        scope: LimitScope::Session,
-        dimension: ResourceDimension::RecursionDepth,
-        reason: ResourceFailure::BudgetExceeded,
+    Err(ResourceLimit::budget_exceeded(
+        ResourceDimension::RecursionDepth,
         limit,
-        used: base_depth,
-        additional: 1,
-        operation: "SolidWorks evaluation-chain depth",
-    }
+        base_depth,
+        1,
+        "SolidWorks evaluation-chain depth",
+    )
+    .with_scope(LimitScope::Session)
     .into())
 }
 

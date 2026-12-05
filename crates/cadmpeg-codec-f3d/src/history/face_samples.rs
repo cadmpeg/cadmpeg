@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::HashMap;
 
-use cadmpeg_ir::features::evaluation::HistoricalFaceSurface;
+use crate::history_records::HistoricalFaceSurface;
 
 pub(super) fn historical_face_samples(
     brep: &cadmpeg_asm::brep::AsmBrep,
