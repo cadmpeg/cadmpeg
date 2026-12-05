@@ -250,10 +250,274 @@ pub(super) fn nurbs_surface_witness_distance(
     Ok(best)
 }
 
+/// Homogeneous `(w*x, w*y, w*z, w)` controls of one Bezier patch, `[u][v]`.
+type HomogeneousPatch = Vec<Vec<[f64; 4]>>;
+
+/// Subdivisions examined before a bound that cannot separate the point
+/// defers to the witness search.
+const EXCLUSION_NODE_LIMIT: usize = 512;
+/// Subdivision depth at which a patch still within tolerance defers to the
+/// witness search.
+const EXCLUSION_MAX_DEPTH: u32 = 16;
+
+/// Whether no point of `surface` lies within the membership tolerance of
+/// `point`.
+///
+/// With positive weights each rational Bezier patch lies inside the box of its
+/// projected controls, so the box distance bounds the patch distance from
+/// below. Patches are split at their parameter midpoints, nearest bound first,
+/// until every bound exceeds the tolerance. A `false` result proves nothing.
+pub(super) fn nurbs_surface_excludes_point(surface: &NurbsSurface, point: Point3) -> bool {
+    let Some(patches) = homogeneous_patches(surface) else {
+        return false;
+    };
+    let target = [point.x, point.y, point.z];
+    let mut queue = std::collections::BinaryHeap::new();
+    for patch in patches {
+        let Some(bound) = patch_box_distance(&patch, target) else {
+            return false;
+        };
+        queue.push(PatchBound {
+            bound,
+            depth: 0,
+            patch,
+        });
+    }
+    let mut examined = 0_usize;
+    while let Some(PatchBound {
+        bound,
+        depth,
+        patch,
+    }) = queue.pop()
+    {
+        if bound.distance > bound.threshold {
+            return true;
+        }
+        examined += 1;
+        if depth >= EXCLUSION_MAX_DEPTH || examined > EXCLUSION_NODE_LIMIT {
+            return false;
+        }
+        for half in split_patch_u(&patch) {
+            for quarter in split_patch_v(&half) {
+                let Some(bound) = patch_box_distance(&quarter, target) else {
+                    return false;
+                };
+                queue.push(PatchBound {
+                    bound,
+                    depth: depth + 1,
+                    patch: quarter,
+                });
+            }
+        }
+    }
+    true
+}
+
+#[derive(Clone, Copy)]
+struct BoxDistance {
+    distance: f64,
+    /// The tolerance plus a relative allowance for rounding in subdivision,
+    /// projection, and the witness evaluation.
+    threshold: f64,
+}
+
+struct PatchBound {
+    bound: BoxDistance,
+    depth: u32,
+    patch: HomogeneousPatch,
+}
+
+impl PartialEq for PatchBound {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for PatchBound {}
+
+impl PartialOrd for PatchBound {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PatchBound {
+    /// The nearest bound is the greatest, so the max-heap pops it first.
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let excess = |bound: BoxDistance| bound.distance - bound.threshold;
+        excess(other.bound).total_cmp(&excess(self.bound))
+    }
+}
+
+fn patch_box_distance(patch: &HomogeneousPatch, target: [f64; 3]) -> Option<BoxDistance> {
+    let mut bounds = [[f64::INFINITY, f64::NEG_INFINITY]; 3];
+    for control in patch.iter().flatten() {
+        let weight = control[3];
+        if weight.is_nan() || weight <= 0.0 {
+            return None;
+        }
+        for axis in 0..3 {
+            let coordinate = control[axis] / weight;
+            if !coordinate.is_finite() {
+                return None;
+            }
+            bounds[axis][0] = bounds[axis][0].min(coordinate);
+            bounds[axis][1] = bounds[axis][1].max(coordinate);
+        }
+    }
+    let mut squared = 0.0;
+    let mut magnitude = 1.0_f64;
+    for (axis, [low, high]) in bounds.into_iter().enumerate() {
+        let coordinate = target[axis];
+        let gap = (low - coordinate).max(coordinate - high).max(0.0);
+        squared += gap * gap;
+        magnitude = magnitude
+            .max(coordinate.abs())
+            .max(low.abs())
+            .max(high.abs());
+    }
+    let distance = squared.sqrt();
+    distance.is_finite().then_some(BoxDistance {
+        distance,
+        threshold: NURBS_SURFACE_MEMBERSHIP_TOLERANCE * (1.0 + 1e-6) + 1e-9 * magnitude,
+    })
+}
+
+/// Decompose a non-periodic positive-weight surface into Bezier patches.
+fn homogeneous_patches(surface: &NurbsSurface) -> Option<Vec<HomogeneousPatch>> {
+    use cadmpeg_ir::geometry::nurbs::bezier::homogeneous_spans;
+    use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
+
+    if surface.u_periodic() || surface.v_periodic() {
+        return None;
+    }
+    let u_degree = usize::try_from(surface.u_degree()).ok()?;
+    let v_degree = usize::try_from(surface.v_degree()).ok()?;
+    let grid: Vec<Vec<[f64; 4]>> = match surface.pole_grid() {
+        NurbsPoleGrid::Polynomial { rows } => rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|pole| {
+                        let pole = pole.get();
+                        [pole.x, pole.y, pole.z, 1.0]
+                    })
+                    .collect()
+            })
+            .collect(),
+        NurbsPoleGrid::Rational { rows } => {
+            let mut scale = 0.0_f64;
+            for pole in rows.iter().flatten() {
+                let weight = pole.weight.get();
+                if weight.is_nan() || weight <= 0.0 {
+                    return None;
+                }
+                scale = scale.max(weight);
+            }
+            rows.iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|pole| {
+                            let weight = pole.weight.get() / scale;
+                            let point = pole.point.get();
+                            [weight * point.x, weight * point.y, weight * point.z, weight]
+                        })
+                        .collect()
+                })
+                .collect()
+        }
+    };
+    let v_count = surface.v_count();
+    if grid.len() != surface.u_count() || grid.iter().any(|row| row.len() != v_count) {
+        return None;
+    }
+    // Each u-span polygon of every v column, as `columns[v][span][a]`.
+    let mut columns = Vec::with_capacity(v_count);
+    for v in 0..v_count {
+        let column: Vec<[f64; 4]> = grid.iter().map(|row| row[v]).collect();
+        let spans = homogeneous_spans(u_degree, surface.u_knots(), &column)?;
+        columns.push(spans);
+    }
+    let u_spans = columns.first()?.len();
+    if columns.iter().any(|spans| spans.len() != u_spans) {
+        return None;
+    }
+    let mut patches = Vec::new();
+    for u_span in 0..u_spans {
+        // Rows `a` of this u-span, each decomposed along v.
+        let mut rows = Vec::with_capacity(u_degree + 1);
+        for a in 0..=u_degree {
+            let row: Vec<[f64; 4]> = columns
+                .iter()
+                .map(|spans| spans[u_span].controls.get(a).copied())
+                .collect::<Option<_>>()?;
+            rows.push(homogeneous_spans(v_degree, surface.v_knots(), &row)?);
+        }
+        let v_spans = rows.first()?.len();
+        if rows.iter().any(|spans| spans.len() != v_spans) {
+            return None;
+        }
+        for v_span in 0..v_spans {
+            patches.push(
+                rows.iter()
+                    .map(|spans| spans[v_span].controls.clone())
+                    .collect(),
+            );
+        }
+    }
+    Some(patches)
+}
+
+/// Split one homogeneous Bezier polygon at its parameter midpoint.
+fn split_polygon(controls: &[[f64; 4]]) -> [Vec<[f64; 4]>; 2] {
+    let mut work = controls.to_vec();
+    let mut left = Vec::with_capacity(work.len());
+    let mut right = Vec::with_capacity(work.len());
+    while let (Some(&first), Some(&last)) = (work.first(), work.last()) {
+        left.push(first);
+        right.push(last);
+        for index in 0..work.len() - 1 {
+            work[index] =
+                std::array::from_fn(|axis| 0.5 * (work[index][axis] + work[index + 1][axis]));
+        }
+        work.pop();
+    }
+    right.reverse();
+    [left, right]
+}
+
+fn split_patch_u(patch: &HomogeneousPatch) -> [HomogeneousPatch; 2] {
+    let columns = patch.first().map_or(0, Vec::len);
+    let mut halves = [vec![Vec::new(); patch.len()], vec![Vec::new(); patch.len()]];
+    for v in 0..columns {
+        let column: Vec<[f64; 4]> = patch.iter().map(|row| row[v]).collect();
+        for (half, polygon) in halves.iter_mut().zip(split_polygon(&column)) {
+            for (row, control) in half.iter_mut().zip(polygon) {
+                row.push(control);
+            }
+        }
+    }
+    halves
+}
+
+fn split_patch_v(patch: &HomogeneousPatch) -> [HomogeneousPatch; 2] {
+    let mut halves = [
+        Vec::with_capacity(patch.len()),
+        Vec::with_capacity(patch.len()),
+    ];
+    for row in patch {
+        for (half, polygon) in halves.iter_mut().zip(split_polygon(row)) {
+            half.push(polygon);
+        }
+    }
+    halves
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        nurbs_surface_witness_distance, refine_nurbs_surface_point, NurbsSurface, Point2, Point3,
+        nurbs_surface_excludes_point, nurbs_surface_witness_distance, refine_nurbs_surface_point,
+        NurbsSurface, Point2, Point3,
     };
 
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -272,6 +536,63 @@ mod tests {
             false,
         )
         .expect("unit square")
+    }
+
+    /// A rational quadratic arch over two u spans, extruded along v.
+    fn arch() -> NurbsSurface {
+        let heights = [0.0, 2.0, 2.0, 0.0];
+        let weights = [1.0, 2.0, 1.0, 1.0];
+        let offsets = [0.0, 1.0, 2.0, 3.0];
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(
+                (0..4)
+                    .map(|u| {
+                        [0.0, 1.0]
+                            .into_iter()
+                            .map(|v| Point3::new(offsets[u], v, heights[u]))
+                            .collect()
+                    })
+                    .collect(),
+                Some((0..4).map(|u| vec![weights[u]; 2]).collect()),
+            ),
+            false,
+        )
+        .expect("rational arch")
+    }
+
+    #[test]
+    fn subdivided_bound_excludes_only_points_off_the_surface() {
+        let surface = arch();
+        crate::test_support::with_service_context(|ctx| {
+            for u in [0.0, 0.1, 0.25, 0.5, 0.75, 1.0] {
+                for v in [0.0, 0.4, 1.0] {
+                    let on = cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, &surface, u, v)
+                        .expect("arch point")
+                        .get();
+                    assert!(!nurbs_surface_excludes_point(&surface, on), "{u} {v}");
+                    let off = Point3::new(on.x, on.y, on.z - 0.25);
+                    assert!(nurbs_surface_excludes_point(&surface, off), "{u} {v}");
+                    let distance = nurbs_surface_witness_distance(ctx, &surface, off)
+                        .expect("witness fits")
+                        .expect("witness distance");
+                    assert!(distance > super::NURBS_SURFACE_MEMBERSHIP_TOLERANCE);
+                }
+            }
+            // Inside the control net's box, below the arch.
+            assert!(nurbs_surface_excludes_point(
+                &surface,
+                Point3::new(1.5, 0.5, 0.2)
+            ));
+        });
+    }
+
+    #[test]
+    fn subdivided_bound_defers_points_within_tolerance() {
+        let surface = surface();
+        let near = Point3::new(0.3, 0.7, 0.5 * super::NURBS_SURFACE_MEMBERSHIP_TOLERANCE);
+        assert!(!nurbs_surface_excludes_point(&surface, near));
     }
 
     #[test]
