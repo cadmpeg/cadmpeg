@@ -1820,6 +1820,7 @@ fn source_boolean_controls_are_stated_on_the_design_operation() {
         &ctx,
         &mut fixture.ir,
         &[record],
+        &[],
         &properties,
         &[],
         reads,
