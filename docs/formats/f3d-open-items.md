@@ -1780,11 +1780,23 @@ The first closing reference run identifies a direct contained child by its local
 
 **Known.** The specification states the edges from the blend faces of the transition when every new carrier is a cylinder or torus blend. A sphere, spline, or variable blend has no spine row. A tangent chain rounds more edges than the group has members. A historical partial selection can name an edge that the transition keeps. The covering rule takes every other shared edge that the transition deletes as consumed by the blend. When a fillet between planes passes a parallel edge 1.5 mm from the rounded corner, the supports share both edges, the rounded edge covers the extent, and the consumed edge covers half of it.
 
-**Need.** Controls that fillet one edge of a tangent chain, a corner of three rounded edges, and an edge between curved faces, controls that show whether a selected edge can keep its slot, and controls whose blend consumes a parallel edge between curved supports or along the whole blend.
+**Need.** Controls that fillet a corner of three rounded edges and an edge between curved faces, controls that show whether a selected edge can keep its slot, and controls whose blend consumes a parallel edge between curved supports or along the whole blend.
 
 **Conflict.** None.
 
 **Note.** Keep the operand proofs for these groups.
+
+### DR-1182. `Fillet` and `Chamfer` scopes whose transition changes no face
+
+**Question.** Which edges does a `Fillet` or `Chamfer` scope select when its bound history transition inserts no face and deletes no edge?
+
+**Known.** A scope without a history state, and a scope whose state equals its preceding state, has no transition. A scope can bind a transition that updates one edge and inserts no face. No edge recipe of such a scope has a deleted edge to select. Most prefix references of those recipes name no face of the preceding topology.
+
+**Need.** A controlled save of a `Fillet` that fails to compute after an upstream edit removes a selected edge, saved with the failed feature unsuppressed. Its scope tail flags and history state compared with those of a computed `Fillet`, and the timeline health state of the failed feature.
+
+**Conflict.** None.
+
+**Note.** The decoder leaves the picks of such a scope without edge witnesses.
 
 ### DR-653. `Chamfer` edges on bevel faces without a plane carrier
 
