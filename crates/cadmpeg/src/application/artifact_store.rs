@@ -8,12 +8,13 @@
 //! describe the CADIR bytes is ignored with `sidecar.stale`, and the document
 //! loads without it.
 
+use std::cell::RefCell;
 use std::fs::File;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, Spool};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{ExportPlan, PlannedOutput};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -333,15 +334,124 @@ pub(crate) struct WrittenFile {
     pub(crate) sha256: Sha256Digest,
 }
 
+/// The temporary file that receives a CADIR payload as the decode and the
+/// plan render it, staged beside its output or, for standard output, in the
+/// temporary directory.
+#[derive(Debug)]
+pub(crate) struct PayloadSpool {
+    file: RefCell<BufWriter<tempfile::NamedTempFile>>,
+    failure: RefCell<Option<io::Error>>,
+}
+
+impl PayloadSpool {
+    /// The spool of a payload for `destination`, or for standard output
+    /// where it is `None`; `None` where its temporary file cannot be
+    /// created, and the plan then holds the payload.
+    pub(crate) fn for_destination(destination: Option<&Path>) -> Option<Self> {
+        let file = match destination {
+            Some(output) => tempfile::NamedTempFile::new_in(parent_dir(output)),
+            None => tempfile::NamedTempFile::new(),
+        };
+        file.ok().map(|file| Self {
+            file: RefCell::new(BufWriter::with_capacity(1 << 20, file)),
+            failure: RefCell::new(None),
+        })
+    }
+
+    fn record(&self, result: io::Result<()>) {
+        if let Err(error) = result {
+            self.failure.borrow_mut().get_or_insert(error);
+        }
+    }
+
+    /// The spooled file, flushed, or the first failure of a write to it.
+    fn into_file(self, output: &str) -> Result<tempfile::NamedTempFile> {
+        if let Some(error) = self.failure.into_inner() {
+            return Err(error).with_context(|| format!("writing temporary output for {output}"));
+        }
+        self.file
+            .into_inner()
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)
+            .with_context(|| format!("flushing temporary output for {output}"))
+    }
+
+    /// Atomically replaces `output` with the spooled payload.
+    fn persist(self, output: &Path) -> Result<()> {
+        self.into_file(&output.display().to_string())?
+            .persist(output)
+            .map_err(|error| error.error)
+            .with_context(|| format!("persisting temporary output to {}", output.display()))?;
+        Ok(())
+    }
+
+    /// Copies the spooled payload to `writer`.
+    pub(super) fn copy_to(self, writer: &mut dyn Write) -> Result<()> {
+        let mut file = self.into_file("standard output")?;
+        file.rewind()
+            .and_then(|()| io::copy(&mut file, writer))
+            .context("copying the spooled output to standard output")?;
+        Ok(())
+    }
+}
+
+impl Spool for PayloadSpool {
+    fn restart(&self) {
+        if self.failure.borrow().is_some() {
+            return;
+        }
+        let mut file = self.file.borrow_mut();
+        let result = file.flush().and_then(|()| {
+            let file = file.get_mut().as_file_mut();
+            file.rewind()?;
+            file.set_len(0)
+        });
+        self.record(result);
+    }
+
+    fn append(&self, bytes: &[u8]) {
+        if self.failure.borrow().is_some() {
+            return;
+        }
+        let result = self.file.borrow_mut().write_all(bytes);
+        self.record(result);
+    }
+}
+
+fn parent_dir(output: &Path) -> &Path {
+    output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
 /// Stage each output of an export plan at its path ([`output_paths`]) and
 /// return the report with each file written, in the plan's output order.
 /// The files are not written as one transaction: where a write fails, the
-/// error names the files written before it.
+/// error names the files written before it. A plan that wrote its payload
+/// to `spool` ([`ExportPlan::spooled`]) persists the spool at `output`.
 pub(super) fn write_plan_atomic(
     output: &Path,
     plan: ExportPlan,
+    spool: Option<PayloadSpool>,
 ) -> Result<(ExportReport, Vec<WrittenFile>)> {
     let entities: Vec<usize> = plan.censuses().iter().map(EntityCensus::total).collect();
+    if let Some(sha256) = plan.spooled().cloned() {
+        let spool = spool.ok_or_else(|| {
+            anyhow!(
+                "the plan for {} wrote its payload to a spool the write does not hold",
+                output.display()
+            )
+        })?;
+        spool.persist(output)?;
+        let report = plan.write_to(&mut io::sink())?;
+        let written = WrittenFile {
+            path: output.to_owned(),
+            entities: entities.first().copied().unwrap_or_default(),
+            sha256,
+        };
+        return Ok((report, vec![written]));
+    }
     if output_paths(output, plan.outputs()) != [output] {
         let mut written = Vec::new();
         let result = plan.write_each(|planned, bytes| {
