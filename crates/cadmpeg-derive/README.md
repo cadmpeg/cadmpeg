@@ -1,22 +1,26 @@
 # cadmpeg-derive
 
-`cadmpeg-derive` supplies the derive macros of the cadmpeg wire types.
-`DeserializeName` reads an enum whose variants hold no data from the
-variant's name alone, the one spelling of `docs/cadir-v11.md` §2.5.
-`DeserializeTagged` reads an enum tagged by serde's `tag`, or by `tag` and
-`content`, as serde's derive reads it, and reads each payload from JSON
-text through `cadmpeg_core::tagged`.
+Proc-macro derives for cadmpeg wire types.
 
-Application code depends on `cadmpeg-ir`. This crate is for the wire crates.
+- **`DeserializeName`:** derives `serde::Deserialize` for unit-only enums that accept only the variant name string (matching [CADIR v11 section 2.5][v11] and rejecting serde's `{ "variant": null }` alternate spelling). Preserves `#[serde(...)]` rename attributes.
+- **`DeserializeTagged`:** derives `serde::Deserialize` for `#[serde(tag = ...)]` and `#[serde(tag = ..., content = ...)]` enums, decoding payloads through `cadmpeg_core::tagged`.
+- **`StructuralOrd`:** derives `cadmpeg_ir::structural_order::StructuralOrd` from the type declaration.
+
+Application code depends on [`cadmpeg-ir`][ir]. This crate is intended for cadmpeg wire crates.
 
 ## Documentation
 
 - [API documentation][docs]
-- [Architecture and crate map][architecture]
+- [CADIR v11 specification][v11]
+- [Architecture][architecture]
+- [Clean-room and legal policy][legal]
 - [Repository][repo]
 
 Requires Rust 1.88 or later. Licensed under Apache-2.0.
 
 [architecture]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/architecture.md
 [docs]: https://docs.rs/cadmpeg-derive
+[ir]: https://docs.rs/cadmpeg-ir
+[legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
 [repo]: https://github.com/cadmpeg/cadmpeg
+[v11]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/cadir-v11.md

@@ -1,17 +1,18 @@
 # cadmpeg-tessellate
 
-Display tessellation of the B-rep faces of a decoded cadmpeg model.
+Display tessellation for B-rep faces in a [`cadmpeg-ir`][ir] model.
 
-Each face's loops become polylines in the parameter plane of its surface:
-from the coedge pcurves where they lie on their edges, otherwise from samples
-of the edge curves inverted onto the surface. Faces that share an edge share
-its samples, so adjacent face meshes meet at the same points. The trimmed
-domain is triangulated and refined until the chordal deviation and
-normal-angle limits hold.
+`Tessellator` triangulates one face at a time in its surface parameter plane. Face loops build from coedge pcurves when they lie on their edges, falling back to inverted 3D edge samples. Adjacent faces share edge samples so face meshes meet cleanly along shared edges. The trimmed domain refines until chordal deviation and normal-angle bounds hold.
 
-A face mesh also carries the directed parameter-space trace of each coedge,
-which a writer can store as a derived pcurve, and the largest distance
-between a boundary sample and the surface.
+Each `FaceMesh` also returns directed parameter-space coedge traces (`CoedgeTrace`, usable as derived pcurves) and the maximum boundary-to-surface deviation.
+
+## Install
+
+```sh
+cargo add cadmpeg-tessellate cadmpeg-ir
+```
+
+## Tessellate a face
 
 ```rust
 use cadmpeg_tessellate::{Options, Tessellator};
@@ -22,3 +23,25 @@ let face = &cube.geometry.faces[0].id;
 let mesh = tessellator.face(face).expect("planar face");
 assert_eq!(mesh.triangles.len(), 2);
 ```
+
+`Options` controls:
+
+- `chord`: maximum chordal distance (model units, default `0.01`).
+- `angle`: maximum normal angle between adjacent vertices or boundary segments (radians, default `0.25`).
+- `pcurve_tolerance`: optional tighter tolerance for derived coedge traces.
+- `max_vertices`: vertex cap per face mesh (default `200_000`).
+
+## Documentation
+
+- [API documentation][docs]
+- [Architecture][architecture]
+- [Clean-room and legal policy][legal]
+- [Repository][repo]
+
+Requires Rust 1.88 or later. Licensed under Apache-2.0.
+
+[architecture]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/architecture.md
+[docs]: https://docs.rs/cadmpeg-tessellate
+[ir]: https://docs.rs/cadmpeg-ir
+[legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
+[repo]: https://github.com/cadmpeg/cadmpeg
