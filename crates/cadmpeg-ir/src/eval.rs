@@ -1313,6 +1313,13 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
                     u_domain.project(ExtendedReal::stepped(u, scale, step_u)),
                     v_domain.project(ExtendedReal::stepped(v, scale, step_v)),
                 );
+                if admission.work_slice().is_none()
+                    && candidate.u.to_bits() == parameters.u.to_bits()
+                    && candidate.v.to_bits() == parameters.v.to_bits()
+                {
+                    scale = scale.halved();
+                    continue;
+                }
                 let Some(candidate_point) =
                     finite_or_refusal(crate::eval::decode::nurbs_surface_point(
                         admission,

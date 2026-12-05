@@ -463,6 +463,30 @@ fn nurbs_surface_local_inverse_returns_a_forward_checked_candidate() {
 }
 
 #[test]
+fn local_surface_inverse_at_a_boundary_matches_the_budgeted_path() {
+    let surface = bilinear_surface();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    for (point, seed) in [
+        (Point3::new(2.0, 2.0, 0.0), Point2::new(1.0, 1.0)),
+        (Point3::new(2.0, 0.3, 0.0), Point2::new(1.0, 0.8)),
+    ] {
+        let direct = nurbs_surface_parameter_near_point(&ctx, &surface, point, Some(seed))
+            .unwrap()
+            .unwrap();
+        let work = WorkBudget::new(1_000_000);
+        let bounded = crate::eval::admission::EvaluationAdmission::Decode(&ctx)
+            .within_work_slice(&work, |admission| {
+                nurbs_surface_parameter_near_point(admission, &surface, point, Some(seed))
+                    .map_err(crate::eval::EvaluationFailure::<()>::ResourceLimit)
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(direct.u.to_bits(), bounded.u.to_bits());
+        assert_eq!(direct.v.to_bits(), bounded.v.to_bits());
+    }
+}
+
+#[test]
 fn nurbs_surface_inverse_handles_rational_internal_spans() {
     let surface = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], false),
