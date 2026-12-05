@@ -31,3 +31,73 @@
 **Known.** A swept surface stores a `section` curve, a unit `sweep` direction, and `scale`. With a null `scale` the sweep parameter is the distance along the direction.
 
 **Need.** A part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
+
+### DR-1015. Feature suppression, rollback and folders
+
+**Question.** Which fields store a feature's suppressed state, the feature-tree rollback position, and the features a folder holds?
+
+**Known.** The feature navigator object lists the features in order (§4.1). A folder is a `CLSID_JMFeatureGroup` entry of the navigator list. In documents without suppressed features and without a rollback, the navigator flag word is `0x08000003` or `0x08800013`.
+
+**Need.** A document saved with one feature suppressed, one saved with the rollback position moved, and a no-edit resave of each.
+
+### DR-1097. Body role values and the position of body records
+
+**Question.** Which role numbers other than 86 and 96 occur, which role number does a design sheet body or a design wire body carry, which field locates the first body record in a `CLSID_JMPartOwner` object, and what do the other bits of the flag word of a body entry state?
+
+**Known.** The role numbers 86 and 96 are stated in §13.1. Body records and body entries are stated in §13.2 and §13.3. The position of the first body record differs between objects of different content.
+
+**Need.** A part with a design sheet body and a part with a design wire body, and parts with a body in each state that changes bits of the flag word other than `0x0800`.
+
+**Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
+
+### DR-1021. Topology proxy selections
+
+**Question.** Which faces does a `CLSID_JMTopologyProxy` object select, how does an edge proxy select a curved edge, where does a thin wall with several open faces store the faces after the first, and how does a proxy name the topology of its creating feature?
+
+**Known.** The geometry records of straight-edge, planar-face, vertex and circular-edge proxies are in §7.6. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer or the open faces of a thin wall. A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
+
+**Need.** A thin wall with two open faces whose volume shows both, and a chamfer on an edge that a cut created.
+
+### DR-1025. Round set kinds
+
+**Question.** What do the blend shape and the setback of a round set store?
+
+**Known.** Set kind `1` is a constant radius and set kind `2` is a variable radius (§7.3). A corner round with unequal radii holds one set of kind `1` for each edge.
+
+**Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
+
+### DR-1027. Tapped hole with counterbore
+
+**Question.** What does a hole of type `3` that has a counterbore remove, and which field stores the thread depth method?
+
+**Known.** A tapped M6 hole of type `3` with a 12.7 mm by 12.7 mm counterbore stores a tap drill diameter of 5 mm and the thread values of §7.2. Its solid removes about 200 mm³ more than a 5 mm bore with that counterbore. A tapping treatment without a selected thread does not change the stored type: a counterbore hole stores `2` and a plain hole stores `0`. Both store the thread depth at offset 92.
+
+**Need.** A hole with a selected thread and a counterbore, and a copy with another counterbore depth, each with its removed volume. A tapped hole with each thread depth method, saved with the same thread depth.
+
+### DR-1028. Lofted feature operands
+
+**Question.** Where does a lofted feature store its centreline and its ruled option?
+
+**Known.** A lofted feature stores its sections, guide curves and closed option at the §5.3 positions. The slot 112 + 20·`n` bytes after the end of the function name names a `Double Value Object` of value `1`, and the slots 168 + 20·`n` and 196 + 20·`n` name no object, in an open loft, a closed loft and a guided loft.
+
+**Need.** A loft with a centreline, and a ruled loft, each with a copy that changes the option.
+
+**Note.** The Solid Edge automation interface has no argument or member for a ruled loft or a centreline, so a copy cannot be saved from it.
+
+### DR-1034. Flange constants and options
+
+**Question.** Which controls set the remaining flange constants, the zero dimension and the edge-proxy header extension?
+
+**Known.** For a full-edge flange, the `Double Value Object` at offset 352 after the function name holds `57`. The objects at offsets 552, 580, 608, 636, 664 and 720 hold `175`, `0.00254`, `0`, `0.001`, `44` and `44`. The dimension side, relief-extension kind, corner-relief kind and option mask are defined in §10.3. The zero-valued `CLSID_JDim` after the relief fields and the selector for the 8-byte header extension of a 563-byte edge proxy remain unresolved.
+
+**Need.** A flange with an active offset and a changed offset value; a flange of each alternate Flange-command kind; and an edge selection with a changed proxy header extension. Compare the remaining constants and zero dimension against equal-construction controls.
+
+**Note.** The automation interface requires additional selections for alternate flange kinds. The attempted legacy creation route fails before saving.
+
+### DR-1056. Base contour flange corner relief
+
+**Question.** Which slot of §10.5 states the corner relief of a base contour flange?
+
+**Known.** The slots from offset 292 on hold relief and corner codes, among them 57, 44, 76, 5, 79 and 80, and are the same in every stored base contour flange.
+
+**Need.** A base contour flange with a different corner relief. The interface that creates a base contour flange has no relief argument.
