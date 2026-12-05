@@ -645,7 +645,12 @@ impl<'ir> Measurer<'ir> {
         if parallel_workers > 1 && geometry.faces.len() >= 16 && pass_remaining >= face_limit {
             let checkpoint = ctx.checkpoint();
             let next = AtomicUsize::new(0);
-            let refused = AtomicBool::new(false);
+            // Set when the parallel result is certain to be discarded: a
+            // face was refused, a worker pass ran out, or the workers used
+            // more than the pass can commit while keeping one face slice.
+            let stop = AtomicBool::new(false);
+            let used = AtomicUsize::new(0);
+            let spare = pass_remaining - face_limit;
             let all_faces = geometry.faces.as_slice();
             let owners = &self.owners;
             let index = &self.owners.index;
@@ -655,15 +660,18 @@ impl<'ir> Measurer<'ir> {
             let workers = std::thread::scope(|scope| {
                 let handles: Vec<_> = (0..parallel_workers)
                     .map(|_| {
-                        let (checkpoint, next, refused) = (&checkpoint, &next, &refused);
+                        let (checkpoint, next, stop, used) = (&checkpoint, &next, &stop, &used);
                         scope.spawn(move || {
                             let local_pass =
                                 PassAllowance::with_limits(pass_remaining, face_limit, edge_limit);
                             let mut measured = Vec::new();
-                            while !refused.load(Ordering::Relaxed) {
+                            loop {
+                                if stop.load(Ordering::Relaxed) {
+                                    return None;
+                                }
                                 let position = next.fetch_add(1, Ordering::Relaxed);
                                 let Some(face) = all_faces.get(position) else {
-                                    break;
+                                    return Some(measured);
                                 };
                                 let arena = cadmpeg_core::decode::DecodeArena::new();
                                 let local_ctx = checkpoint.resume(&arena);
@@ -690,18 +698,29 @@ impl<'ir> Measurer<'ir> {
                                         .and_then(|body| flux_origins_ref.get(body).copied()),
                                 };
                                 let Ok(result) = input.measure(&eval, face) else {
-                                    refused.store(true, Ordering::Relaxed);
+                                    stop.store(true, Ordering::Relaxed);
                                     return None;
                                 };
+                                let face_used = local_pass.used() - before;
+                                let total = used
+                                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
+                                        total.checked_add(face_used)
+                                    })
+                                    .ok()
+                                    .map(|total| total + face_used);
+                                if local_pass.exhausted() || total.is_none_or(|total| total > spare)
+                                {
+                                    stop.store(true, Ordering::Relaxed);
+                                    return None;
+                                }
                                 measured.push(ParallelFace {
                                     position,
                                     result,
                                     slice_exhausted: slice.exhausted(),
-                                    used: local_pass.used() - before,
+                                    used: face_used,
                                     trace: local_ctx.take_trace(),
                                 });
                             }
-                            (!local_pass.exhausted()).then_some(measured)
                         })
                     })
                     .collect();
@@ -710,39 +729,22 @@ impl<'ir> Measurer<'ir> {
                     .map(|handle| handle.join().ok().flatten())
                     .collect::<Option<Vec<_>>>()
             });
-            let total_used = workers.as_ref().and_then(|workers| {
-                workers
-                    .iter()
-                    .flatten()
-                    .try_fold(0_usize, |total, face| total.checked_add(face.used))
-            });
-            if let (Some(workers), Some(total_used)) = (workers, total_used) {
-                if !refused.load(Ordering::Relaxed) && total_used <= pass_remaining - face_limit {
-                    let mut in_order: Vec<Option<ParallelFace<'ir>>> =
-                        std::iter::repeat_with(|| None)
-                            .take(all_faces.len())
-                            .collect();
-                    for measured in workers.into_iter().flatten() {
-                        let position = measured.position;
-                        in_order[position] = Some(measured);
+            if let Some(workers) = workers {
+                let mut in_order: Vec<ParallelFace<'ir>> = workers.into_iter().flatten().collect();
+                in_order.sort_unstable_by_key(|measured| measured.position);
+                debug_assert_eq!(in_order.len(), all_faces.len());
+                measured_parallel = true;
+                for (face, measured) in all_faces.iter().zip(in_order) {
+                    if !ctx.accept_trace(&measured.trace) {
+                        measured_parallel = false;
+                        break;
                     }
-                    measured_parallel = true;
-                    for (face, measured) in all_faces.iter().zip(in_order) {
-                        let Some(measured) = measured else {
-                            measured_parallel = false;
-                            break;
-                        };
-                        if !ctx.accept_trace(&measured.trace) {
-                            measured_parallel = false;
-                            break;
-                        }
-                        // discarded-value: total_used <= pass_remaining - face_limit verified above.
-                        let _ = pass.charge_committed(measured.used);
-                        if measured.slice_exhausted || self.uses_starved_edge(face, &starved) {
-                            starved.insert(face.id.as_str());
-                        }
-                        faces.insert(face.id.as_str(), measured.result);
+                    // discarded-value: the workers used at most pass_remaining - face_limit.
+                    let _ = pass.charge_committed(measured.used);
+                    if measured.slice_exhausted || self.uses_starved_edge(face, &starved) {
+                        starved.insert(face.id.as_str());
                     }
+                    faces.insert(face.id.as_str(), measured.result);
                 }
             }
         }
