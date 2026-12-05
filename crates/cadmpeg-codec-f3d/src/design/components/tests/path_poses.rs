@@ -1519,6 +1519,7 @@ fn an_object_snapshot_with_an_explicit_source_frame_uses_its_closing_local_pose(
             .unwrap();
         object_snapshot(carrier);
         let mut wire = json::to_value(&*carrier).unwrap();
+        wire["attributed"]["ordinal_prefix_bytes"] = 2.into();
         wire["attributed"]["guid_marker"] = source_flag.into();
         if source_flag == 0 {
             wire["attributed"]["source_transform"] =
@@ -1762,6 +1763,7 @@ fn a_marked_carrier_placed_by_an_operand_qualifier_still_reports_the_marked_prel
         .find(|carrier| carrier.record_index == 100)
         .unwrap();
     let mut wire = cadmpeg_core::serde_erase::to_json_value(&*carrier).unwrap();
+    wire["attributed"]["ordinal_prefix_bytes"] = 2.into();
     wire["attributed"]["guid_marker"] = 1.into();
     *carrier = cadmpeg_core::serde_erase::from_json_value(&wire).unwrap();
     let paths = [leaf_path()];
