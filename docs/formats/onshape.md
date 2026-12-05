@@ -484,3 +484,34 @@ record is ignored and the earlier record defines the reference, and the
 later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
+
+### Pattern parameters
+
+`linearPattern` and `circularPattern` use `patternType` values `PART`,
+`FEATURE`, and `FACE`. `entities` selects part seeds. Face seeds use
+`faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
+`reapplyFeatures` selects regeneration of feature instances.
+
+A linear pattern stores `direction`, `distance`, and `instanceCount`.
+`hasSecondDir` enables `directionTwo`, `distanceTwo`, and `instanceCountTwo`.
+`oppositeDirection` and `isCentered` control the first run.
+`oppositeDirectionTwo` and `isCenteredTwo` control the second run.
+A circular pattern stores `axis`, `angle`, and `instanceCount`.
+`equalSpace: true` makes `angle` the total angular extent;
+a full turn distributes the instances around the axis without a repeated
+endpoint. With `equalSpace` false, `angle` is the increment between instances.
+`oppositeDirection` reverses the angular sense.
+
+Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
+`INTERSECT`. `defaultScope` and `booleanScope` select the merge scope.
+
+### Split and face deletion parameters
+
+For `split` and `splitPart`, `splitType` selects the target class. `PART` cuts bodies selected
+by `targets` with the `tool` query. `keepTools` retains the tool, and
+`extendToCompletion` extends the tool through the targets.
+
+For `deleteFace`, `entities` selects the faces. `deleteFaceType` selects gap
+closure: `HEAL` extends adjacent faces, `CAP` adds a closing face, and
+`LEAVE_OPEN` leaves an open sheet. `includeFillet` expands the selection to
+adjacent fillets.
