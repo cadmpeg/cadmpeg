@@ -6180,8 +6180,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     {
                         Some(selected) => Some(selected),
                         None => {
-                            let (selected, assumed) = profile_work.assuming(|| {
-                                region_members::resolve(
+                            let (resolved, assumed) = profile_work.assuming(|| {
+                                let selected = region_members::resolve(
                                     stream,
                                     &profile,
                                     source,
@@ -6189,12 +6189,39 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                                     resolution.sketch_entities,
                                     scoped,
                                     false,
-                                )
+                                )?;
+                                if selected.is_some() {
+                                    return Ok((selected, false));
+                                }
+                                let bridged = region_members::resolve_arc_bridges(
+                                    stream,
+                                    &profile,
+                                    source,
+                                    resolution.curve_identities,
+                                    resolution.sketch_entities,
+                                    scoped,
+                                )?;
+                                let was_bridged = bridged.is_some();
+                                if was_bridged {
+                                    // Count the bridged selection's own assumption
+                                    // notes (`profile_work.note_*`) as one selection.
+                                    profile_work.finish_selection();
+                                }
+                                Ok::<_, CodecError>((bridged, was_bridged))
                             });
+                            let (selected, bridged) = resolved?;
                             if assumed {
                                 inferred.insert(group.id.clone());
                             }
-                            selected?
+                            if bridged {
+                                losses.push(
+                                    crate::loss::F3dLossCode::FeatureProfileArcBridgeAssumed.note(
+                                        "A unique unlisted arc joins selected profile endpoints."
+                                            .to_owned(),
+                                    ),
+                                );
+                            }
+                            selected
                         }
                     }
                 } else {
