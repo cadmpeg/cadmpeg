@@ -189,7 +189,7 @@ fn a_geometry_scope_decode_states_no_design_scope() {
     assert!(ir.design.configurations.is_empty());
 }
 
-fn reciprocal_hole_design(first: u8, second: u8) -> (Vec<u8>, u64) {
+fn reciprocal_hole_design(first: u8, second: u8, threaded: bool) -> (Vec<u8>, u64) {
     use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::streams_fixture::design_metastream_with_records;
     use crate::test_support::{indexed_header, lp_utf16, write_marked_reference};
@@ -203,13 +203,25 @@ fn reciprocal_hole_design(first: u8, second: u8) -> (Vec<u8>, u64) {
     bulk.extend_from_slice(&u32::MAX.to_le_bytes());
     lp_utf16(&mut bulk, "Hole");
     let tail_at = cadmpeg_core::decode::u64_from_index(bulk.len());
-    let mut tail = [0u8; 98];
+    // The Thread member adds one marked reference and moves every later field by 11.
+    let shift = if threaded { 11 } else { 0 };
+    let mut tail = vec![0u8; 98 + shift];
     tail[..4].copy_from_slice(&1u32.to_le_bytes());
-    tail[12..16].copy_from_slice(&1u32.to_le_bytes());
-    tail[28] = first;
-    tail[42..46].copy_from_slice(&u32::MAX.to_le_bytes());
-    tail[73] = second;
-    for (offset, record) in [(16, 12), (30, 99), (62, 98), (75, 97), (86, 12)] {
+    tail[12..16].copy_from_slice(&(1 + u32::from(threaded)).to_le_bytes());
+    tail[28 + shift] = first;
+    tail[42 + shift..46 + shift].copy_from_slice(&u32::MAX.to_le_bytes());
+    tail[73 + shift] = second;
+    let mut references = vec![
+        (16, 12),
+        (30 + shift, 99),
+        (62 + shift, 98),
+        (75 + shift, 97),
+    ];
+    references.push((86 + shift, 12));
+    if threaded {
+        references.push((27, 100));
+    }
+    for (offset, record) in references {
         write_marked_reference(&mut tail, offset, record);
     }
     bulk.extend_from_slice(&tail);
@@ -258,8 +270,17 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
 
     use crate::loss::F3dLossCode;
 
-    for (first, second, suppressed) in [(0, 0, false), (1, 1, true), (1, 0, true), (0, 1, true)] {
-        let (archive, tail_at) = reciprocal_hole_design(first, second);
+    for (first, second, threaded, suppressed, conflict) in [
+        (0, 0, false, false, false),
+        (1, 1, false, true, false),
+        (1, 0, false, true, true),
+        (0, 1, false, true, true),
+        (0, 0, true, false, false),
+        (1, 1, true, true, false),
+        (1, 0, true, true, true),
+        (0, 1, true, false, false),
+    ] {
+        let (archive, tail_at) = reciprocal_hole_design(first, second, threaded);
         let decoded = super::decode(archive);
         let [hole] = decoded.ir().design.features.as_slice() else {
             panic!("one Hole feature");
@@ -267,7 +288,7 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
         assert_eq!(
             hole.suppressed,
             Some(Dimension::Literal(suppressed)),
-            "flags {first}, {second}"
+            "flags {first}, {second}, threaded {threaded}"
         );
 
         let losses = &decoded.report().losses;
@@ -278,9 +299,8 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
             .iter()
             .filter(|loss| loss.code == F3dLossCode::FeatureHoleSuppressionConflict.kind())
             .collect::<Vec<_>>();
-        if first == second {
-            assert!(conflicts.is_empty());
-        } else {
+        if conflict {
+            let shift: u64 = if threaded { 11 } else { 0 };
             let [loss] = conflicts.as_slice() else {
                 panic!("one suppression conflict");
             };
@@ -292,9 +312,29 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
             ));
             assert!(loss.message.contains(&format!(
                 "{first} at byte {} and {second} at byte {}",
-                tail_at + 28,
-                tail_at + 73,
+                tail_at + 28 + shift,
+                tail_at + 73 + shift,
             )));
+        } else {
+            assert!(conflicts.is_empty());
+        }
+
+        // The design holds no scope for Thread record 100, so its stored flag
+        // has no Thread feature to reach.
+        let unbound = losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureThreadSuppressionUnbound.kind())
+            .collect::<Vec<_>>();
+        if threaded {
+            let [loss] = unbound.as_slice() else {
+                panic!("one unbound Thread flag");
+            };
+            assert!(loss.message.contains(&format!(
+                "Thread suppression flag {second} at byte {} for record 100",
+                tail_at + 73 + 11,
+            )));
+        } else {
+            assert!(unbound.is_empty());
         }
     }
 }
