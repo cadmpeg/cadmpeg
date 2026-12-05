@@ -8,8 +8,7 @@ use super::*;
 use crate::brep::blend_fit::BlendGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 
-/// Agreement of an inverted curve parameter with its specified value.
-const PARAMETER_TOLERANCE: f64 = 1.0e-10;
+mod repeated_solves;
 
 fn plane() -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Plane(
@@ -116,11 +115,11 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
         },
     };
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let replay = ReplaySolves::default();
+    let budget = Budget::default();
     let memo = RefCell::new(Memo::default());
     let calls = Cell::new(0);
     let solve = || {
-        replay.solve(
+        budget.solve(
             &ctx,
             &memo,
             Some(InputKey::default()),
@@ -143,65 +142,47 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
 }
 
 #[test]
-fn repeated_surface_points_solve_once_and_keep_tolerance_in_the_key() {
+fn edge_solves_that_fill_their_budget_leave_the_fits_their_entries() {
     let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let replay = ReplaySolves::default();
-    let surface = plane();
-    let calls = Cell::new(0);
-    for _ in 0..10_000 {
-        assert_eq!(
-            replay
-                .surface_residual(&ctx, &surface, Point3::new(0.0, 0.0, 2.0), 0.01, || {
-                    calls.set(calls.get() + 1);
-                    Ok(Some(2.0))
-                },)
-                .unwrap(),
-            Some(2.0)
-        );
+    let chart = line();
+    let ends = [Point3::new(0.0, 1.0, 1.0), Point3::new(1.0, 1.0, 1.0)];
+    for allowance in 0..CACHE_ENTRIES {
+        let allowance = 1.0 + f64::from(u32::try_from(allowance).unwrap());
+        ReplaySolves::chart_edge_range(Some(&replay), &ctx, &chart, ends, allowance).unwrap();
     }
-    assert_eq!(calls.get(), 1);
-    assert_eq!(
-        replay
-            .surface_residual(&ctx, &surface, Point3::new(0.0, 0.0, 2.0), 0.02, || {
+    assert_eq!(replay.edges.entries.get(), CACHE_ENTRIES);
+    let calls = Cell::new(0);
+    let fit = || {
+        replay.fits.solve(
+            &ctx,
+            &replay.sections,
+            Some(InputKey::default()),
+            || {
                 calls.set(calls.get() + 1);
                 Ok(None)
-            },)
-            .unwrap(),
-        None
-    );
-    assert_eq!(calls.get(), 2);
+            },
+            |_| Some(0),
+        )
+    };
+    fit().unwrap();
+    fit().unwrap();
+    assert_eq!(calls.get(), 1);
 }
 
 #[test]
-fn repeated_curve_inversions_share_a_result_across_equal_carriers() {
+fn a_memoized_key_is_charged_for_its_words_only() {
     let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let replay = ReplaySolves::default();
-    let curve = NurbsCurve::new(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        NurbsPoles3::Polynomial {
-            points: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-        },
-        false,
-    )
-    .unwrap();
-    let target = Point3::new(1.0, 0.0, 0.0);
-    let expected = super::super::graph::nurbs_parameter_at_point(&ctx, &curve, target).unwrap();
-    let super::super::graph::InverseResolution::Unique(parameter) = expected else {
-        panic!("the line has one parameter at its midpoint");
-    };
-    assert!((parameter - 0.5).abs() < PARAMETER_TOLERANCE);
-    for _ in 0..100 {
-        assert_eq!(
-            ReplaySolves::curve_parameter(Some(&replay), &ctx, &curve.clone(), target).unwrap(),
-            expected
-        );
-    }
-    assert_eq!(replay.curve_parameters.borrow().0.len(), 1);
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let budget = Budget::default();
+    let memo = RefCell::new(Memo::default());
+    let mut key = InputKey(Vec::with_capacity(64));
+    key.add([1, 2, 3].into_iter()).unwrap();
+    budget
+        .solve(&ctx, &memo, Some(key), || Ok(()), |()| Some(0))
+        .unwrap();
+    assert_eq!(budget.bytes.get(), 3 * 8);
 }
 
 #[test]

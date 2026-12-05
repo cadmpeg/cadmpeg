@@ -281,7 +281,11 @@ pub(crate) fn state(
                     continue;
                 }
                 ctx.charge_entities(1, "state a FreeCAD Body state")?;
-                let snapshot = snapshot(&topology, base.as_ref())?;
+                let (reference, resolved) = base.take().map_or_else(
+                    || (StateBase::Empty, Resolved::default()),
+                    |base| (base.reference, base.resolved),
+                );
+                let snapshot = snapshot(&topology, resolved)?;
                 let of = Evaluated::State(Position::After(Member::Feature(feature.clone())));
                 let id = evaluation_id(key)?;
                 moved.extend(snapshot.renamed);
@@ -293,9 +297,7 @@ pub(crate) fn state(
                     of,
                     status: source.status(payload.owner),
                     content: Some(StateContent {
-                        base: base
-                            .as_ref()
-                            .map_or(StateBase::Empty, |base| base.reference.clone()),
+                        base: reference,
                         delta: StateDelta {
                             records: snapshot.records,
                             removed: snapshot.removed,
@@ -659,15 +661,22 @@ fn arenas(topology: &Topology) -> Result<Vec<(&'static str, Records)>, CodecErro
     Ok(out)
 }
 
-/// The fields of record `value` that matching compares: every field but
+/// Whether records `a` and `b` are equal in every field but
 /// `source_object`, which names the object whose stored shape holds the
 /// record (§5.4, Full snapshots).
-fn compared(value: &Value) -> Value {
-    let mut value = value.clone();
-    if let Value::Object(fields) = &mut value {
-        fields.remove("source_object");
+fn equal_but_source_object(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Object(a), Value::Object(b)) => {
+            let compared = |fields: &Map<String, Value>| {
+                fields.len() - usize::from(fields.contains_key("source_object"))
+            };
+            compared(a) == compared(b)
+                && a.iter()
+                    .filter(|(name, _)| name.as_str() != "source_object")
+                    .all(|(name, field)| b.get(name) == Some(field))
+        }
+        _ => a == b,
     }
-    value
 }
 
 /// What carrier matching compares of `value` under `map`: its compared
@@ -678,69 +687,266 @@ fn content(
     producers: Option<&Vec<(&str, &Value)>>,
     map: &HashMap<String, String>,
 ) -> String {
+    let none = HashSet::new();
     let mut constructions = producers
         .into_iter()
         .flatten()
         .map(|&(link, construction)| {
-            let mut construction = compared(&mapped(construction, map));
-            if let Value::Object(fields) = &mut construction {
-                fields.remove(link);
-            }
-            construction.to_string()
+            let mut key = String::new();
+            write_key(
+                construction,
+                &["source_object", link],
+                map,
+                &none,
+                &mut Vec::new(),
+                &mut key,
+            );
+            key
         })
         .collect::<Vec<_>>();
     constructions.sort_unstable();
-    cadmpeg_core::json!([compared(&mapped(value, map)), constructions]).to_string()
+    let mut key = String::new();
+    write_key(
+        value,
+        &["source_object"],
+        map,
+        &none,
+        &mut Vec::new(),
+        &mut key,
+    );
+    key.push('[');
+    key.extend(constructions);
+    key.push(']');
+    key
 }
 
-/// `value` with every string that `map` maps replaced by its image.
-fn mapped(value: &Value, map: &HashMap<String, String>) -> Value {
-    match value {
-        Value::String(text) => map
-            .get(text)
-            .map_or_else(|| value.clone(), |image| Value::String(image.clone())),
-        Value::Array(items) => Value::Array(items.iter().map(|item| mapped(item, map)).collect()),
-        Value::Object(fields) => Value::Object(
-            fields
-                .iter()
-                .map(|(name, field)| (name.clone(), mapped(field, map)))
-                .collect::<Map<_, _>>(),
-        ),
-        _ => value.clone(),
-    }
-}
-
-/// `value` with every string that `map` maps replaced by its image and every
-/// string in `open` replaced by a placeholder, and the replaced strings of
-/// `open` in the order the value holds them.
-fn placeheld(
-    value: &Value,
+/// Write to `out` a key of `value` without its top-level fields `skip`, with
+/// every string that `map` maps replaced by its image and every string in
+/// `open` replaced by a placeholder, and push the replaced strings of `open`
+/// to `held` in the order the value holds them. Two values have equal keys
+/// exactly when they are equal after these replacements.
+fn write_key<'v>(
+    value: &'v Value,
+    skip: &[&str],
     map: &HashMap<String, String>,
     open: &HashSet<&str>,
-    held: &mut Vec<String>,
-) -> Value {
-    match value {
-        Value::String(text) if open.contains(text.as_str()) => {
-            held.push(text.clone());
-            Value::Null
+    held: &mut Vec<&'v str>,
+    out: &mut String,
+) {
+    let text = |text: &str, out: &mut String| {
+        out.push('"');
+        for part in text.split_inclusive(['"', '\\']) {
+            match part.strip_suffix(['"', '\\']) {
+                Some(head) => {
+                    out.push_str(head);
+                    out.push('\\');
+                    out.push_str(&part[head.len()..]);
+                }
+                None => out.push_str(part),
+            }
         }
-        Value::String(text) => map
-            .get(text)
-            .map_or_else(|| value.clone(), |image| Value::String(image.clone())),
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|item| placeheld(item, map, open, held))
-                .collect(),
-        ),
-        Value::Object(fields) => Value::Object(
-            fields
-                .iter()
-                .map(|(name, field)| (name.clone(), placeheld(field, map, open, held)))
-                .collect::<Map<_, _>>(),
-        ),
-        _ => value.clone(),
+        out.push('"');
+    };
+    match value {
+        Value::Null => out.push('n'),
+        Value::Bool(true) => out.push('t'),
+        Value::Bool(false) => out.push('f'),
+        Value::Number(number) => {
+            out.push('d');
+            out.push_str(&number.to_string());
+            out.push(';');
+        }
+        Value::String(string) if open.contains(string.as_str()) => {
+            held.push(string);
+            out.push('#');
+        }
+        Value::String(string) => text(map.get(string).unwrap_or(string), out),
+        Value::Array(items) => {
+            out.push('[');
+            for item in items {
+                write_key(item, &[], map, open, held, out);
+            }
+            out.push(']');
+        }
+        Value::Object(fields) => {
+            out.push('{');
+            for (name, field) in fields {
+                if !skip.contains(&name.as_str()) {
+                    text(name, out);
+                    write_key(field, &[], map, open, held, out);
+                }
+            }
+            out.push('}');
+        }
     }
+}
+
+/// Replace every string of `value` that `map` maps by its image.
+fn remap(value: &mut Value, map: &HashMap<String, String>) {
+    match value {
+        Value::String(text) => {
+            if let Some(image) = map.get(text.as_str()) {
+                text.clone_from(image);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| remap(item, map)),
+        Value::Object(fields) => fields.values_mut().for_each(|field| remap(field, map)),
+        _ => {}
+    }
+}
+
+/// The pairs of a new and a base loop, coedge, or face that full-snapshot
+/// matching makes (§5.4), sorted by the new record's id.
+///
+/// The largest set of pairs under which every pair is equal with its
+/// references mapped through `map` and through the set itself is the
+/// relation "same class" of the coarsest partition of the records that keeps
+/// records of different arena or shape apart and the records each record
+/// holds, position by position, in equal classes. Each new record in id order
+/// takes the first base record of its class, in id order, that neither
+/// `used` nor an earlier new record holds; then every pair whose references do
+/// not map through the chosen pairs leaves, until none does.
+fn couple<'a>(
+    records: &'a BTreeMap<&'static str, Records>,
+    base: &'a Resolved,
+    map: &HashMap<String, String>,
+    used: &HashSet<String>,
+) -> Vec<(&'a str, &'a str)> {
+    struct Node<'a> {
+        id: &'a str,
+        new: bool,
+        held: Vec<&'a str>,
+    }
+    let unmapped = HashMap::new();
+    let sides = |arena: &str| {
+        let base = base
+            .arenas
+            .get(arena)
+            .into_iter()
+            .flatten()
+            .map(|(id, value)| (id, value, false));
+        let new = records
+            .get(arena)
+            .into_iter()
+            .flatten()
+            .map(|(id, value)| (id, value, true));
+        base.chain(new)
+    };
+    let open = COUPLED
+        .iter()
+        .flat_map(|arena| sides(arena).map(|(id, _, _)| id.as_str()))
+        .collect::<HashSet<_>>();
+    let mut nodes = Vec::new();
+    let mut colors = Vec::new();
+    let mut labels = HashMap::<(&str, String), usize>::new();
+    for arena in COUPLED {
+        for (id, value, new) in sides(arena) {
+            let mut held = Vec::new();
+            let mut shape = String::new();
+            let map = if new { map } else { &unmapped };
+            write_key(value, &["source_object"], map, &open, &mut held, &mut shape);
+            let fresh = labels.len();
+            colors.push(*labels.entry((arena, shape)).or_insert(fresh));
+            nodes.push(Node {
+                id: id.as_str(),
+                new,
+                held,
+            });
+        }
+    }
+    // A reference to no record of its side resolves to that side's sink,
+    // which is in no class with any record.
+    let sinks = [nodes.len(), nodes.len() + 1];
+    colors.extend([labels.len(), labels.len() + 1]);
+    let place = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| ((node.new, node.id), index))
+        .collect::<HashMap<_, _>>();
+    let mut successors = nodes
+        .iter()
+        .map(|node| {
+            node.held
+                .iter()
+                .map(|id| {
+                    place
+                        .get(&(node.new, *id))
+                        .copied()
+                        .unwrap_or(sinks[usize::from(node.new)])
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    successors.extend([Vec::new(), Vec::new()]);
+
+    let mut count = labels.len() + 2;
+    loop {
+        let mut signatures = HashMap::<(usize, Vec<usize>), usize>::new();
+        let refined = colors
+            .iter()
+            .zip(&successors)
+            .map(|(&color, successors)| {
+                let signature = (color, successors.iter().map(|&node| colors[node]).collect());
+                let fresh = signatures.len();
+                *signatures.entry(signature).or_insert(fresh)
+            })
+            .collect::<Vec<_>>();
+        colors = refined;
+        if signatures.len() == count {
+            break;
+        }
+        count = signatures.len();
+    }
+
+    let mut classes = HashMap::<usize, std::collections::VecDeque<usize>>::new();
+    for index in (0..nodes.len()).filter(|&index| !nodes[index].new) {
+        classes.entry(colors[index]).or_default().push_back(index);
+    }
+    let mut order = (0..nodes.len())
+        .filter(|&index| nodes[index].new)
+        .collect::<Vec<_>>();
+    order.sort_unstable_by_key(|&index| nodes[index].id);
+    let mut chosen = HashMap::<usize, usize>::new();
+    for new in order {
+        let Some(class) = classes.get_mut(&colors[new]) else {
+            continue;
+        };
+        while class
+            .front()
+            .is_some_and(|&old| used.contains(nodes[old].id))
+        {
+            class.pop_front();
+        }
+        if let Some(old) = class.pop_front() {
+            chosen.insert(new, old);
+        }
+    }
+    let mut dependents = vec![Vec::new(); successors.len()];
+    for &new in chosen.keys() {
+        for &held in &successors[new] {
+            dependents[held].push(new);
+        }
+    }
+    let mut pending = chosen.keys().copied().collect::<Vec<_>>();
+    while let Some(new) = pending.pop() {
+        let Some(&old) = chosen.get(&new) else {
+            continue;
+        };
+        let consistent = successors[new]
+            .iter()
+            .zip(&successors[old])
+            .all(|(held, base_held)| chosen.get(held) == Some(base_held));
+        if !consistent {
+            chosen.remove(&new);
+            pending.extend(&dependents[new]);
+        }
+    }
+    let mut pairs = chosen
+        .into_iter()
+        .map(|(new, old)| (nodes[new].id, nodes[old].id))
+        .collect::<Vec<_>>();
+    pairs.sort_unstable();
+    pairs
 }
 
 /// A state as a delta on its base.
@@ -760,12 +966,108 @@ struct Snapshot {
 /// a carrier with the constructions that produce it, keeps the base record's
 /// id and `source_object` and is shared; every other record is new and keeps
 /// the key of the shape that holds it.
-fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecError> {
-    let empty = Resolved::default();
-    let base = base.map_or(&empty, |base| &base.resolved);
-    let records = arenas(topology)?
+fn snapshot(topology: &Topology, mut base: Resolved) -> Result<Snapshot, CodecError> {
+    let mut records = arenas(topology)?
         .into_iter()
-        .collect::<BTreeMap<&'static str, Vec<(String, Value)>>>();
+        .collect::<BTreeMap<&'static str, Records>>();
+    let map = matches(&records, &base);
+
+    // The state: every record under its id in the state; a record equal to
+    // the base's record of that id but for `source_object` is shared and
+    // keeps the base's, every other is in the delta. What remains of the
+    // base is removed.
+    let mut resolved = Resolved::default();
+    let mut stated = BTreeMap::<&'static str, BTreeMap<String, Value>>::new();
+    let mut renamed = Vec::new();
+    let mut removed = Vec::new();
+    for (arena, kind) in ARENAS {
+        let rows = records.remove(arena).unwrap_or_default();
+        let mut base_records = base.arenas.remove(arena).unwrap_or_default();
+        let in_state = |id: &String| map.get(id).cloned().unwrap_or_else(|| id.clone());
+        if arena == "bodies" {
+            resolved.bodies = rows.iter().map(|(id, _)| in_state(id)).collect();
+        }
+        let stated = stated.entry(arena).or_default();
+        let mut state = BTreeMap::new();
+        for (id, mut value) in rows {
+            let id_in_state = in_state(&id);
+            remap(&mut value, &map);
+            match base_records
+                .remove(&id_in_state)
+                .filter(|base_value| equal_but_source_object(base_value, &value))
+            {
+                Some(base_value) => value = base_value,
+                None => {
+                    stated.insert(id_in_state.clone(), value.clone());
+                }
+            }
+            renamed.push((id, id_in_state.clone()));
+            state.insert(id_in_state, value);
+        }
+        for id in base_records.into_keys() {
+            removed.push(
+                cadmpeg_core::serde_erase::from_json_value::<RecordRef>(&cadmpeg_core::json!({
+                    "kind": kind,
+                    "value": id,
+                }))
+                .map_err(CodecError::malformed)?,
+            );
+        }
+        resolved.arenas.insert(arena, state);
+    }
+    // A topology holds every carrier a carrier of it names: a procedural
+    // construction's basis and a procedural carrier's construction. A
+    // shared carrier that a stated one names is restated as the base
+    // holds it.
+    let mut pending = CARRIER_LINKS
+        .iter()
+        .flat_map(|arena| stated[arena].keys().map(move |id| (*arena, id.clone())))
+        .collect::<Vec<_>>();
+    while let Some((arena, id)) = pending.pop() {
+        let mut named = Vec::new();
+        strings(&stated[arena][&id], &mut named);
+        for target in named {
+            for linked in CARRIER_LINKS {
+                if stated[linked].contains_key(&target) {
+                    continue;
+                }
+                if let Some(value) = resolved.arenas[linked].get(&target) {
+                    stated
+                        .entry(linked)
+                        .or_default()
+                        .insert(target.clone(), value.clone());
+                    pending.push((linked, target.clone()));
+                }
+            }
+        }
+    }
+    let mut delta = Map::new();
+    for (arena, _) in ARENAS {
+        let records = stated
+            .remove(arena)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, mut record)| {
+                if let Value::Object(fields) = &mut record {
+                    fields.insert("id".to_owned(), Value::String(id));
+                }
+                record
+            })
+            .collect();
+        delta.insert(arena.to_owned(), Value::Array(records));
+    }
+    Ok(Snapshot {
+        records: cadmpeg_core::serde_erase::from_json_value(&Value::Object(delta))
+            .map_err(CodecError::malformed)?,
+        removed,
+        renamed,
+        resolved,
+    })
+}
+
+/// Each record of `records` that full-snapshot matching pairs with a record
+/// of `base`, by its id in the payload, with the base record's id (§5.4).
+fn matches(records: &BTreeMap<&'static str, Records>, base: &Resolved) -> HashMap<String, String> {
     let rows = |arena: &str| records.get(arena).map_or(&[][..], Vec::as_slice);
     let base_rows = |arena: &str| base.arenas.get(arena);
     let mut map = HashMap::<String, String>::new();
@@ -831,20 +1133,24 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
         }
     }
     let unmapped = HashMap::new();
+    // The unused base carriers of each arena by content, in id order.
+    let mut by_content = CARRIERS.map(|arena| {
+        let mut by_content = HashMap::<String, std::collections::VecDeque<&String>>::new();
+        for (id, value) in base_rows(arena).into_iter().flatten() {
+            if !used.contains(id) {
+                by_content
+                    .entry(content(value, base_producers.get(id.as_str()), &unmapped))
+                    .or_default()
+                    .push_back(id);
+            }
+        }
+        by_content
+    });
     loop {
         let mut matched = false;
-        for arena in CARRIERS {
-            let Some(base_records) = base_rows(arena) else {
+        for (arena, by_content) in CARRIERS.iter().zip(&mut by_content) {
+            if by_content.is_empty() {
                 continue;
-            };
-            let mut by_content = HashMap::<String, Vec<&String>>::new();
-            for (id, value) in base_records {
-                if !used.contains(id) {
-                    by_content
-                        .entry(content(value, base_producers.get(id.as_str()), &unmapped))
-                        .or_default()
-                        .push(id);
-                }
             }
             for (id, value) in rows(arena) {
                 if map.contains_key(id) {
@@ -852,8 +1158,13 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
                 }
                 let content = content(value, producers.get(id.as_str()), &map);
                 let Some(old) = by_content.get_mut(&content).and_then(|candidates| {
-                    candidates.retain(|candidate| !used.contains(*candidate));
-                    candidates.first().copied()
+                    while candidates
+                        .front()
+                        .is_some_and(|candidate| used.contains(*candidate))
+                    {
+                        candidates.pop_front();
+                    }
+                    candidates.front().copied()
                 }) else {
                     continue;
                 };
@@ -866,206 +1177,11 @@ fn snapshot(topology: &Topology, base: Option<&Base>) -> Result<Snapshot, CodecE
         }
     }
 
-    // Loops, coedges, and faces together: the largest set of pairs under
-    // which every pair is equal with its references mapped through the
-    // earlier matches and through the set itself.
-    let open = COUPLED
-        .iter()
-        .flat_map(|arena| {
-            rows(arena).iter().map(|(id, _)| id.as_str()).chain(
-                base_rows(arena)
-                    .into_iter()
-                    .flatten()
-                    .map(|(id, _)| id.as_str()),
-            )
-        })
-        .collect::<HashSet<_>>();
-    let mut candidates = HashMap::<&str, Vec<(&str, Vec<String>, Vec<String>)>>::new();
-    for arena in COUPLED {
-        let mut by_shape = HashMap::<String, Vec<(&str, Vec<String>)>>::new();
-        for (id, value) in base_rows(arena).into_iter().flatten() {
-            let mut held = Vec::new();
-            let shape = placeheld(&compared(value), &HashMap::new(), &open, &mut held).to_string();
-            by_shape.entry(shape).or_default().push((id.as_str(), held));
-        }
-        for (id, value) in rows(arena) {
-            let mut held = Vec::new();
-            let shape = placeheld(&compared(value), &map, &open, &mut held).to_string();
-            if let Some(bases) = by_shape.get(&shape) {
-                candidates.insert(
-                    id.as_str(),
-                    bases
-                        .iter()
-                        .map(|(old, base_held)| (*old, held.clone(), base_held.clone()))
-                        .collect(),
-                );
-            }
-        }
-    }
-    let consistent = |pairs: &HashMap<&str, Vec<&str>>, new: &[String], old: &[String]| {
-        new.iter().zip(old).all(|(new, old)| {
-            pairs
-                .get(new.as_str())
-                .is_some_and(|images| images.contains(&old.as_str()))
-        })
-    };
-    let mut pairs = candidates
-        .iter()
-        .map(|(new, bases)| (*new, bases.iter().map(|(old, _, _)| *old).collect()))
-        .collect::<HashMap<&str, Vec<&str>>>();
-    loop {
-        let mut removed = false;
-        for (new, bases) in &candidates {
-            for (old, held, base_held) in bases {
-                let present = pairs.get(new).is_some_and(|images| images.contains(old));
-                if present && !consistent(&pairs, held, base_held) {
-                    if let Some(images) = pairs.get_mut(new) {
-                        images.retain(|image| image != old);
-                    }
-                    removed = true;
-                }
-            }
-        }
-        if !removed {
-            break;
-        }
-    }
-    let mut chosen = BTreeMap::<&str, &str>::new();
-    let mut taken = HashSet::<&str>::new();
-    let mut order = pairs.keys().copied().collect::<Vec<_>>();
-    order.sort_unstable();
-    for new in order {
-        if let Some(old) = pairs[new]
-            .iter()
-            .copied()
-            .find(|old| !taken.contains(old) && !used.contains(*old))
-        {
-            chosen.insert(new, old);
-            taken.insert(old);
-        }
-    }
-    loop {
-        let unchosen = chosen
-            .iter()
-            .filter(|&(&new, &old)| {
-                let Some((_, held, base_held)) = candidates[new]
-                    .iter()
-                    .find(|(candidate, _, _)| *candidate == old)
-                else {
-                    return true;
-                };
-                !held
-                    .iter()
-                    .zip(base_held)
-                    .all(|(new, old)| chosen.get(new.as_str()) == Some(&old.as_str()))
-            })
-            .map(|(&new, _)| new)
-            .collect::<Vec<_>>();
-        if unchosen.is_empty() {
-            break;
-        }
-        for new in unchosen {
-            chosen.remove(new);
-        }
-    }
-    for (new, old) in chosen {
+    // Loops, coedges, and faces together.
+    for (new, old) in couple(records, base, &map, &used) {
         pair(&mut map, &mut used, new, old);
     }
-
-    // The state: every record under its id in the state; a record equal to
-    // the base's record of that id but for `source_object` is shared and
-    // keeps the base's, every other is in the delta.
-    let mut resolved = Resolved::default();
-    let mut stated = BTreeMap::<&'static str, BTreeMap<String, Value>>::new();
-    let mut renamed = Vec::new();
-    for (arena, _) in ARENAS {
-        let stated = stated.entry(arena).or_default();
-        let mut state = BTreeMap::new();
-        for (id, value) in rows(arena) {
-            let id_in_state = map.get(id).cloned().unwrap_or_else(|| id.clone());
-            let mut value = mapped(value, &map);
-            let shared = base_rows(arena)
-                .and_then(|records| records.get(&id_in_state))
-                .filter(|base_value| compared(base_value) == compared(&value));
-            if let Some(base_value) = shared {
-                value = base_value.clone();
-            } else {
-                stated.insert(id_in_state.clone(), value.clone());
-            }
-            renamed.push((id.clone(), id_in_state.clone()));
-            state.insert(id_in_state, value);
-        }
-        if arena == "bodies" {
-            resolved.bodies = rows(arena)
-                .iter()
-                .map(|(id, _)| map.get(id).cloned().unwrap_or_else(|| id.clone()))
-                .collect();
-        }
-        resolved.arenas.insert(arena, state);
-    }
-    // A topology holds every carrier a carrier of it names: a procedural
-    // construction's basis and a procedural carrier's construction. A
-    // shared carrier that a stated one names is restated as the base
-    // holds it.
-    let mut pending = CARRIER_LINKS
-        .iter()
-        .flat_map(|arena| stated[arena].keys().map(move |id| (*arena, id.clone())))
-        .collect::<Vec<_>>();
-    while let Some((arena, id)) = pending.pop() {
-        let mut named = Vec::new();
-        strings(&stated[arena][&id], &mut named);
-        for target in named {
-            for linked in CARRIER_LINKS {
-                if stated[linked].contains_key(&target) {
-                    continue;
-                }
-                if let Some(value) = resolved.arenas[linked].get(&target) {
-                    stated
-                        .entry(linked)
-                        .or_default()
-                        .insert(target.clone(), value.clone());
-                    pending.push((linked, target.clone()));
-                }
-            }
-        }
-    }
-    let mut delta = Map::new();
-    for (arena, _) in ARENAS {
-        let records = stated
-            .remove(arena)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(id, mut record)| {
-                if let Value::Object(fields) = &mut record {
-                    fields.insert("id".to_owned(), Value::String(id));
-                }
-                record
-            })
-            .collect();
-        delta.insert(arena.to_owned(), Value::Array(records));
-    }
-    let mut removed = Vec::new();
-    for (arena, kind) in ARENAS {
-        let state = &resolved.arenas[arena];
-        for id in base_rows(arena).into_iter().flatten().map(|(id, _)| id) {
-            if !state.contains_key(id) {
-                removed.push(
-                    cadmpeg_core::serde_erase::from_json_value::<RecordRef>(&cadmpeg_core::json!({
-                        "kind": kind,
-                        "value": id,
-                    }))
-                    .map_err(CodecError::malformed)?,
-                );
-            }
-        }
-    }
-    Ok(Snapshot {
-        records: cadmpeg_core::serde_erase::from_json_value(&Value::Object(delta))
-            .map_err(CodecError::malformed)?,
-        removed,
-        renamed,
-        resolved,
-    })
+    map
 }
 
 /// Restate the model-class and design records that name a record the pass

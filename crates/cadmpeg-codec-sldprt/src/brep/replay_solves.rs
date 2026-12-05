@@ -53,11 +53,21 @@ pub(crate) struct ReplaySolves {
     sections: RefCell<Memo<Option<SolvedBlend>>>,
     rolling: RefCell<Memo<Result<BlendFit, FitFailure>>>,
     charts: RefCell<Memo<Option<RefinedChart>>>,
+    /// The budget of the blend and chart fits. The other solves have their
+    /// own budget, so the edges that a state solves before its blend faces
+    /// cannot take the entries of the fits.
+    fits: Budget,
     covers: RefCell<Memo<Option<bool>>>,
     chart_ranges: RefCell<Memo<Option<ChartEdgeRange>>>,
     edge_pcurves: RefCell<Memo<Result<NurbsPcurveResolution, NurbsError>>>,
     intersection_pcurves: RefCell<Memo<DerivedIntersectionPcurve>>,
     surface_curves: RefCell<Memo<Option<NurbsCurve>>>,
+    edges: Budget,
+}
+
+/// The entries and accounted bytes that a group of memos holds.
+#[derive(Default)]
+struct Budget {
     bytes: Cell<u64>,
     entries: Cell<usize>,
 }
@@ -87,7 +97,9 @@ impl ReplaySolves {
             key.points(&[point])?;
             Some(key)
         })();
-        solves.solve(ctx, &solves.curve_parameters, key, run, |_| Some(0))
+        solves
+            .edges
+            .solve(ctx, &solves.curve_parameters, key, run, |_| Some(0))
     }
 
     pub(crate) fn surface_residual(
@@ -105,7 +117,8 @@ impl ReplaySolves {
             key.numbers(&[tolerance])?;
             Some(key)
         })();
-        self.solve(ctx, &self.surface_residuals, key, run, |_| Some(0))
+        self.edges
+            .solve(ctx, &self.surface_residuals, key, run, |_| Some(0))
     }
 
     pub(super) fn fit_sections(
@@ -117,9 +130,11 @@ impl ReplaySolves {
         let Some(solves) = solves else {
             return run();
         };
-        solves.solve(ctx, &solves.sections, InputKey::new(inputs), run, |fit| {
-            surface_bytes(fit.as_ref().map(|fit| &fit.cache.surface))
-        })
+        solves
+            .fits
+            .solve(ctx, &solves.sections, InputKey::new(inputs), run, |fit| {
+                surface_bytes(fit.as_ref().map(|fit| &fit.cache.surface))
+            })
     }
 
     pub(super) fn fit_rolling(
@@ -144,7 +159,7 @@ impl ReplaySolves {
             key.points(vertices)?;
             Some(key)
         })();
-        solves.solve(
+        solves.fits.solve(
             ctx,
             &solves.rolling,
             key,
@@ -170,7 +185,7 @@ impl ReplaySolves {
             key.chart_supports(supports)?;
             Some(key)
         })();
-        solves.solve(ctx, &solves.charts, key, run, |chart| {
+        solves.fits.solve(ctx, &solves.charts, key, run, |chart| {
             chart_bytes(chart.as_ref())
         })
     }
@@ -192,7 +207,7 @@ impl ReplaySolves {
             key.chart_supports(supports)?;
             Some(key)
         })();
-        solves.solve(ctx, &solves.charts, key, run, |chart| {
+        solves.fits.solve(ctx, &solves.charts, key, run, |chart| {
             chart_bytes(chart.as_ref())
         })
     }
@@ -217,7 +232,9 @@ impl ReplaySolves {
             key.points(points)?;
             Some(key)
         })();
-        solves.solve(ctx, &solves.covers, key, run, |_| Some(0))
+        solves
+            .edges
+            .solve(ctx, &solves.covers, key, run, |_| Some(0))
     }
 
     pub(super) fn chart_edge_range(
@@ -238,7 +255,9 @@ impl ReplaySolves {
             key.numbers(&[allowance])?;
             Some(key)
         })();
-        solves.solve(ctx, &solves.chart_ranges, key, run, |_| Some(0))
+        solves
+            .edges
+            .solve(ctx, &solves.chart_ranges, key, run, |_| Some(0))
     }
 
     /// The pcurve of an edge on a NURBS face, or the carrier error that
@@ -265,7 +284,7 @@ impl ReplaySolves {
             key.numbers(&range)?;
             Some(key)
         })();
-        solves.solve(
+        solves.edges.solve(
             ctx,
             &solves.edge_pcurves,
             key,
@@ -345,14 +364,17 @@ impl ReplaySolves {
             key.points(&edge_endpoints)?;
             Some(key)
         })();
-        let derived = solves.solve(ctx, &solves.intersection_pcurves, key, run, |derived| {
-            let refusals = derived.refusals.iter().map(String::len).sum::<usize>();
-            let pcurve = derived
-                .pcurve
-                .as_ref()
-                .map_or(Some(0), |(geometry, _, _)| pcurve_bytes(geometry))?;
-            pcurve.checked_add(u64_from_index(refusals))
-        })?;
+        let derived =
+            solves
+                .edges
+                .solve(ctx, &solves.intersection_pcurves, key, run, |derived| {
+                    let refusals = derived.refusals.iter().map(String::len).sum::<usize>();
+                    let pcurve = derived
+                        .pcurve
+                        .as_ref()
+                        .map_or(Some(0), |(geometry, _, _)| pcurve_bytes(geometry))?;
+                    pcurve.checked_add(u64_from_index(refusals))
+                })?;
         *sinks.solver_capped |= derived.capped;
         sinks.refusal.extend(derived.refusals);
         Ok(derived.pcurve)
@@ -448,11 +470,15 @@ impl ReplaySolves {
             key.list(breaks)?;
             Some(key)
         })();
-        solves.solve(ctx, &solves.surface_curves, key, run, |curve| {
-            curve_bytes(curve.as_ref())
-        })
+        solves
+            .edges
+            .solve(ctx, &solves.surface_curves, key, run, |curve| {
+                curve_bytes(curve.as_ref())
+            })
     }
+}
 
+impl Budget {
     fn solve<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -461,7 +487,7 @@ impl ReplaySolves {
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, CodecError> {
-        let Some(key) = key else {
+        let Some(mut key) = key else {
             return run();
         };
         if let Some((result, trace)) = memo.borrow().0.get(&key) {
@@ -476,6 +502,7 @@ impl ReplaySolves {
         let (result, trace) = ctx.record_trace(run);
         let result = result?;
         if ctx.resource_refusal().is_none() {
+            key.0.shrink_to_fit();
             let bytes = (|| {
                 self.bytes
                     .get()
