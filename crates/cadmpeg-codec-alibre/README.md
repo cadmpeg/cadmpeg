@@ -1,12 +1,8 @@
 # cadmpeg-codec-alibre
 
-Read-only codec for Alibre Design part (`.AD_PRT`) and assembly (`.AD_ASM`) files.
+Read-only decoder for Alibre Design part (`.AD_PRT`), sheet-metal (`.AD_SMP`), and assembly (`.AD_ASM`) files into [`cadmpeg-ir`][ir].
 
-An `.AD_PRT` is a Microsoft Compound File. Its `SAB_DATA` stream holds the part
-body as a Spatial ACIS binary stream, which the codec decodes through
-`cadmpeg-asm` into the neutral B-rep. An `.AD_ASM` assembly lists its components in
-`STEP_DATA`; the codec decodes each component file beside the assembly and places
-it as an occurrence.
+An Alibre part file is a Microsoft Compound File. The codec detects parts from the `SAB_DATA` and `STEP_DATA` directory streams, decodes the `SAB_DATA` Spatial ACIS binary stream through `cadmpeg-asm` into neutral B-rep geometry, and decodes the `STEP_DATA` Part 21 feature stream into an ordered design timeline of datums, sketches, features, and parameters. An `.AD_ASM` assembly lists its components in `STEP_DATA`; the codec decodes each component file beside the assembly and places it as an occurrence.
 
 <!-- generated: capability alibre -->
 
@@ -14,27 +10,52 @@ Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-s
 
 <!-- /generated: capability alibre -->
 
-The format specification is `docs/formats/alibre.md` in the cadmpeg repository.
-
 ## Install
 
 ```sh
 cargo add cadmpeg-codec-alibre cadmpeg-ir cadmpeg-core
 ```
 
-```no_run
+## Decode
+
+```rust,no_run
 use std::fs::File;
 
 use cadmpeg_codec_alibre::AlibreCodec;
-use cadmpeg_core::decode::InspectOptions;
-use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::{Codec, DecodeOptions};
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-let mut input = File::open("part.AD_PRT")?;
-let summary = AlibreCodec.inspect(&mut input, &InspectOptions::default())?;
-for entry in &summary.entries {
-    println!("{} {}", entry.role, entry.name);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = File::open("part.AD_PRT")?;
+    let decoded = AlibreCodec.decode(&mut input, &DecodeOptions::default())?;
+
+    println!(
+        "{} bodies, {} losses",
+        decoded.ir().geometry.bodies.len(),
+        decoded.report().losses.len(),
+    );
+    Ok(())
 }
-# Ok(())
-# }
 ```
+
+Inspect `decoded.report().losses` before consuming geometry. Use `AlibreCodec.inspect` with `cadmpeg_core::decode::InspectOptions` to list compound streams and their roles without decoding model geometry.
+
+## Documentation
+
+- [API documentation][docs]
+- [Format support profile][support]
+- [Format specification][spec]
+- [Open items][open-items]
+- [Clean-room and legal policy][legal]
+- [Repository][repo]
+
+Requires Rust 1.88 or later. Licensed under Apache-2.0.
+
+Alibre Design, Spatial ACIS, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
+
+[docs]: https://docs.rs/cadmpeg-codec-alibre
+[ir]: https://docs.rs/cadmpeg-ir
+[legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
+[open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/alibre-open-items.md
+[repo]: https://github.com/cadmpeg/cadmpeg
+[spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/alibre.md
+[support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-ad_prt

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Reads `IronCAD` scene files.
+//! Read-only decoder for `IronCAD` scene files (`.ics`) into
+//! [`cadmpeg_ir::CadIr`].
+//!
+//! [`IronCadCodec`] detects `IronCAD` compound containers, inflates framed
+//! streams, extracts ACIS and Parasolid bodies from `Brep Data`, and places
+//! decoded parts into the scene as product occurrences.
 //!
 //! <!-- generated: capability ironcad -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#ironcad-ics)).

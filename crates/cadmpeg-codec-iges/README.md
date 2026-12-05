@@ -1,18 +1,14 @@
 # cadmpeg-codec-iges
 
-`cadmpeg-codec-iges` inspects, decodes, and writes IGES 4.0, 5.0, 5.1, 5.2, and 5.3
-Fixed ASCII files through `CadIr`.
+Reads and writes IGES files (4.0, 5.0, 5.1, 5.2, and 5.3) through [`cadmpeg-ir`][ir].
+
+Decodes Fixed ASCII, Compressed ASCII, and Binary representations into `CadIr`, validates the decoded model, accounts for every non-null Directory Entry in a transfer ledger, and writes verified Fixed ASCII output across versions 4.0 through 5.3.
 
 <!-- generated: capability iges -->
 
 Support: L9 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#iges)).
 
 <!-- /generated: capability iges -->
-
-Semantic decode is bounded,
-validates the returned `CadIr`, accounts for every retained Directory Entry,
-and gates generated output through the checked-in round-trip and FreeCAD
-acceptance workflows.
 
 ## Install
 
@@ -23,9 +19,10 @@ cargo add cadmpeg-codec-iges cadmpeg-ir
 ## Decode
 
 ```rust,no_run
+use std::fs::File;
+
 use cadmpeg_codec_iges::IgesCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
-use std::fs::File;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = File::open("part.igs")?;
@@ -39,108 +36,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The result holds the decoded `CadIr` and a `DecodeReport`. Read
-`report.losses` before trusting geometry. Set
-`DecodeOptions::depth` to `DecodeDepth::Container` for card and Global metadata plus native
-retention without semantic geometry projection. `IgesCodec::inspect` returns section structure, Directory census, and
-reference findings. Compressed ASCII and Binary representations are detected
-and inspected by name and refused for semantic decode.
+Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::depth` to `DecodeDepth::Container` for card framing, Global metadata, and native retention without semantic geometry projection. `IgesCodec::inspect` returns section counts, Directory census, and reference findings.
 
-## Write
+## Format and transfer
 
-`IgesCodec` replays an unchanged decoded source image byte for byte when its
-retained source record and document baseline are intact. `IgesCodec` accepts
-an explicit target version. The bounded semantic writer supports standalone points,
-finite lines, analytic conic arcs, NURBS curves, planar and NURBS support
-surfaces, one-face trimmed sheet bodies with NURBS parameter curves, and
-bounded Type 186/502/504/508/510/514 manifold B-rep solids and multi-face
-sheet bodies. Exact solved carriers for procedural surfaces and curves are
-regenerated as neutral geometry and reported as `procedural_reduced`. It
-validates topology ownership, edge spans, radial incidence, and supported
-surface and pcurve geometry before output. Model content IGES has no place
-for (features, parameters, sketches, attributes, appearances, product
-structure, meshes, SubD) is left out and reported as `export:arena.omitted`.
-Unsupported model and native content is omitted and reported as `export:arena.omitted`. Edited source documents may report
-`passthrough_record_omitted` losses for native direction, display, or
-occurrence-expansion records that are not regenerated. The bounded full-file
-gate is [`scripts/verify-iges-bounded.py`](../../scripts/verify-iges-bounded.py).
-CI runs it with `--roundtrip` to convert every successful decode to IGES 5.3,
-then decode and validate the generated file;
-the independent FreeCAD gate is
-[`scripts/verify-iges-freecad.py`](../../scripts/verify-iges-freecad.py).
-The reproducible FreeCAD geometry profile uses
-[`scripts/prepare-iges-freecad-golden.py`](../../scripts/prepare-iges-freecad-golden.py)
-and [`scripts/iges-freecad-expectations.json`](../../scripts/iges-freecad-expectations.json):
+A Fixed ASCII IGES file is an 80-column card stream with Start, Global, Directory Entry, Parameter Data, and Terminate sections. Compressed ASCII and Binary inputs are validated and normalized into the same entity pipeline. Earlier or unknown ASCII versions decode under the nearest recovery profile with `iges/source.dialect-unverified`.
 
-```sh
-python3 scripts/prepare-iges-freecad-golden.py \
-  --output-dir "./iges-l9/freecad"
-CADMPEG_IGES_INPUT_DIR="./iges-l9/freecad" \
-CADMPEG_IGES_EXPECTATIONS=scripts/iges-freecad-expectations.json \
-CADMPEG_IGES_REPORT="./iges-l9/freecad-report.json" \
-FreeCADCmd scripts/verify-iges-freecad.py
-```
+Lengths convert from the Global unit system to millimetres. Directions, ratios, angles, knots, weights, and UV parameters keep their native scale. Global fields transfer as document attributes (`sender_product`, `native_file_name`, `native_system_id`, `preprocessor_version`, `model_scale`, `units_flag`, `native_units`, `author`, `organization`, `iges_version_flag`, and `drafting_standard`).
 
-The CI FreeCAD job also materializes every successful writer golden and imports
-one edited neutral point document at each target version. Its broad pass allows
-an empty import for presentation-only output but rejects null or invalid
-shapes; the exact geometry pass keeps the topology and measure expectations
-above.
+`native.iges` retains physical cards and typed or generic entity records. `SourceFidelity` keeps the complete source image with its SHA-256 digest, and `transfer_ledger` accounts for every non-null Directory Entry against the decoded model.
 
-## Data model
+## Encode
 
-A Fixed ASCII IGES file is an 80-column card stream with Start, Global,
-Directory Entry, Parameter Data, and Terminate sections. The decoder frames
-those cards, resolves Directory and Parameter records, and transfers admitted
-geometry, topology, product, presentation, annotation, drawing, associativity,
-and property entities into `CadIr`. Lengths convert to millimetres from the
-Global unit system. Directions, ratios, angles, knots, weights, and UV
-parameters keep their native scale.
+`IgesCodec` supports two write paths:
 
-Global fields become source attributes: `sender_product`, `native_file_name`,
-`native_system_id`, `preprocessor_version`, `model_scale`, `units_flag`,
-`native_units`, `author`, `organization`, `iges_version_flag`, and
-`drafting_standard`. The Global field disposition matrix in the
-[specification][spec] states each value.
+1. **Replay.** An unchanged decoded document with an intact source baseline replays byte for byte, including Compressed ASCII and Binary sources.
+2. **Semantic synthesis.** Source-less or edited documents emit Fixed ASCII for target versions 4.0, 5.0, 5.1, 5.2, or 5.3 (default 5.3).
 
-Records that block faithful transfer land in `DecodeReport::losses`.
-`native.iges` retains physical cards and typed or generic entity data.
-`SourceFidelity` retains the complete source image and its SHA-256 digest;
-`transfer_ledger` records every non-null Directory entity and verifies its
-closure against the decoded model. Coverage for each envelope lives in the
-[format-support profile][support].
+Supported output includes standalone points, finite lines, analytic conic arcs, NURBS curves, planes, NURBS surfaces, single-face trimmed sheets (Types 141/144), exact Revolution (Type 120) and Extrusion (Type 122) constructions where bounded, and manifold B-rep solids and multi-face sheet bodies (Types 186/502/504/508/510/514). Other solved procedural carriers regenerate as neutral geometry with `procedural_reduced`.
 
-## Stress inputs
+Topology ownership, edge domains, radial incidence, and card widths are validated before writing. Model arenas IGES has no representation for (features, parameters, sketches, attributes, appearances, product structure, meshes, SubD) are omitted and reported as `export:arena.omitted`. Edited documents whose native direction, display, or occurrence records cannot regenerate report `passthrough_record_omitted`.
 
-Regenerate the deterministic stress corpus into a directory of your choice:
+## Verification and stress corpus
+
+Round-trip and FreeCAD interop checks live in the repository scripts:
+
+- `scripts/verify-iges-bounded.py --roundtrip`: converts decoded inputs to IGES 5.3 and re-validates.
+- `scripts/verify-iges-freecad.py`, `scripts/prepare-iges-freecad-golden.py`, and `scripts/iges-freecad-expectations.json`: independent FreeCAD import checks.
+
+Generate the deterministic stress corpus (six files, 3 to 8 MB each; pass `--fast` for a ~0.5 MB smoke set):
 
 ```sh
 cargo run -p cadmpeg-codec-iges --example iges_stress -- OUTPUT_DIRECTORY
 ```
 
-Six files, 3–8 MB each, cover composite chains, trimmed surfaces, counted
-lists, trailing pointer groups, annotation text runs, and free curves. Add
-`--fast` for a ~0.5 MB smoke set. Output is byte-stable: the crate's tests
-pin each file's length and SHA-256, so a deliberate change to the emitted
-bytes must repin those digests from a fresh run.
-
 ## Documentation
 
 - [API documentation][docs]
-- [Format support][support]
-- [Format notes][spec]
+- [Format support profile][support]
+- [Format specification][spec]
+- [Open items][open-items]
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
 Requires Rust 1.88 or later. Licensed under Apache-2.0.
 
-IGES and other product names are trademarks of their respective owners.
-cadmpeg uses them only to identify the file formats this codec targets and is
-not affiliated with, endorsed by, or sponsored by any CAD vendor. See the
-[clean-room and legal policy][legal].
+IGES and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 
 [docs]: https://docs.rs/cadmpeg-codec-iges
+[ir]: https://docs.rs/cadmpeg-ir
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
+[open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/iges-open-items.md
 [repo]: https://github.com/cadmpeg/cadmpeg
 [spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/iges.md
 [support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#iges
