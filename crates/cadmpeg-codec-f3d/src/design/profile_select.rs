@@ -707,6 +707,21 @@ fn bind_one_extrude_profile_selection(
                                 break 'feature_edit;
                             }
                         }
+                        if let Some(selected) = region_members::resolve_named(
+                            stream,
+                            operand,
+                            sketch,
+                            curve_resolution.curve_identities,
+                            curve_resolution.sketch_entities,
+                            scoped_resolution,
+                            true,
+                        )? {
+                            *profile = ProfileRef::Planar(selected);
+                            losses.push(crate::loss::F3dLossCode::FeatureProfileUnnamedSplitIgnored.note(
+                                format!("Feature {feature_id} omits unnamed tail-marker-1 curves that split its profile face.")
+                            ));
+                            break 'feature_edit;
+                        }
                         if let Some(regions) = resolved_sketch_profile_regions(
                             stream,
                             operand,
@@ -4980,9 +4995,9 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
                             {
                                 if let [region] = selected.regions.as_slice() {
                                     flags_read |= allow_assumptions || !selected.identity_unique;
-                                    coincident |= selected.coincident
+                                    coincident |= selected.assumptions.coincident
                                         && (allow_assumptions || !selected.identity_unique);
-                                    island_absence |= selected.island_absence;
+                                    island_absence |= selected.assumptions.island_absence;
                                     crossing_runs |= selected.crossing_runs_assumed();
                                     if position > 0 {
                                         further_found.push(region.clone());

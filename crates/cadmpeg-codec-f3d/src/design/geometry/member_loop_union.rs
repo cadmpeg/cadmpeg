@@ -300,7 +300,7 @@ fn supports_entities(
     })
 }
 
-fn interior_side(
+pub(super) fn interior_side(
     face: &SketchArrangementFace,
     selection: &SketchArrangementFace,
     tolerance: f64,

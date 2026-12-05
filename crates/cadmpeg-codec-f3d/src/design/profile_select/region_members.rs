@@ -46,7 +46,7 @@ pub(super) fn resolve(
         }
         rings.push(members);
     }
-    let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
+    let selected = crate::design::geometry::arrangement_regions_matching_counted_rings(
         sketch,
         entities,
         &rings,
@@ -54,22 +54,24 @@ pub(super) fn resolve(
         resolution.linear_tolerance,
         resolution.profile_work,
         resolution.ctx,
-    )?
-    else {
-        return Ok(crate::design::geometry::member_loop_union::resolve_rings(
+    )?;
+    let Some(selected) = selected else {
+        if let Some(regions) = crate::design::geometry::member_loop_union::resolve_rings(
             sketch,
             entities,
             &rings,
             resolution.linear_tolerance,
             resolution.profile_work,
             resolution.ctx,
-        )?
-        .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()));
+        )? {
+            return Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok());
+        }
+        return Ok(None);
     };
     let crossing_runs_assumed = selected.crossing_runs_assumed();
     if !allow_assumptions
-        && ((selected.coincident && !selected.identity_unique)
-            || selected.island_absence
+        && ((selected.assumptions.coincident && !selected.identity_unique)
+            || selected.assumptions.island_absence
             || crossing_runs_assumed)
     {
         return Ok(None);
@@ -79,10 +81,10 @@ pub(super) fn resolve(
         if crossing_runs_assumed {
             resolution.profile_work.note_crossing_runs_assumed();
         }
-        if selected.coincident && (allow_assumptions || !selected.identity_unique) {
+        if selected.assumptions.coincident && (allow_assumptions || !selected.identity_unique) {
             resolution.profile_work.note_coincident_direction_assumed();
         }
-        if selected.island_absence {
+        if selected.assumptions.island_absence {
             resolution.profile_work.note_island_absence_assumed();
         }
         if selected.joined_rings != 0 {
@@ -283,4 +285,67 @@ fn assign_region(
         }
     }
     false
+}
+
+pub(super) fn resolve_named(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    allow_assumptions: bool,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    if !allow_assumptions {
+        return Ok(None);
+    }
+    let Some(selection) = profile.planar_region_selection() else {
+        return Ok(None);
+    };
+    let Ok(owner) = u32::try_from(profile.entity_id.suffix()) else {
+        return Ok(None);
+    };
+    let Some(regions) = selection.resolution_regions() else {
+        return Ok(None);
+    };
+    let mut rings = Vec::new();
+    for region in regions {
+        let mut members = Vec::new();
+        for member in &region.members {
+            let Some(entity) =
+                sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)
+            else {
+                return Ok(None);
+            };
+            members.push((
+                SketchEntityUse {
+                    entity: entity.clone(),
+                    reversed: member.incidence_flag,
+                },
+                member.incidence_values.map(u32::from),
+            ));
+        }
+        rings.push(members);
+    }
+    let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_named_rings(
+        sketch,
+        entities,
+        &rings,
+        &unnamed_curves(curves, sketch, entities),
+        resolution.linear_tolerance,
+        resolution.profile_work,
+        resolution.ctx,
+    )?
+    else {
+        return Ok(None);
+    };
+    if !selected.permits_named_assumption(allow_assumptions) {
+        return Ok(None);
+    }
+    let island_absence = selected.assumptions.island_absence;
+    let result = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
+    if result.is_some() && island_absence {
+        resolution.profile_work.note_island_absence_assumed();
+    }
+    Ok(result)
 }
