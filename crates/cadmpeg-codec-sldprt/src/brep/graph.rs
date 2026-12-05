@@ -1749,13 +1749,12 @@ fn conic_edge_range(
 
 /// The range of an edge carried directly by a chart (spec §7.3), whether it
 /// reverses, and the larger vertex distance from the chart.
-fn chart_edge_range(
+pub(super) fn chart_edge_range(
     ctx: &DecodeContext<'_>,
-    chart: &super::intersection::IntersectionCarrier,
+    geometry: &CurveGeometry,
     endpoints: [cadmpeg_ir::math::Point3; 2],
     allowance: f64,
 ) -> Result<Option<([f64; 2], bool, f64)>, cadmpeg_core::CodecError> {
-    let geometry = &chart.carrier.geometry;
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = geometry else {
         return Ok(None);
     };
@@ -4043,12 +4042,17 @@ fn decode_graph_inner(
                                     .unwrap_or(0.0),
                                 f64::max,
                             );
-                        chart_edge_range(ctx, chart, *endpoints, allowance)?.map(
-                            |(range, reversed, gap)| {
-                                chart_vertex_gap = gap;
-                                (range, reversed)
-                            },
-                        )
+                        ReplaySolves::chart_edge_range(
+                            solves,
+                            ctx,
+                            &chart.carrier.geometry,
+                            *endpoints,
+                            allowance,
+                        )?
+                        .map(|(range, reversed, gap)| {
+                            chart_vertex_gap = gap;
+                            (range, reversed)
+                        })
                     }
                     None => None,
                 }
@@ -5044,7 +5048,7 @@ fn decode_graph_inner(
                             let allowed = (blend.signed_radius.abs()
                                 * BLEND_VERTEX_MISS_RADIUS_FRACTION)
                                 .min(blend_vertex_allowance(t, f, &edge_tolerances) + fitted);
-                            if blend_surface::covers(ctx, cache, spine, &boundary, allowed)?
+                            if ReplaySolves::covers(solves, ctx, cache, spine, &boundary, allowed)?
                                 == Some(false)
                             {
                                 let vertex = blend_surface::vertex_miss(ctx, cache, spine, &vertices)?
@@ -5315,7 +5319,7 @@ fn decode_graph_inner(
     derive_cylindrical_pcurves(ctx, &mut out, &mut annotations)?;
     derive_revolved_circle_pcurves(ctx, &mut out, &mut annotations)?;
     derive_spherical_pcurves(ctx, &mut out, &mut annotations)?;
-    derive_nurbs_isoparametric_pcurves(ctx, &mut out, &mut annotations)?;
+    derive_nurbs_isoparametric_pcurves(ctx, solves, &mut out, &mut annotations)?;
     prune_rejected_topology(&mut out, &unbuilt_uses);
     out.stats.tolerant_edges_without_curve = out
         .edges
@@ -7154,6 +7158,7 @@ fn derive_spherical_pcurves(
 
 fn derive_nurbs_isoparametric_pcurves(
     ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
     out: &mut Brep,
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -7236,18 +7241,22 @@ fn derive_nurbs_isoparametric_pcurves(
                 else {
                     continue;
                 };
-                let resolution =
-                    match derive_nurbs_edge_pcurve(ctx, surface, curve, parameter_range) {
-                        Ok(resolution) => resolution,
-                        Err(NurbsPcurveFailure::Carrier(error)) => {
-                            lane_refusals.note(
-                                format_args!("isoparametric pcurve for edge {}", edge.id.as_str()),
-                                &error,
-                            );
-                            continue;
-                        }
-                        Err(NurbsPcurveFailure::Resource(limit)) => return Err(limit),
-                    };
+                let resolution = match ReplaySolves::edge_pcurve(
+                    solves,
+                    ctx,
+                    surface,
+                    curve,
+                    parameter_range,
+                )? {
+                    Ok(resolution) => resolution,
+                    Err(error) => {
+                        lane_refusals.note(
+                            format_args!("isoparametric pcurve for edge {}", edge.id.as_str()),
+                            &error,
+                        );
+                        continue;
+                    }
+                };
                 match resolution {
                     NurbsPcurveResolution::Exact(geometry) => {
                         (geometry, Some(parameter_range), None, false)
@@ -7724,7 +7733,7 @@ fn resolve_axis_candidates<T, const N: usize>(
 }
 
 #[derive(Debug)]
-enum NurbsPcurveFailure {
+pub(super) enum NurbsPcurveFailure {
     Carrier(cadmpeg_ir::geometry::nurbs::NurbsError),
     Resource(cadmpeg_core::CodecError),
 }
@@ -8491,7 +8500,8 @@ fn nurbs_isocurve_pcurve(
     }
 }
 
-enum NurbsPcurveResolution {
+#[derive(Clone)]
+pub(super) enum NurbsPcurveResolution {
     Exact(PcurveGeometry),
     Cache {
         geometry: PcurveGeometry,
@@ -8832,7 +8842,7 @@ fn nurbs_edge_parameter_range(
     Ok(Some([range[0].min(range[1]), range[0].max(range[1])]))
 }
 
-fn derive_nurbs_edge_pcurve(
+pub(super) fn derive_nurbs_edge_pcurve(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
