@@ -378,7 +378,7 @@ pub(crate) fn dump(
                 )?;
             }
         }
-        let spool = PayloadSpool::for_destination(destination.path());
+        let spool = destination.path().and_then(PayloadSpool::beside);
         let loaded =
             loader::load_artifact_spooled(inputs, path, &args.options(), forced, spool.as_ref())?;
         let encoder = build_encoder(Format::Cadir);

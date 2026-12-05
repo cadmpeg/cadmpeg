@@ -325,9 +325,9 @@ pub(crate) struct WrittenFile {
     pub(crate) sha256: Sha256Digest,
 }
 
-/// The temporary file that receives a CADIR payload as the decode and the
-/// plan render it, staged beside its output or, for standard output, in the
-/// temporary directory.
+/// The temporary file beside a CADIR output that receives the payload as
+/// the decode and the plan render it. Standard output has none: its plan
+/// holds the payload.
 #[derive(Debug)]
 pub(crate) struct PayloadSpool {
     file: RefCell<BufWriter<tempfile::NamedTempFile>>,
@@ -335,14 +335,10 @@ pub(crate) struct PayloadSpool {
 }
 
 impl PayloadSpool {
-    /// The spool of a payload for `destination`, or for standard output
-    /// where it is `None`; `None` where its temporary file cannot be
-    /// created, and the plan then holds the payload.
-    pub(crate) fn for_destination(destination: Option<&Path>) -> Option<Self> {
-        let file = match destination {
-            Some(output) => tempfile::NamedTempFile::new_in(parent_dir(output)),
-            None => tempfile::NamedTempFile::new(),
-        };
+    /// The spool of a payload for `output`; `None` where its temporary file
+    /// cannot be created, and the plan then holds the payload.
+    pub(crate) fn beside(output: &Path) -> Option<Self> {
+        let file = tempfile::NamedTempFile::new_in(parent_dir(output));
         file.ok().map(|file| Self {
             file: RefCell::new(BufWriter::with_capacity(1 << 20, file)),
             failure: RefCell::new(None),
@@ -355,33 +351,21 @@ impl PayloadSpool {
         }
     }
 
-    /// The spooled file, flushed, or the first failure of a write to it.
-    fn into_file(self, output: &str) -> Result<tempfile::NamedTempFile> {
+    /// Atomically replaces `output` with the spooled payload, or refuses
+    /// with the first failure of a write to it.
+    fn persist(self, output: &Path) -> Result<()> {
         if let Some(error) = self.failure.into_inner() {
-            return Err(error).with_context(|| format!("writing temporary output for {output}"));
+            return Err(error)
+                .with_context(|| format!("writing temporary output for {}", output.display()));
         }
         self.file
             .into_inner()
             .into_inner()
             .map_err(io::IntoInnerError::into_error)
-            .with_context(|| format!("flushing temporary output for {output}"))
-    }
-
-    /// Atomically replaces `output` with the spooled payload.
-    fn persist(self, output: &Path) -> Result<()> {
-        self.into_file(&output.display().to_string())?
+            .with_context(|| format!("flushing temporary output for {}", output.display()))?
             .persist(output)
             .map_err(|error| error.error)
             .with_context(|| format!("persisting temporary output to {}", output.display()))?;
-        Ok(())
-    }
-
-    /// Copies the spooled payload to `writer`.
-    pub(super) fn copy_to(self, writer: &mut dyn Write) -> Result<()> {
-        let mut file = self.into_file("standard output")?;
-        file.rewind()
-            .and_then(|()| io::copy(&mut file, writer))
-            .context("copying the spooled output to standard output")?;
         Ok(())
     }
 }

@@ -462,9 +462,10 @@ pub(crate) fn prepare(
         .resolve(source.path)
         .map_err(ApplicationError::from)?;
 
-    let spool = (format == Format::Cadir)
-        .then(|| PayloadSpool::for_destination(destination.path()))
-        .flatten();
+    let spool = destination
+        .path()
+        .filter(|_| format == Format::Cadir)
+        .and_then(PayloadSpool::beside);
     let loaded = loader::load_artifact_spooled(
         inputs,
         source.path,
@@ -689,7 +690,7 @@ fn plan_refusal(
 
 /// Emits one built plan to its destination and maintains CADIR sidecars.
 /// A plan that wrote its payload to `spool` ([`ExportPlan::spooled`]) emits
-/// the spool.
+/// the spool to its file; standard output takes no spool.
 ///
 /// This operation performs artifact I/O only. The returned outcome carries
 /// every fact the command layer needs for presentation.
@@ -719,15 +720,13 @@ pub(crate) fn emit_export_plan(
             artifact: EmittedArtifact::File { written, sidecar },
         })
     } else {
+        if plan.spooled().is_some() {
+            return Err(anyhow!(
+                "the plan wrote its payload to a spool, which standard output does not take"
+            ));
+        }
         let stdout = io::stdout().lock();
         let mut writer = BufWriter::with_capacity(64 * 1024, stdout);
-        if plan.spooled().is_some() {
-            spool
-                .ok_or_else(|| {
-                    anyhow!("the plan wrote its payload to a spool the write does not hold")
-                })?
-                .copy_to(&mut writer)?;
-        }
         let report = plan.write_to(&mut writer)?;
         writer.flush()?;
         Ok(ExportEmission {

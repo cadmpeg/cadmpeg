@@ -1055,7 +1055,7 @@ fn sidecar_keys_of_cadir_write(
     fidelity: Option<&cadmpeg_ir::SourceFidelity>,
 ) -> Vec<String> {
     use cadmpeg_ir::codec::write::CadirEncoder;
-    let spool = super::PayloadSpool::for_destination(Some(path)).unwrap();
+    let spool = super::PayloadSpool::beside(path).unwrap();
     let plan = CadirEncoder
         .plan(EncodeInput::new(ir, fidelity).with_spool(&spool, None))
         .unwrap();

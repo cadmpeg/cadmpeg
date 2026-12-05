@@ -677,6 +677,7 @@ fn plan_encode_set<E: EncoderBackend>(
                             ir: &document,
                             fidelity,
                             spool: None,
+                            rendering: None,
                             ..input
                         },
                     )?;
@@ -1094,17 +1095,10 @@ pub struct EncodeInput<'a> {
     /// The caller's spool of the CADIR writer's payload: the writer writes
     /// the payload there, and the plan does not hold it. Every other writer,
     /// and an encode set, ignores it.
-    pub spool: Option<PayloadSpool<'a>>,
-}
-
-/// The caller's spool of a CADIR payload ([`EncodeInput::spool`]).
-#[derive(Debug, Clone, Copy)]
-pub struct PayloadSpool<'a> {
-    /// The destination of the payload.
-    pub spool: &'a dyn Spool,
-    /// The rendering of [`EncodeInput::ir`] that its decode left in
-    /// `spool` ([`crate::DecodeResult::rendering`]), which the CADIR writer
-    /// writes where it writes that document unchanged.
+    pub spool: Option<&'a dyn Spool>,
+    /// The rendering of [`Self::ir`] that its decode left in [`Self::spool`]
+    /// ([`crate::DecodeResult::rendering`]), which the CADIR writer writes
+    /// where it writes that document unchanged. Ignored without a spool.
     pub rendering: Option<&'a Rendering>,
 }
 
@@ -1137,6 +1131,7 @@ impl<'a> EncodeInput<'a> {
             strictness: &PERMISSIVE,
             validation: None,
             spool: None,
+            rendering: None,
         }
     }
 
@@ -1205,7 +1200,8 @@ impl<'a> EncodeInput<'a> {
         spool: &'a dyn Spool,
         rendering: Option<&'a Rendering>,
     ) -> Self {
-        self.spool = Some(PayloadSpool { spool, rendering });
+        self.spool = Some(spool);
+        self.rendering = rendering;
         self
     }
 }
@@ -1699,11 +1695,10 @@ impl EncoderBackend for CadirEncoder {
             }
         }
         let mut native = NativeDispositions::written();
-        let spool = input.spool.map(|spool| spool.spool);
-        let rendered = input
-            .spool
-            .filter(|_| cleaned.is_none() && canonical.is_none())
-            .and_then(|spool| Some((spool.spool, spool.rendering?)));
+        let spool = input.spool;
+        let rendered = spool
+            .zip(input.rendering)
+            .filter(|_| cleaned.is_none() && canonical.is_none());
         let (mut payload, measured) = match rendered {
             Some((spool, rendering)) => (
                 CadirPayload::Spooled(spool, rendering.clone()),
