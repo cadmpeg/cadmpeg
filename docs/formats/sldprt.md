@@ -3133,8 +3133,8 @@ sequence, and through the hops a consuming feature's face reference stores
 
 | Code | Class | Fields | Design name (CADIR §5.7) |
 |---:|---|---|---|
-| 74 | `moFromSktEntSurfIdRep_c` | the face's local identifier | `Generated`, role `Side` |
-| 83 | `moFromSktEnt3IntSurfIdRep_c` | the face's local identifier, two integers | `Generated`, role `Side` |
+| 74 | `moFromSktEntSurfIdRep_c` | the face's local identifier | `Generated`, role `Side`, `index` the local identifier when the sketch generator is unresolved |
+| 83 | `moFromSktEnt3IntSurfIdRep_c` | the face's local identifier, two integers | `Generated`, role `Side`; unresolved generators use the local identifier as `index`; equal local identifiers with different integer fields receive distinct names |
 | 40 | `moEndFaceSurfIdRep_c` | end (0 start, 1 end), region | `Generated`, role `Start` or `End`, `index` the region |
 | 81 | `moEndFace3IntSurfIdRep_c` | end, region, 0 | as code 40 |
 | 72 | `moFilletSurfIdRep_c` | ordinal, 1 to the blend face count | `Blend`, `index` the ordinal |
@@ -3144,14 +3144,18 @@ sequence, and through the hops a consuming feature's face reference stores
 | 77 | `moSimpleSurfIdRep_c` | one integer | role `Other("sldprt:77")` |
 | 78 | `moThinOffsetSurfIdRep_c` | one integer | role `Other("sldprt:78")` |
 
+For code 83, triples sort by their three unsigned fields. The first triple for
+a local identifier retains the usual side name. Each later triple takes the
+lowest unused side index, excluding all stored side local identifiers of the
+producer and the indices assigned to preceding triples.
+
 Code 72 names fillet and chamfer faces alike; which edge takes which ordinal is
 not known. A cap's region is nonzero on each cap of an end with several
 regions, and mostly 0 on the one cap of an end with one; the rule that assigns
 it is not known. Some code-81 caps carry 1 as their third field; what it states
 is not known, and such a cap is `Other("sldprt:81")`. The producer and the
-timestamp are allocations: they stay in the native name. The sketch entity id
-stays there too, and the name states no generating entity, because the field is
-the face's local identifier, not the object index of a sketch segment.
+timestamp are allocations: they stay in the native name. The side-face field is a local identifier. A unique profile-line join supplies
+the generating sketch entity; otherwise the local identifier supplies the index.
 
 The local identifier of a side face of a feature that extrudes a closed polygon
 of lines joins to the profile line that sweeps it through the profile's 92-byte
@@ -3180,6 +3184,14 @@ end-face class. A path of an edge along a side face between the two end faces
 lists the two side faces, then the end-face entries 1 and 0. A path of an edge
 on the end face with local identifier 1 lists that face, the side face beside
 the edge, then the two side faces at the edge's ends.
+A side-face name carries its sketch-entity generator when the profile join
+resolves it. Otherwise its index carries the local side-face identifier.
+An unresolved blend generator loss names the selection and the zero-based
+component position. It identifies a side face without a unique sketch
+generator, an unresolved face class or local identifier, or an incomplete
+four-face path. An unresolved surface-class table or terminal producer
+source is reported at selection scope.
+
 Wrapping classes are `moLPatternSurfIdRep_c` (57: two instance indices),
 `moCirPatternSurfIdRep2_c` (124: instance, 0), `moCurvePatternSurfIdRep_c` (54:
 instance, 0), `moMirPatternSurfIdRep_c` (59: none), `moMirPatternSurfIdRep2_c`

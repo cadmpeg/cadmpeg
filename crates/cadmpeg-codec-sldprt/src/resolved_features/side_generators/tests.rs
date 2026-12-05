@@ -308,11 +308,17 @@ fn a_path_settles_when_each_side_face_it_names_has_a_generator() {
         .with_face(45, 2, entity("two"));
     // The edge between sides 4 and 2, ending on the end faces 1 and 0.
     let vertical = path([(0x814e, 4), (0x814e, 2), (0x814b, 1), (0x814b, 0)]);
-    assert!(generators.settle(&vertical, &classes, 45));
-    assert!(!generators.settle(&vertical, &classes, 46));
+    assert!(generators
+        .unresolved_components(&vertical, &classes, 45)
+        .is_empty());
+    assert!(!generators
+        .unresolved_components(&vertical, &classes, 46)
+        .is_empty());
     // Side 3 has no generator.
     let other = path([(0x814e, 4), (0x814e, 3), (0x814b, 1), (0x814b, 0)]);
-    assert!(!generators.settle(&other, &classes, 45));
+    assert!(!generators
+        .unresolved_components(&other, &classes, 45)
+        .is_empty());
 }
 
 #[test]
@@ -320,7 +326,9 @@ fn a_path_entry_of_no_known_class_leaves_the_path_unsettled() {
     let classes = SurfaceClasses::for_test(0x814e, 0x814b);
     let generators = SideGenerators::default().with_face(45, 4, entity("four"));
     let unknown = path([(0x814e, 4), (0x8150, 2), (0x814b, 1), (0x814b, 0)]);
-    assert!(!generators.settle(&unknown, &classes, 45));
+    assert!(!generators
+        .unresolved_components(&unknown, &classes, 45)
+        .is_empty());
 }
 
 #[test]
@@ -460,4 +468,57 @@ fn a_record_that_repeats_a_sketch_feature_names_its_sketch() {
         HashMap::from([("base", &sketch), ("alias", &sketch)])
     );
     assert!(profile_sketches(&read(Vec::new())).is_empty());
+}
+
+#[test]
+fn unresolved_path_reports_only_the_unresolved_component() {
+    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
+    let generators = SideGenerators::default().with_face(45, 4, entity("four"));
+    let edge = path([(0x814e, 4), (0x814e, 2), (0x814b, 1), (0x814b, 0)]);
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component 1: side face 2 has no unique sketch generator"]
+    );
+}
+
+#[test]
+fn unresolved_path_reports_unknown_class_and_incomplete_path() {
+    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
+    let generators = SideGenerators::default().with_face(45, 4, entity("four"));
+    let mut edge = path([(0x814e, 4), (0x8150, 2), (0x814b, 1), (0x814b, 0)]);
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component 1: unresolved face class or local identifier (instance Some(33104), local Some(2))"]
+    );
+    edge.components.remove(1);
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component path does not have four face entries"]
+    );
+}
+
+#[test]
+fn unstated_generator_is_removed_before_path_reporting() {
+    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
+    let generators = SideGenerators::default()
+        .with_face(45, 4, entity("four"))
+        .retain_stated(|_| false);
+    let edge = path([(0x814e, 4), (0x814b, 0), (0x814b, 1), (0x814b, 0)]);
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component 0: side face 4 has no unique sketch generator"]
+    );
+    assert!(generators.into_stated(|_| true).is_empty());
+}
+
+#[test]
+fn four_face_entries_with_references_report_references() {
+    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
+    let generators = SideGenerators::default().with_face(45, 4, entity("four"));
+    let mut edge = path([(0x814e, 4), (0x814b, 0), (0x814b, 1), (0x814b, 0)]);
+    edge.references.push(edge.components.clone());
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component path carries edge references"]
+    );
 }
