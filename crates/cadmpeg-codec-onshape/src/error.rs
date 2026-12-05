@@ -4,8 +4,12 @@ use cadmpeg_core::{decode::ParseError, CodecError};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Error {
+    /// Bytes that break the bundle form.
     #[error("{0}")]
     Decode(String),
+    /// An intact version 1 bundle that the reader does not decode.
+    #[error("{0}")]
+    Refused(String),
     #[error(transparent)]
     Codec(#[from] CodecError),
 }
@@ -18,6 +22,10 @@ impl From<Error> for CodecError {
     fn from(value: Error) -> Self {
         match value {
             Error::Decode(message) => Self::malformed(message),
+            Error::Refused(message) => Self::UnsupportedDialect {
+                dialects: Box::new(crate::dialect::layers()),
+                message,
+            },
             Error::Codec(error) => error,
         }
     }
