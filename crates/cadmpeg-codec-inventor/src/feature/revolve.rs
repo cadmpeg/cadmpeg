@@ -342,7 +342,8 @@ pub(crate) fn operands<'a>(
     let angle = PositiveAngle::new(travel).ok_or(NativeReason::Angle)?;
     let full_turn = (travel - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE;
     if extent_value == 1 && control == 1 && !full_turn {
-        axis.direction = NonzeroVector3::new(-axis.direction.get()).ok_or(NativeReason::Axis)?;
+        axis.direction =
+            NonzeroVector3::new(axis.direction.get().scale(-1.0)).ok_or(NativeReason::Axis)?;
     }
     Ok(Operands {
         axis,
