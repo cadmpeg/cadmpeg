@@ -296,6 +296,7 @@ fn an_unnamed_unbound_sketch_is_owned_by_an_unnamed_feature() {
     {
         assert!(names.insert(name), "two features are named {name}");
     }
+    assert_no_design_findings(&ir);
 }
 
 #[test]

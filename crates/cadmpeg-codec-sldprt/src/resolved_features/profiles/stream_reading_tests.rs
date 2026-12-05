@@ -14,8 +14,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 
 use super::{
-    finalize_unread_marker_entities, project_marker_backed_sketches, HeldMarkerGeometry,
-    MarkerSketchEntities, MarkerSources,
+    finalize_unread_marker_entities, project_marker_backed_sketches, repeated_marker_reading,
+    HeldMarkerGeometry, MarkerSketchEntities, MarkerSources,
 };
 use crate::loss::SldprtLossCode;
 use crate::records::{
@@ -52,14 +52,32 @@ fn box_markers() -> (Vec<SketchInputEntity>, Vec<u8>) {
 /// `box_markers` of the lane `lane`, with marker ids prefixed by the lane
 /// where it is not `LANE`.
 fn box_markers_in(lane: &str) -> (Vec<SketchInputEntity>, Vec<u8>) {
+    box_markers_with(lane, &[], &[])
+}
+
+/// `box_markers_in` with point records and point markers at `points`
+/// (metres) after the corners, and curve records `curves` after the edges
+/// with no marker on them.
+fn box_markers_with(
+    lane: &str,
+    points: &[[f64; 2]],
+    curves: &[(u16, u16, u16)],
+) -> (Vec<SketchInputEntity>, Vec<u8>) {
     let corners = [
         [0.0, 0.0],
         [BOX[0] / 1000.0, BOX[1] / 1000.0],
         [0.0, BOX[1] / 1000.0],
         [BOX[0] / 1000.0, 0.0],
-    ];
-    let (payload, points, lines) =
-        framed_line_sketch(&corners, &[(0, 3, 4), (0, 2, 4), (2, 1, 4), (3, 1, 4)]);
+    ]
+    .into_iter()
+    .chain(points.iter().copied())
+    .collect::<Vec<_>>();
+    let edges = [(0, 3, 4), (0, 2, 4), (2, 1, 4), (3, 1, 4)]
+        .into_iter()
+        .chain(curves.iter().copied())
+        .collect::<Vec<_>>();
+    let (payload, points, mut lines) = framed_line_sketch(&corners, &edges);
+    lines.truncate(4);
     let prefix = if lane == LANE {
         String::new()
     } else {
@@ -79,7 +97,7 @@ fn box_markers_in(lane: &str) -> (Vec<SketchInputEntity>, Vec<u8>) {
             marker
         };
     let mut markers = Vec::new();
-    for (index, (offset, coordinates)) in points.iter().zip(corners).enumerate() {
+    for (index, (offset, coordinates)) in points.iter().zip(corners.iter().copied()).enumerate() {
         markers.push(marker(
             format!("corner{index}"),
             index,
@@ -91,7 +109,7 @@ fn box_markers_in(lane: &str) -> (Vec<SketchInputEntity>, Vec<u8>) {
     for (index, offset) in lines.iter().enumerate() {
         markers.push(marker(
             format!("edge{index}"),
-            corners.len() + index,
+            points.len() + index,
             *offset,
             SketchInputKind::LineOrCircle,
             None,
@@ -235,15 +253,15 @@ fn decode_on(
     revolve: bool,
     solid: &SolidEdges,
 ) -> Decoded {
-    decode_lanes(streams, bound, vec![(LANE, markers)], revolve, solid)
+    decode_lanes(streams, bound, vec![(LANE, None, markers)], revolve, solid)
 }
 
-/// `decode_on` over one lane per entry of `lanes`, each with its id and
-/// marker records.
+/// `decode_on` over one lane per entry of `lanes`, each with its id, its
+/// configuration and its marker records.
 fn decode_lanes(
     streams: Vec<(Sketch, Vec<SketchEntity>)>,
     bound: &SketchId,
-    lanes: Vec<(&str, (Vec<SketchInputEntity>, Vec<u8>))>,
+    lanes: Vec<(&str, Option<&str>, (Vec<SketchInputEntity>, Vec<u8>))>,
     revolve: bool,
     solid: &SolidEdges,
 ) -> Decoded {
@@ -287,9 +305,9 @@ fn decode_lanes(
     }
     let lanes = lanes
         .into_iter()
-        .map(|(id, (markers, payload))| FeatureInputLane {
+        .map(|(id, configuration, (markers, payload))| FeatureInputLane {
             id: id.into(),
-            configuration: None,
+            configuration: configuration.map(str::to_owned),
             native_payload: payload.into(),
             classes: Vec::new(),
             names: Vec::new(),
@@ -459,12 +477,12 @@ fn a_bound_stream_box_keeps_the_binding_beside_the_marker_box() {
     assert_no_marker_reading_loss(&decoded);
 }
 
-/// A stream circle whose loop has the length of the marker box's loop is
-/// the same loop (`sldprt.md`, marker records against a profile-stream
-/// sketch): the stream circle stays bound, and the marker pass adds no
-/// sketch and charges no loss.
+/// A stream circle whose loop has the length of the marker box's loop keeps
+/// the binding (`sldprt.md`, marker records against a profile-stream
+/// sketch), but its geometry is not the box's: the marker box joins the
+/// model unbound, and its loss states that it adds loops.
 #[test]
-fn a_stream_circle_with_the_marker_loop_adds_no_sketch() {
+fn a_stream_circle_with_the_marker_loop_length_keeps_the_marker_box_unbound() {
     let circle_id = stream_id(0);
     let [width, height] = BOX;
     let radius = 2.0 * (width + height) / std::f64::consts::TAU;
@@ -478,8 +496,8 @@ fn a_stream_circle_with_the_marker_loop_adds_no_sketch() {
     );
     assert_eq!(bound_sketch(&decoded.features), Some(&circle_id));
     assert_eq!(decoded.rebound.as_ref(), Some(&circle_id));
-    assert_no_marker_sketch(&decoded);
-    assert_no_marker_reading_loss(&decoded);
+    assert_marker_box_retained(&decoded);
+    assert!(unbound_note(&decoded).contains("closes loops that the stream sketch does not"));
 }
 
 fn assert_no_marker_sketch(decoded: &Decoded) {
@@ -677,7 +695,10 @@ fn a_marker_sketch_two_lanes_read_alike_is_retained_once() {
     let decoded = decode_lanes(
         vec![stream_sketch(&stream, Some(NAME), &[&sides, &[hole]])],
         &stream,
-        vec![(LANE, box_markers()), ("lane-b", box_markers_in("lane-b"))],
+        vec![
+            (LANE, None, box_markers()),
+            ("lane-b", None, box_markers_in("lane-b")),
+        ],
         true,
         &SolidEdges::default(),
     );
@@ -863,4 +884,253 @@ fn a_read_marker_sketch_off_the_solid_leaves_a_stream_circle_on_it_bound() {
         bound_on(&SolidEdges::default()),
         (switched.clone(), switched)
     );
+}
+
+/// The marker sketches of `decoded`, from any lane.
+fn marker_sketches(decoded: &Decoded) -> Vec<&Sketch> {
+    decoded
+        .sketches
+        .iter()
+        .filter(|sketch| {
+            sketch
+                .id
+                .as_str()
+                .starts_with("sldprt:model:sketch#markers:")
+        })
+        .collect()
+}
+
+/// `markers` with a line-or-circle marker of lane `lane` on a record that
+/// gives it no planar geometry.
+fn with_stray_handle(
+    lane: &str,
+    (mut markers, mut payload): (Vec<SketchInputEntity>, Vec<u8>),
+) -> (Vec<SketchInputEntity>, Vec<u8>) {
+    let stray = u64::try_from(payload.len()).unwrap();
+    payload.extend([0; 16]);
+    let mut handle = SketchInputEntity::new(
+        &format!("{lane}:stray"),
+        lane,
+        99,
+        stray,
+        SketchInputKind::LineOrCircle,
+    );
+    handle.feature_ref = Some("feature-native".into());
+    markers.push(handle);
+    (markers, payload)
+}
+
+/// Another lane's marker sketch of the feature repeats a reading when its
+/// entities, held arc handles among them, have the geometry of the
+/// reading's entities, one for one. Without its held handle, it has one
+/// entity fewer and repeats nothing.
+#[test]
+fn a_marker_reading_with_a_held_arc_handle_repeats_the_other_lanes_reading() {
+    let first = SketchId::mint("sldprt:model:sketch#markers:lane:1").unwrap();
+    let second = SketchId::mint("sldprt:model:sketch#markers:lane-b:1").unwrap();
+    let marker_sketch = |id: &SketchId| Sketch {
+        id: id.clone(),
+        name: None,
+        configuration: None,
+        placement: SketchPlacement::Unresolved {},
+        profiles: SketchProfiles::default(),
+        native_ref: None,
+    };
+    let line = |sketch: &SketchId| {
+        entity(
+            sketch,
+            "line",
+            SketchGeometryDefinition::Line {
+                start: Point2::new(0.0, 0.0),
+                end: Point2::new(5.0, 0.0),
+            },
+        )
+    };
+    let handle = |sketch: &SketchId| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!(
+                "synthetic:test:id#{}-arc",
+                sketch.as_str().rsplit_once('#').map_or("", |(_, key)| key)
+            ))
+            .unwrap(),
+            sketch.clone(),
+            SketchGeometry::native(
+                cadmpeg_core::text::NonBlankString::new(super::ARC_POINTS_PLACEHOLDER).unwrap(),
+            ),
+        )
+        .with_native_ref(Some("arc".into()))
+    };
+    let sketches = vec![marker_sketch(&first)];
+    let read = vec![line(&first)];
+    let mut held = HeldMarkerGeometry::default();
+    held.handles.push(handle(&first));
+    let drawn_entities = [line(&second), handle(&second)];
+    let drawn = drawn_entities
+        .iter()
+        .map(|entity| entity.geometry.definition())
+        .collect::<Vec<_>>();
+    let reading = marker_sketch(&second);
+    assert_eq!(
+        repeated_marker_reading(&sketches, &read, &held, &reading, &drawn, 1)
+            .map(|sketch| &sketch.id),
+        Some(&first)
+    );
+    assert!(repeated_marker_reading(
+        &sketches,
+        &read,
+        &HeldMarkerGeometry::default(),
+        &reading,
+        &drawn,
+        1
+    )
+    .is_none());
+}
+
+/// Two lanes of two configurations that give the same unbound marker
+/// sketch: the model keeps the first lane's sketch with its configuration,
+/// and a loss names the configuration whose statement is dropped.
+#[test]
+fn a_marker_sketch_two_configurations_read_alike_keeps_one_and_names_the_other() {
+    let stream = stream_id(0);
+    let sides = rectangle(&stream);
+    let hole = circle(&stream, "hole", 5.0);
+    let decoded = decode_lanes(
+        vec![stream_sketch(&stream, Some(NAME), &[&sides, &[hole]])],
+        &stream,
+        vec![
+            (LANE, Some("first"), box_markers()),
+            ("lane-b", Some("second"), box_markers_in("lane-b")),
+        ],
+        true,
+        &SolidEdges::default(),
+    );
+    let kept = marker_sketches(&decoded);
+    let [kept] = kept.as_slice() else {
+        panic!("one marker sketch: {kept:?}");
+    };
+    assert_eq!(kept.id, marker_sketch_id());
+    assert_eq!(kept.configuration.as_deref(), Some("first"));
+    unbound_note(&decoded);
+    let dropped = notes(
+        &decoded.losses,
+        SldprtLossCode::SketchMarkerReadingConfigurationDropped,
+    );
+    let [note] = dropped.as_slice() else {
+        panic!("one dropped configuration: {dropped:?}");
+    };
+    assert!(note.starts_with(&format!("sketch {}:", marker_sketch_id())));
+    assert!(note.contains("the statement of configuration second is dropped"));
+}
+
+/// A marker sketch that draws the stream box and a point that ends no curve
+/// joins the model unbound with that point, and its loss states it.
+#[test]
+fn a_free_point_beside_the_stream_box_keeps_the_marker_sketch() {
+    let box_id = stream_id(0);
+    let sides = rectangle(&box_id);
+    let decoded = decode_markers(
+        vec![stream_sketch(&box_id, None, &[&sides])],
+        &box_id,
+        box_markers_with(LANE, &[[0.1, 0.03]], &[]),
+        true,
+    );
+    assert_eq!(bound_sketch(&decoded.features), Some(&box_id));
+    assert!(decoded.entities.iter().any(|entity| {
+        entity.sketch == marker_sketch_id()
+            && matches!(
+                *entity.geometry.definition(),
+                SketchGeometryDefinition::Point { position }
+                    if (position.get().u - 100.0).abs() <= crate::brep::graph::LINEAR_RESOLUTION_MM
+                        && (position.get().v - 30.0).abs() <= crate::brep::graph::LINEAR_RESOLUTION_MM
+            )
+    }));
+    let note = unbound_note(&decoded);
+    assert!(note.contains("draws points that end no curve"));
+    assert!(!note.contains("closes loops"));
+}
+
+/// Two lanes that give the same marker sketch with an entity that has no
+/// planar geometry charge one `sketch.marker-reading-dropped` loss.
+#[test]
+fn a_non_planar_marker_sketch_two_lanes_read_is_dropped_once() {
+    let box_id = stream_id(0);
+    let sides = rectangle(&box_id);
+    let decoded = decode_lanes(
+        vec![stream_sketch(&box_id, None, &[&sides])],
+        &box_id,
+        vec![
+            (LANE, None, with_stray_handle(LANE, box_markers())),
+            (
+                "lane-b",
+                None,
+                with_stray_handle("lane-b", box_markers_in("lane-b")),
+            ),
+        ],
+        true,
+        &SolidEdges::default(),
+    );
+    assert!(marker_sketches(&decoded).is_empty());
+    let dropped = notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingDropped);
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+}
+
+/// Beside a bound profile-stream sketch that is not read, an open marker
+/// sketch with an entity that has no planar geometry is not read either,
+/// as beside a stream sketch that is read; the loss states that the stream
+/// sketch is not read.
+#[test]
+fn a_non_planar_open_marker_sketch_beside_an_unread_stream_is_a_dropped_reading() {
+    let stream = stream_id(0);
+    let (mut markers, mut payload) = box_markers();
+    payload.truncate(usize::try_from(markers[5].offset()).unwrap());
+    markers.truncate(5);
+    let decoded = decode_markers(
+        Vec::new(),
+        &stream,
+        with_stray_handle(LANE, (markers, payload)),
+        true,
+    );
+    assert_eq!(bound_sketch(&decoded.features), Some(&stream));
+    assert_eq!(decoded.rebound.as_ref(), Some(&stream));
+    assert_no_marker_sketch(&decoded);
+    let dropped = notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingDropped);
+    let [note] = dropped.as_slice() else {
+        panic!("one dropped reading: {dropped:?}");
+    };
+    assert!(note.contains("that sketch is not read"));
+    assert!(notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).is_empty());
+}
+
+/// A construction line that only its curve record gives charges
+/// `sketch.listed-line-construction-assumed` in each lane's projection.
+/// The second lane's marker sketch repeats the first's and does not join
+/// the model, so no loss names it.
+#[test]
+fn a_repeated_marker_sketch_leaves_no_loss_that_names_it() {
+    let box_id = stream_id(0);
+    let sides = rectangle(&box_id);
+    let diagonal = [(0, 1, 12)];
+    let decoded = decode_lanes(
+        vec![stream_sketch(&box_id, None, &[&sides])],
+        &box_id,
+        vec![
+            (LANE, None, box_markers_with(LANE, &[], &diagonal)),
+            ("lane-b", None, box_markers_with("lane-b", &[], &diagonal)),
+        ],
+        true,
+        &SolidEdges::default(),
+    );
+    assert_eq!(marker_sketches(&decoded).len(), 1);
+    let assumed = notes(
+        &decoded.losses,
+        SldprtLossCode::SketchListedLineConstructionAssumed,
+    );
+    let [note] = assumed.as_slice() else {
+        panic!("one assumed construction line: {assumed:?}");
+    };
+    assert!(note.contains(marker_sketch_id().as_str()));
+    assert!(decoded
+        .losses
+        .iter()
+        .all(|loss| !loss.message.contains("sketch#markers:lane-b:")));
 }

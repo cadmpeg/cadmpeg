@@ -155,10 +155,14 @@ pub(crate) enum SldprtLossCode {
     /// The marker sketch of a sketch feature stays unbound beside the
     /// profile-stream sketch bound to the feature.
     SketchMarkerReadingUnbound,
-    /// The marker sketch of a sketch feature adds loops or open curves to
-    /// the profile-stream sketch bound to the feature and is not read,
-    /// because one of its entities has no planar geometry.
+    /// The marker sketch of a sketch feature stays unbound beside the
+    /// profile-stream sketch bound to the feature and is not read, because
+    /// one of its entities has no planar geometry.
     SketchMarkerReadingDropped,
+    /// The unbound marker sketch of a sketch feature that one lane gives
+    /// repeats the one another lane of another configuration gives; the
+    /// model keeps one sketch with one configuration.
+    SketchMarkerReadingConfigurationDropped,
     /// A relation point marker whose record form reads a coordinate pair
     /// that holds a nonzero subnormal value gives no relation point.
     SketchPointCoordinatesSubnormal,
@@ -707,6 +711,9 @@ impl SldprtLossCode {
             Self::SketchSecondReading => "sketch.second-reading",
             Self::SketchMarkerReadingUnbound => "sketch.marker-reading-unbound",
             Self::SketchMarkerReadingDropped => "sketch.marker-reading-dropped",
+            Self::SketchMarkerReadingConfigurationDropped => {
+                "sketch.marker-reading-configuration-dropped"
+            }
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
@@ -1001,6 +1008,7 @@ impl SldprtLossCode {
             | Self::SketchMarkerRecordUnread
             | Self::SketchMarkerReadingUnbound
             | Self::SketchMarkerReadingDropped
+            | Self::SketchMarkerReadingConfigurationDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchPointRecordIndexBasisAssumed
@@ -1349,6 +1357,7 @@ impl SldprtLossCode {
             | Self::SketchSecondReading
             | Self::SketchMarkerReadingUnbound
             | Self::SketchMarkerReadingDropped
+            | Self::SketchMarkerReadingConfigurationDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchPointRecordIndexBasisAssumed
@@ -1613,6 +1622,7 @@ mod tests {
                 "sketch.second-reading",
                 "sketch.marker-reading-unbound",
                 "sketch.marker-reading-dropped",
+                "sketch.marker-reading-configuration-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
                 "sketch.plane-binding-assumed",
