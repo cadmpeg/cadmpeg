@@ -1313,6 +1313,30 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
+### EV-55. The shortened face support block of a part of swVersion 10000
+
+**Question.** Which two fields does the face form of the in-context support sequence omit in some parts of `swVersion` 10000?
+
+**Known.** A later part writes, after the gap, eight zero bytes, a u32, twelve bytes (zero bytes, i32 `-1`, zero bytes), three i32 `-12345`, four zero bytes, the version u32 and twelve zero bytes, then four f64 (`sldprt.md` §2.3, `moEndSpec_c`). These parts write two i32 `-12345` and eight zero bytes after the version, eight bytes less. In some of them the twelve bytes after the u32 are zero bytes alone. The reader accepts both forms and keeps the u32 and the omitted fields unread.
+
+**Need.** Save a part of `swVersion` 10000 with an extrusion up to a face, and compare the block with the block of a part saved by a later version.
+
+### EV-56. The shortened handle block of a backed-up reference below 11000
+
+**Question.** Which field does the handle block of a sketch reference with a backed-up copy omit in some parts of `swVersion` 10000?
+
+**Known.** The block holds two i32 `-12345`, four zero bytes and the version u32, then sixteen zero bytes in later parts (`sldprt.md` §2.3). These parts write twelve zero bytes, and a non-zero word follows them. The reader accepts the form.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch that references an edge of a face, and compare the block with the block of a part saved by a later version.
+
+### EV-57. The old form of a context component
+
+**Question.** What do the word after the pointers of a `moContextChainComponent_c` and the 25-byte lead of its referenced entity write in some parts of `swVersion` 10000?
+
+**Known.** A later part writes `00 00 04 00 01 00 00 00` (`05` in place of `04` in some) after the two pointers (`sldprt.md` §2, "In-context references"). Some parts of `swVersion` 10000 write a word of 70 or more in place of the 4. These parts write, after the identifier twice and the version, four zero bytes, u32 `1`, seventeen zero bytes and the object of the referenced entity in place, where a later part writes 24 bytes, sixteen `ff` bytes and 20 bytes. The reader keeps the word and the lead unread and reads the object; the bytes that follow the object of a `moVertexRef_c` are not read.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch on a face of an inserted part, once with an edge and once with a vertex converted as the sketch's reference, and compare the component's word and the bytes after the object.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?
