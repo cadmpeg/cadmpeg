@@ -2416,6 +2416,7 @@ fn build_ir(
         DesignHistoryInput {
             histories: &histories,
             lanes: &lanes,
+            supplemental_lanes: &supplemental_config_lanes,
             pmi_dimensions: &pmi_dimensions,
         },
         scan,
@@ -3862,6 +3863,7 @@ fn build_container_ir(
 struct DesignHistoryInput<'a> {
     histories: &'a [crate::records::FeatureHistory],
     lanes: &'a [crate::records::FeatureInputLane],
+    supplemental_lanes: &'a [crate::records::FeatureInputLane],
     pmi_dimensions: &'a [crate::records::PmiDimension],
 }
 
@@ -3888,6 +3890,7 @@ fn project_design_history(
     let DesignHistoryInput {
         histories,
         lanes,
+        supplemental_lanes,
         pmi_dimensions,
     } = input;
     let length_unit = crate::design_v11::length_unit(scan);
@@ -3898,6 +3901,7 @@ fn project_design_history(
         ctx,
         &mut semantic_projection,
         lanes,
+        supplemental_lanes,
         pmi_dimensions,
         crate::history::configuration::HistoryEnrichment::Read,
         length_unit,

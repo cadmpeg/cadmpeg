@@ -16670,3 +16670,94 @@ type = "bytes[14]"
 source = "spec"
 anchor = "which end with fourteen zero bytes after the version"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "sketch_block_instance"
+kind = "byte"
+section = "2"
+anchor = "The profile's `sgSketch` is followed by one sketch-block instance record for each instance of the sequence."
+size = 256
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs"
+
+[[record.gap]]
+offset = 0
+size = 48
+note = "Sketch-marker prefix and header."
+
+[[record.field]]
+name = "unit"
+offset = 48
+type = "f64"
+source = "spec"
+anchor = "f64 `1` at marker +48"
+
+[[record.field]]
+name = "zero"
+offset = 56
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes at marker +56"
+
+[[record.field]]
+name = "axes"
+offset = 64
+type = "f64[9]"
+source = "spec"
+anchor = "Nine f64 values at marker +64"
+
+[[record.field]]
+name = "identity"
+offset = 136
+type = "u32"
+source = "spec"
+anchor = "The u32 at marker +136"
+
+[[record.field]]
+name = "padding"
+offset = 140
+type = "bytes[4]"
+source = "spec"
+anchor = "the four bytes at marker +140 are padding with no defined value"
+
+[[record.field]]
+name = "origin"
+offset = 144
+type = "f64[3]"
+source = "spec"
+anchor = "Three f64 values at marker +144"
+
+[[record.field]]
+name = "scale"
+offset = 168
+type = "f64"
+source = "spec"
+anchor = "The f64 at marker +168"
+
+[[record.field]]
+name = "mirror"
+offset = 176
+type = "u64"
+source = "spec"
+anchor = "The u64 at marker +176"
+
+[[record.field]]
+name = "centre"
+offset = 184
+type = "f64[3]"
+source = "spec"
+anchor = "Three f64 triples at marker +184, +208, and +232"
+
+[[record.field]]
+name = "maximum"
+offset = 208
+type = "f64[3]"
+source = "spec"
+anchor = "Three f64 triples at marker +184, +208, and +232"
+
+[[record.field]]
+name = "minimum"
+offset = 232
+type = "f64[3]"
+source = "spec"
+anchor = "Three f64 triples at marker +184, +208, and +232"

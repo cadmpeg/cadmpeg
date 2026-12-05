@@ -44,9 +44,7 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedK
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, SketchEntityId};
 use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
@@ -373,12 +371,84 @@ pub(crate) fn project(
         folders_dropped = dropped;
         typed = state(&mut timeline)?;
     }
+    let removed = timeline
+        .features
+        .iter()
+        .enumerate()
+        .filter(|(_, feature)| typed.sketches.block_instances.contains_key(&feature.id))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let mut folders = Vec::new();
+    for mut folder in std::mem::take(&mut timeline.folders) {
+        let kept = timeline
+            .features
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                u32::try_from(*index)
+                    .is_ok_and(|index| index >= folder.first && index <= folder.last)
+                    && !removed.contains(index)
+            })
+            .map(|(index, _)| index - removed.iter().filter(|removed| **removed < index).count())
+            .collect::<Vec<_>>();
+        let (Some(first), Some(last)) = (kept.first(), kept.last()) else {
+            continue;
+        };
+        let (Ok(first), Ok(last)) = (u32::try_from(*first), u32::try_from(*last)) else {
+            continue;
+        };
+        folder.first = first;
+        folder.last = last;
+        folders.push(folder);
+    }
+    timeline.folders = folders;
+    let instances = &typed.sketches.block_instances;
+    let restated = |feature: &FeatureId| instances.contains_key(feature);
+    leave_timeline(
+        restated,
+        &mut timeline.features,
+        &mut typed.configured,
+        &mut typed.active,
+        &mut typed.inferred,
+    );
+    losses.extend(entries.release(restated));
+    let joins = sources
+        .as_ref()
+        .map(|sources| states::between::joins(sources, &timeline.features));
     losses.extend(folders_dropped);
     losses.extend(typed.loss);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);
     losses.extend(typed.sketch_notes);
     losses.extend(typed.operations);
+    for feature in &read.nodes {
+        if typed.sketches.block_instances.contains_key(&feature.id) {
+            continue;
+        }
+        if let crate::design_read::nodes::Role::Instance {
+            block, placement, ..
+        } = &feature.role
+        {
+            let reason = if block.is_none() {
+                "the definition is unresolved"
+            } else if placement.is_none() {
+                "the placement is unresolved"
+            } else if placement.is_some_and(|placement| {
+                let rows = placement.affine_rows();
+                rows[0][0] * rows[1][1] - rows[0][1] * rows[1][0] < 0.0
+            }) {
+                "the mirrored placement has no block-instance representation"
+            } else {
+                "the host sketch entity binding is unresolved"
+            };
+            losses.push(
+                SldprtLossCode::DesignSketchBlockInstanceNative.note(format!(
+                    "{}: the block instance remains native: {reason}.",
+                    feature.id
+                )),
+            );
+        }
+    }
     let mut sketches = typed.sketches;
     let names = typed.names;
     let inferred = typed.inferred;
@@ -680,6 +750,26 @@ pub(crate) fn project(
         shared_point_relations: sketches.single_point,
         annotations: annotations.build(),
     })
+}
+
+/// Drop the features that `gone` names from the timeline's `features` and from each list built
+/// from them before they left it: the features each configuration's lane states, those the active
+/// configuration's lane states, and the fields read as inferred. Each lane list stays aligned with
+/// `features` by position, which `configurations::definitions::project` indexes by.
+fn leave_timeline(
+    gone: impl Fn(&FeatureId) -> bool,
+    features: &mut Vec<Feature>,
+    configured: &mut [configurations::definitions::Stated],
+    active: &mut Vec<Feature>,
+    inferred: &mut Vec<(FeatureId, &'static str)>,
+) {
+    let stays = |feature: &Feature| !gone(&feature.id);
+    features.retain(stays);
+    for lane in configured {
+        lane.features.retain(stays);
+    }
+    active.retain(stays);
+    inferred.retain(|(feature, _)| !gone(feature));
 }
 
 /// The unordered `Group` whose members are `features`, the owners of the
