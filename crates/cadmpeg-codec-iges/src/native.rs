@@ -20,7 +20,7 @@ use crate::graph::{ParameterResolver, ReferenceEdge, ReferenceKind};
 use crate::parameter::{
     connect_node_layout, signal_string_layout, text_node_layout, DefaultTailCount, MacroDataError,
     OverdeclaredCount, ParameterRecord, ResolvedGroups, TextNodeLayout, Token, TokenValue,
-    TrailingPointerAnalysis,
+    TrailingPointerAnalysis, TrailingPointers,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -2194,7 +2194,7 @@ pub(crate) struct NativeStoreInputs<'a, 'b> {
     pub(crate) scan: &'a CardScan<'b>,
     pub(crate) directory: &'a [DirectoryEntry],
     pub(crate) parameters: &'a [ParameterRecord],
-    pub(crate) trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
+    pub(crate) trailing: &'a TrailingPointers,
     pub(crate) structure_admitted: Option<&'a crate::entities::geometry::Projection>,
     pub(crate) sequences: &'a crate::entities::geometry::SourceSequences,
     pub(crate) boundary_vertex_derivations: &'a [BoundaryVertexDerivation],
@@ -2243,11 +2243,12 @@ pub(crate) fn store(
         scan,
         directory,
         parameters,
-        trailing_pointer_analysis,
+        trailing,
         structure_admitted,
         sequences,
         boundary_vertex_derivations,
     } = inputs;
+    let trailing_pointer_analysis = &trailing.analysis;
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(scan.lines.len()),
         "iges_native_entities",
@@ -4608,20 +4609,6 @@ pub(crate) fn store(
             })
         },
     )?;
-    let mut property_owners: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for sequence in by_directory.keys() {
-        let Some(TrailingPointerAnalysis::Unambiguous(groups)) =
-            trailing_pointer_analysis.get(sequence)
-        else {
-            continue;
-        };
-        for property in groups.properties() {
-            let owners = property_owners.entry(*property).or_default();
-            if owners.last() != Some(sequence) {
-                owners.push(*sequence);
-            }
-        }
-    }
     let product_properties = collect_native_items(
         directory
             .iter()
@@ -4640,7 +4627,8 @@ pub(crate) fn store(
                     .and_then(|record| record.string(2))
                     .map(|bytes| NativeBytes::from(bytes.to_vec())),
                 owners: native_entity_ids(
-                    property_owners
+                    trailing
+                        .property_owners
                         .get(&entry.sequence)
                         .into_iter()
                         .flatten()
@@ -4975,7 +4963,8 @@ pub(crate) fn store(
             form: entry.form,
             declared_value_count: record.integer(1),
             owners: native_entity_ids(
-                property_owners
+                trailing
+                    .property_owners
                     .get(&entry.sequence)
                     .into_iter()
                     .flatten()
@@ -4994,7 +4983,8 @@ pub(crate) fn store(
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
             let count = overdeclared_counts.counted_tail(entry.sequence, record, end, 1, 3);
             let owners = native_entity_ids(
-                property_owners
+                trailing
+                    .property_owners
                     .get(&entry.sequence)
                     .into_iter()
                     .flatten()
