@@ -9,7 +9,7 @@ pub(crate) const PARAMETER_VALUE: f64 = 0.025;
 /// The map count the synthetic `Config-0` stream ends at.
 const CONFIGURATION_MAP_COUNT: u32 = 9;
 
-fn declaration(name: &str) -> Vec<u8> {
+pub(crate) fn declaration(name: &str) -> Vec<u8> {
     let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
     bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
     bytes.extend_from_slice(name.as_bytes());
@@ -31,6 +31,44 @@ pub(crate) fn parameter_prefix() -> Vec<u8> {
     body.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
     body.extend_from_slice(&[0, 0]);
     body
+}
+
+/// Bytes after a named feature object that a read of the object must not
+/// consume.
+pub(crate) const AFTER_NAMED_OBJECT: [u8; 4] = [0xaa; 4];
+
+/// A named feature object with no children (§2.3): the name object `A`
+/// (the class tag `0x8001`), the named-object header with its closing empty
+/// `CString` when `header_string`, the feature-object block, and a block tail
+/// that holds the u32 at +60 when `tail_u32_60`, then
+/// [`AFTER_NAMED_OBJECT`].
+pub(crate) fn named_feature_object(header_string: bool, tail_u32_60: bool) -> Vec<u8> {
+    let mut bytes = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00];
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&[0, 0x40]);
+    bytes.extend_from_slice(&77_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    if header_string {
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+    }
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(&[0; 35]);
+    bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend_from_slice(&[0, 0xff, 0xff, 0, 0, 1]);
+    bytes.extend_from_slice(&[0xff; 8]);
+    bytes.extend_from_slice(&[0, 0, 0x80, 0xbf]);
+    bytes.extend_from_slice(&[0; 24]);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&[2, 0]);
+    bytes.extend_from_slice(&[0; 4]);
+    if tail_u32_60 {
+        bytes.extend_from_slice(&[0; 4]);
+    }
+    bytes.extend_from_slice(&AFTER_NAMED_OBJECT);
+    bytes
 }
 
 /// The 35-byte trailer of a driving scalar with no tolerance and no
@@ -240,4 +278,38 @@ pub(crate) fn sldprt_with_archive_parameter() -> Vec<u8> {
 /// A part whose archive walk stops at an unknown inline class.
 pub(crate) fn sldprt_with_stopped_archive_walk() -> Vec<u8> {
     sldprt_with_resolved_features(&stopped_resolved_features_stream())
+}
+
+pub(crate) fn compact_mirror_plane_tail() -> Vec<u8> {
+    let mut bytes = 0_u16.to_le_bytes().to_vec();
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(71_u32.to_le_bytes());
+    bytes.extend([0; 16]);
+    for _ in 0..2 {
+        bytes.extend((-12345_i32).to_le_bytes());
+    }
+    bytes.extend([0; 16]);
+    for value in [-2.0_f64, 2.0, -3.0, 3.0, 0.25, 0.5, 0.75, 0.0, 0.0, 1.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(1);
+    for value in [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.25, 0.5, 0.75, 1.0,
+    ] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0; 21]);
+    bytes
+}
+
+pub(crate) fn compact_mirror_plane_component() -> Vec<u8> {
+    let mut bytes = declaration("moUnitComponent_c");
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend([0; 41]);
+    bytes.extend(101_u32.to_le_bytes());
+    bytes.extend(303_u32.to_le_bytes());
+    bytes.extend(compact_mirror_plane_tail());
+    bytes
 }
