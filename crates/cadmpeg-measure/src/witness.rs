@@ -154,16 +154,23 @@ impl<'ir> WitnessInput<'_, 'ir> {
     }
 
     /// Keep the votes that `tangent` asks of `pending` faces against their
-    /// neighbours established now, computed on worker threads. Each vote runs
-    /// under a full face slice from the context's current state; a vote whose
-    /// slice or session refused nothing is kept, and `vote_of` repays its work
-    /// exactly where computing it again would charge it.
+    /// neighbours established now, computed on worker threads while the pass
+    /// can fund a full face slice. Each vote runs under a full face slice
+    /// from the context's current state; a vote whose slice or session
+    /// refused nothing is kept, and `vote_of` repays its work exactly where
+    /// computing it again would charge it.
     fn prefill_tangent_votes(
         &self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
         pending: &[&'ir str],
         votes: &mut Votes<'ir>,
     ) {
+        // A pass short of a full face slice repays only the prefilled votes
+        // that fit what it has left, and a spent pass none; every vote it
+        // cannot repay is computed again.
+        if self.pass.remaining() < self.pass.face_limit() {
+            return;
+        }
         let mut asked = BTreeSet::new();
         let jobs: Vec<_> = pending
             .iter()
