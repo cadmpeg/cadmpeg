@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Display tessellation of cadmpeg B-rep faces.
+//! Display tessellation for B-rep faces in [`cadmpeg_ir::CadIr`].
 //!
-//! [`Tessellator`] reads a [`cadmpeg_ir::CadIr`] and triangulates one face
-//! at a time. Each face's loops become polylines in the parameter plane of
-//! its surface: from the coedge pcurves when the model has them, otherwise
-//! by inverting samples of the edge curves onto the surface. Edge samples are
-//! shared by every face that uses the edge, so adjacent faces meet at the
-//! same points. The trimmed parameter domain is triangulated and refined
-//! until the chordal deviation and normal-angle limits of [`Options`] hold.
+//! [`Tessellator`] triangulates each face in its surface parameter space;
 //! [`Tessellator::faces`] meshes several faces on worker threads.
-//!
-//! The result also carries each coedge's directed parameter-space polyline,
-//! a derived pcurve, and the largest distance between a boundary point and
-//! the surface.
+//! Loops are built from coedge pcurves when valid, falling back to inverted
+//! edge-curve samples shared across adjacent faces. Triangulation refines
+//! until the chordal deviation and normal-angle bounds of [`Options`] hold.
+//! Each [`FaceMesh`] also carries directed parameter-space [`CoedgeTrace`]
+//! polylines and the maximum boundary-to-surface deviation.
 //!
 //! ```
 //! use cadmpeg_tessellate::{Options, Tessellator};

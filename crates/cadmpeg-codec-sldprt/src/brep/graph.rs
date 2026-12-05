@@ -5005,6 +5005,7 @@ fn decode_graph_inner(
                                     [first, second],
                                     blend.signed_radius,
                                     &vertices,
+                                    &carriers.solved_spines,
                                 )? {
                                     Ok(fit) => Some(blend_surface::BlendCache {
                                         surface: fit.surface,
