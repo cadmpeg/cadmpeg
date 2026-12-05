@@ -41,6 +41,7 @@ use crate::reader::topology::InputState;
 
 mod dressup;
 pub(in crate::reader::design) mod picks;
+mod solid;
 
 use picks::{pick, selection};
 
@@ -122,7 +123,7 @@ fn family(kind: &str) -> Option<OperationFamily> {
         "moveFace" => OperationFamily::MoveFaces,
         "deleteFace" => OperationFamily::DeleteFaces,
         "replaceFace" => OperationFamily::ReplaceFaces,
-        "fill" => OperationFamily::BoundaryFill,
+        "fill" | "enclose" => OperationFamily::BoundaryFill,
         "helix" => OperationFamily::Curve,
         _ => return None,
     })
@@ -207,6 +208,11 @@ pub(super) fn project(
             Some("sweep") => Some(sweep(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
             Some("booleanBodies") => Some(combine(source, context)),
+            Some("deleteBodies") => Some(solid::delete(source)),
+            Some("transform") => Some(solid::transform(source, context)),
+            Some("mirror") => Some(solid::mirror(source)),
+            Some("thicken") => Some(solid::thicken(source, context)),
+            Some("draft" | "rib" | "enclose") => Some(solid::unmapped(source)),
             Some("importDerived") => Some(linked(source)),
             _ => None,
         };
@@ -293,11 +299,14 @@ fn unresolved(source: &Source<'_>, refusal: Refusal) -> Fallback {
 
 fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusal) -> Fallback {
     let operation = family_operation(source, family);
-    let code = if matches!(operation, FeatureOperation::Unresolved { .. }) {
-        OnshapeLossCode::DesignOperationUnresolved
-    } else {
-        OnshapeLossCode::DesignOperationNative
-    };
+    let code =
+        if let Some(code) = solid::loss(source.kind()).filter(|_| refusal.cause == Cause::Form) {
+            code
+        } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
+            OnshapeLossCode::DesignOperationUnresolved
+        } else {
+            OnshapeLossCode::DesignOperationNative
+        };
     Fallback {
         operation,
         refusal: Some(Box::new((refusal, code))),
