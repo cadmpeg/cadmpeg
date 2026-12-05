@@ -484,3 +484,29 @@ record is ignored and the earlier record defines the reference, and the
 later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
+
+### Surface feature parameters
+
+`offsetSurface` stores the query list `surfacesAndFaces`, the length `offset`,
+and the Boolean `oppositeDirection`. The operation creates a sheet copy. The
+signed offset follows the oriented face normal; `oppositeDirection` reverses
+its sign.
+
+`extendSurface` stores `entities` and `tangentPropagation`. `endCondition`
+selects the extension bound. `BLIND` uses `extendDistance` and
+`oppositeDirection`. Target bounds use `targetPart`, `targetFace`, or
+`targetVertex`; `hasOffset`, `offset`, and `offsetOppositeDirection` state a
+target offset. `maintainCurvature` selects the continuation control.
+
+`fill` stores an `edges` array. Each item has `entities`, `continuity`, and
+`adjacentFaces`. `addGuides` enables `guideEntities`. `constraintMode` and
+`sampleSize` control the fit. `boundarySurface` stores `uProfilesArray` and
+`vProfilesArray`; each item holds profile entities, an end condition, a
+magnitude, a reference, and a direction. `ruledSurface` stores `edges`,
+`ruledType`, direction and angle controls, `distance`, `referenceFaces`, and
+`vertexOverrides`. Overrides carry a vertex, direction, angle, boundary, and
+distance controls. `cornerType` selects the corner treatment.
+
+Surface extrusion and revolution use `bodyType: SURFACE` and
+`surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
+`defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.

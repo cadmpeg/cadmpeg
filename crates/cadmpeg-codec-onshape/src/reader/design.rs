@@ -164,6 +164,11 @@ impl<'a> Source<'a> {
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "offsetSurface"
+                        | "extendSurface"
+                        | "fill"
+                        | "boundarySurface"
+                        | "ruledSurface"
                 )
             )
     }
@@ -310,6 +315,8 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("tipAngle", "TipAngle", Angle),
         ],
         Some("shell") => &[("thickness", "Thickness", Length)],
+        Some("offsetSurface") => &[("offset", "OffsetDistance", Length)],
+        Some("extendSurface") => &[("extendDistance", "ExtendDistance", Length)],
         Some("sweep") => &[
             ("angle", "TwistAngle", Angle),
             ("turns", "TwistTurns", Scalar),
