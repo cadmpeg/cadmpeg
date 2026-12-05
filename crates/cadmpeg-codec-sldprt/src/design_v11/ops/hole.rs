@@ -492,12 +492,14 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             });
         }
     }
-    match reader
-        .record
-        .properties
-        .get("EndCondition")
-        .map(String::as_str)
-    {
+    let end_condition = reader.record.properties.get("EndCondition");
+    if end_condition.is_none() && extent.is_some() {
+        reader.unread("the end condition of a hole");
+        if !matches!(extent, Some(Limit::ThroughAll)) {
+            reader.inferred("definition.operation.value.extent");
+        }
+    }
+    match end_condition.map(String::as_str) {
         Some("ThroughAll") => extent = Some(Limit::ThroughAll),
         None | Some("Blind") => {
             if let Some(depth) = reader.named_size("Depth", &LENGTH, |value| {
@@ -524,13 +526,39 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if start.is_none() {
         reader.unread("the start face of a hole");
     }
+    let mut standard = None;
+    let mut conflicting_standard = false;
+    for lane in reader.context.read.lanes {
+        let ranges = crate::resolved_features::holes::feature_object_byte_ranges(
+            reader.context.read.histories,
+            lane,
+        );
+        let Some(&(_, start, end)) = ranges.get(reader.record.id.as_str()) else {
+            continue;
+        };
+        let Some(value) =
+            crate::resolved_features::holes::catalog::read(&lane.native_payload[start..end])
+        else {
+            continue;
+        };
+        if standard.as_ref().is_some_and(|previous| previous != &value) {
+            conflicting_standard = true;
+        }
+        standard = Some(value);
+    }
+    if conflicting_standard {
+        standard = None;
+    }
+    if standard.is_none() {
+        reader.unread("the catalogue designation of a hole");
+    }
     FeatureOperation::Hole(Box::new(Hole {
         positions,
         start,
         direction,
         shape,
         extent,
-        standard: None,
+        standard,
         thread,
         targets: Some(Targets::unread(Anchor::Input)),
         series: Vec::new(),
