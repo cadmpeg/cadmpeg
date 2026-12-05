@@ -208,6 +208,43 @@ fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
 }
 
 #[test]
+fn a_budget_full_of_its_own_state_admits_what_fits_and_evicts_in_the_next_state() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let calls = Cell::new(0);
+    let solve = |word: u64, bytes: u64| {
+        let mut key = InputKey::default();
+        key.add([word].into_iter()).unwrap();
+        replay.fit(
+            &ctx,
+            &replay.sections,
+            Some(key),
+            || {
+                calls.set(calls.get() + 1);
+                Ok(None)
+            },
+            |_| Some(bytes),
+        )
+    };
+    let large = CACHE_BYTES / 16 * 5;
+    for word in 0..3 {
+        solve(word, large).unwrap();
+    }
+    solve(3, CACHE_BYTES / 8).unwrap();
+    solve(4, 1024).unwrap();
+    let solved = calls.get();
+    solve(4, 1024).unwrap();
+    assert_eq!(calls.get(), solved);
+    solve(3, CACHE_BYTES / 8).unwrap();
+    assert_eq!(calls.get(), solved + 1);
+    replay.next_state();
+    solve(3, CACHE_BYTES / 8).unwrap();
+    solve(3, CACHE_BYTES / 8).unwrap();
+    assert_eq!(calls.get(), solved + 2);
+}
+
+#[test]
 fn a_memoized_key_is_charged_for_its_words_only() {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);

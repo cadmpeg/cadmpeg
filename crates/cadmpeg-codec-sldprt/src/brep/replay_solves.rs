@@ -73,6 +73,9 @@ struct Budget {
     /// The ordinal of the state being decoded. A full budget evicts the
     /// entries of the state that used them least recently.
     state: Cell<u64>,
+    /// The state whose own entries fill the budget. Until the next state it
+    /// has no entry to evict.
+    exhausted: Cell<Option<u64>>,
 }
 
 struct Memo<T>(HashMap<InputKey, Entry<T>>);
@@ -600,11 +603,15 @@ impl Budget {
         }
         let state = self.state.get();
         while self.entries.get() >= CACHE_ENTRIES || self.bytes.get() > CACHE_BYTES - bytes {
+            if self.exhausted.get() == Some(state) {
+                return false;
+            }
             let Some(oldest) = group
                 .iter()
                 .filter_map(|memo| memo.oldest_before(state))
                 .min()
             else {
+                self.exhausted.set(Some(state));
                 return false;
             };
             for memo in group {
