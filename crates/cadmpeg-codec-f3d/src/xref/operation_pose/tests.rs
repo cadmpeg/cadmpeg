@@ -121,10 +121,10 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
         parse(&path_ordinal_frame(&[10], 1, &[7])).map(|pose| pose.target_record_index),
         Some(10)
     );
-    // An empty path, a two-reference path, and a null placement stay native.
+    // Empty paths and null placements stay native.
     for refused in [
         path_ordinal_frame(&[], 0, &[]),
-        path_ordinal_frame(&[12, 10], 2, &[1, 2]),
+        path_ordinal_frame(&[12, 10, 11], 3, &[1, 2, 3]),
         path_ordinal_frame(&[0], 1, &[1]),
     ] {
         assert!(parse(&refused).is_none());
@@ -132,6 +132,66 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
         register(&ctx, &mut table, stream, &refused, Some(4)).unwrap();
         assert!(table.poses.is_empty());
         assert_eq!(table.native, 1);
+    }
+}
+
+#[test]
+fn version_4_paths_project_the_final_matrix_in_the_named_frame() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    for path in [vec![10], vec![12, 10]] {
+        let (mut ir, _) = model();
+        ir.model.occurrences.truncate(1);
+        let mut outer = ir.model.occurrences[0].clone();
+        outer.id = "f3d:model:occurrence#outer".try_into().unwrap();
+        outer.transform = Transform::affine([
+            [1.0, 0.0, 0.0, 40.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]);
+        let mut outer_reference = reference();
+        outer_reference.id = "f3d:xref:reference#1-occurrence-1".into();
+        outer_reference.ordinal = 1;
+        outer_reference.occurrence_ordinal = 1;
+        outer.native_ref = cadmpeg_ir::native::native_record_id(&outer_reference.id);
+        ir.model.occurrences.push(outer);
+        outer_reference
+            .placement_source
+            .as_mut()
+            .unwrap()
+            .carrier_record_index = 12;
+        let inner_reference = reference();
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(
+                &ctx,
+                "xref_references",
+                &[inner_reference.clone(), outer_reference],
+            )
+            .unwrap();
+        let mut occurrences = ir.model.occurrences.clone();
+        ir.model.product_definitions = crate::tree::owned_by(&mut occurrences, &[Some(1), None]);
+        ir.model.occurrences = occurrences;
+        let ordinals = if path.len() == 1 { vec![7] } else { vec![7, 8] };
+        let body = path_ordinal_frame(&path, u32::try_from(path.len()).unwrap(), &ordinals);
+        let parsed = parse(&body).unwrap();
+        assert_eq!(parsed.target_record_index, 10);
+        let mut table = OperationTables::default();
+        register(&ctx, &mut table, "Design/BulkStream.dat", &body, Some(4)).unwrap();
+        assert_eq!(table.native, 0);
+        let pose = table.poses.into_values().next().unwrap().unwrap();
+        let poses = BTreeMap::from([(inner_reference.id, pose)]);
+        project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut Vec::new()).unwrap();
+        let mut expected = crate::design::components::neutral_transform(parsed.matrix)
+            .unwrap()
+            .rows();
+        if path.len() == 1 {
+            expected[0][3] -= 40.0;
+        }
+        assert_eq!(ir.model.occurrences[0].transform.unwrap().rows(), expected);
+        assert_eq!(
+            ir.model.occurrences[1].transform.unwrap().rows()[0][3],
+            40.0
+        );
     }
 }
 
@@ -256,6 +316,7 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
                 frame: body,
                 carrier: 20,
                 source_root_record_index: 3,
+                outer_record_index: None,
                 path_ordinal: None,
                 table_version: Some(1),
             },
