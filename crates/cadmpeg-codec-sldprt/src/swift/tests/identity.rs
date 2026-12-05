@@ -289,6 +289,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
         unstated: None,
     };
     let face = Face {
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint("sldprt:brep:face#22").expect("identity grammar"),
         shell: ShellId::mint("sldprt:brep:shell#1").expect("identity grammar"),
         surface: SurfaceId::mint("sldprt:brep:surf#22").expect("identity grammar"),

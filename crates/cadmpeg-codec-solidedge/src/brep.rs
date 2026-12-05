@@ -1198,6 +1198,7 @@ pub(crate) fn project(
             )));
         }
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id,
             shell: shell_id(stream, face.shell),
             surface,

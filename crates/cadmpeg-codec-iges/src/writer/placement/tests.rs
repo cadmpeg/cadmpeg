@@ -41,6 +41,7 @@ fn polygonal_sheet(transform: Option<Transform>) -> CadIr {
         source_object: None,
     });
     geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: FaceId::try_from(id("face")).expect("identity grammar"),
         shell: ShellId::try_from(id("shell")).expect("identity grammar"),
         surface: SurfaceId::try_from(id("surface")).expect("identity grammar"),

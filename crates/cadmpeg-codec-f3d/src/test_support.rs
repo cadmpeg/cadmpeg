@@ -62,6 +62,7 @@ pub(crate) fn parameter_frame_given_up(loss: &cadmpeg_ir::report::loss::LossNote
 /// A face of `shell` with no loop, on a surface id the fixture need not hold.
 pub(crate) fn bare_face(id: &str, shell: &str) -> cadmpeg_ir::topology::Face {
     cadmpeg_ir::topology::Face {
+        non_boundary_wires: Vec::new(),
         id: cadmpeg_ir::ids::FaceId::mint(id).expect("identity grammar"),
         shell: cadmpeg_ir::ids::ShellId::mint(shell).expect("identity grammar"),
         surface: cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#bare")

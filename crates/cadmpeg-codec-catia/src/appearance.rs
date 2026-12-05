@@ -430,6 +430,7 @@ mod tests {
         });
         for index in 0..face_count {
             ir.geometry.faces.push(Face {
+                non_boundary_wires: Vec::new(),
                 id: FaceId::mint(format!("catia:standard:face#{index}")).expect("identity grammar"),
                 shell: ShellId::mint("catia:test:shell#shell").expect("identity grammar"),
                 surface: SurfaceId::mint(format!("catia:test:surface#surface-{index}"))

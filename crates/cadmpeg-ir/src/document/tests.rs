@@ -493,8 +493,12 @@ fn parser_rejects_unsupported_missing_and_non_string_versions() {
             "unsupported ir_version \"9\"",
         ),
         (
-            Some(serde_json::Value::String("12".into())),
-            "unsupported ir_version \"12\"",
+            Some(serde_json::Value::String("11".into())),
+            "unsupported ir_version \"11\"",
+        ),
+        (
+            Some(serde_json::Value::String("13".into())),
+            "unsupported ir_version \"13\"",
         ),
         (
             Some(serde_json::Value::String("37".into())),

@@ -451,6 +451,7 @@ fn untrimmed_surface_curve() -> CadIr {
         ),
     });
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: "test:model:face#face".try_into().expect("valid identity"),
         shell: "test:model:shell#shell".try_into().expect("valid identity"),
         surface: "test:model:surface#surface"

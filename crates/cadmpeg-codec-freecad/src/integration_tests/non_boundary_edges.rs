@@ -150,10 +150,30 @@ fn assert_closed_cylinder(brep: &str) {
         .iter()
         .filter(|loss| loss.code == incidence_loss)
         .collect();
-    assert_eq!(losses.len(), 1);
+    assert!(losses.is_empty());
+    let wires: Vec<_> = ir
+        .geometry
+        .faces
+        .iter()
+        .flat_map(|face| &face.non_boundary_wires)
+        .collect();
+    assert_eq!(wires.len(), 1);
+    assert!(!wires[0].edges.is_empty());
+    assert!(wires[0].edges.iter().all(|use_| &use_.edge == wire_edge));
+    assert!(wires[0]
+        .edges
+        .iter()
+        .enumerate()
+        .all(|(index, use_)| index == 0
+            || wires[0].edges[index - 1].source_order < use_.source_order));
     let plan = cadmpeg_codec_step::StepCodec::default()
         .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("ap214")))
         .expect("closed cylinder STEP plan");
+    assert!(plan
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "export/face.non-boundary-uses-omitted"));
     assert!(plan
         .report()
         .losses
@@ -218,6 +238,21 @@ fn an_internal_use_of_a_boundary_edge_keeps_one_edge_owner() {
     assert_valid_document(decoded.ir());
     assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Solid);
     assert_eq!(decoded.ir().geometry.edges.len(), 3);
+    let use_ = &decoded
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .find(|face| !face.non_boundary_wires.is_empty())
+        .unwrap()
+        .non_boundary_wires[0]
+        .edges[0];
+    assert!(decoded
+        .ir()
+        .geometry
+        .coedges
+        .iter()
+        .any(|coedge| coedge.edge == use_.edge));
     assert!(decoded.ir().geometry.shells[0]
         .wire_edges()
         .next()
@@ -232,4 +267,81 @@ fn a_face_root_keeps_its_internal_edge_as_shell_wire_geometry() {
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
     assert_eq!(decoded.ir().geometry.loops.len(), 1);
     assert_eq!(decoded.ir().geometry.shells[0].wire_edges().count(), 1);
+    assert_eq!(
+        decoded.ir().geometry.faces[0].non_boundary_wires[0]
+            .edges
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn non_boundary_uses_keep_roles_order_pcurves_and_mixed_loop_links() {
+    use cadmpeg_ir::topology::{NonBoundaryRole, UseOrientation};
+    let decoded = decode(CYLINDER);
+    let face = decoded
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .find(|face| !face.non_boundary_wires.is_empty())
+        .unwrap();
+    let wire = &face.non_boundary_wires[0];
+    assert_eq!(wire.source_order, 1);
+    assert_eq!(wire.orientation, UseOrientation::Forward);
+    assert!(wire.boundary_loop.is_none());
+    let edge = &wire.edges[0];
+    assert_eq!(edge.source_order, 0);
+    assert_eq!(edge.orientation, UseOrientation::Internal);
+    assert_eq!(edge.role, NonBoundaryRole::Internal);
+    assert_eq!(edge.pcurves.len(), 1);
+    let range = edge.pcurves[0]
+        .parameter_range
+        .as_ref()
+        .unwrap()
+        .endpoints();
+    assert_eq!(range, [0.0, 1.0]);
+    let external = decode(&CYLINDER.replace("i10 0", "e10 0"));
+    let use_ = external
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .flat_map(|face| &face.non_boundary_wires)
+        .flat_map(|wire| &wire.edges)
+        .next()
+        .unwrap();
+    assert_eq!(use_.role, NonBoundaryRole::External);
+    assert_eq!(use_.orientation, UseOrientation::External);
+    let repeated = decode(&CYLINDER.replace("i10 0 *", "i10 0 i10 0 *"));
+    let wire = repeated
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .flat_map(|face| &face.non_boundary_wires)
+        .next()
+        .unwrap();
+    assert_eq!(wire.edges.len(), 2);
+    assert_eq!(wire.edges[0].edge, wire.edges[1].edge);
+    assert_eq!(wire.edges[1].source_order, 1);
+    let mixed = decode(
+        &CYLINDER
+            .replace("-12 0 -11 0 *", "-12 0 i10 0 -11 0 *")
+            .replace("+7 0 +6 2", "+7 0"),
+    );
+    let face = mixed
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .find(|face| !face.non_boundary_wires.is_empty())
+        .unwrap();
+    let wire = &face.non_boundary_wires[0];
+    assert_eq!(wire.source_order, 0);
+    assert_eq!(wire.edges[0].source_order, 3);
+    assert!(face
+        .loops
+        .stated()
+        .any(|id| Some(id) == wire.boundary_loop.as_ref()));
 }

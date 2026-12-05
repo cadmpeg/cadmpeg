@@ -2156,6 +2156,7 @@ fn attach_closed_two_edge_face(
     });
     admission.charge()?;
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face_id.clone(),
         shell: shell_id.clone(),
         surface: surface_id,
@@ -4793,6 +4794,7 @@ mod tests {
             let coedge_id = CoedgeId::mint(format!("catia:test:coedge#coedge%23{side}"))
                 .expect("identity grammar");
             ir.geometry.faces.push(Face {
+                non_boundary_wires: Vec::new(),
                 id: face_id.clone(),
                 shell: ShellId::mint("catia:test:shell#shell".to_string())
                     .expect("identity grammar"),

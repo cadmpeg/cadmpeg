@@ -338,6 +338,7 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
             source_carriers.admit_face(
                 ir,
                 Face {
+                    non_boundary_wires: Vec::new(),
                     id: cap_face.clone(),
                     shell: shell_id.clone(),
                     surface: cap_surface,
@@ -409,6 +410,7 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
         source_carriers.admit_face(
             ir,
             Face {
+                non_boundary_wires: Vec::new(),
                 id: side_face.clone(),
                 shell: shell_id.clone(),
                 surface: side_surface,

@@ -160,7 +160,7 @@ pub(crate) enum FreecadLossCode {
     PcurveLocationAmbiguous,
     /// Native topology remains retained when location identity expansion reaches its local cap.
     TopologyLocationIdentityBounded,
-    /// Non-boundary edge geometry transfers with its face incidence retained natively.
+    /// Non-boundary face-to-shell or shell-to-region roles remain native.
     TopologyNonBoundaryIncidenceRetained,
     /// A face with no boundary wire on a plane, cylinder, or cone is stated partial.
     TopologyFaceBoundaryUnstated,

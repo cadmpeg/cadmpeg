@@ -696,6 +696,9 @@ pub struct Face {
     /// Boundary loops. Classification lives here so a loop cannot disagree
     /// with face membership.
     pub loops: FaceLoops,
+    /// Ordered face-owned non-boundary wire uses.
+    #[serde(default)]
+    pub non_boundary_wires: Vec<FaceWireUse>,
     /// Optional display name.
     #[serde(
         default,
@@ -722,6 +725,73 @@ impl Face {
     pub fn loop_role(&self, id: &LoopId) -> LoopBoundaryRole {
         self.loops.role(id)
     }
+}
+
+/// Orientation of a topological use.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum UseOrientation {
+    /// Use follows the carrier.
+    Forward,
+    /// Use opposes the carrier.
+    Reversed,
+    /// Use lies inside its owner.
+    Internal,
+    /// Use lies outside its owner.
+    External,
+}
+
+/// Role of an edge use outside the boundary.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum NonBoundaryRole {
+    /// Incidence inside the face.
+    Internal,
+    /// Incidence outside the face.
+    External,
+}
+
+/// One wire traversal containing non-boundary edge uses.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FaceWireUse {
+    /// Zero-based wire position in the source face.
+    pub source_order: usize,
+    /// Orientation of the containing wire use.
+    pub orientation: UseOrientation,
+    /// Boundary loop of a mixed wire.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_boundary_loop"
+    )]
+    pub boundary_loop: Option<LoopId>,
+    /// Non-boundary uses in source order, including repeated uses.
+    pub edges: Vec<FaceEdgeUse>,
+}
+
+/// A placed edge's non-boundary incidence on a face.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FaceEdgeUse {
+    /// Placed edge carrier.
+    pub edge: EdgeId,
+    /// Effective face incidence.
+    pub role: NonBoundaryRole,
+    /// Edge orientation within the wire.
+    pub orientation: UseOrientation,
+    /// Zero-based edge position in the source wire.
+    pub source_order: usize,
+    /// Ordered parameter-space uses on the owning face surface.
+    pub pcurves: Vec<PcurveUse>,
 }
 
 /// Face loop ids in one of the states a source can state.
@@ -2963,3 +3033,5 @@ cadmpeg_core::named_optional_field!(
 mod identity_rewrite;
 
 mod serialization;
+
+cadmpeg_core::named_optional_field!(deserialize_boundary_loop, LoopId, "boundary_loop");

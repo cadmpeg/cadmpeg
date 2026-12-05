@@ -184,6 +184,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         FaceId::mint("test:model:entity#blind-cylinder-face").expect("identity grammar");
     let cap_face = FaceId::mint("test:model:entity#blind-cap-face").expect("identity grammar");
     geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: cylinder_face.clone(),
         shell: ShellId::mint("test:model:entity#blind-shell").expect("identity grammar"),
         surface: cylinder_surface,
@@ -194,6 +195,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         tolerance: None,
     });
     geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: cap_face.clone(),
         shell: ShellId::mint("test:model:entity#blind-shell").expect("identity grammar"),
         surface: cap_surface,
@@ -305,6 +307,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         .is_none());
         let mut duplicate_cap = ir.clone();
         duplicate_cap.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: FaceId::mint("test:model:entity#blind-duplicate-cap-face")
                 .expect("identity grammar"),
             shell: ShellId::mint("test:model:entity#blind-shell").expect("identity grammar"),
@@ -438,6 +441,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             };
         let mut add_face = |id: &str, surface: SurfaceId, sense: Sense, loops: Vec<LoopId>| {
             geometry.faces.push(Face {
+                non_boundary_wires: Vec::new(),
                 id: FaceId::mint(format!("test:model:entity#{id}")).expect("identity grammar"),
                 shell: ShellId::mint("test:model:entity#shell").expect("identity grammar"),
                 surface,

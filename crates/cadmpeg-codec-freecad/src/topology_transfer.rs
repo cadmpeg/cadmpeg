@@ -159,7 +159,14 @@ pub(crate) fn transfer(
         starts.keep_first(ir, payload, losses);
     }
     close_radial_rings(&mut ir.geometry.coedges);
-    let referenced_pcurves = referenced_pcurve_ids(&ir.geometry.coedges);
+    let mut referenced_pcurves = referenced_pcurve_ids(&ir.geometry.coedges);
+    for face in &ir.geometry.faces {
+        for wire in &face.non_boundary_wires {
+            for edge in &wire.edges {
+                referenced_pcurves.extend(edge.pcurves.iter().map(|use_| &use_.pcurve));
+            }
+        }
+    }
     ir.geometry
         .pcurves
         .retain(|pcurve| referenced_pcurves.contains(&pcurve.id));
@@ -811,6 +818,14 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         parent: Located,
         reversed: bool,
     ) -> Result<Vec<ShellId>, CodecError> {
+        if !is_boundary(shell_use.orientation) {
+            self.losses.push(
+                FreecadLossCode::TopologyNonBoundaryIncidenceRetained.note(format!(
+                    "shell shape {} retains its non-boundary region role natively",
+                    shell_use.shape
+                )),
+            );
+        }
         let transform = self.compose(parent, self.location(shell_use.location)?)?;
         self.append_shell_shape(
             ctx,
@@ -959,7 +974,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
     }
 
     fn face_components(
-        &self,
+        &mut self,
         ctx: &DecodeContext<'_>,
         face_uses: &[&TextShapeUse],
         parent: Located,
@@ -969,6 +984,15 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         }
         let mut connectivity = Vec::new();
         for face_use in face_uses {
+            if !is_boundary(face_use.orientation) {
+                self.losses
+                    .push(
+                        FreecadLossCode::TopologyNonBoundaryIncidenceRetained.note(format!(
+                            "face shape {} retains its non-boundary shell role natively",
+                            face_use.shape
+                        )),
+                    );
+            }
             let face_transform = self.compose(parent, self.location(face_use.location)?)?;
             let face = self.shape(face_use.shape)?;
             let mut keys = HashSet::new();
@@ -1021,6 +1045,14 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         reversed: bool,
         wire_edges: &mut Vec<EdgeId>,
     ) -> Result<Option<FaceId>, CodecError> {
+        if !is_boundary(face_use.orientation) {
+            self.losses.push(
+                FreecadLossCode::TopologyNonBoundaryIncidenceRetained.note(format!(
+                    "face shape {} retains its non-boundary shell role natively",
+                    face_use.shape
+                )),
+            );
+        }
         let face_transform = self.compose(parent, self.location(face_use.location)?)?;
         let face_reversed = reversed ^ is_reversed(face_use.orientation);
         let shape = self.shape(face_use.shape)?.clone();
@@ -1160,6 +1192,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             );
         }
         let mut loops = Vec::new();
+        let mut non_boundary_wires = Vec::new();
         let mut unbounding_wires = Vec::new();
         for (loop_index, wire_use) in shape
             .children
@@ -1170,27 +1203,96 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             let wire_transform = self.compose(face_transform, self.location(wire_use.location)?)?;
             let wire = self.shape(wire_use.shape)?.clone();
             let mut edge_uses = Vec::new();
-            let mut non_boundary_count = 0_usize;
-            for child in wire
+            let loop_key = format!("{}:{}", face_key, loop_index + 1);
+            let loop_id =
+                LoopId::mint(crate::native::model_id("loop", &self.payload.id, &loop_key))
+                    .map_err(CodecError::malformed)?;
+            let mut non_boundary_edges = Vec::new();
+            for (source_order, child) in wire
                 .children
                 .iter()
                 .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Edge)
+                .enumerate()
             {
                 if is_boundary(wire_use.orientation) && is_boundary(child.orientation) {
                     edge_uses.push(child.clone());
                 } else {
                     let edge = self.ensure_edge(ir, child, wire_transform)?;
-                    wire_edges.push(edge.id);
-                    non_boundary_count += 1;
+                    wire_edges.push(edge.id.clone());
+                    let edge_transform =
+                        self.compose(wire_transform, self.location(child.location)?)?;
+                    let mut pcurve: Vec<_> = self
+                        .face_pcurve(child, edge_transform, surface, surface_transform)?
+                        .into_iter()
+                        .collect();
+                    let paired = if let (
+                        Some(surface),
+                        TextTShapeGeometry::Edge {
+                            representations, ..
+                        },
+                    ) = (surface, &self.tables.tshapes[child.shape - 1].geometry)
+                    {
+                        matches!(
+                            select_pcurve_representation(
+                                representations,
+                                &self.tables,
+                                &self.locations,
+                                edge_transform,
+                                surface.index(),
+                                surface_transform
+                            )?,
+                            PcurveSelection::Selected(_, TextEdgeRepresentation::PcurvePair { .. })
+                        )
+                    } else {
+                        false
+                    };
+                    if paired {
+                        let mut other = child.clone();
+                        other.orientation = if child.orientation == TextOrientation::Reversed {
+                            TextOrientation::Forward
+                        } else {
+                            TextOrientation::Reversed
+                        };
+                        if let Some(image) =
+                            self.face_pcurve(&other, edge_transform, surface, surface_transform)?
+                        {
+                            pcurve.push(image);
+                        }
+                    }
+                    let pcurves = pcurve.into_iter().map(|(pcurve, parameter_range)| {
+                        Ok(cadmpeg_ir::topology::PcurveUse {
+                            pcurve,
+                            isoparametric: None,
+                            parameter_range: parameter_range
+                                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::from_finite_endpoints)
+                                .transpose().map_err(CodecError::malformed)?,
+                        })
+                    }).collect::<Result<Vec<_>, CodecError>>()?;
+                    let effective = if is_boundary(wire_use.orientation) {
+                        child.orientation
+                    } else {
+                        wire_use.orientation
+                    };
+                    non_boundary_edges.push(cadmpeg_ir::topology::FaceEdgeUse {
+                        edge: edge.id,
+                        role: if effective == TextOrientation::Internal {
+                            cadmpeg_ir::topology::NonBoundaryRole::Internal
+                        } else {
+                            cadmpeg_ir::topology::NonBoundaryRole::External
+                        },
+                        orientation: use_orientation(child.orientation),
+                        source_order,
+                        pcurves,
+                    });
                 }
             }
-            if non_boundary_count > 0 {
-                self.losses.push(FreecadLossCode::TopologyNonBoundaryIncidenceRetained.note(
-                    format!(
-                        "face {face_id} wire {} retains {non_boundary_count} non-boundary edge use(s) as edge geometry; face incidence remains native",
-                        wire_use.shape,
-                    ),
-                ));
+            if !non_boundary_edges.is_empty() {
+                non_boundary_wires.push(cadmpeg_ir::topology::FaceWireUse {
+                    source_order: loop_index,
+                    orientation: use_orientation(wire_use.orientation),
+                    boundary_loop: (!edge_uses.is_empty()).then(|| loop_id.clone()),
+                    edges: non_boundary_edges,
+                });
             }
             let wire_reversed = face_reversed ^ is_reversed(wire_use.orientation);
             if wire_reversed {
@@ -1200,10 +1302,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 unbounding_wires.push(wire_use.shape.to_string());
                 continue;
             }
-            let loop_key = format!("{}:{}", face_key, loop_index + 1);
-            let loop_id =
-                LoopId::mint(crate::native::model_id("loop", &self.payload.id, &loop_key))
-                    .map_err(CodecError::malformed)?;
             let mut coedge_ids = Vec::new();
             for index in 0..edge_uses.len() {
                 let key = format!("{}:{}:{}", face_key, loop_index + 1, index + 1);
@@ -1299,6 +1397,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             )));
         }
         ir.geometry.faces.push(Face {
+            non_boundary_wires,
             id: face_id.clone(),
             shell: shell.clone(),
             surface: surface_id,
@@ -2575,6 +2674,16 @@ fn retain_wire_edges(coedges: &[Coedge], edges: &mut Vec<EdgeId>) {
     let boundary: HashSet<_> = coedges.iter().map(|coedge| &coedge.edge).collect();
     let mut retained = HashSet::new();
     edges.retain(|edge| !boundary.contains(edge) && retained.insert(edge.clone()));
+}
+
+fn use_orientation(orientation: TextOrientation) -> cadmpeg_ir::topology::UseOrientation {
+    use cadmpeg_ir::topology::UseOrientation;
+    match orientation {
+        TextOrientation::Forward => UseOrientation::Forward,
+        TextOrientation::Reversed => UseOrientation::Reversed,
+        TextOrientation::Internal => UseOrientation::Internal,
+        TextOrientation::External => UseOrientation::External,
+    }
 }
 
 fn is_boundary(orientation: TextOrientation) -> bool {

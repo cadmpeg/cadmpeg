@@ -56,6 +56,7 @@ fn selected_face_start_requires_unique_sketch_plane_coincidence() {
         native_ref: None,
     };
     let face = |id: &str, surface: &str| Face {
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint(format!("test:model:face#{id}")).expect("identity grammar"),
         shell: ShellId::mint("test:model:shell#shell").expect("identity grammar"),
         surface: SurfaceId::mint(format!("test:model:surface#{surface}"))
@@ -203,6 +204,7 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
     const TARGET_ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
     let face_with_surface = |slot: i64, surface: &str| Face {
+        non_boundary_wires: Vec::new(),
         id: face(slot),
         shell: ShellId::mint("test:model:shell#shell").expect("identity grammar"),
         surface: SurfaceId::mint(format!("test:model:surface#{surface}"))

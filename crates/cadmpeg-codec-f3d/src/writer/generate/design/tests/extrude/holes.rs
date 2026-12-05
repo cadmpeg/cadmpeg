@@ -392,6 +392,7 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
         });
     }
     geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: mint(FaceId::mint, "face", &side),
         shell,
         surface: mint(SurfaceId::mint, "surface", &side),
