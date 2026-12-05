@@ -1,21 +1,60 @@
 # cadmpeg-registry
 
-`cadmpeg-registry` supplies format detection, inspection, and dialect views
-for library consumers.
+Format catalog, content-based detection, container inspection, encoder construction, dialect support tables, composed validation, and reproduction bundle helpers for cadmpeg library consumers.
 
-## Versions
+## Install
 
-The wire version (`ir_version`) and the crate version move independently. A
-crate release that adds to the wire inside one `ir_version` raises the crate's
-minor version. Core report types `ContainerEntry`, `EntryStorage`, `VerbatimSize`,
-`Admission`, `DialectMatch`, `DialectLayers`, `FormatIdentity`, `DecodeDepth`,
-`ContentScope`, `ArenaClass`, and `DefaultSource` follow this wire rule. Match
-exhaustive wire types with a wildcard arm and build them with a constructor where
-one exists, or expect to update on such a release. Items hidden from the API
-documentation are not covered by a version. Use all `cadmpeg-*` crates of one
-release together.
+```sh
+cargo add cadmpeg-registry cadmpeg-ir cadmpeg-core
+```
 
-Build `ResourceLimits` and `DecodePolicy` from `desktop()`, `service()`, or
-`default()`, and `InspectOptions` from `default()`; assign fields afterwards.
-For `ResourceLimits`, a literal with `..ResourceLimits::default()` also works.
-A minor release may add a limit.
+## Detect and inspect a file
+
+```rust,no_run
+use std::fs::File;
+
+use cadmpeg_core::decode::InspectOptions;
+use cadmpeg_registry::{headline_level, resolve_and_inspect_with, InputCatalog};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let catalog = InputCatalog::with_builtins();
+    let mut input = File::open("part.f3d")?;
+    let inspected =
+        resolve_and_inspect_with(&catalog, &mut input, None, &InspectOptions::default())?;
+
+    println!("format: {}", inspected.format);
+    if let Some(level) = headline_level(inspected.format.as_str()) {
+        println!("support level: L{level}");
+    }
+    Ok(())
+}
+```
+
+## Capabilities
+
+- **Input resolution:** `InputCatalog`, `resolve_and_inspect_with`, and `forced_input` detect native CAD formats by content prefix and refuse ambiguous equal-confidence candidates.
+- **Dialect metadata:** `headline_level`, `format_rows`, `dialect_table`, `dialect_provenance`, and `support` expose the compiled dialect and support-level registries.
+- **Encoders and validation:** `build_encoder` constructs enabled format writers; `check_with_context` and `validate_native` run composed neutral and native validation.
+- **Repro bundles:** `repro` builds privacy-redacted reproduction bundles.
+
+## Versioning
+
+`cadmpeg-registry` follows the same wire and crate versioning contract as `cadmpeg-core` and `cadmpeg-ir`. Build `ResourceLimits`, `DecodePolicy`, and `InspectOptions` through their constructors (`desktop()`, `service()`, `default()`) and pin all `cadmpeg-*` crates to the same release.
+
+## Documentation
+
+- [API documentation][docs]
+- [Format support][support]
+- [Architecture][architecture]
+- [Repro bundles][repro]
+- [Clean-room and legal policy][legal]
+- [Repository][repo]
+
+Requires Rust 1.88 or later. Licensed under Apache-2.0.
+
+[architecture]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/architecture.md
+[docs]: https://docs.rs/cadmpeg-registry
+[legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
+[repo]: https://github.com/cadmpeg/cadmpeg
+[repro]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/repro-bundles.md
+[support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md
